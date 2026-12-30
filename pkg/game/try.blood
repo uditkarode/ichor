@@ -51,20 +51,25 @@ pub fn Game.ask_filling(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, 
 pub fn filling_in(text: str) -> Filling fails { Wrong } { decode(text, "things")? }
 
 /// Loads a place without a picture, up to where its first moment can begin.
-pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
     let (base, _) = g.lay(place, library)?
     let s = try { scene_of(base, g.folders)? } catch {
         std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }
-        ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
+        ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode(why)},\"at\":${std.json.encode(path)}}]}" }
     }
     let m = ichor.motion.Motion.new(s, [], kinds_of(s), [])?
     let st = Stage.new(s, vec(base.start, 0), base.stands(), library, g.folders.out("js"))
-    st.pictures = std.json.encode(try { pictures_of(g.folders)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" } })
+    st.pictures = std.json.encode(try { pictures_of(g.folders)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? })
     st.letters = letters_of(g.folders)
     let text = g.ask_filling(mut st, mut m, place)?
     let f = filling_in(text)?
-    let movers = try { st.furnish(mut s, g.folders, f, text)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? }
-    m.host(f.people.len(), ichor.sound.Stuff.Cloth.index())?
+    let movers = try { st.furnish(mut s, g.folders, f, text)? } catch {
+        std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }
+        ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
+        _ => ?
+    }
+    for file in s.files.items_view() { g.used.insert(file.clone()) }
+    m.host([p.tall.to_f32() for p in f.people], ichor.sound.Stuff.Cloth.index())?
     st.fill(mut m, f, movers)?
     Set { stage: st, motion: m }
 }
@@ -108,7 +113,7 @@ pub fn Game.check_types(mut g: Game) -> str needs { std.sys.Fs, std.sys.Process 
 }
 
 /// Checks a game and returns the answer as JSON.
-pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     // Calls of kernels that failed the last time.
     if std.sys.Fs.exists(folders.out("try"))? { std.sys.Fs.remove_tree(folders.out("try"))? }
     let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
@@ -116,7 +121,7 @@ pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.sc
     try { g.go_through(library, aim)? } catch { Wrong { json } => json, _ => ? }
 }
 
-priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {
     let mistakes = g.check_types()?
     // Mistakes that the tests can't be played with.
     let stops = g.tell("engine_found", mistakes, library)? != ""
@@ -130,7 +135,8 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
     let places: Vec<str> = [p.clone() for p in about.places if p == (aim.place ?? p) && (word == "" || about.tests.any(|t| t.place == p && t.name.contains(word)))]
     if stops {
         // What does not fit is told all the same. That a place does not begin at all comes from the mistakes.
-        for p in places { let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, _ => ? } }
+        for p in places { let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, ichor.motion.MotionError { .. } => continue, _ => ? } }
+        g.tell_spare(library)?
         return g.tell("engine_answer", "", library)?
     }
     let tests: Vec<str> = [t.name.clone() for t in about.tests if places.contains(t.place) && t.name.contains(word)]
@@ -153,8 +159,16 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
             let _ = g.call(mut set.stage, mut set.motion, "engine_cutscenes", "")?
         }
     }
+    g.tell_spare(library)?
     if tests.len() > 0 { std.sys.Fs.write(g.folders.out(TIMES), std.bytes.of_str(g.tell("engine_times", read(g.folders.out(TIMES))?, library)?))? }
     g.tell("engine_answer", std.json.encode(tests), library)?
+}
+
+/// Tells what nothing reads in the model files, once the places are laid.
+priv fn Game.tell_spare(mut g: Game, library: str) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, std.sys.IoError } {
+    let used = [f.clone() for f in g.used.items_view()]
+    used.sort()
+    let _ = g.tell("engine_spare", spare_in(g.folders, used)?, library)?
 }
 
 /// What `engine_shares` needs: the tests, how long they took the last time, and how many processes there can be.
@@ -163,7 +177,7 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
 priv const TIMES: str = "times.json"
 
 /// Plays tests, in the order of their places. With `places` those are begun too that have none of the tests.
-fn Game.play_tests(mut g: Game, tests: [str], places: Option<Vec<str>>, seed: u64, library: str) needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+fn Game.play_tests(mut g: Game, tests: [str], places: Option<Vec<str>>, seed: u64, library: str) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
     let about: About = decode(g.about, "what the game has")?
     for p in about.places {
         let here: Vec<str> = [t.name.clone() for t in about.tests if t.place == p && tests.any(|n| n == t.name)]
@@ -192,7 +206,7 @@ fn Game.play_tests(mut g: Game, tests: [str], places: Option<Vec<str>>, seed: u6
 
 /// Runs a piece of code against the first moment of a place or one that was marked, and returns what it returned as JSON.
 /// Nothing that it changes stays.
-pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let g = try { Game.open(folders, library, .Some(code.clone()))? } catch { Wrong { json } => return json, _ => ? }
     defer g.close()
     try {

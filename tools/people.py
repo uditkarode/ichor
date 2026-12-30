@@ -1,13 +1,15 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["ufbx==0.0.13", "mediapipe==1.5.0", "open3d==0.20.0", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow", "numpy", "scipy"]
+# dependencies = ["ufbx==0.0.13", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow", "numpy", "scipy"]
 # ///
 """Turns people from Microsoft's Rocketbox library (MIT) into glTF with compressed textures, in assets/people.
 
 Run it with: uv run tools/people.py [NAME ...]
-It downloads what it needs to assets/cache/rocketbox. Clips land in assets/people/clips.
+It downloads what it needs to assets/cache/rocketbox. Clips land in assets/people/clips. Who they are, where their skin, hair and
+clothes are and what those are made of is in tools/labels/people, which tools/people_labels.py reads.
 """
 import concurrent.futures as futures
+import functools
 import json
 import pathlib
 import sys
@@ -16,11 +18,16 @@ import urllib.request
 
 import numpy as np
 import ufbx
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops
 from scipy import ndimage
+from scipy.spatial.transform import Rotation
 
+import clip_says
+import garments
 import hair
-from pack import Gltf, put, tangents, to_dds
+import people_labels
+from pack import Gltf, put, smoothen, tangents, to_dds
+from people_labels import Refused, listed
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/rocketbox"
@@ -31,41 +38,20 @@ TREE = "https://api.github.com/repos/microsoft/Microsoft-Rocketbox/git/trees/mas
 PEOPLE = """Female_Adult_01 Female_Adult_02 Female_Adult_07 Female_Adult_08 Female_Adult_15 Female_Adult_17 Business_Female_02
 Male_Adult_02 Male_Adult_04 Male_Adult_05 Male_Adult_09 Male_Adult_12 Male_Adult_14 Male_Adult_16 Business_Male_04 Business_Male_07
 Chef_Female_01""".split()
-MOVES = """f_walk_neutral_01 f_walk_neutral_02 f_walk_neutral_03 f_walk_cool_01 f_walk_stroll_01 f_walk_self-assured f_walk_fast_01 f_run_neutral
-m_walk_neutral_01 m_walk_neutral_02 m_walk_neutral_03 m_walk_cool_01 m_walk_slow_01 m_walk_stroll_01 m_walk_fast_01 m_run_neutral""".split()
-STAYS = [f"{g}_{n}" for g in "fm" for n in """idle_neutral_01 idle_neutral_03 idle_breathe_01 idle_look_around_01 idle_waiting_01
-gestic_talk_neutral_01 gestic_talk_neutral_02 gestic_talk_relaxed_01 gestic_listen_neutral_01 gestic_listen_relaxed_01 gestic_laugh_low
-sit_chair_idle_neutral_01 sit_chair_idle_look_around sit_table_idle_neutral_01 sit_table_gestic_thoughtful cell_phone_textmessage
-drink_idle wave_01""".split()] + ["m_cell_phone_talk_01"]
-# What is done once or for a while: the clip of a woman and that of a man, and the seconds between which it goes on. They
-# land in files such as f_act_wave.
-ACTS = {
-    "wave": (("f_wave_01", 0.4, 3.1), ("m_wave_01", 0.1, 2.6)), "shrug": (("f_gestic_shrug_02", 0.9, 3.3), ("m_gestic_shrug_02", 0.7, 2.8)),
-    "clap": (("f_claphands_01", 0.9, 6.1), ("m_claphands_01", 0.2, 5.4)), "cheer": (("f_cheer_01", 0.6, 5.6), ("m_cheer_04", 0.2, 4.9)),
-    "laugh": (("f_gestic_laugh_loud", 0.4, 5.6), ("m_gestic_laugh_loud", 0.4, 5.6)), "think": (("f_gestic_thoughtful_01", 0.5, 8.3), ("m_gestic_thoughtful_01", 0.3, 12.2)),
-    "yawn": (("f_idle_yawn_01", 0.7, 5.7), ("m_idle_yawn_01", 1.6, 7.0)), "cough": (("f_idle_cough_01", 0.15, 3.0), ("m_idle_cough_01", 0.15, 3.0)),
-    "stretch": (("f_idle_stretch_arms_01", 0.3, 6.4), ("m_idle_stretch_arms_01", 0.2, 5.9)), "drink": (("f_drink_drinking", 1.6, 8.6), ("m_drink_drinking", 2.5, 10.0)),
-    "dance": (("f_dancing_cool", 0.4, 23.2), ("m_dancing_cool", 0.4, 29.1)), "knock": (("f_knock_door", 0.13, 3.13), ("m_knock_door", 2.3, 5.3)),
-    "crouch": (("f_crouch_in", 0.3, 1.75), ("m_crouch_in", 1.0, 2.5)),
-    "sit": (("f_sit_down_chair_01", 1.05, 4.4), ("m_sit_down_chair_01", 0.25, 2.3)), "rise": (("f_sit_stand_up_chair_01", 0.75, 2.45), ("m_sit_stand_up_chair_01", 0.25, 1.75)),
-}
-CUTS = {f"{g}_act_{act}": pair[i] for act, pair in ACTS.items() for i, g in enumerate("fm")}
 
 HEAD_TEXTURE, BODY_TEXTURE = 2048, 1024
 # How often the triangles of the head and of the rest are split, for people who are near, farther away, and far.
 DETAILS = ((2, 1), (1, 0), (0, 0))
-# Bones whose skin may be bare. The rest of the body counts as clothes.
-BARE = ("Head", "Neck", "Hand", "Finger", "Forearm", "UpperArm", "Clavicle", "Calf", "Thigh", "Foot", "Spine2")
-FPS = 30
-# What people wear above and below the waist where tools/garments.py finds no fabric, as `worn_fabric` in shaders/core/fabrics.h has it: 1 is jersey,
-# 2 twill or denim, 3 plain weave, and 0 is leather, or knitwear that is in the textures already.
-CLOTH = {
-    "Business_Female_02": (3, 2), "Business_Male_04": (3, 2), "Business_Male_07": (3, 2), "Chef_Female_01": (2, 2),
-    "Female_Adult_01": (2, 2), "Female_Adult_02": (0, 2), "Female_Adult_07": (0, 2), "Female_Adult_15": (2, 2),
-    "Male_Adult_04": (3, 2), "Male_Adult_05": (2, 2), "Male_Adult_12": (2, 2), "Male_Adult_14": (3, 2),
+# Pictures a second in a clip, and how many moments for each of them are looked at to see when feet are on the ground.
+FPS, FINE = 30, 4
+# The layers of a finished person, and what a material of tools/labels/people has to say for each.
+LAYERS = {"body": ("labels", "threads"), "head": ("labels", "strands", "eye"), "hair": ("labels", "strands"), "glasses": ("labels",)}
+# What a material can say.
+LOOK = {
+    "layer": f"one of {listed(LAYERS)}", "labels": "the picture that says what is where", "strands": "the picture of which way hair runs",
+    "threads": "the picture of which way threads run", "eye": "the middle of the eye in the texture and how far from there it is painted over, as shares of its size",
+    "size": "how many pixels wide its finished pictures are, if not as wide as those of others", "cropped": "true for hair so short that it stands up", "green": "\"down\" when that is where the green of its normal map points",
 }
-# Normal maps whose green points down. In all others it points up.
-GREEN_DOWN = ("f008_head",)
 
 
 def fetch(path):
@@ -85,8 +71,13 @@ def download(people):
     paths = [x["path"] for x in json.loads(listing.read_text())["tree"] if x["type"] == "blob"]
     want = [p for p in paths if p.startswith("Assets/Avatars/") and p.split("/")[3] in people and p.endswith((".fbx", ".tga"))]
     clips = "Assets/Animations/all_animations_max_motextr_"
-    want += [f"{clips}xy/{n}.max.fbx" for n in MOVES] + [f"{clips}static/{n}.max.fbx" for n in STAYS] + ["LICENSE.md"]
-    want += [next(p for w in ("static", "xy", "xyz") if (p := f"{clips}{w}/{n}.max.fbx") in paths) for n, _, _ in CUTS.values()]
+    want += ["LICENSE.md"]
+    for name, x in people_labels.clips().items():
+        # The same clip can be there with its way along the ground, or without.
+        found = [p for w in ("static", "xy", "xyz") if (p := f"{clips}{w}/{x['clip']}.max.fbx") in paths]
+        if not found:
+            raise Refused(f"The library has no clip {x['clip']}, out of which rocketbox.clips.json makes {name}")
+        want.append(found[0])
     with futures.ThreadPoolExecutor(8) as pool:
         list(pool.map(fetch, want))
     return {n: [CACHE / p.split("/")[-1] for p in want if f"/{n}/" in p] for n in people}
@@ -107,39 +98,17 @@ def short(name):
 # --- Textures
 
 
-def spread(img):
-    """Fills what cannot be seen, or was left without paint, with the color of what is next to it."""
+def spread(img, used, size):
+    """Another size of a picture with holes, in which what cannot be seen, or is not `used`, has the color of what is next to it."""
     a = np.asarray(img)
-    bare = ndimage.binary_dilation(ndimage.binary_opening(a[..., :3].max(2) < 10, iterations=2), iterations=6)
-    near = ndimage.distance_transform_edt((a[..., 3] < 64) | bare, return_distances=False, return_indices=True)
-    return Image.fromarray(np.dstack([a[near[0], near[1], :3], a[..., 3]]))
+    near = ndimage.distance_transform_edt((a[..., 3] < 64) | ~used, return_distances=False, return_indices=True)
+    # Color and holes one by one, since together they lose the color where there is almost a hole.
+    color, holes = Image.fromarray(a[near[0], near[1], :3]), img.getchannel("A")
+    return Image.merge("RGBA", (*color.resize((size, size), Image.LANCZOS).split(), holes.resize((size, size), Image.LANCZOS)))
 
 
 def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255.0) ** 2.2
-
-
-def skin_mask(img, tone, allowed, face, hands):
-    """Where a color texture shows skin: colors near `tone`, or near that of bare hands, on parts of the body that may be
-    bare. On the face, lips and stubble count too."""
-    c = ndimage.gaussian_filter(linear(img), (1.5, 1.5, 0))
-    lum = c.mean(2) + 1e-4
-    away = lambda t: np.linalg.norm(c / lum[..., None] - t / (t.mean() + 1e-4), axis=2)
-    off = away(tone)
-    # Cheeks are redder than arms. Gloves have another hue than any skin.
-    if (hands > 0.5).any():
-        palm = np.median(c[hands > 0.5], axis=0)
-        if np.linalg.norm(palm / palm.mean() - tone / tone.mean()) < 0.75 and palm[0] > palm[1] > palm[2]:
-            off = np.minimum(off, away(palm))
-    ratio = lum / (tone.mean() + 1e-4)
-    m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)) | ((off < 0.75) & (ratio > 0.2) & (face > 0.5))
-    m = ndimage.median_filter(m.astype(np.float32), 7) * allowed
-    # Small dark spots, like nostrils and the shadow above the lips, are skin as well.
-    spots, _ = ndimage.label((m < 0.5) & (allowed > 0.5))
-    small = np.bincount(spots.ravel()) < m.size / 400
-    small[0] = False
-    m = np.maximum(m, small[spots])
-    return np.clip(ndimage.gaussian_filter(m, 2.0), 0, 1)
 
 
 def facing(nor, uv, faces, size):
@@ -174,15 +143,12 @@ def unlit(img, skin, normals):
     return Image.fromarray((np.clip(c * np.exp(-light)[..., None], 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
 
 
-# Where the eye is in the textures of heads, as shares of their size: its middle, and where to stop changing it.
-EYE, EYE_WIDE = np.array([0.2637, 0.9325]), 0.045
-
-
-def clear_eyes(img):
-    """Paints over the windows and lashes that are mirrored in the photographed eye, with the clean part below its middle."""
+def clear_eyes(img, middle, wide):
+    """Paints over the windows and lashes that are mirrored in the photographed eye, with the clean part below its middle. That and
+    where to stop changing it are shares of the size of the texture."""
     a, size = np.asarray(img).astype(np.float32), img.width
-    r = int(EYE_WIDE * size)
-    cx, cy = (EYE * size).round().astype(int)
+    r = int(wide * size)
+    cx, cy = (np.array(middle) * size).round().astype(int)
     y, x = np.mgrid[-r : r + 1, -r : r + 1]
     far, turn = np.hypot(x, y), np.degrees(np.arctan2(x, y))
     turn = np.mod(turn + 60, 240)
@@ -196,40 +162,11 @@ def clear_eyes(img):
     return Image.fromarray((out + 0.5).astype(np.uint8))
 
 
-def hanging(pos, uv, faces, size):
-    """Which way hair that hangs down would run in the texture, as `strands` gives it, and where the texture is in use."""
-    out = [Image.new("F", (size, size), 0.0) for _ in range(3)]
-    pens = [ImageDraw.Draw(o) for o in out]
-    for f in faces:
-        e1, e2, d1, d2 = pos[f[1]] - pos[f[0]], pos[f[2]] - pos[f[0]], uv[f[1]] - uv[f[0]], uv[f[2]] - uv[f[0]]
-        g = np.array([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]])
-        if np.linalg.det(g) < 1e-16:
-            continue
-        a, b = np.linalg.solve(g, [-e1[1], -e2[1]])
-        x, y = a * d1 + b * d2
-        angle = 2.0 * np.arctan2(y, x)
-        for pen, v in zip(pens, (np.cos(angle), np.sin(angle), 1.0)):
-            pen.polygon([tuple(uv[c] * size) for c in f], fill=float(v), outline=float(v))
-    c, s, used = (np.asarray(o) for o in out)
-    near = np.maximum(ndimage.gaussian_filter(used, size / 128), 1e-3)
-    return ndimage.gaussian_filter(c, size / 128) / near, ndimage.gaussian_filter(s, size / 128) / near, ndimage.grey_erosion(used, 7)
-
-
-def strands(img, hair, hangs, length=1.0, everywhere=False):
-    """Which way hair runs in a texture, as the cosine and sine of twice the angle, out of how its brightness changes. Where
-    that says little, it is the way that hair hangs. The shader takes a `length` of a half for cropped hair, which stands up."""
-    seen = hair * hangs[2]
-    near = np.maximum(ndimage.gaussian_filter(seen, 14.0), 1e-3)
-    lum = np.log(linear(img).mean(2) + 0.01)
-    lum = lum - ndimage.gaussian_filter(lum, 6.0)
-    y, x = ndimage.gaussian_filter1d(lum, 1.0, axis=0, order=1), ndimage.gaussian_filter1d(lum, 1.0, axis=1, order=1)
-    xx, yy, xy = (ndimage.gaussian_filter(a * seen, 14.0) / near for a in (x * x, y * y, x * y))
-    # Brightness changes across hair, so hair runs at a right angle to that.
-    c, s, both = yy - xx, -2.0 * xy, xx + yy + 1e-6
-    sure = (c * c + s * s) / (both * both) * np.minimum(both / 0.004, 1.0)
-    c, s = c / both * sure + hangs[0] * 0.25, s / both * sure + hangs[1] * 0.25
-    size = np.maximum(np.sqrt(c * c + s * s), 1e-6)
-    out = np.dstack([c / size, s / size, np.zeros_like(c)]) * (1.0 if everywhere else hair[..., None]) * length
+def strands(ways, long):
+    """Which way hair runs in a texture, as the cosine and sine of twice the angle, as `long` as the shader takes it: 1 for hair, a half for
+    cropped hair, which stands up, and 0 where there is none."""
+    c, s = ways
+    out = np.dstack([c * c - s * s, 2 * c * s, np.zeros_like(c)]) * long[..., None]
     return Image.fromarray(((np.clip(out, -1, 1) * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8))
 
 
@@ -265,33 +202,6 @@ def weights_of(mesh, bones):
     return out / np.maximum(out.sum(1, keepdims=True), 1e-9)
 
 
-def smoothen(v, tris):
-    """One step of Boubekeur and Alexa 2008, "Phong Tessellation": four triangles for each, bent towards the normals."""
-    pos, nor, uv, w = v
-    # Copies of a vertex along a seam have to move together.
-    _, same = np.unique(np.round(pos, 6), axis=0, return_inverse=True)
-    same = same.ravel()
-    smooth = np.zeros((same.max() + 1, 3))
-    np.add.at(smooth, same, nor)
-    smooth /= np.maximum(np.linalg.norm(smooth, axis=1, keepdims=True), 1e-9)
-    ns = smooth[same]
-    edges, back = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0, return_inverse=True)
-    a, b = edges[:, 0], edges[:, 1]
-    mid = (pos[a] + pos[b]) / 2
-    pa = mid - ns[a] * np.sum((mid - pos[a]) * ns[a], 1, keepdims=True)
-    pb = mid - ns[b] * np.sum((mid - pos[b]) * ns[b], 1, keepdims=True)
-    # Sharp corners, as at the edge of a sleeve, stay as they are.
-    bend = 0.75 * np.clip((np.sum(ns[a] * ns[b], 1, keepdims=True) - 0.2) / 0.3, 0, 1)
-    mid = mid * (1 - bend) + (pa + pb) / 2 * bend
-    n = nor[a] + nor[b]
-    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-    first = len(pos)
-    ab, bc, ca = (back.ravel().reshape(3, -1) + first)
-    i, j, k = tris.T
-    out = np.concatenate([np.stack([i, ab, ca], 1), np.stack([ab, j, bc], 1), np.stack([ca, bc, k], 1), np.stack([ab, bc, ca], 1)])
-    return (np.concatenate([pos, mid]), np.concatenate([nor, n]), np.concatenate([uv, (uv[a] + uv[b]) / 2]), np.concatenate([w, (w[a] + w[b]) / 2])), out
-
-
 # --- glTF
 
 
@@ -299,6 +209,27 @@ def bone_nodes(scene):
     """The bones that skin hangs on, parents first."""
     used = {c.bone_node.name for m in scene.meshes for s in m.skin_deformers for c in s.clusters}
     return [n for n in scene.nodes if n.name in used or n.name == "Bip01"]
+
+
+def poses(nodes, transforms):
+    """How far each bone is from the one that carries it and how it is turned, at each moment, out of its transforms."""
+    move, turn = np.zeros((len(nodes), len(transforms[0]), 3)), np.zeros((len(nodes), len(transforms[0]), 4))
+    for i, of_bone in enumerate(transforms):
+        for k, x in enumerate(of_bone):
+            move[i, k] = vec(x.translation)
+            q = np.array((x.rotation.x, x.rotation.y, x.rotation.z, x.rotation.w))
+            turn[i, k] = -q if k > 0 and np.dot(q, turn[i, k - 1]) < 0 else q
+    return move, turn
+
+
+def places(nodes, move, turn):
+    """Where each bone is at each moment, by its name."""
+    at, turned = {}, {}
+    for n, m, t in zip(nodes, move, turn):
+        t = Rotation.from_quat(t)
+        up = n.parent.name if n.parent is not None else None
+        at[n.name], turned[n.name] = (at[up] + turned[up].apply(m), turned[up] * t) if up in at else (m, t)
+    return at
 
 
 def add_bones(g, nodes):
@@ -314,13 +245,38 @@ def add_bones(g, nodes):
     return where
 
 
+def look_of(who, name, there):
+    """What tools/labels/people says about a material."""
+    look = who.material(name, there)
+    if wrong := [k for k in look if k not in LOOK]:
+        raise Refused(f"{people_labels.short(who.path)}: {name} has {listed(wrong)}, which nobody reads. A material can have {listed(LOOK)}")
+    if look.get("layer") not in LAYERS:
+        raise Refused(f"{people_labels.short(who.path)}: the `layer` of {name} is {look.get('layer')!r}. It has to be {LOOK['layer']}")
+    if missing := [k for k in LAYERS[look["layer"]] if k not in look]:
+        raise Refused("\n".join(f"{people_labels.short(who.path)}: {name} needs `{k}`: {LOOK[k]}" for k in missing))
+    return look
+
+
+def fabric_on(who, look, labels):
+    """The one fabric of all that is worn on a head."""
+    there = sorted({x["fabric"] for x in labels.kinds if x["is"] == "cloth"})
+    if len(there) != 1:
+        raise Refused(f"{people_labels.short(who.path)}: {look['labels']} has cloth of {listed(there)}. What is worn on a head can be of one fabric")
+    return there[0]
+
+
 def person(name, files):
+    who = people_labels.Person(name, needs=("person", "bones", "materials", "about", "source", "license"))
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
-    scene = load(next(f for f in files if f.name == f"{name}.fbx"))
+    source = next(f for f in files if f.name == f"{name}.fbx")
+    scene = load(source)
+    if len(scene.meshes) != 1:
+        raise Refused(f"{source.name} has {len(scene.meshes)} meshes, {listed(m.name for m in scene.meshes)}, and a person has to be one")
     mesh = scene.meshes[0]
     g = Gltf("tools/people.py")
     nodes = bone_nodes(scene)
+    who.check_nodes([n.name for n in nodes])
     where = add_bones(g, nodes)
     index, pos, nor, uv, faces, material = corners(mesh)
     # Vertices go to where they stand in the world, so that the mesh is upright.
@@ -331,16 +287,8 @@ def person(name, files):
     nor /= np.maximum(np.linalg.norm(nor, axis=1, keepdims=True), 1e-9)
     to_geometry = np.linalg.inv(np.block([[upright, np.zeros((3, 1))], [np.array(vec(m.c3))[None], np.ones((1, 1))]]))
     all_weights = weights_of(mesh, where)
-    names = [short(n.name) for n in nodes]
-    of_face = np.array([n[0] in "LRM" and n[1:2].isupper() and "Eye" not in n.replace("Eyebrow", "") for n in names])
-    eyes = [names.index(n) for n in ("LEye", "REye")]
-    bare = np.array([any(n.split()[-1].startswith(b) or b in n for b in BARE) or n[1:] in ("Cheek", "Masseter") or n.startswith("M") or "Eye" in n or "Mouth" in n for n in names])
-
-    of_hands = np.array(["Hand" in n or "Finger" in n for n in names])
-
-    # The face's own color says what skin looks like on this person.
     kinds = [m.name for m in mesh.materials]
-    head = next(i for i, k in enumerate(kinds) if "head" in k)
+    looks = {k: look_of(who, k, kinds) for i, k in enumerate(kinds) if np.any(material == i)}
     pictures = {f.name: f for f in files if f.suffix == ".tga"}
 
     def picture(m, prop):
@@ -349,13 +297,6 @@ def person(name, files):
             if t.material_prop == prop and f is not None:
                 return Image.open(f)
         return None
-
-    head_color = picture(head, "DiffuseColor").convert("RGB")
-    cheeks = [names.index(n) for n in ("LCheek", "RCheek", "MNose") if n in names]
-    on_cheeks = [c for f in faces[material == head] for c in f if all_weights[index[c]][cheeks].sum() > 0.5]
-    lin = linear(head_color)
-    spots = np.clip((uv[on_cheeks] * [head_color.width, head_color.height]).astype(int), 0, head_color.width - 1)
-    tone = np.median(lin[spots[:, 1], spots[:, 0]], axis=0)
 
     g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []} for _ in DETAILS], "extensionsUsed": ["MSFT_texture_dds", "MSFT_lod"]}
 
@@ -366,63 +307,54 @@ def person(name, files):
         return {"index": len(g.g["textures"]) - 1}
 
     flat = (pos, nor, uv, all_weights[index])
-    cropped = not any("opacity" in label and np.any(material == m) for m, label in enumerate(kinds))
     for m, label in enumerate(kinds):
         picked = faces[material == m]
         if len(picked) == 0:
             continue
         color = picture(m, "DiffuseColor")
         if color is None:
-            print(f"{name}: no color for {label}")
-            continue
-        is_head, holes = "head" in label, "opacity" in label or "glasses" in label
-        size = HEAD_TEXTURE if is_head or holes else BODY_TEXTURE
+            raise Refused(f"{source.name}: the picture with the colors of {label} is not among {listed(sorted(pictures))}")
+        look, labels = looks[label], who.labels(looks[label]["labels"])
+        is_head, holes = look["layer"] == "head", look["layer"] in ("hair", "glasses")
+        size = look.get("size", HEAD_TEXTURE if is_head or holes else BODY_TEXTURE)
         textures = {}
         if holes:
-            textures["base"] = texture(spread(color.convert("RGBA")).resize((size, size), Image.LANCZOS), label + "_color", "bc3", True)
-            solid = (np.asarray(color.convert("RGBA").getchannel("A").resize((size, size), Image.LANCZOS)) > 96).astype(np.float32)
-            filled = spread(color.convert("RGBA")).convert("RGB").resize((size, size), Image.LANCZOS)
-            textures["strands"] = texture(strands(filled, solid, hanging(pos, uv, picked, size), everywhere=True), label + "_strands", "bc5", False)
+            used = np.asarray(Image.fromarray(labels.used).resize(color.size, Image.NEAREST))
+            textures["base"] = texture(spread(color.convert("RGBA"), used, size), label + "_color", "bc3", True)
+            if "strands" in look:
+                textures["strands"] = texture(strands(people_labels.ways(who.folder / look["strands"], size), np.ones((size, size))), label + "_strands", "bc5", False)
         else:
-            def region(bones):
-                drawn = Image.new("L", (size, size), 0)
-                pen = ImageDraw.Draw(drawn)
-                for f in picked:
-                    if all(all_weights[index[c]][bones].sum() > 0.4 for c in f):
-                        pen.polygon([tuple(uv[c] * size) for c in f], fill=255, outline=255)
-                return ndimage.grey_dilation(np.asarray(drawn), 5).astype(np.float32) / 255.0
-
             rgb = color.convert("RGB").resize((size, size), Image.LANCZOS)
-            mask = skin_mask(rgb, tone, region(bare), region(of_face), region(of_hands))
+            mask = labels.share(size, 2.0, **{"is": people_labels.BARE})
             if is_head:
-                rgb = clear_eyes(unlit(rgb, mask, facing(nor, uv, picked, size // 4)))
+                rgb = clear_eyes(unlit(rgb, mask, facing(nor, uv, picked, size // 4)), look["eye"]["middle"], look["eye"]["wide"])
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
             if (n := picture(m, "NormalMap")) is not None:
                 n = n.convert("RGB").resize((size, size), Image.LANCZOS)
-                if label in GREEN_DOWN:
+                if look.get("green") == "down":
                     r, up, b = n.split()
                     n = Image.merge("RGB", (r, ImageChops.invert(up), b))
                 textures["normal"] = texture(n, label + "_normal", "bc5", False)
             shine = picture(m, "SpecularColor")
             shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
-            above, below = CLOTH.get(name, (1, 2))
-            feet = region(np.array([n.endswith(("Foot", "Toe0")) for n in names]))
-            legs = region(np.array([n.endswith(("Thigh", "Calf")) for n in names]))
-            cloth = np.where(feet + mask > 0.5, 0, np.where(legs > 0.5, below, above)) * (0 if is_head else 85)
-            both = Image.merge("RGB", (shine, *(Image.fromarray(a.astype(np.uint8)) for a in (mask * 255, cloth))))
+            shine = Image.fromarray((people_labels.polished(np.asarray(shine) / 255, labels) * 255 + 0.5).astype(np.uint8))
+            both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), Image.new("L", (size, size))))
             textures["gloss"] = texture(both, label + "_gloss", "bc7", False)
             if is_head:
-                textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size), 0.5 if cropped else 1.0), label + "_strands", "bc5", False)
+                # Hair of a few millimeters stands up, as a beard does.
+                long = 1.0 - 0.5 * (1.0 if look.get("cropped") else labels.share(size, part="beard"))
+                textures["strands"] = texture(strands(people_labels.ways(who.folder / look["strands"], size), labels.share(size, 2.0, **{"is": "hair"}) * long), label + "_strands", "bc5", False)
 
-        of_eyes = np.array([all(all_weights[index[c]][eyes].sum() > 0.6 for c in f) for f in picked])
-        for part, chosen in (("hair" if holes else "head" if is_head else "body", ~of_eyes), ("eyes", of_eyes)):
-            if not chosen.any():
+        # Eyes, lashes and glasses are layers of their own, and so is what is worn on a head.
+        own = np.array([x["is"] if x["is"] in ("eyes", "lashes", "glasses") or is_head and x["is"] == "cloth" else look["layer"] for x in labels.kinds])[labels.of(uv[picked].mean(1))]
+        for part in dict.fromkeys((look["layer"], *sorted(set(own)))):
+            if part not in own:
                 continue
+            # What is worn on a head bends with it, so that the two still meet. Eyes are on their own.
+            chosen = own == part if part == "eyes" else own != "eyes"
             used, tris = np.unique(picked[chosen].ravel(), return_inverse=True)
             key = np.concatenate([np.round(flat[0][used], 6), np.round(flat[1][used], 3), np.round(flat[2][used], 6)], 1)
             _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
-            v = tuple(a[used][first] for a in flat)
-            tris = back.ravel()[tris.ravel()].reshape(-1, 3)
             made = {
                 "name": f"{name}_{part}",
                 "extras": {"layer": part},
@@ -430,18 +362,22 @@ def person(name, files):
             }
             if "normal" in textures and part != "eyes":
                 made["normalTexture"] = textures["normal"]
-            if "strands" in textures and part != "eyes":
+            if part == "cloth":
+                made["extras"]["fabric"] = fabric_on(who, look, labels)
+            if "strands" in textures and part not in ("eyes", "cloth"):
                 made["extras"]["strands"] = textures["strands"]
             if "gloss" in textures:
                 made["extras"]["gloss"] = textures["gloss"]
-            if part == "hair":
+            if holes:
                 made |= {"alphaMode": "MASK", "doubleSided": True}
             g.g["materials"].append(made)
-            plain = v, tris
+            plain = tuple(a[used][first] for a in flat), back.ravel()[tris.ravel()].reshape(-1, 3)
             for detail, (of_head, of_rest) in enumerate(DETAILS):
-                v, tris = plain
-                for _ in range(0 if part == "hair" else of_head if part == "head" else of_rest):
-                    v, tris = smoothen(v, tris)
+                (v, tris), whose = plain, own[chosen]
+                for _ in range(0 if holes else of_head if is_head and part != "eyes" else of_rest):
+                    (v, tris), whose = smoothen(v, tris), np.tile(whose, 4)
+                kept, tris = np.unique(tris[whose == part], return_inverse=True)
+                v, tris = tuple(a[kept] for a in v), tris.reshape(-1, 3)
                 top = np.argsort(-v[3], 1)[:, :4]
                 w = np.take_along_axis(v[3], top, 1)
                 w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
@@ -462,64 +398,85 @@ def person(name, files):
     for c in mesh.skin_deformers[0].clusters:
         m = c.geometry_to_bone
         inverse[where[c.bone_node.name]] = to_geometry @ np.array([(*vec(m.c0), 0), (*vec(m.c1), 0), (*vec(m.c2), 0), (*vec(m.c3), 1)])
-    g.g["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": g.floats(inverse.reshape(-1, 16), "MAT4")}]
+    rest = places(nodes, *poses(nodes, [[n.local_transform] for n in nodes]))
+    said = {
+        "person": who.said["person"], "height": round(float(pos[:, 1].max()), 4), "eyes": round(float(rest[who.bones["leftEye"]][0, 1]), 4),
+        "ball": round(stands(who.said["person"], who.bones["leftToes"]), 5), "bones": {k: short(v) for k, v in who.bones.items()},
+    }  # fmt: skip
+    g.g["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": g.floats(inverse.reshape(-1, 16), "MAT4"), "extras": said}]
+    g.g["asset"]["extras"] = {k: who.said[k] for k in ("about", "source", "license")}
     first = len(nodes)
     g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0, "extensions": {"MSFT_lod": {"ids": [first + d for d in range(1, len(DETAILS))]}}})
     g.g["nodes"] += [{"name": f"{name}_{d}", "mesh": d, "skin": 0} for d in range(1, len(DETAILS))]
     g.g["scenes"], g.g["scene"] = [{"nodes": [0, first]}], 0
     g.save(to / f"{name}.gltf")
     made = [sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in m["primitives"]) for m in g.g["meshes"]]
-    return f"{name}: {made} triangles, {[m['extras']['layer'] for m in g.g['materials']]}, height {pos[:, 1].max():.2f}, skin tone {np.round(tone, 2)}"
+    return f"{name}: {made} triangles, {[m['extras']['layer'] for m in g.g['materials']]}, height {pos[:, 1].max():.2f}"
 
 
-def clip(name):
-    source, begin, end = CUTS.get(name, (name, 0.0, None))
-    scene = load(CACHE / f"{source}.max.fbx")
+def bones_of_clip(scene):
+    """The bones in the file of a clip. Helpers of the program that it was made with are none."""
+    known = people_labels.read_json(people_labels.FOLDER / "rocketbox.bones.json").values()
+    return [n for n in scene.nodes if n.name in known]
+
+
+@functools.cache
+def stands(who, toes):
+    """How high the joint of the toes is when a woman or a man of the library stands."""
+    x = next((x for x in people_labels.clips().values() if x["for"] == who and x["name"] == "idle_neutral_01"), None)
+    if x is None:
+        raise Refused(f"rocketbox.clips.json has no clip idle_neutral_01 for a {who}, whose first pose says how high the ball of a foot is")
+    scene = load(CACHE / f"{x['clip']}.max.fbx")
+    nodes, stack = bones_of_clip(scene), scene.anim_stacks[0]
+    first = [[ufbx.evaluate_transform(stack.anim, n, stack.time_begin + x.get("from", 0.0))] for n in nodes]
+    return float(places(nodes, *poses(nodes, first))[toes][0, 1])
+
+
+def clip(name, x):
+    scene = load(CACHE / f"{x['clip']}.max.fbx")
     stack = scene.anim_stacks[0]
-    begin, end = stack.time_begin + begin, stack.time_end if end is None else stack.time_begin + end
-    nodes = [n for n in scene.nodes if n.name.startswith("Bip01") and not n.name.endswith("Nub") and "Footsteps" not in n.name]
+    begin, end = stack.time_begin + x.get("from", 0.0), stack.time_begin + x["to"] if "to" in x else stack.time_end
+    nodes = bones_of_clip(scene)
     count = max(int(round((end - begin) * FPS)), 1) + 1
-    times = np.linspace(begin, end, count)
-    move, turn = np.zeros((len(nodes), count, 3)), np.zeros((len(nodes), count, 4))
-    for i, n in enumerate(nodes):
-        for k, t in enumerate(times):
-            x = ufbx.evaluate_transform(stack.anim, n, float(t))
-            move[i, k] = vec(x.translation)
-            q = np.array((x.rotation.x, x.rotation.y, x.rotation.z, x.rotation.w))
-            turn[i, k] = -q if k > 0 and np.dot(q, turn[i, k - 1]) < 0 else q
+    times, fine = np.linspace(begin, end, count), np.linspace(begin, end, (count - 1) * FINE + 1)
+    all_move, all_turn = poses(nodes, [[ufbx.evaluate_transform(stack.anim, n, float(t)) for t in fine] for n in nodes])
     helper = next((n for n in scene.nodes if n.name == "MotionExtractionHelper"), None)
     gone = 0.0
-    if helper is not None and name not in CUTS:
+    if helper is not None and "from" not in x:
         a, b = (np.array(vec(ufbx.evaluate_transform(stack.anim, helper, float(t)).translation)) for t in (times[0], times[-1]))
         gone = float(np.linalg.norm((b - a)[[0, 2]]))
+    seconds = float(np.float32(times[-1] - times[0]))
+    speed = gone / seconds
+    bones, at = people_labels.read_json(people_labels.FOLDER / "rocketbox.bones.json"), places(nodes, all_move, all_turn)
+    toes, feet = (np.stack([at[bones[f"{s}{b}"]] for s in ("left", "right")], 1) for b in ("Toes", "Foot"))
+    on = clip_says.contacts(toes, at[bones["root"]], stands(x["for"], bones["leftToes"]), fine - fine[0], speed, x["loops"])
+    more = {k: x[k] for k in ("holds", "at", "looks", "speaks") if k in x}
+    extras = clip_says.extras(x["for"], x["does"], speed, x["loops"], seconds, on, clip_says.lead(feet, fine - fine[0]) if speed > 0 else None, **more)
     g = Gltf("tools/people.py")
     add_bones(g, nodes)
-    at = g.floats(times - times[0], "SCALAR", {"min": [0.0], "max": [float(times[-1] - times[0])]})
+    when = g.floats(times - times[0], "SCALAR", {"min": [0.0], "max": [seconds]})
     channels, samplers = [], []
     for i in range(len(nodes)):
-        for path, a, kind in (("translation", move[i], "VEC3"), ("rotation", turn[i], "VEC4")):
+        for path, a, kind in (("translation", all_move[i, ::FINE], "VEC3"), ("rotation", all_turn[i, ::FINE], "VEC4")):
             still = np.abs(a - a[0]).max() < 1e-5
-            samplers.append({"input": at, "output": g.floats(np.repeat(a[:1], count, 0) if still else a, kind)})
+            samplers.append({"input": when, "output": g.floats(np.repeat(a[:1], count, 0) if still else a, kind)})
             channels.append({"sampler": len(samplers) - 1, "target": {"node": i, "path": path}})
-    seconds = float(times[-1] - times[0])
-    g.g["animations"] = [{"name": name, "channels": channels, "samplers": samplers, "extras": {"speed": gone / seconds}}]
+    g.g["animations"] = [{"name": x["name"], "channels": channels, "samplers": samplers, "extras": extras}]
     g.g["scenes"], g.g["scene"] = [{"nodes": [0]}], 0
     g.save(OUT / "clips" / f"{name}.gltf")
-    return f"{name}: {seconds:.2f} s, {gone / seconds:.2f} m/s"
+    return f"{name}: {seconds:.2f} s, {speed:.2f} m/s"
 
 
 def main():
-    # Files that only import this one go without the packages that it needs.
-    import garments
-
-    people = sys.argv[1:] or PEOPLE
-    garments.check(people)
+    people, moves = sys.argv[1:] or PEOPLE, people_labels.clips()
+    for name in people:
+        people_labels.Person(name)
     files = download(people)
     (OUT / "clips").mkdir(parents=True, exist_ok=True)
     (OUT / "LICENSE.md").write_bytes((CACHE / "LICENSE.md").read_bytes())
     with futures.ProcessPoolExecutor(6) as pool:
         jobs = [pool.submit(person, n, f) for n, f in files.items()]
-        jobs += [pool.submit(clip, n) for n in [*MOVES, *STAYS, *CUTS] if not (OUT / "clips" / f"{n}.gltf").exists()]
+        jobs += [pool.submit(clip, n, x) for n, x in moves.items() if not (sys.argv[1:] and (OUT / "clips" / f"{n}.gltf").exists())]
         for j in jobs:
             print(j.result(), flush=True)
     hair.main(people)

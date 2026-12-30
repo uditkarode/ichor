@@ -22,7 +22,7 @@ priv fn a_game(player: str) -> str { "import { game } from \"ichor\"\nexport def
 priv fn a_test(body: str) -> str { "import { test } from \"ichor\"\nexport default test({ place: \"rooms\", play({ bot, world, player, expect }) {\nvoid [bot, world, player, expect]\n$body\n} })\n" }
 
 /// What `ichor try` says about the two rooms with a player like this and these files.
-priv fn looked(player: str, files: [(str, str)]) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn looked(player: str, files: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let all: Vec<(str, str)> = [("game.ts", a_game(player)), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS)]
     for f in files { all.push((f.0.clone(), f.1.clone())) }
     let folders = write_game(all)?
@@ -35,7 +35,7 @@ priv fn looked(player: str, files: [(str, str)]) -> str needs { ichor.script.Js,
 priv fn frame(keys: str) -> str { "{\"dt\":0.0166667,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"down\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]$keys}" }
 
 test "a view from outside looks down at the player, cuts the roof off, and has the keys go by the camera" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let views: [(str, f32); 3] = [("angle", 0.7), ("above", 1.257), ("side", 0.1)]
         for c in views {
             let folders = write_game([("game.ts", a_game("view: \"${c.0}\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS)])?
@@ -65,8 +65,34 @@ test "a view from outside looks down at the player, cuts the roof off, and has t
     }
 }
 
+test "a view from outside looks at a thing in place of the player, and turns around it" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let around = """
+            const c = world.camera, box = world.thing("box")
+            const away = (): number => Math.hypot(c.at[0] - box.at[0], c.at[1] - box.at[1], c.at[2] - box.at[2])
+            c.show("angle", { at: "box", far: 3, turn: 0, down: 20, seconds: 0 })
+            bot.wait(0.1)
+            expect(Math.abs(away() - 3) < 0.5 && c.at[2] > box.at[2] + 2, "it is three meters south of the box")
+            c.orbit(90, 100)
+            expect(c.turn === 90 && c.down === 85 && c.far === 3, "it went around, and up as far as it can")
+            c.orbit(0, -75)
+            bot.wait(0.1)
+            expect(Math.abs(away() - 3) < 0.5 && c.at[0] < box.at[0] - 2, "it is west of the box and looks east")
+            player.put("hall.north")
+            bot.wait(0.5)
+            expect(Math.abs(away() - 3) < 0.5, "it does not follow the player")
+            """
+        assert looked("view: \"angle\"", [("tests/around.ts", a_test(around))])?.contains("\"ok\":true")
+        // The library has a model of the name that this thing has.
+        let named = ROOMS.replace("box: put(", "table: put(").replace("start: \"hall.middle\",", "start: \"hall.middle\", on: { start({ world }) { world.camera.show(\"angle\", { at: \"table\", far: 3, seconds: 0 }) } },")
+        assert looked("view: \"angle\"", [("places/rooms.ts", named), ("tests/around.ts", a_test("bot.wait(0.1)"))])?.contains("\"ok\":true")
+        assert looked("view: \"eyes\"", [("tests/around.ts", a_test("world.camera.orbit(10)"))])?.contains("does not go around anything")
+        assert looked("view: \"eyes\"", [("tests/around.ts", a_test("world.camera.show(\"behind\", { at: \"box\" })"))])?.contains("has no `at`")
+    }
+}
+
 test "fixed cameras change with the area, with a cut" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = write_game([("game.ts", a_game("view: \"fixed\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let g = Game.open(folders, LIBRARY, .None)?
@@ -83,7 +109,7 @@ test "fixed cameras change with the area, with a cut" {
 }
 
 test "clicks use things, walk to spots, and tell what is under the pointer" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let clicks = a_test("""
               bot.goTo("hall.east")
               bot.clickOn("box")
@@ -105,7 +131,7 @@ test "clicks use things, walk to spots, and tell what is under the pointer" {
 }
 
 test "a game without a figure moves its camera and clicks" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let own = "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", state: { used: 0 }, on: { click({ self }) { self.used += 1 } } })\n"
         let folders = write_game([
             ("game.ts", a_game("view: \"above\"").replace("figure: \"Ann\"", "figure: \"none\"")), ("kinds/box.ts", own), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS)
@@ -138,7 +164,7 @@ priv const MEETING: str = """
     """
 
 test "a cutscene leaves the same world when it is skipped" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let told = "  world.state.said = JSON.stringify([world.time.toFixed(2), world.thing(\"ann\").at.map(x => x.toFixed(3)), world.state.n])\n  world.log(world.state.said)\n  expect(world.state.n === 7, \"its end came\")\n"
         let watch = a_test("  world.play(\"meeting\")\n  bot.watch()\n$told")
         let skip = a_test("  world.play(\"meeting\")\n  bot.goTo(\"hall.east\")\n  expect(world.state.n === 7, \"its end came\")\n")
@@ -167,7 +193,7 @@ test "a cutscene leaves the same world when it is skipped" {
 }
 
 test "a camera of a cutscene in or behind a wall is told about, with what fits" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let shot: fn(str) -> str = { c => "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"rooms\", shots: [{ camera: $c, seconds: 0.5 }] })\n" }
         let behind = looked("", [("cutscenes/a.ts", shot("{ look: \"ann\", from: \"store.north\" }"))])?
         assert behind.contains("\"ok\":false") && behind.contains("\"cutscene\":\"a\"") && behind.contains("a wall is between the camera and ann")
@@ -178,7 +204,7 @@ test "a camera of a cutscene in or behind a wall is told about, with what fits" 
 }
 
 test "a dialogue shows the choices that fit, and does what they do" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let talk = """
             import { dialogue } from "ichor"
             export default dialogue({
@@ -211,7 +237,7 @@ test "a dialogue shows the choices that fit, and does what they do" {
 }
 
 test "slow motion, zoom, focus and shaking reach the engine, and the world slows down" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let place = ROOMS.replace("start: \"hall.middle\",", "start: \"hall.middle\",\n  on: { start({ world }) { world.speed(0.25, { seconds: 0 }); world.camera.zoom(2, { seconds: 0 }); world.camera.focus(\"ann\", { seconds: 0 }); world.camera.shake(3, { seconds: 5 }) } },")
         let folders = write_game([("game.ts", a_game("")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", place)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -243,7 +269,7 @@ priv const CHAT: str = """
     """
 
 test "a dialogue waits behind the pause screen, and one that was saved goes on" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let body = """
               world.talk("chat")
               bot.waitUntil(() => (world.dialogue?.choices.length ?? 0) > 0, "she asks")
@@ -270,7 +296,7 @@ test "a dialogue waits behind the pause screen, and one that was saved goes on" 
 }
 
 test "a cutscene waits behind the pause screen" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = write_game([("game.ts", a_game("view: \"angle\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS), ("cutscenes/meeting.ts", MEETING)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let g = Game.open(folders, LIBRARY, .None)?
@@ -293,7 +319,7 @@ test "a cutscene waits behind the pause screen" {
 }
 
 test "random players take part in dialogues and cutscenes" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let home = HOME.replace("  things: {", "  on: { start: ({ world }) => { world.play(\"meeting\") } },\n  things: { ann: put(\"ann\", { in: \"hall\", corner: \"north_west\" }),")
         let film = "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"home\", shots: [{ camera: { look: \"ann\", size: \"face\", from: 0 }, seconds: 5 }], end: ({ world }) => { world.talk(\"chat\") } })\n"
         let chat = CHAT.replace("world.state.n += 1", "world.thing(\"door\").locked = true")
@@ -303,7 +329,7 @@ test "random players take part in dialogues and cutscenes" {
 }
 
 test "the camera shakes as long as the settings let it" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         for on in [true, false] {
             let place = ROOMS.replace("start: \"hall.middle\",", "start: \"hall.middle\",\n  on: { start({ world }) { world.settings.camera_shake = $on; world.camera.shake(3, { seconds: 5 }) } },")
             let folders = write_game([("game.ts", a_game("")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", place)])?
@@ -318,6 +344,64 @@ test "the camera shakes as long as the settings let it" {
                 shaken = std.f32.max(shaken, set.stage.film.yaw.abs() + set.stage.film.pitch.abs())
             }
             if on { assert shaken > 0.005 } else { assert shaken == 0.0 }
+        }
+    }
+}
+
+test "a camera that goes along with someone is put somewhere with them, however near that is, and follows them when they go" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let shot = "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"rooms\", shots: [{ camera: { look: \"ann\", size: \"body\", from: \"front\", follow: true }, seconds: 5 }] })\n"
+        // She puts herself and the player to the east in the fifth tick, by two ways.
+        for (view_, films) in [("above", false), ("side", false), ("angle", true)] {
+            for (how, put) in [("", true), (", { moves: true }", false)] {
+                let ann = ANN.replace("sight: false", "sight: false, state: { ticks: 0 }, on: { tick({ self, player }) { self.ticks += 1; if (self.ticks === 5) for (const x of [self, player]) x.put([x.at[0] + 0.4, x.at[1], x.at[2]]$how) } }")
+                let folders = write_game([("game.ts", a_game("view: \"$view_\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ann), ("places/rooms.ts", ROOMS), ("cutscenes/shot.ts", shot.clone())])?
+                defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+                let g = Game.open(folders, LIBRARY, .None)?
+                defer g.close()
+                let set = g.set("rooms", LIBRARY)?
+                let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+                if films { let _ = g.call(mut set.stage, mut set.motion, "engine_film", "shot")? }
+                for _ in 0..4 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))? }
+                let was = set.stage.film.eye
+                set.stage.film.jumps = false
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+                let went = set.stage.film.eye.x - was.x
+                // A camera that follows someone in a cutscene is as fast as they are.
+                assert set.stage.film.jumps == put && (if put || films { (went - 0.4).abs() < 0.02 } else { went < 0.1 })
+                set.stage.film.jumps = false
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+                assert !set.stage.film.jumps
+            }
+        }
+    }
+}
+
+/// People of three heights, and a dog that is as long as the smallest is tall.
+priv const TALLS: str = "{\"figures\":[\"Ann\",\"Kid\",\"Bob\",\"dog\"],\"people\":{\"Ann\":{\"person\":\"woman\",\"height\":1.8,\"eyes\":1.64,\"sits\":false},\"Kid\":{\"person\":\"child\",\"height\":0.9,\"eyes\":0.8,\"sits\":false},\"Bob\":{\"person\":\"man\",\"height\":2,\"eyes\":1.85,\"sits\":false}},\"animals\":{\"dog\":{\"eyes\":0.6,\"tall\":0.55,\"long\":0.9,\"wide\":0.2,\"mouth\":0.4,\"low\":{\"creep\":0.5,\"lie\":0.2,\"sleep\":0.2,\"die\":0.1},\"does\":{\"idle\":3},\"speeds\":{\"walk\":0.9,\"trot\":2.4,\"run\":5.1,\"creep\":0.6}}}}"
+
+test "a camera shows all of someone, whoever they are, and the pointer is over them only where they are" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let shot = "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"rooms\", shots: [{ camera: { look: \"ann\", size: \"body\", from: 0 }, seconds: 5 }] })\n"
+        for (figure, height, large, eyes) in [("Ann", 1.8f32, 1.8f32, 1.64f32), ("Kid", 0.9, 0.9, 0.8), ("Bob", 2.0, 2.0, 1.85), ("dog", 0.6, 0.9, 0.6)] {
+            let clicks = a_test("  bot.wait(0.1)\n  const at = world.thing(\"ann\").at\n  const over = (y: number) => { bot.clickOn([at[0], at[1] + y, at[2]]); return world.pointer?.over?.name }\n  expect(over($height * 0.8) === \"ann\", \"the pointer is over her\")\n  expect(over($height + 0.35) !== \"ann\", \"and not when it is above her\")\n")
+            let folders = write_game([("game.ts", a_game("view: \"side\", pointer: true")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN.replace("figure: \"Ann\"", "figure: \"$figure\"")), ("places/rooms.ts", ROOMS), ("cutscenes/shot.ts", shot.clone()), ("tests/clicks.ts", clicks)])?
+            defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+            let answer = attempt(folders, TALLS, Aim {})?
+            if !answer.contains("\"passed\":1") { std.test.fail_msg("$figure: $answer") }
+            let g = Game.open(folders, TALLS, .None)?
+            defer g.close()
+            let set = g.set("rooms", TALLS)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_film", "shot")?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+            let (f, at) = (set.stage.film, set.stage.news.people[0].at)
+            // The middle of the picture, and how much it has of her from there up and down between its bars.
+            let (over, far) = (f.eye.y - at.y, std.f32.sqrt((f.eye.x - at.x) * (f.eye.x - at.x) + (f.eye.z - at.z) * (f.eye.z - at.z)))
+            let middle = over + far * std.f32.tan(f.pitch)
+            assert (middle - (eyes - 0.72 * height / 1.8)).abs() < 0.03
+            let half = far / std.f32.cos(f.pitch) * std.f32.tan(f.fov_y * 0.5) * (16.0 / 9.0 / 2.39)
+            assert (half * 2.0 / large - 2.35 / 1.8).abs() < 0.06
         }
     }
 }

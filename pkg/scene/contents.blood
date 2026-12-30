@@ -1,0 +1,66 @@
+/// What is in a model file, for whoever puts it into a game: its parts by their names, and what it leaves open.
+namespace ichor.scene
+
+/// A material as its file has it. `pictures` are its pictures by what the file has them for, and `open` the fields that it leaves open.
+pub struct MaterialInFile { pub name: str, pub is: str, pub like: str, pub alpha: str, pub pictures: Vec<(str, str)>, pub open: Vec<str> }
+
+/// `size` is that of all that it shows, and `from_origin` as in `Model`. `clips` have their seconds, and `missing` says what somebody has to state before it can be shown.
+/// `spare` are the fields in its extras that nothing reads.
+pub struct Contents { pub size: math.Vec3, pub from_origin: math.Vec3 = math.Vec3.ZERO, pub materials: Vec<MaterialInFile> = [], pub nodes: Vec<str> = [], pub clips: Vec<(str, f32)> = [], pub pictures: Vec<str> = [], pub missing: Vec<str> = [], pub spare: Vec<str> = [] }
+
+/// The path of a picture, or its name and place in the file that holds it.
+priv fn Opened.picture_name(o: Opened, i: u64) -> str {
+    if i >= o.g.images.len() { return "" }
+    let image_ = o.g.images[i]
+    if image_.uri != "" && !image_.uri.starts_with("data:") { o.pictures[i].path.clone() } else if image_.name != "" { "${image_.name} (inside of the file)" } else { "picture $i (inside of the file)" }
+}
+
+pub fn look_into(path: str) -> Contents needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = read_file(path)?
+    let out = Contents { size: math.Vec3.ZERO }
+    for m in o.g.materials {
+        let e = m.extras.clone() ?? no_extras()
+        let pictures: Vec<(str, str)> = []
+        let named: Vec<(str, Option<GTextureRef>)> = [("normal", m.normal.clone()), ("glow", m.emissive_texture.clone()), ("occlusion", m.occlusion.clone())]
+        if m.metal_rough is .Some(p) { named.append_move([("color", p.base_texture.clone()), ("packed", p.texture.clone())]) }
+        if m.extensions is .Some(x) { if x.spec_gloss is .Some(p) { named.append_move([("color", p.diffuse_texture.clone()), ("specular and gloss", p.specular_texture.clone())]) } }
+        for n in named { if n.1 is .Some(r) { if r.index < o.g.textures.len() { if picture_of(o.g.textures[r.index]) is .Some(i) { pictures.push((n.0.clone(), o.picture_name(i))) } } } }
+        let open = [x.0.clone() for x in [("is", e.is == ""), ("like", e.like == ""), ("fabric", passes_unsaid(m)), ("threads", is_unthreaded(e))] if x.1]
+        out.materials.append_move([MaterialInFile { name: m.name.clone(), is: e.is.clone(), like: e.like.clone(), alpha: std.text.ascii_lower_str(m.alpha_mode), pictures, open }])
+    }
+    for n in o.g.nodes { if n.name != "" { out.nodes.push(n.name.clone()) } }
+    for i in 0..o.g.images.len() { out.pictures.push(o.picture_name(i)) }
+    o.looks = true
+    o.ready(path, [])?
+    for c in clips_of(o, path)? { out.clips.push((c.name.clone(), c.seconds)) }
+    for x in o.missing { out.missing.push(x.clone()) }
+    out.spare = [f.said() for f in spare_fields(path)?.fields]
+    let s = Scene.new()
+    let m = s.add_opened_model("", FileModel { file: path.clone() }, o)?
+    out.size = m.size
+    out.from_origin = m.from_origin
+    out
+}
+
+/// What a scene from elsewhere can say about itself in `extras` and does not say anywhere, one line for each field. Whatever is not said does
+/// not happen, so this is why something stands still, stays dark or can't be used.
+pub fn left_open(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let g = read_words(path)?
+    let out: Vec<str> = []
+    let says: fn(GFile, fn(GNodeExtras) -> bool) -> bool = |g, f| g.nodes.any(|n| if n.extras is .Some(e) { f(e) } else { false })
+    let names = [if g.materials[i].name != "" { g.materials[i].name.clone() } else { "number $i" } for i in 0..g.materials.len()]
+    let silent = [names[i].clone() for i in 0..names.len() if (g.materials[i].extras.clone() ?? no_extras()).is == ""]
+    if silent.len() > 0 { out.push("is, in ${silent.len()} of its ${g.materials.len()} materials: ${std.text.join([m.0.clone() for m in MATTERS], ", ")}. They are ${quoted(silent)}") }
+    if !g.materials.any(|m| if m.extras is .Some(e) { e.shines != "" } else { false }) { out.push("shines, in materials that glow: ${std.text.join([w.clone() for w in SHINES], ", ")}. Without it they glow always") }
+    if !g.scenes.any(|s| if s.extras is .Some(e) { e.start.len() > 0 } else { false }) { out.push("start, in its scene: a point [x, y, z] on the ground where someone can stand. Without it nobody walks about") }
+    if !g.scenes.any(|s| if s.extras is .Some(e) { e.outside != "" } else { false }) { out.push("outside, in its scene: ${std.text.join([w.clone() for w in OUTSIDES], ", ")}. Without it one hears nothing outside") }
+    let unthreaded = [names[i].clone() for i in 0..names.len() if is_unthreaded(g.materials[i].extras.clone() ?? no_extras())]
+    if unthreaded.len() > 0 { out.push("threads or bolt, in ${quoted(unthreaded)}. $SAY_THREADS. Without it no threads show") }
+    let passing = [names[i].clone() for i in 0..names.len() if passes_unsaid(g.materials[i])]
+    if passing.len() > 0 { out.push("fabric, in ${quoted(passing)}, which light gets through: what it is woven of, such as \"silk\", or in place of that an `is` of curtain, awning or leaves. Without it light gets through as through paper, and nothing counts as cloth there") }
+    if !says(g, |e| e.wind is .Some(_)) { out.push("wind, in nodes: {\"moves\": ${std.text.join(["\"${m.0}\"" for m in MOVES], " or ")}, \"root\": [x, y, z], \"reach\": meters}. Without it all stands still") }
+    if !says(g, |e| e.lit != "") { out.push("lit, in nodes with curtains: ${std.text.join([w.clone() for w in LITS], ", ")}. Without it no lamp is behind them at night") }
+    if !says(g, |e| e.seat is .Some(_)) { out.push("seat, in nodes that are chairs: {\"at\": [x, y, z], \"heading\": degrees, \"height\": meters}. Without it nobody sits there") }
+    if !says(g, |e| e.loose) { out.push("loose and kg, in nodes that are things: true and a weight. Without them nothing can be pushed") }
+    out
+}

@@ -2,7 +2,7 @@
 /// with the body first, the milliseconds of all frames, the triangles, and then where all points are in each shot.
 namespace ichor.trials
 
-struct Film {
+struct Recording {
     /// The triangles of each mesh, with the body first.
     triangles: Vec<Vec<[u32; 3]>> = []
     /// For each shot the points of all meshes.
@@ -13,7 +13,7 @@ fn cut_short(path: str) -> ichor.gpu.GpuError { ichor.gpu.GpuError { what: "the 
 
 fn word(bytes: [u8], at: u64) -> u32 { bytes[at * 4].to_u32() | (bytes[at * 4 + 1].to_u32() << 8) | (bytes[at * 4 + 2].to_u32() << 16) | (bytes[at * 4 + 3].to_u32() << 24) }
 
-fn read_film(path: str) -> Film needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+fn read_film(path: str) -> Recording needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
     if bytes.len() < 12 { fail cut_short(path) }
     let (meshes, shots, frames) = (word(bytes, 0).to_u64(), word(bytes, 1).to_u64(), word(bytes, 2).to_u64())
@@ -23,7 +23,7 @@ fn read_film(path: str) -> Film needs { std.sys.Fs } fails { ichor.gpu.GpuError,
     for (points, triangles) in sizes { whole += triangles * 3 + shots * points * 3 }
     if bytes.len() / 4 < whole { fail cut_short(path) }
     let at = 3 + 2 * meshes + frames
-    let f = Film {}
+    let f = Recording {}
     for (_, triangles) in sizes {
         f.triangles.push([[word(bytes, at + 3 * t), word(bytes, at + 3 * t + 1), word(bytes, at + 3 * t + 2)] for t in 0..triangles])
         at += triangles * 3
@@ -56,7 +56,7 @@ priv fn as_it_is(points: [math.Vec3], triangles: [[u32; 3]], fabric: u32) -> ich
 }
 
 /// The body of a film with its clothes, trousers first and then a tee, as they are in the first shot.
-fn worn_in(f: Film) -> ichor.cloth.Cloth {
+fn worn_in(f: Recording) -> ichor.cloth.Cloth {
     let denim = ichor.cloth.Fabric { weight: 0.4, thickness: 0.0009, warp: 2500.0, weft: 1500.0, both: 200.0, shear: 150.0, bend_warp: 6.0e-5, bend_bias: 4.0e-5, bend_weft: 3.0e-5 }
     let jersey = ichor.cloth.Fabric { weight: 0.16, thickness: 0.0006, warp: 300.0, weft: 200.0, both: 40.0, shear: 60.0, bend_warp: 6.0e-6, bend_bias: 6.0e-6, bend_weft: 6.0e-6 }
     let cloth = ichor.cloth.Cloth { fabrics: [denim, jersey] }
@@ -73,7 +73,7 @@ fn worn_in(f: Film) -> ichor.cloth.Cloth {
 }
 
 /// The body of a film that moves in what it wears, which moves by itself.
-fn Film.case(f: Film) -> Case { Case { cloth: worn_in(f), shots: [Shot { places: [math.Transform {}, math.Transform {}], bent: [s[0].clone()] } for s in f.shots] } }
+fn Recording.case(f: Recording) -> Case { Case { cloth: worn_in(f), shots: [Shot { places: [math.Transform {}, math.Transform {}], bent: [s[0].clone()] } for s in f.shots] } }
 
 /// Tells the solver where the points of a mesh that bends are at the end of the coming frame, and where they were at its start. Gives the middle of it.
 fn Room.bend(mut r: Room, solid: u32, now: [math.Vec3], before: [math.Vec3]) -> math.Transform needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {

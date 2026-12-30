@@ -3,17 +3,20 @@
  * side, at fixed places of the level or where a cutscene has it. All of it is worked out here, with and without a picture, so that a
  * test finds what is wrong with it. pkg/game/film.blood takes it over.
  */
+import { bodyOf } from "./animals.js"
+import { clothOn } from "./cloth.js"
 import type { PlayerDef } from "./defs.js"
+import { ANYBODY } from "./figures.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
 import { settings } from "./settings.js"
-import { headingOf, add, ahead, clamp, distance, flat, headingTo, mix, RADIANS, scale, sub, turned, unit, wrapped } from "./vec.js"
+import { headingOf, add, ahead, clamp, distance, headingTo, mix, RADIANS, scale, sub, turned, unit, wrapped } from "./vec.js"
 import type { World } from "./world.js"
 
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
-/** Angles are in degrees. `fov` is null for that of the scene. */
-export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null }
+/** Angles are in degrees. `fov` is null for that of the scene, and `on` is what a view from outside looks at in place of the player. */
+export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null; on?: string | V3 }
 /** Where a camera is and what it takes in. Angles are in radians. One that films someone is sharp at `sharp` meters, and all else is `soft` where they are close. */
 export interface Pose { eye: V3; yaw: number; pitch: number; fov: number; sharp?: number; soft?: boolean }
 /** A number that goes from one value to another. */
@@ -62,10 +65,9 @@ const VIEWS: Record<ViewName, ViewState> = {
   side: { name: "side", far: 11, turn: 0, down: 6, fov: 35 },
   fixed: { name: "fixed", far: 0, turn: 0, down: 0, fov: 50 },
 }
-/** Meters above the feet that a camera looks at which looks on from outside. */
-const LOOKS_AT = 0.9
+/** Meters above the feet that a camera looks at which looks on from the side. From elsewhere it looks at the middle of the player. */
 const LOOKS_AT_SIDE = 1.7
-/** Meters above the feet that the world is cut off at when something is before the camera, and those of walls toward the camera. */
+/** Meters above the feet that the world is cut off at when something is before the camera, and those of walls toward the camera for `ANYBODY`. */
 const CUT = 2.35
 const CUT_LEAST = 0.95
 /** How steeply walls get lower towards the camera, and how far from the player's middle they are down to the least. */
@@ -81,6 +83,8 @@ const FOLLOWS = 6
 const LEADS = 0.28
 /** How fast it turns to another side. */
 const TURNS = 8
+/** How steeply `orbit` can have it look up and down, in degrees. */
+const STEEPEST = 85
 /** Nothing is cut off beyond this. */
 const FAR = 1e9
 /** The f-number of a lens that lets all but one distance go soft, at the full strength of `focus`. */
@@ -144,7 +148,7 @@ function posed(w: World): Pose {
     if (def) return framed(w, def).pose
   }
   const [yaw, pitch] = [c.turned * RADIANS, -v.down * RADIANS]
-  const at = add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : LOOKS_AT, 0])
+  const at = v.on === undefined ? add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : w.built(w.s.player).height / 2, 0]) : w.middle(v.on)
   return { eye: sub(at, scale(ahead(yaw, pitch), v.far * c.wheel)), yaw, pitch, fov: (v.fov ?? 40) * RADIANS }
 }
 
@@ -161,7 +165,7 @@ export interface CameraDef {
   fov?: number
   follow?: boolean
 }
-/** Meters that the picture is high at a person, how far below the eyes its middle is, and the lens that shows them so. */
+/** Meters that the picture is high at `ANYBODY`, how far below the eyes its middle is, and the lens that shows them so. */
 const SIZES = { face: [0.52, 0.04, 26], chest: [0.95, 0.2, 30], body: [2.35, 0.72, 38], wide: [5.2, 0.5, 48] } as const
 const SIDES: Record<string, number> = { front: 0, front_right: 40, right: 90, behind: 180, left: -90, front_left: -40 }
 /** The part of the picture that the bars of a cutscene leave, from top to bottom. */
@@ -169,27 +173,33 @@ const BETWEEN = 16 / 9 / 2.39
 /** Meters around a lens that have to be free. */
 export const LENS = 0.13
 
-/** Someone or something that a camera looks at: its middle, how large it is, and where its front looks. */
-function subject(w: World, what: any): { at: V3; name: string | null; front: number; person: boolean; tall: number } {
+/** Someone or something that a camera looks at: its middle or the eyes, how large it is, and where its front looks. `body` is for a person or an animal: how tall and how large they are beside `ANYBODY`. */
+function subject(w: World, what: any): { at: V3; name: string | null; front: number; body: { tall: number; large: number } | null; tall: number } {
   const x = w.meant(what)
-  if (!x) { const at = w.point(what); return { at: add(at, [0, Array.isArray(what) ? 0 : 1.1, 0]), name: null, front: 0, person: false, tall: 2.2 } }
-  if (!("home" in x)) return { at: w.eyes(x), name: x.name, front: x.heading, person: true, tall: 1.8 }
+  if (!x) { const at = w.point(what); return { at: add(at, [0, Array.isArray(what) ? 0 : 1.1, 0]), name: null, front: 0, body: null, tall: 2.2 } }
+  if (!("home" in x)) {
+    const { height } = w.built(x)
+    return { at: w.eyes(x), name: x.name, front: x.heading, body: { tall: height / ANYBODY.height, large: Math.max(height, bodyOf(w, x)?.long ?? 0) / ANYBODY.height }, tall: height }
+  }
   const [wide, tall, deep] = w.map.sizeOf(x.model)
-  return { at: add(x.at, turned(x.turn, [0, tall / 2, 0])), name: x.name, front: headingOf(x.turn), person: false, tall: Math.max(tall, Math.max(wide, deep) * 0.6) }
+  return { at: add(x.at, turned(x.turn, [0, tall / 2, 0])), name: x.name, front: headingOf(x.turn), body: null, tall: Math.max(tall, Math.max(wide, deep) * 0.6) }
 }
 export interface Framed { pose: Pose; at: V3; name: string | null; /** The part of the way from what it looks at to where it would be that is free. */ free: number; far: number }
+
+/** Whether a camera stands at a spot or a point, and does not go along with what it looks at. */
+const standsAt = (c: CameraDef): boolean => Array.isArray(c.from) || (typeof c.from === "string" && !Object.hasOwn(SIDES, c.from))
 
 /** Where a camera is that is told by what it looks at. `turn` is the front of that as it was when the shot began. */
 export function framed(w: World, c: CameraDef, turn?: number): Framed {
   const s = subject(w, c.look)
-  const size = SIZES[c.size ?? (s.person ? "chest" : "wide")]
-  const placed = Array.isArray(c.from) || (typeof c.from === "string" && !Object.hasOwn(SIDES, c.from))
+  const size = SIZES[c.size ?? (s.body ? "chest" : "wide")]
+  const placed = standsAt(c)
   const lens = (c.fov ?? (placed && !c.size ? 42 : size[2])) * RADIANS
-  const high = s.person ? size[0] : c.size === "face" ? s.tall * 1.3 : c.size === "chest" ? s.tall * 2 : c.size === "body" ? s.tall * 3 : Math.max(s.tall * 5, 2.4)
-  const at = s.person ? add(s.at, [0, -size[1], 0]) : s.at
+  const high = s.body ? size[0] * s.body.large : c.size === "face" ? s.tall * 1.3 : c.size === "chest" ? s.tall * 2 : c.size === "body" ? s.tall * 3 : Math.max(s.tall * 5, 2.4)
+  const at = s.body ? add(s.at, [0, -size[1] * s.body.tall, 0]) : s.at
   const past = s.name ? w.numberOf(s.name) : -1
   const shown = w.s.cutscene && w.files.cutscenes.get(w.s.cutscene.name)?.bars !== false ? BETWEEN : 1
-  const lensed = (pose: Pose, soft: boolean): Pose => ({ ...pose, sharp: Math.max(distance(pose.eye, s.at) - (s.person ? 0.08 : 0), 0.2), soft })
+  const lensed = (pose: Pose, soft: boolean): Pose => ({ ...pose, sharp: Math.max(distance(pose.eye, s.at) - (s.body ? 0.08 : 0), 0.2), soft })
   const free = (from: V3, to: V3): number => { const hit = host.ray(from, to, past); return hit ? Math.max(hit.share - (LENS + 0.05) / Math.max(distance(from, to), 0.1), 0) : 1 }
   if (c.over !== undefined) {
     const o = subject(w, c.over)
@@ -209,17 +219,19 @@ export function framed(w: World, c: CameraDef, turn?: number): Framed {
   }
   const angle = typeof c.from === "string" ? SIDES[c.from]! : (c.from as number | undefined) ?? 30
   const far = high / 2 / shown / Math.tan(lens / 2)
-  const goal = add(add(at, scale(ahead((turn ?? s.front) + angle * RADIANS), far)), [0, c.up ?? (s.person ? size[1] * 0.6 : far * 0.25), 0])
+  const goal = add(add(at, scale(ahead((turn ?? s.front) + angle * RADIANS), far)), [0, c.up ?? (s.body ? size[1] * s.body.tall * 0.6 : far * 0.25), 0])
   const share = free(at, goal)
-  return { pose: lensed(toward(add(at, scale(sub(goal, at), share)), at, lens), c.size === "face" || (s.person && c.size !== "wide" && c.size !== "body")), at, name: s.name, free: share, far }
+  return { pose: lensed(toward(add(at, scale(sub(goal, at), share)), at, lens), c.size === "face" || (s.body !== null && c.size !== "wide" && c.size !== "body")), at, name: s.name, free: share, far }
 }
+/** Whether a camera that goes along with someone or something was put somewhere with it. */
+export const wasPut = (w: World, c: CameraDef): boolean => !standsAt(c) && [c.look, c.over].some(what => { const x = what === undefined ? null : w.meant(what); return x !== null && w.was_put.has(x.name) })
 /** The front of what a camera looks at. */
 export const frontOf = (w: World, c: CameraDef): number => subject(w, c.look).front
 
 // --- The pointer
 
 /** Where a ray from the camera through a point of the picture goes, from the first place that is not cut off. */
-function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
+export function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
   const { eye, yaw, pitch, fov } = w.s.camera.pose
   const [width, height] = w.size
   const half = Math.tan(fov / 2)
@@ -248,15 +260,18 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
   let over = hit && hit.thing >= 0 ? w.slots[hit.thing]!.name : null
   // What is thin or carried is no body that a ray meets, and neither are people.
   for (const p of w.s.people) {
-    const d = meets(from, way, add(p.at, [0, p.posture === "lies" ? 0.2 : 0.9, 0]), 0.32, p.posture === "lies" ? 0.25 : 0.95)
+    const middle = w.topOf(p) / 2, animal = bodyOf(w, p)
+    const d = meets(from, way, add(p.at, [0, middle, 0]), animal ? Math.max(animal.long, animal.wide) / 2 : 0.32, middle + 0.05)
     if (d < far) { far = d; over = p.name }
   }
   for (const t of w.s.things) {
-    if (t.gone || t.holder || !t.shown || w.kindOf(t).body !== "thin") continue
+    if (t.gone || t.holder || !t.shown || t.cloth || w.kindOf(t).body !== "thin") continue
     const [a, b, c] = w.map.sizeOf(t.model)
     const d = meets(from, way, add(t.at, turned(t.turn, [0, b / 2, 0])), Math.max(Math.min(Math.max(a, c) / 2, 0.8), 0.12), Math.max(b / 2, 0.12))
     if (d < far) { far = d; over = t.name }
   }
+  const cloth = clothOn(w, from, way, Math.min(far, 300))
+  if (cloth) return { at: cloth.at, over: cloth.thing.name }
   return { at: far < Infinity ? add(from, scale(way, far)) : null, over }
 }
 /** The point of the picture that shows a place in the world, or null when that is out of view. */
@@ -299,7 +314,7 @@ function section(w: World): Cut | null {
   // Walls toward the camera are cut lower, down to where someone behind them can still be seen.
   const slope = unit([back[0] * CUT_STEEP, 1, back[2] * CUT_STEEP])
   const top = feet[1] + c.cut
-  const least = top - CUT + CUT_LEAST
+  const least = top - CUT + CUT_LEAST * w.sizeOf(w.s.player)
   return { way: [0, 1, 0], from: top, slope, slope_from: dot(slope, add([feet[0], least, feet[2]], scale(back, CUT_BESIDE))), least }
 }
 /** Cuts the world off while a roof or a wall is between the camera and the player. */
@@ -318,8 +333,8 @@ function open(w: World, dt: number): void {
   // A camera that jumps finds the world cut off already.
   const at_once = dt === 0 || c.jumps
   if (w.s.tick % 6 === 0 || at_once) {
-    const chest = add(c.at, [0, isBodiless(w) ? 0.2 : 1.1, 0])
-    const blocked = (!side && !!host.ray(add(c.at, [0, 1.2, 0]), add(c.at, [0, whole + 1, 0]))) || [[0, 0.5, 0], [0.5, 0, 0], [-0.5, 0, 0]].some(d => { const to = add(chest, d as V3); const hit = host.ray(eye, to); return hit !== null && hit.thing < 0 && hit.share < 0.985 })
+    const tall = w.sizeOf(w.s.player), chest = add(c.at, [0, isBodiless(w) ? 0.2 : 1.1 * tall, 0])
+    const blocked = (!side && !!host.ray(add(c.at, [0, 1.2 * tall, 0]), add(c.at, [0, whole + 1, 0]))) || [[0, 0.5 * tall, 0], [0.5, 0, 0], [-0.5, 0, 0]].some(d => { const to = add(chest, d as V3); const hit = host.ray(eye, to); return hit !== null && hit.thing < 0 && hit.share < 0.985 })
     if (blocked) c.cut_until = c.time + CUT_STAYS
   }
   if (c.time < c.cut_until || (dt === 0 && c.cut_until > 0)) c.cut = at_once ? goal : mix(c.cut ?? whole, goal, 1 - Math.exp(-CUTS * dt))
@@ -341,17 +356,18 @@ function shaken(w: World, p: Pose): Pose {
 export function direct(w: World, dt: number): void {
   const c = w.s.camera
   c.time += dt
-  const p = w.s.player
+  const p = w.s.player, put = w.was_put.has(p.name)
   c.turned += wrapped((c.view.turn - c.turned) * RADIANS) / RADIANS * (1 - Math.exp(-TURNS * dt))
   if (c.view.name === "fixed") {
     const area = [w.map.areaOf(p.at), c.area, ...Object.keys(w.def.cameras ?? {})].find(a => a && w.def.cameras?.[a]) ?? null
-    if (area !== c.area) { c.area = area; c.jumps = true }
+    if (area !== c.area || (area && wasPut(w, w.def.cameras![area]!))) { c.area = area; c.jumps = true }
   } else if (looksOn(w)) {
     // Rooms have a floor of one height, so steps are followed more slowly than ways.
     const lead = isBodiless(w) ? [0, 0, 0] as V3 : scale([p.velocity[0], 0, p.velocity[2]], LEADS)
     const goal = add(p.at, lead)
-    if (dt === 0 || flat(c.at, p.at) > 12) c.at = [...p.at]
+    if (dt === 0 || put) c.at = [...p.at]
     else { const k = 1 - Math.exp(-FOLLOWS * dt), up = 1 - Math.exp(-FOLLOWS * 0.6 * dt); c.at = [mix(c.at[0], goal[0], k), mix(c.at[1], goal[1], up), mix(c.at[2], goal[2], k)] }
+    if (put && !w.filming) c.jumps = true
   }
   if (!w.filming) open(w, dt)
   let pose = w.filming ?? posed(w)
@@ -371,7 +387,8 @@ export function direct(w: World, dt: number): void {
   const sharp = blur > 0 && c.focus ? distance(pose.eye, w.middle(c.focus)) : (w.filming && pose.sharp) || 0
   // With all in the picture as far away as from above, a lens has nothing to blur.
   const aperture = blur > 0 ? 4 * (OPEN / 4) ** blur : w.filming && pose.soft ? PORTRAIT : directed && !w.filming && c.view.name !== "fixed" ? 0 : -1
-  const ear = w.filming || c.view.name === "fixed" ? pose.eye : add(p.at, [0, 1.6, 0])
+  // Who looks on at a player from far away hears what that player hears. Without one there is only the camera.
+  const ear = w.filming || c.view.name === "fixed" || isBodiless(w) ? pose.eye : w.eyes(p)
   const [back, right, up] = w.shoulder ?? [0, 0, 0]
   host.film([
     directed ? 1 : 0, ...pose.eye, ...(directed ? [seen.yaw, seen.pitch] : [seen.yaw - pose.yaw, seen.pitch - pose.pitch]), directed || zoom !== 1 || c.view.fov ? pose.fov : 0, 0, sharp, aperture, c.jumps ? 1 : 0, pace(w),
@@ -407,15 +424,28 @@ export function cameraFace(w: World): object {
   return Object.freeze({
     get view() { return c().view.name },
     get turn() { return c().view.turn },
+    get down() { return c().view.down },
+    get far() { return c().view.far },
     get at() { return [...c().pose.eye] },
-    show(name: ViewName, how: { seconds?: number; far?: number; turn?: number; down?: number; fov?: number } = {}) {
-      const { seconds: _, ...more } = how
+    show(name: ViewName, how: { seconds?: number; far?: number; turn?: number; down?: number; fov?: number; at?: any } = {}) {
+      const { seconds: _, at, ...more } = how
       const h = w.files.game.player ?? {}
       const next = viewOf(name, h, name === (h.view ?? "eyes"), more)
+      if (at !== undefined) {
+        if (name === "eyes" || name === "behind" || name === "fixed") throw new Refusal(`the view "${name}" has no \`at\``, { valid: ["above", "angle", "side"], example: 'world.camera.show("angle", { at: "lamp", far: 3 })' })
+        w.middle(at)
+        next.on = w.meant(at)?.name ?? (typeof at === "string" ? at : [...at] as V3)
+      }
       if (name === "fixed" && !Object.keys(w.def.cameras ?? {}).length) throw new Refusal(`the place ${w.s.place} has no fixed cameras`, { example: 'cameras: { hall: { look: "player", from: "hall.north", up: 2.4 } }' })
       turnFrom(w, seconds(how, 1))
       Object.assign(c(), { view: next, turned: next.turn, at: [...w.s.player.at], wheel: 1, lane: null })
       if (name !== "eyes" && name !== "behind") w.s.player.pitch = 0
+    },
+    orbit(turn: number, up = 0) {
+      if (!looksOn(w) || c().view.name === "fixed") throw new Refusal(`the view "${c().view.name}" does not go around anything`, { valid: ["above", "angle", "side"], example: 'world.camera.show("angle", { at: "lamp", far: 3 })' })
+      const v = c().view
+      c().view = { ...v, turn: v.turn + turn, down: clamp(v.down + up, -STEEPEST, STEEPEST) }
+      c().turned += turn
     },
     zoom(times: number, how?: { seconds?: number }) { if (!(times > 0)) throw new Refusal("a zoom is above 0: 2 shows things twice as large, and 1 ends it", { example: "world.camera.zoom(2, { seconds: 0.5 })" }); c().zoom = glide(c().zoom, times, seconds(how, 0.5), c().time) },
     shake(much = 1, how?: { seconds?: number }) { c().shake = { much: clamp(much, 0, 5), begun: c().time, seconds: Math.max(seconds(how, 0.5), 0.05) } },

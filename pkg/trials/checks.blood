@@ -26,7 +26,7 @@ priv fn Trial.frame(mut t: Trial) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuE
 priv fn Checks.wants(c: Checks, name: str) -> bool { c.only == "" || name.contains(c.only) || c.only.starts_with("$name ") }
 
 /// Says whether a number is where it has to be.
-priv fn Checks.within(mut c: Checks, what: str, value: f32, low: f32, high: f32) needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn Checks.within(mut c: Checks, what: str, value: f32, low: f32, high: f32) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let fine = value >= low && value <= high
     c.asked += 1
     if !fine { c.wrong += 1 }
@@ -164,6 +164,9 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("weighs") { c.weighs()? }
     if c.wants("sleeve") { c.sleeve()? }
     if c.wants("hook") { c.hook()? }
+    if c.wants("bends") { c.bends()? }
+    if c.wants("drapes") { c.drapes()? }
+    if c.wants("tilts") { c.tilts()? }
     if c.wants("layers") { c.layers()? }
     if c.wants("buttons") { c.buttons()? }
     if c.wants("nail") { c.nail()? }
@@ -293,7 +296,7 @@ priv fn Checks.ball(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
         let sides = corners(t.room.cloth.sheets[0])
         c.within("$name: millimeters from its skin of the nearest point at any time", least * 1000.0, 0.3, 1.2)?
         c.within("$name: points that lie on it", touching.to_f32(), 300.0, 6561.0)?
-        c.within("$name: places where the cloth goes through itself", cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
+        c.within("$name: places where the cloth goes through itself", ichor.cloth.cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
         c.within("$name: meters a second after 4 s", fastest(a, b, t.room.pace), 0.0, 0.05)?
         t.room.close()
     }
@@ -379,7 +382,7 @@ priv fn Checks.folds(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.S
     t.frame()?
     let b = t.room.points(0)
     let (low, high) = box_of(b)
-    c.within("folds: places where the cloth goes through itself", cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
+    c.within("folds: places where the cloth goes through itself", ichor.cloth.cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
     c.within("folds: millimeters above the ground of the lowest point", low.y * 1000.0, 0.8, 1.2)?
     c.within("folds: centimeters of the pile", high.y * 100.0, 0.5, 15.0)?
     c.within("folds: meters a second after 4 s", fastest(a, b, t.room.pace), 0.0, 0.05)?
@@ -674,7 +677,7 @@ priv fn Checks.sleeve(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
                 let now = t.room.points(0)
                 let place = t.room.sheets.solid_place(0)
                 let there = [place.transform_point3(p) for p in arm.points]
-                most = std.num.max(most, cuts(now, sides, there, arm.triangles, false) + cuts(there, arm.triangles, now, sides, false))
+                most = std.num.max(most, ichor.cloth.cuts(now, sides, there, arm.triangles, false) + ichor.cloth.cuts(there, arm.triangles, now, sides, false))
                 deep = std.num.max(deep, inside(now, there, arm.triangles))
                 worst = std.f32.max(worst, stretch(t.room.cloth.sheets[0], now).0)
             }
@@ -703,7 +706,7 @@ priv fn Checks.layers(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     for _ in 0..180 {
         t.frame()?
         let (p, q) = (t.room.points(0), t.room.points(1))
-        most = std.num.max(most, cuts(p, a, q, b, false) + cuts(q, b, p, a, false))
+        most = std.num.max(most, ichor.cloth.cuts(p, a, q, b, false) + ichor.cloth.cuts(q, b, p, a, false))
     }
     c.within("layers: places where one goes through the other at any time", most.to_f32(), 0.0, 0.0)?
     t.room.close()

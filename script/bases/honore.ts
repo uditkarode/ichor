@@ -8,6 +8,7 @@ import { things } from "./honore_things.js"
  */
 export const honore = {
   file: "assets/honore/honore.gltf",
+  outside: "town",
   about: "A café in Paris: the bar room behind its glass front, the terrace under the red awning, the sidewalk, the street, a square with trees across from it, and the narrow streets around.",
   start: { at: "sidewalk.south", facing: "terrace" },
   frames: { cafe: { at: [2.45, 0], turn: -2.66 }, next_door: { at: [2.45, 14], turn: -2.66 } },
@@ -107,8 +108,10 @@ export const honore = {
     "the houses north of the narrow street": { from: [-84, -41], to: [-30, -32] },
     "the long house": { from: [-36, -110], to: [-16.1, -35.1] },
     "the small block in the square": { from: [-60.1, -24.6], to: [-39.9, -15.4] },
-    "the kiosk": { from: [-22.7, -8.3], to: [-20.4, -4.5] },
-    "the advertising column": { from: [-21.2, 8.8], to: [-19.6, 10.4] },
-    "the fountain": { from: [-30.5, -2.4], to: [-29.5, -1.4] },
+    "the kiosk": { thing: "square.kiosk", from: [-22.7, -8.3], to: [-20.4, -4.5] },
+    "the advertising column": { thing: "square.column", from: [-21.2, 8.8], to: [-19.6, 10.4] },
+    "the fountain": { thing: "square.fountain", from: [-30.5, -2.4], to: [-29.5, -1.4] },
   },
+  // The planes in the square.
+  treeShape: { trunk: 0.35, crown: { from: 2.4, radius: 2.5 } },
 } as const satisfies Scene

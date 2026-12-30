@@ -40,7 +40,7 @@ float3 light_in_drops(FRAME, float3 p, float3 dir, INOUT(uint) rng) {
     float3 light = lamps_in_air(F, p, dir, true, 8, 8.0f, false, rng);
     float3 sun = sun_at(F, p) * drop_shine(dot(dir, F.sun_direction));
     float keep = max3(sun) > 0.0f ? worth_a_ray(F, luminance(sun)) : 0.0f;
-    if (random(rng) < keep && trace_open(F, p, sun_sample(F, random2(rng)), 1e6f)) light += sun / keep;
+    if (random(rng) < keep) light += sun * light_left(F, p, sun_sample(F, random2(rng)), 1e6f) / keep;
     float2 u = random2(rng);
     float3 d = through_drop(dir, float3(u, random(rng))), all, sunless;
     Hit h;
@@ -272,21 +272,22 @@ KERNEL(draw_drips) {
     }
 }
 
-float water_share(float roughness) { return smoothstep(0.4f, 0.25f, roughness); }
+// How clearly a pixel shows rings: not at all without water from rain on what it sees, and less the rougher that is.
+float shows_rings(FRAME, uint2 px) {
+    uint seen = F.seen[pixel_index(F, px)].instance;
+    return seen != NO_HIT && (seen & SEEN_WATER) != 0u ? smoothstep(0.4f, 0.25f, roughness_at(F, px)) : 0.0f;
+}
 
 // Rings on water bend what it mirrors: where the slope turns the mirrored ray to, the picture beside it shows already. That
 // is read from a small copy, without the grain of the ground. Runs over the traced pixels.
 #define RING_TURNS 0.05f
 #define RING_CONTRAST 0.07f
 KERNEL(draw_rings) {
-    float water = water_share(roughness_at(F, px)), z = F.near / max(tex_read(F.depth, px).x, 1e-6f);
+    float water = shows_rings(F, px), z = F.near / max(tex_read(F.depth, px).x, 1e-6f);
     // The size of a pixel on the water, across the view and along it. Waves finer than that are part of the roughness of the
     // ground.
     float wide = z * 2.0f * length(F.camera_up) / F.size_out.y;
     if (water <= 0.0f || wide * 3.0f > RING_WAVE || tex_read(F.normal, px).y < 0.93f) return;
-    // Cars and other things that move or have varnish are smooth without water on them.
-    uint thing = F.seen[pixel_index(F, px)].instance;
-    if (thing == NO_HIT || thing >= F.first_mover || F.materials[F.instances[thing].material].coat > 0.0f) return;
     float3 dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size), way = dir * (z / dot(dir, F.camera_forward)), p = F.camera_position + way;
     if (p.y + 0.1f < roof_height(F, rain_foot(F, p))) return;
     // Rings fade as a whole where a pixel is too deep for them. Their sides alone would look like dashes.
@@ -329,7 +330,7 @@ KERNEL(draw_rings) {
                 float2 here = on / F.size_out, away_ = rain_on_picture(F, F.camera_position + other).xy / F.size_out - here, there = here + away_ * min(1.0f, RING_TURNS / max(length(away_), 1e-5f));
                 float inside = min(min(there.x, there.y), min(1.0f - there.x, 1.0f - there.y));
                 if (dot(slope, slope) < 4e-6f || inside <= 0.0f) continue;
-                float seen = smoothstep(0.0f, 0.06f, inside) * water_share(roughness_at(F, uint2(there * F.size)));
+                float seen = smoothstep(0.0f, 0.06f, inside) * shows_rings(F, uint2(there * F.size));
                 change += (rain_code(tex_clamp(F.bloom_levels[2].t, there).rgb * k) - rain_code(tex_clamp(F.bloom_levels[2].t, here).rgb * k)) * seen;
             }
             uint sum = pack_rain(clamp(change * 0.25f, float3(-RING_CONTRAST), float3(RING_CONTRAST)) * (water * clear), random(rng));

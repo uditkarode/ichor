@@ -75,6 +75,22 @@ struct Footprint {
     float3 dx, dy;
 };
 
+// Turns the part of a triangle that a pixel shows into that of the round cloth that it stands for, whose normal is `n`. Each triangle leans in its own way, and threads would get coarser
+// or fade out from one to the next. It is laid down on the triangle again, where the places of its threads are known.
+void round_off(INOUT(Footprint) fp, float3 dir, float3 n, float3 ng) {
+    if (dot(n, ng) < 0.0f) n = -n;
+    float c = min(dot(n, dir), -0.02f);
+    float3 between = (n + ng) / (1.0f + dot(n, ng));
+    fp.dx -= dir * dot(dir, fp.dx);
+    fp.dy -= dir * dot(dir, fp.dy);
+    fp.dx -= dir * (dot(n, fp.dx) / c);
+    fp.dy -= dir * (dot(n, fp.dy) / c);
+    fp.dx -= n * dot(n, fp.dx);
+    fp.dy -= n * dot(n, fp.dy);
+    fp.dx -= between * dot(ng, fp.dx);
+    fp.dy -= between * dot(ng, fp.dy);
+}
+
 struct Texels { float2 uv; float2 dx, dy; float density; float width; };
 
 float3 texture_rgb(FRAME, uint index, Texels at) {
@@ -86,6 +102,26 @@ float4 texture_rgba(FRAME, uint index, Texels at) {
     if (at.width == 0.0f) return tex_aniso(F.textures[index].t, at.uv, at.dx, at.dy);
     float2 size = tex_size(F.textures[index].t);
     return tex_repeat(F.textures[index].t, at.uv, 0.5f * log2(max(at.density * size.x * size.y, 1e-12f)) + log2(at.width));
+}
+
+// Texture coordinates, and ways along them, in the space of one of the `PLACED_*` pictures of a material.
+float2 placed_way(FRAME, Material m, uint picture, float2 way) {
+    if (m.placed == 0u) return way;
+    Placing p = F.placings[m.placed - 1u + picture];
+    return float2(dot(float2(p.across), way), dot(float2(p.down), way));
+}
+float2 placed_uv(FRAME, Material m, uint picture, float2 uv) {
+    if (m.placed == 0u) return uv;
+    return placed_way(F, m, picture, uv) + float2(F.placings[m.placed - 1u + picture].shift);
+}
+Texels placed(FRAME, Material m, uint picture, Texels at) {
+    if (m.placed == 0u) return at;
+    float2 x = placed_way(F, m, picture, float2(1.0f, 0.0f)), y = placed_way(F, m, picture, float2(0.0f, 1.0f));
+    at.uv = placed_uv(F, m, picture, at.uv);
+    at.dx = x * at.dx.x + y * at.dx.y;
+    at.dy = x * at.dy.x + y * at.dy.y;
+    at.density *= abs(x.x * y.y - x.y * y.x);
+    return at;
 }
 
 // Whether a ray stops at a triangle whose texture has holes. `light` is as in `stop_chance`. The level of detail assumes about
@@ -103,24 +139,24 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, boo
     return chance > random(rng);
 }
 
-// Whether a person's material is what they wear. Heads have hair, and its strands, and cloth is rougher than either.
-#define CLOTH_ROUGHNESS 0.9f
-bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && (m.strand_texture == NO_TEXTURE || m.roughness > CLOTH_ROUGHNESS); }
+// How much of a spot is skin. A picture of a person says it in `green`, and without one all of it is skin.
+float skin_of(Material m, float green) { return (m.flags & MATERIAL_PERSON) == 0u ? 0.0f : m.specular_texture == NO_TEXTURE ? 1.0f : green; }
+bool is_worn(Material m) { return (m.flags & MATERIAL_WORN) != 0u; }
 // Whether the lower layer sends light back as `matte_share` says, where `skin` is how much of it is skin.
 bool is_matte(Material m, float skin) { return is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u; }
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
-// The color of a person's clothes and hair, whose skin stays as it is.
+// The color of a person's clothes and hair, whose skin stays as it is, and of ground that has lost some of its own.
 float3 dyed(Material m, float3 base, float skin) {
-    if ((!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) || (m.flags & MATERIAL_LAND) != 0u) return base;
+    if ((m.flags & MATERIAL_GROUND) != 0u) return mix(float3(luminance(base)), base, m.dye_keeps);
+    if ((m.flags & (MATERIAL_PERSON | MATERIAL_WORN | MATERIAL_HAIR)) == 0u) return base;
     return mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
 }
-// Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture. Eyes, which are wet, have
-// more of it than any skin.
+// Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture, and `wet` where an eye is drawn on it.
 #define EYE_ROUGHNESS 0.06f
-float is_wet(float gloss) { return smoothstep(0.75f, 0.95f, gloss); }
-float person_roughness(Material m, float gloss, float skin) {
+float person_roughness(Material m, float gloss, float skin, float wet) {
+    if (m.specular_texture == NO_TEXTURE) return m.roughness;
     float other = is_worn(m) ? max(0.95f - 2.0f * gloss, 0.3f) : m.roughness - 0.25f * gloss;
-    return mix(other, mix(0.56f - 0.36f * gloss, EYE_ROUGHNESS, is_wet(gloss)), skin);
+    return mix(other, mix(0.56f - 0.36f * gloss, EYE_ROUGHNESS, wet), skin);
 }
 
 // Where a point of a leaf is on its plant when there is no wind, in meters.
@@ -145,10 +181,59 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
 }
 
-// How rough leather is where a picture says that it is there. The picture of the roughness of a garment is that of its cloth.
-#define LEATHER_ROUGHNESS 0.45f
-// The most of the light that a weft without dye gives back beside a dark warp.
-#define WEFT_MOST 0.4f
+// What the threads of denim give back without indigo.
+#define WARP_COTTON float3(1.0f, 0.98f, 0.96f)
+#define WEFT_COTTON float3(1.0f, 0.99f, 0.97f)
+// The most of the light of a dark cloth that comes from its weft, new and washed, and the light that new denim gives back in all.
+#define WEFT_MOST float2(0.6f, 0.32f)
+#define NEW_DENIM 0.034f
+// Washing takes indigo from the warp to the weft: how far the weft goes from white to the hue of the cloth, how much of its light it keeps, and by how much wear it is there.
+#define WEFT_STAINED 0.25f
+#define WEFT_WASHED 0.7f
+#define WASHED 0.2f
+// How far the amount of dye spreads in a warp, as the deviation of its logarithm: between what stands out and what lies deep, and from thread to thread.
+// First on new denim, then what wear adds until nothing is left. A little wear already takes the dye off what stands out, down to the last number.
+#define DYE_DEEP float3(0.15f, 2.0f, 0.7f)
+#define DYE_UNEVEN float2(0.04f, 0.33f)
+// How many meters a pixel covers across the warp and along it when a third of the relief is left. Warps are narrow, and go over three threads at a time. The last one is for the
+// shorter of both: pictures are kept in halved sizes, and what is read between two of them is softer than the pixel.
+#define DYE_SEEN float3(0.00111f, 0.00179f, 0.00054f)
+// What stands out has less dye and also gets more light. A pixel that evens out both would be too dark by so much of the relief.
+#define DYE_EVENED 0.4f
+// How uneven a few warps side by side are spun, as a share of their light.
+#define SLUBS 0.05f
+
+// The color of a warp where `look` is its relief, so that all of the warp together gives back `color`. Indigo stays on the outside of cotton. It is rubbed off
+// first where a thread stands out, which goes from navy over blue to white, and what is left takes light as Beer's law says. A pixel is `wide` at most, and leaves the share `left` of how
+// much the relief differs.
+float3 indigo(float3 color, float worn, float height, Threads t, float2 at, float wide, float left) {
+    float near_ = shown(0.0005f, wide), deep = min(DYE_DEEP.x + DYE_DEEP.y * worn, DYE_DEEP.z) * shown(0.0014f, wide), uneven = (DYE_UNEVEN.x + DYE_UNEVEN.y * worn) * near_;
+    if (deep <= 0.0f) return color;
+    float spread = deep * left, much = deep * ((t.top - height) / t.rise - DYE_EVENED * (1.0f - left * left));
+    if (near_ > 0.0f) {
+        // Smooth noise spreads by 0.215 around its half. A thread keeps its dye over 1 to 4 centimeters, so that streaks run along it and its floats are alike.
+        float some = noise4(float3(at.x * 2360.0f, at.y * 90.0f, 0.0f)).x - 0.5f, more = noise4(float3(at.x * 2360.0f, at.y * 25.0f, 7.0f)).x - 0.5f;
+        much += uneven * (0.8f * some + 0.55f * more) / 0.215f;
+    }
+    // The mean over a spread as Gauss has it, by three of its places. Dye is added until this is the color.
+    float3 back = clamp(color / WARP_COTTON, float3(1e-4f), float3(0.95f)), dye = -log(back);
+    float far_ = exp(1.732f * sqrt(spread * spread + uneven * uneven));
+    for (int i = 0; i < 3; i++) dye += log((exp(-dye * far_) + 4.0f * exp(-dye) + exp(-dye / far_)) / (6.0f * back));
+    return WARP_COTTON * exp(-dye * exp(much));
+}
+
+// Threads light each other. Where only the share `shade` of light arrives, what the threads around give back fills up the rest, and more so the lighter their color is. So white cloth
+// hardly has shade, and the gaps of a yellow one are a deeper yellow.
+float3 between_threads(float shade, float3 color) { return pow(float3(max(shade, 0.02f)), 1.0f - saturate(color)); }
+
+// Where more fibers came together yarn is thicker, and its cloth lighter. In knitted cloth it runs across, so such places are 8 millimeters wide and 3 high, with others of 2 millimeters
+// among them.
+float spun_uneven(Threads t, float2 at, float wide) {
+    float much = t.uneven * shown(0.006f, wide);
+    if (much <= 0.0f) return 1.0f;
+    float small = noise4(float3(at * 500.0f, 5.0f)).x - 0.5f, more = noise4(float3(at.x * 125.0f, at.y * 330.0f, 9.0f)).x - 0.5f;
+    return 1.0f + much * (small * shown(0.003f, wide) + 0.9f * more) / 0.215f;
+}
 
 // Reads a picture of threads over the footprint `dx` and `dy`, or where these are zero at a mip.
 float4 threads_at(TEXTURE t, float2 at, float2 dx, float2 dy, float lod) {
@@ -158,36 +243,60 @@ float4 threads_at(TEXTURE t, float2 at, float2 dx, float2 dy, float lod) {
 // Puts threads on a surface of cloth. `rest` becomes the mean square of the slopes that are too small for the pixel.
 void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float2 way, Footprint fp, OUT(float) rest) {
     Threads t = threads_of(s.fabric);
-    Bolt b = bolt_at(F, instance, v, bary, e1, e2, s.smooth_, way);
-    s.warp = b.warp;
-    s.warp_share = t.warp;
+    Bolt b = bolt_at(F, instance, v, bary, e1, e2, s.smooth_, way, s.fabric);
+    s.warp = b.turned ? b.across : b.warp;
     rest = t.mean;
-    if (F.threads == NO_TEXTURE || s.wide > THREADS_SEEN * t.wide) return;
-    float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
-    float lod = 0.0f, share = scatter(t, at, other);
+    float4 look = float4(0.5f, t.warp, 0.0f, t.top);
+    // Threads repeat, and flicker where a frame has fewer rays than threads. So their detail is that of the rays, not of the finished picture, which has more pixels.
+    float2 pixel = float2(fp.width);
+    float wide = s.wide;
     if (fp.width == 0.0f) {
-        // Threads repeat, and flicker where a frame has fewer rays than threads. So their detail is that of the rays, not of the finished
-        // picture, which has more pixels.
-        float k = 1.0f / (F.detail * t.wide);
-        dx = float2(dot(b.dx, fp.dx), dot(b.dy, fp.dx)) * k;
-        dy = float2(dot(b.dx, fp.dy), dot(b.dy, fp.dy)) * k;
-    } else lod = log2(max(fp.width / t.wide * tex_size(FABRIC_LOOK(s.fabric)).x, 1.0f));
-    float4 look = threads_at(FABRIC_LOOK(s.fabric), at, dx, dy, lod);
-    lean = threads_at(FABRIC_LEAN(s.fabric), at, dx, dy, lod).xy;
-    if (share > 0.0f) {
-        look = mix(look, threads_at(FABRIC_LOOK(s.fabric), other, dx, dy, lod), share);
-        lean += (threads_at(FABRIC_LEAN(s.fabric), other, dx, dy, lod).xy - lean) * share;
+        fp.dx /= F.detail;
+        fp.dy /= F.detail;
+        wide /= F.detail;
+        pixel = float2(length(float2(dot(b.dx, fp.dx), dot(b.dx, fp.dy))), length(float2(dot(b.dy, fp.dx), dot(b.dy, fp.dy))));
     }
-    lean = (lean * 2.0f - 1.0f) * t.lean;
-    rest = clamp(look.b * t.square - dot(lean, lean), 0.0f, t.mean * 2.0f);
-    s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
-    s.warp_share = look.g;
+    if (b.said && F.threads != NO_TEXTURE && wide <= THREADS_SEEN * t.wide) {
+        float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
+        float lod = 0.0f, share = scatter(t, at, other);
+        if (fp.width == 0.0f) {
+            dx = float2(dot(b.dx, fp.dx), dot(b.dy, fp.dx)) / t.wide;
+            dy = float2(dot(b.dx, fp.dy), dot(b.dy, fp.dy)) / t.wide;
+        } else lod = log2(max(fp.width / t.wide * tex_size(FABRIC_LOOK(s.fabric)).x, 1.0f));
+        look = threads_at(FABRIC_LOOK(s.fabric), at, dx, dy, lod);
+        lean = threads_at(FABRIC_LEAN(s.fabric), at, dx, dy, lod).xy;
+        if (share > 0.0f) {
+            look = mix(look, threads_at(FABRIC_LOOK(s.fabric), other, dx, dy, lod), share);
+            lean += (threads_at(FABRIC_LEAN(s.fabric), other, dx, dy, lod).xy - lean) * share;
+        }
+        // They go over into their mean before they end.
+        float ends = smoothstep(0.5f, 1.0f, wide / (THREADS_SEEN * t.wide));
+        look = mix(look, float4(0.5f, t.warp, t.mean / t.square, t.top), ends);
+        lean = (lean * 2.0f - 1.0f) * (t.lean * (1.0f - ends));
+        rest = clamp(look.b * t.square - dot(lean, lean), 0.0f, t.mean * 2.0f);
+        s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
+    }
+    s.warp_share = b.turned ? 1.0f - look.g : look.g;
+    if (b.said) look.r *= spun_uneven(t, b.at, wide);
+    float3 color = s.diffuse;
     if (t.weft > 0.0f) {
-        float3 weft = min(float3(t.weft), s.diffuse * (WEFT_MOST / (1.0f - t.warp)));
-        s.diffuse = mix(weft, (s.diffuse - weft * (1.0f - t.warp)) / t.warp, look.g);
+        // The color is that of the face. In a dark cloth nearly all light can come from the weft, and in a light one the weft is no darker than the rest.
+        float worn = saturate(1.0f - log(max(luminance(s.diffuse), 1e-4f)) / log(NEW_DENIM)), washed = saturate(worn / WASHED);
+        float3 most = max(s.diffuse / WEFT_COTTON, float3(1e-4f)), cotton = WEFT_COTTON * pow(most / max3(most), float3(WEFT_STAINED * washed));
+        cotton /= luminance(cotton);
+        most = s.diffuse / cotton;
+        float least = min(most.r, min(most.g, most.b)), white = max(0.95f / max3(cotton), least);
+        float weft = min(min(max(t.weft * mix(1.0f, WEFT_WASHED, washed), least), white), mix(WEFT_MOST.x, WEFT_MOST.y, washed) * least / (1.0f - t.warp));
+        float3 warp = (s.diffuse - cotton * (weft * (1.0f - t.warp))) / t.warp;
+        if (b.said && !b.turned) {
+            float2 part = pixel / DYE_SEEN.xy;
+            warp = indigo(warp, worn, look.a, t, b.at, wide, exp(-dot(part, part) - min(pixel.x, pixel.y) / DYE_SEEN.z));
+            look.r *= 1.0f + (noise4(float3(b.at.x * 260.0f, b.at.y * 14.0f, 3.0f)).x - 0.5f) * SLUBS * shown(0.004f, wide);
+        }
+        s.diffuse = mix(cotton * weft, warp, s.warp_share);
     }
     // Slopes turn away from light by as much from far away, where they are only a number.
-    s.diffuse = min(s.diffuse * (look.r * 2.0f * mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
+    s.diffuse = min(s.diffuse * between_threads(look.r * 2.0f, color) * (mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
 }
 
 // Hanika 2021, "Hacking the Shadow Terminator": how far the smooth surface that the normals of a triangle's corners describe
@@ -195,11 +304,9 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
 float3 smooth_lift(float3 a, float3 e1, float3 e2, float2 bary, float3 na, float3 nb, float3 nc) {
     return -(na * (min(dot(a, na), 0.0f) * (1.0f - bary.x - bary.y)) + nb * (min(dot(a - e1, nb), 0.0f) * bary.x) + nc * (min(dot(a - e2, nc), 0.0f) * bary.y));
 }
-// Scans have pits and steps of a few millimeters that people don't have. Their shadows begin so far above the surface.
-#define SCAN_PITS 0.003f
 float3 hit_lift(FRAME, Instance i, uint3 v, float2 bary, float3 e1, float3 e2) {
     float3 a = normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal))), b = normalize(instance_normal(i, unpack_direction(F.vertices[v.y].normal))), c = normalize(instance_normal(i, unpack_direction(F.vertices[v.z].normal)));
-    return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, a, b, c) + normalize(a * (1.0f - bary.x - bary.y) + b * bary.x + c * bary.y) * SCAN_PITS;
+    return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, a, b, c) + normalize(a * (1.0f - bary.x - bary.y) + b * bary.x + c * bary.y) * F.materials[i.material].pits;
 }
 
 bool needs_lift(uint flags) { return (flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) == MATERIAL_PERSON; }
@@ -217,7 +324,7 @@ float3 hit_lift(FRAME, Hit h) {
 bool hit_is_skin(FRAME, Hit h) {
     Instance i = F.instances[h.instance];
     Material m = F.materials[i.material];
-    if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return false;
+    if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return skin_of(m, 0.0f) > 0.5f;
     uint3 v = triangle_vertices(F, i, h.primitive);
     TriangleUV coords = triangle_uv(F, h.instance, v);
     float2 uv = coords.a * (1.0f - h.bary.x - h.bary.y) + coords.b * h.bary.x + coords.c * h.bary.y;
@@ -257,6 +364,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float3 t = unpack_direction(a.tangent & 0xfffeffffu) * wa + unpack_direction(b.tangent & 0xfffeffffu) * h.bary.x + unpack_direction(c.tangent & 0xfffeffffu) * h.bary.y;
     t = instance_vector(i, t);
     float side = (a.tangent & 0x10000u) != 0u ? -1.0f : 1.0f;
+    if (fp.width == 0.0f && (m.fabric != NO_FABRIC || m.fabric_texture != NO_TEXTURE || is_worn(m))) round_off(fp, dir, n, s.ng);
 
     TriangleUV coords = triangle_uv(F, h.instance, v);
     float2 ua = coords.a, du1 = coords.b - ua, du2 = coords.c - ua;
@@ -276,36 +384,33 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
 
     float3 base = m.base, spec = m.specular;
     float rough = m.roughness, skin = 0.0f, wet = 0.0f;
-    uint cloth = NO_FABRIC;
     if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
-        float4 x = texture_rgba(F, m.specular_texture, at);
+        float4 x = texture_rgba(F, m.specular_texture, placed(F, m, PLACED_SPECULAR, at));
         if ((CAMERA_OMITS & OMIT_SKIN) == 0u && (m.flags & MATERIAL_PERSON) != 0u) {
             skin = x.g;
-            rough = person_roughness(m, x.r, skin);
-            wet = skin * is_wet(x.r);
-            if (is_worn(m)) cloth = worn_fabric(uint(x.b * 3.0f + 0.5f));
+            wet = skin * (1.0f - x.a);
+            rough = person_roughness(m, x.r, skin, 1.0f - x.a);
         }
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
-    }
+    } else if ((CAMERA_OMITS & OMIT_SKIN) == 0u) skin = skin_of(m, 0.0f);
     s.fabric = fabric_at(F, m, at.uv);
-    if (s.fabric == NO_FABRIC) s.fabric = cloth;
     if (skin >= 0.5f || s.fabric == NO_FABRIC_AT_ALL) s.fabric = NO_FABRIC;
     base = dyed(m, base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
-        float metal = spec.x;
-        s.diffuse = base * (1.0f - metal);
-        s.f0 = mix(float3(m.specular.y), base, metal);
+        s.metal = spec.x;
+        s.diffuse = base * (1.0f - s.metal);
+        s.f0 = mix(float3(m.specular.y), base, s.metal);
     } else {
         // Both layers together reflect no more than they get.
         s.f0 = max(spec, float3(0.02f));
         s.diffuse = base * (1.0f - max3(s.f0));
+        s.metal = metal_in(s.f0);
     }
     // What one yarn mirrors falls on the next, so dark cloth keeps most of it.
     if (is_worn(m) && s.fabric == NO_FABRIC) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
-    if (s.fabric == FABRIC_LEATHER && m.fabric_texture != NO_TEXTURE) { rough = min(rough, LEATHER_ROUGHNESS); s.f0 = max(s.f0, float3(0.04f)); }
     if ((m.flags & MATERIAL_EYE) != 0u) rough = EYE_ROUGHNESS;
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
 
@@ -337,7 +442,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if ((m.flags & MATERIAL_PERSON) != 0u || carved) s.ng = n;
     if (layered) n = land.n;
     if (m.normal_texture != NO_TEXTURE) {
-        float3 mean = texture_rgb(F, m.normal_texture, at) * 2.0f - 1.0f;
+        float3 mean = texture_rgb(F, m.normal_texture, placed(F, m, PLACED_NORMAL, at)) * 2.0f - 1.0f;
         float2 xy = mean.xy;
         if ((m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE)) == 0u && mean.z > 0.0f) {
             // Normals that differ within the pixel average to a shorter one: Banerjee et al. 2005 and Toksvig 2005.
@@ -371,7 +476,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.coat_roughness = m.coat_roughness;
     if (s.coat > 0.0f) {
         // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
-        float3 below = (m.flags & MATERIAL_METAL_ROUGH) != 0u ? base * spec.x : s.f0 * smoothstep(0.06f, 0.2f, max3(s.f0));
+        float3 below = ((m.flags & MATERIAL_METAL_ROUGH) != 0u ? base : s.f0) * s.metal;
         s.f0 = mix(s.f0, below, s.coat);
         rough = max(rough, 0.25f);
     }
@@ -379,6 +484,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         float k = dust_on(F, m.dust, float3(F.positions[v.x]) * wa + float3(F.positions[v.y]) * h.bary.x + float3(F.positions[v.z]) * h.bary.y, s.smooth_.y, abs(dot(s.smooth_, dir)));
         s.diffuse = mix(s.diffuse, DUST_COLOR, k);
         s.f0 = mix(s.f0, float3(0.04f), k);
+        s.metal *= 1.0f - k;
         s.coat *= 1.0f - k;
         rough = mix(rough, 1.0f, k);
     }
@@ -394,9 +500,9 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.light = NO_LIGHT;
     if (i.first_light != NO_LIGHT) {
         s.emissive = float3(m.emissive) * lamp_power(F, m.flags);
-        if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
+        if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, placed(F, m, PLACED_EMISSIVE, at));
         // Curtains are brighter where a lamp is near behind them.
-        if (m.emissive_texture != NO_TEXTURE && m.emissive_texture == m.base_texture && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
+        if ((m.flags & MATERIAL_CURTAIN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.emissive *= beam_towards(m.flags, cross(e1, e2), -dir);
         s.light = i.first_light == UNLISTED ? NO_LIGHT : i.first_light + h.primitive;
     }
@@ -411,8 +517,10 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             float turn = 0.5f * atan2(x.y, x.x), cu = cos(turn), cv = sin(turn);
             float3 along = (e1 * (cu * du2.y - cv * du2.x) + e2 * (cv * du1.x - cu * du1.y)) * (du1.x * du2.y - du1.y * du2.x < 0.0f ? -1.0f : 1.0f);
             float far_ = length(along);
-            // Most hair hangs, so the lower end is the tip.
-            if (far_ > 1e-12f) s.strand = along * ((along.y > 0.0f ? -1.0f : 1.0f) / far_);
+            // The tip is the end that is lower in the pose in which someone was modeled.
+            uint3 rest = v.x >= F.first_bent && v.x < F.first_blown ? v - F.figure_parts[h.instance - F.first_figure].rest_shift : v;
+            float y0 = float3(F.positions[rest.x]).y, up = (float3(F.positions[rest.y]).y - y0) * (cu * du2.y - cv * du2.x) + (float3(F.positions[rest.z]).y - y0) * (cv * du1.x - cu * du1.y);
+            if (far_ > 1e-12f) s.strand = along * ((up * (du1.x * du2.y - du1.y * du2.x) > 0.0f ? -1.0f : 1.0f) / far_);
             // Strands lie at slightly different angles, and those that differ in color differ in that too.
             Texels wide = at;
             wide.dx = at.dx * 6.0f + float2(0.004f, 0.0f);
@@ -427,7 +535,13 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (dot(s.strand, s.strand) > 0.0f) s.roughness = HAIR_ROUGHNESS * sqrt(1.0f + sq(saturate(100.0f * (fp.width > 0.0f ? fp.width : min(length(fp.dx), length(fp.dy))))));
     s.stone = no_stone();
     if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
-    if ((m.flags & MATERIAL_CLOTH) != 0u) s.diffuse *= 1.0f - CLOTH_PASSES;
+    s.through = float3(0.0f);
+    bool thin = (CAMERA_OMITS & OMIT_CLOTH) == 0u && passes_light(m);
+    if (thin) {
+        float3 back;
+        s.through = thin_spread(m, s.fabric, s.diffuse, back);
+        s.diffuse = back;
+    }
     if ((m.flags & MATERIAL_FOLIAGE) != 0u) {
         float3 on_plant = leaf_place(F, i, h.instance, v, h.bary);
         s.diffuse = (m.flags & MATERIAL_GROWN) != 0u ? grown_color(s.diffuse, at.uv, on_plant, s.wide) : leaf_color(s.diffuse, on_plant, s.wide);
@@ -439,7 +553,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if ((CAMERA_OMITS & OMIT_WATER) == 0u && (m.flags & MATERIAL_WATER) != 0u) {
         // `depth` becomes the share of foam, `relief` the slopes that are too small for the pixel, and `coat_roughness` how
         // much water there is below the surface.
-        Water w = water_at(F, s.p, m.cutoff, s.wide);
+        Water w = water_at(F, s.p, m.liquid, s.wide);
         float below = dir.y > 0.0f ? -1.0f : 1.0f;
         s.n = normalize(float3(-w.slope.x, 1.0f, -w.slope.y)) * below;
         s.smooth_ = float3(0.0f, below, 0.0f);
@@ -450,6 +564,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.coat_roughness = w.depth;
         s.tint = float3(1.0f);
     }
-    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
+    s.flags = m.flags | (thin ? MATERIAL_CLOTH : 0u) | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
     return s;
 }

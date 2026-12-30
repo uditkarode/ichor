@@ -65,9 +65,9 @@ export default place({
     plant_lobby: put("potted_plant", { in: "lobby", corner: "south_west" }),
     rug: put("rug", { at: "lobby.middle" }),
     bench_lobby: put("bench", { in: "lobby", against: "south", shift: -2.4 }),
-    tin_1: put("tin", { on: "counter", shift: -0.3 }),
-    tin_2: put("tin", { on: "counter", shift: 0 }),
-    tin_3: put("tin", { on: "counter", shift: 0.3 }),
+    tin_1: put("tin", { on: "counter", shift: -0.3, hidden: true }),
+    tin_2: put("tin", { on: "counter", shift: 0, hidden: true }),
+    tin_3: put("tin", { on: "counter", shift: 0.3, hidden: true }),
 
     torch_bruno: put("torch_light", { on: "bench_main_1" }),
     torch_hana: put("torch_light", { on: "bench_east" }),

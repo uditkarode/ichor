@@ -1,25 +1,24 @@
-/// Opens model files: glTF 2.0 as `.gltf` and `.glb`, and FBX. What comes out is glTF in a plain form that has been checked.
+/// Opens model files: glTF 2.0 as `.gltf` and `.glb`. What comes out is glTF in a plain form that has been checked.
 namespace ichor.scene
-
-/// Reads FBX files with the C library ufbx. The functions are those of `pkg/scene/fbx/bridge.c`.
-pub shareable extern service Fbx {
-    /// Turns a file into glTF. Returns 0 when it can't be read, and writes the reason.
-    fn open(bytes: [u8], mut why: [u8]) -> u64 = "ichor_fbx_open";
-    /// The bytes of its text (0) or of its numbers (1).
-    fn size(file: u64, of: i32) -> u64 = "ichor_fbx_size";
-    fn copy(file: u64, of: i32, @ptr mut to: [u8]) = "ichor_fbx_copy";
-    fn drop(file: u64) = "ichor_fbx_drop";
-}
 
 /// A file with its buffers, and where its pictures are.
 struct Opened {
     g: GFile
     files: Vec<std.bytes.Bytes> = []
     pictures: Vec<TextureFile> = []
-    /// What is left out of it, for whoever puts it into a game.
-    notes: Vec<str> = []
+    /// Whether it is only looked at. What nobody has stated is in `missing` then, and is refused otherwise.
+    looks: bool = false
+    missing: Vec<str> = []
     /// The materials that `Opened.dye` has made, by the material that they come from and their color.
     dyed: Map<str, u64> = Map.new()
+    /// Materials without a picture of their own, which `settle_alpha` gave a white one.
+    whitened: Set<u64> = Set.new()
+}
+
+/// Refuses a file for what nobody has stated in it, or notes that while it is only looked at.
+fn Opened.leave_open(mut o: Opened, path: str, why: str) fails { BadFile } {
+    if !o.looks { fail BadFile { path: path.clone(), why: why.clone() } }
+    if !o.missing.contains(why) { o.missing.push(why.clone()) }
 }
 
 /// The first bytes of a `.glb` file, and the kind of the part with the buffer.
@@ -27,11 +26,14 @@ priv const GLB: u32 = 0x4654_6C67
 priv const BINARY: u32 = 0x004E_4942
 
 /// The endings of the model files that can be read.
-pub const MODEL_ENDINGS: [str; 3] = [".gltf", ".glb", ".fbx"]
+priv const MODEL_ENDINGS: [str; 2] = [".gltf", ".glb"]
+/// Those of other programs. None of them says for sure what its pictures are for, so they are refused with a way out.
+priv const OTHER_ENDINGS: [str; 4] = [".fbx", ".obj", ".blend", ".dae"]
 
 fn has_ending(path: str, ending: str) -> bool { std.text.ascii_lower_str(path).ends_with(ending) }
 
-pub fn is_model_file(path: str) -> bool { MODEL_ENDINGS.any(|e| has_ending(path, e)) }
+/// Whether a file is a model, also when it is one that `open_file` refuses.
+pub fn is_model_file(path: str) -> bool { MODEL_ENDINGS.any(|e| has_ending(path, e)) || OTHER_ENDINGS.any(|e| has_ending(path, e)) }
 
 /// A file beside the one in `dir`. Its name in the model has `%20` for a space, and some programs write `\` between folders.
 priv fn file_beside(dir: str, uri: str) -> str {
@@ -63,38 +65,123 @@ priv fn unread_in(required: [str]) -> Option<str> {
     .None
 }
 
-/// The text of a file as JSON. Programs may write whatever they like into `extras`, so a file whose extras have other types than
-/// those of `ichor` is read without them.
+/// Some programs write a mark before the text that says how its letters are written.
+priv fn without_mark(text: [u8]) -> [u8] { if text.len() > 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF { text[3..] } else { text } }
+
+/// The text of a file as JSON.
 priv fn parsed(path: str, text: [u8]) -> GFile fails { BadFile } {
-    let text = if text.len() > 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF { text[3..] } else { text }
+    let text = without_mark(text)
     if (try std.json.decode_bytes<GFile>(text)).ok() is .Some(g) { if g.asset.version.starts_with("2") { return g } }
     let .Some(whole) = (try std.json.Value.parse_bytes(text)).ok() else { fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
     if whole.get_view("asset") is .Some(a) { if a.get_view("version") is .Some(.Str { value }) { if !value.starts_with("2") { fail BadFile { path: path.clone(), why: "it is glTF $value, and only glTF 2.0 can be read" } } } }
-    try { std.json.decode<GFile>(without_extras(whole))? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
+    fail BadFile { path: path.clone(), why: wrong_extras(whole) ?? "it is not valid glTF" }
 }
 
-/// The text of a value without the members called `extras` in it.
-priv fn without_extras(v: std.json.Value) -> str {
-    match v {
-        .List { .. } => "[${std.text.join([if v.at_view(i) is .Some(x) { without_extras(x) } else { "null" } for i in 0..v.len()], ",")}]"
-        .Object { keys, values } => "{${std.text.join(["${std.json.encode(keys[i])}:${without_extras(values[i])}" for i in 0..keys.len() if keys[i] != "extras"], ",")}}"
-        _ => v.encode()
+/// The lists of a file whose things say something in `extras` that is read here, and what one of each is called.
+priv const TOLD_IN: [(str, str); 5] = [("nodes", "node"), ("materials", "material"), ("scenes", "scene"), ("skins", "skin"), ("animations", "clip")]
+/// A value of each type that a field in `extras` can have, and what the type is called.
+priv const TYPES: [(str, str); 6] = [("0.5", "a number"), ("\"\"", "a text"), ("true", "true or false"), ("[]", "a list"), ("{}", "an object with fields of its own"), ("{\"index\":0}", "a picture, as in {\"index\": 0}")]
+
+/// Whether the engine can read these `extras` of something in a list.
+priv fn fits(list: str, extras: str) -> bool {
+    match list {
+        "nodes" => (try std.json.decode<GNodeExtras>(extras)).ok() is .Some(_)
+        "materials" => (try std.json.decode<GMaterialExtras>(extras)).ok() is .Some(_)
+        "scenes" => (try std.json.decode<GSceneExtras>(extras)).ok() is .Some(_)
+        "skins" => (try std.json.decode<GFit>(extras)).ok() is .Some(_)
+        _ => (try std.json.decode<GClipExtras>(extras)).ok() is .Some(_)
     }
 }
 
-/// Opens a `.gltf` or `.glb` file. `said` is what a game says about its materials.
-priv fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let dir = std.path.parent(path) ?? "."
+/// What is wrong with a value that the engine can't read, or with something in it. `before` and `after` are the text around it in the
+/// `extras` of something in a list, and `name` is what the message calls it.
+priv fn misfit(list: str, before: str, value: std.json.Value, after: str, name: str) -> Option<str> {
+    let said = value.encode()
+    if fits(list, "$before$said$after") { return .None }
+    if value is .Object { keys, values } {
+        for k in 0..keys.len() {
+            let field = std.json.encode(keys[k])
+            if misfit(list, "$before{$field:", values[k], "}$after", "$name with $field") is .Some(why) { return .Some(why) }
+        }
+    }
+    let short = if said.len() > 60 { "${said[0..said.floor_char_boundary(60)]}..." } else { said }
+    for t in TYPES { if fits(list, "$before${t.0}$after") { return .Some("$name: $short, and that has to be ${t.1}") } }
+    .Some("$name: $short, and that can't be read")
+}
+
+/// The first field in the `extras` of a file that is read here and holds something of another type.
+priv fn wrong_extras(file: std.json.Value) -> Option<str> {
+    for x in TOLD_IN {
+        let .Some(all) = file.get_view(x.0) else { continue }
+        for i in 0..all.len() {
+            let .Some(one) = all.at_view(i) else { continue }
+            let .Some(extras) = one.get_view("extras") else { continue }
+            let name = if one.get_view("name") is .Some(.Str { value }) { "\"$value\"" } else { "$i" }
+            match extras {
+                .Object { keys, values } => for k in 0..keys.len() {
+                    let field = std.json.encode(keys[k])
+                    if misfit(x.0, "{$field:", values[k], "}", "the extras of its ${x.1} $name have $field") is .Some(why) { return .Some(why) }
+                }
+                _ => return .Some("the extras of its ${x.1} $name have to be an object, as in {\"is\": \"wall\"}")
+            }
+        }
+    }
+    .None
+}
+
+/// Opens a `.gltf` or `.glb` file and brings it into the plain form. `said` is what a game says about its materials.
+fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = read_file(path)?
+    o.ready(path, said)?
+    o
+}
+
+/// The same for one that somebody looks at to find out what is in it, with all that has to be stated about it in `missing`.
+fn open_to_look(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = read_file(path)?
+    o.looks = true
+    o.ready(path, [])?
+    o
+}
+
+fn Opened.ready(mut o: Opened, path: str, said: [Said]) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    o.hear(path, said)?
+    o.check_pictures(path)?
+    o.make_plain(path)?
+    check_told(o.g, path)?
+}
+
+/// The bytes of a file, and where its text begins and ends in them. A `.glb` file has the text and one buffer behind each other, each with its
+/// length and its kind before it.
+priv fn read_text_of(path: str) -> (Vec<u8>, u64, u64) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if OTHER_ENDINGS.any(|e| has_ending(path, e)) { fail BadFile { path: path.clone(), why: "it is no glTF file, and only those are read, because they say what each picture is for. Open it in Blender and export it as glTF 2.0 (.glb)" } }
     let all = std.sys.Fs.read(path)?
-    // A `.glb` file has the text and one buffer behind each other, each with its length and its kind before it.
-    let packed = all.len() >= 20 && std.bytes.load_u32_le(all, 0) == GLB
-    if packed && std.bytes.load_u32_le(all, 4) != 2 { fail BadFile { path: path.clone(), why: "it is glTF ${std.bytes.load_u32_le(all, 4)}, and only glTF 2.0 can be read" } }
-    let end = if packed { 20 + std.bytes.load_u32_le(all, 12).to_u64() } else { all.len() }
+    if all.len() < 20 || std.bytes.load_u32_le(all, 0) != GLB { return (all, 0, all.len()) }
+    if std.bytes.load_u32_le(all, 4) != 2 { fail BadFile { path: path.clone(), why: "it is glTF ${std.bytes.load_u32_le(all, 4)}, and only glTF 2.0 can be read" } }
+    let end = 20 + std.bytes.load_u32_le(all, 12).to_u64()
     if end > all.len() { fail BadFile { path: path.clone(), why: "it ends too early" } }
-    let g = parsed(path, all[if packed { 20u64 } else { 0 }..end])?
+    (all, 20, end)
+}
+
+/// What the text of a file says, without its buffers and pictures.
+fn read_words(path: str) -> GFile needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let (all, begin, end) = read_text_of(path)?
+    parsed(path, all[begin..end])?
+}
+
+/// The parts of the text of a file that `T` has.
+fn read_as<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let (all, begin, end) = read_text_of(path)?
+    (try std.json.decode_bytes<T>(without_mark(all[begin..end]))).ok() ?? { fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
+}
+
+/// Reads a `.gltf` or `.glb` file as it is, with its buffers.
+fn read_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let dir = std.path.parent(path) ?? "."
+    let (all, begin, end) = read_text_of(path)?
+    let g = parsed(path, all[begin..end])?
     if unread_in(g.required) is .Some(why) { fail BadFile { path: path.clone(), why } }
-    hear(mut g, path, said)?
-    let within = packed && end + 8 <= all.len() && std.bytes.load_u32_le(all, end + 4) == BINARY
+    let within = begin > 0 && end + 8 <= all.len() && std.bytes.load_u32_le(all, end + 4) == BINARY
     let files: Vec<std.bytes.Bytes> = []
     for b in g.buffers {
         files.push(std.bytes.Bytes.from_vec(move if b.uri.starts_with("data:") { held_in(b.uri) ?? { fail BadFile { path: path.clone(), why: "it has a buffer that can't be read" } } }
@@ -115,21 +202,15 @@ priv fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails 
         } else if i.uri.starts_with("data:") { f = TextureFile { path: path.clone(), srgb: false, held: held_in(i.uri) ?? { fail BadFile { path: path.clone(), why: "it has a picture that can't be read" } } } }
         pictures.append_move([f])
     }
-    let o = Opened { g: move g, files: move files, pictures: move pictures }
-    o.find_pictures(path)?
-    o.make_plain(path)?
-    o
+    Opened { g: move g, files: move files, pictures: move pictures }
 }
 
-/// Looks near the file for pictures that are not where it says, as packages have them in a folder of their own.
-fn Opened.find_pictures(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let near: Option<Vec<Near>> = .None
+/// Refuses a file that names a picture that is not there.
+fn Opened.check_pictures(o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     for t in o.g.textures {
         let .Some(i) = picture_of(t) else { continue }
         if i >= o.pictures.len() || o.g.images[i].uri == "" || o.pictures[i].held.len() > 0 || std.sys.Fs.exists(o.pictures[i].path)? { continue }
-        if near is .None { near = .Some(pictures_near(path)) }
-        let .Some(f) = find_picture(near ?? [], o.pictures[i].path) else { fail BadFile { path: path.clone(), why: "its picture ${o.pictures[i].path} is missing" } }
-        o.pictures[i] = f
+        fail BadFile { path: path.clone(), why: "its picture ${o.pictures[i].path} is missing" }
     }
 }
 
@@ -138,12 +219,9 @@ priv fn read_beside(path: str, file: str) -> Vec<u8> needs { std.sys.Fs } fails 
     std.sys.Fs.read(file)?
 }
 
-/// Opens a model file of any kind that can be read.
-priv fn open_model(path: str, said: [Said]) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { if has_ending(path, ".fbx") { open_fbx(path, said)? } else { open_file(path, said)? } }
-
 @derive(std.Json) priv struct GBuffers { buffers: Vec<GBuffer> = [] }
 
-/// The files with the buffers of a `.gltf` file. One that holds its buffer itself, as `.glb` and `.fbx` files do, has none.
+/// The files with the buffers of a `.gltf` file. One that holds its buffer itself, as `.glb` files do, has none.
 pub fn buffers_of(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     if !has_ending(path, ".gltf") { return [] }
     let g = try { std.json.decode_bytes<GBuffers>(std.sys.Fs.read(path)?)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" }, _ => ? }

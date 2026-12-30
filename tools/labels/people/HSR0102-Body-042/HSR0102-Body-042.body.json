@@ -1,0 +1,34 @@
+{
+  "person": "woman",
+  "bones": {
+    "hips": {"at": [-0.0374, 0.8703, -0.127], "up": [-0.0344, 0.9994, -0.0035], "front": [-0.2861, -0.0132, -0.9581]},
+    "spine": {"at": [-0.0411, 0.9776, -0.1274], "up": [-0.0344, 0.9994, -0.0035], "front": [-0.2241, -0.0112, -0.9745]},
+    "chest": {"at": [-0.0458, 1.1144, -0.1279], "up": [-0.0344, 0.9994, -0.0035], "front": [-0.1612, -0.009, -0.9869]},
+    "upperChest": {"at": [-0.0505, 1.2512, -0.1284], "up": [-0.0344, 0.9994, -0.0035], "front": [-0.1068, -0.0072, -0.9943]},
+    "neck": {"at": [-0.0571, 1.4067, -0.1405], "up": [-0.0192, 0.9982, -0.0565], "front": [0.0354, -0.0557, -0.9978]},
+    "head": {"at": [-0.0454, 1.4686, -0.1447], "up": [0.0093, 0.9931, -0.1172], "front": [0.2067, -0.1166, -0.9714]},
+    "leftUpperArm": {"at": [-0.2117, 1.3413, -0.1117]},
+    "leftLowerArm": {"at": [-0.2417, 1.0752, -0.1033]},
+    "leftHand": {"at": [-0.2419, 0.8267, -0.2039], "fingers": [0.0023, -0.8958, -0.4444], "palm": [0.8573, -0.227, 0.462]},
+    "leftUpperLeg": {"at": [-0.127, 0.8706, -0.1003]},
+    "leftLowerLeg": {"at": [-0.1089, 0.4937, -0.0279]},
+    "leftFoot": {"at": [-0.1001, 0.13, 0.1446], "sole": [0.0, -0.13, 0.0]},
+    "leftToes": {"at": [-0.1016, 0.0242, 0.0137]},
+    "rightUpperArm": {"at": [0.1041, 1.3524, -0.1457]},
+    "rightLowerArm": {"at": [0.1627, 1.0926, -0.1272]},
+    "rightHand": {"at": [0.2155, 0.8408, -0.181], "fingers": [0.2527, -0.95, -0.1836], "palm": [-0.9652, -0.2343, -0.1159]},
+    "rightUpperLeg": {"at": [0.0522, 0.87, -0.1538]},
+    "rightLowerLeg": {"at": [0.0292, 0.4851, -0.186]},
+    "rightFoot": {"at": [0.0135, 0.1105, -0.1574], "sole": [0.0, -0.1105, 0.0]},
+    "rightToes": {"at": [-0.0085, 0.03, -0.3286]},
+    "leftEye": {"at": [-0.0511, 1.5818, -0.2434]},
+    "rightEye": {"at": [0.0082, 1.5771, -0.2268]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0102-Body-042.png", "bones": "HSR0102-Body-042_bones.png", "strands": "HSR0102-Body-042_strands.png"}},
+  "figures": {
+    "Female_Scan_specs": {"about": "woman, black curls, dark gray T-shirt with a sunset, light jeans, white sneakers", "hair": {"style": "curly", "long": 0.09, "short": 0.09, "lift": 0.018, "bends": true, "color": [0.008, 0.0078, 0.0073]}},
+    "Female_Scan_tail": {"about": "woman, black curls, purple T-shirt with a sunset, light jeans, white sneakers", "hair": {"style": "curly", "long": 0.09, "short": 0.09, "lift": 0.018, "bends": true, "color": [0.008, 0.0078, 0.0073]}}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0102-Body-042, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

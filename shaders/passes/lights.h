@@ -18,7 +18,8 @@ KERNEL_LINE(build_lights) {
     float3 c = m.emissive;
     if (m.emissive_texture != NO_TEXTURE) {
         TriangleUV coords = triangle_uv(F, r.instance, v);
-        float2 ua = coords.a, d1 = coords.b - ua, d2 = coords.c - ua, size = tex_size(F.textures[m.emissive_texture].t);
+        float2 ua = placed_uv(F, m, PLACED_EMISSIVE, coords.a), size = tex_size(F.textures[m.emissive_texture].t);
+        float2 d1 = placed_way(F, m, PLACED_EMISSIVE, coords.b - coords.a), d2 = placed_way(F, m, PLACED_EMISSIVE, coords.c - coords.a);
         float lod = max(0.0f, 0.5f * log2(max(0.5f * abs(d1.x * d2.y - d1.y * d2.x) * size.x * size.y, 1.0f)) - 1.0f);
         float3 sum = float3(0.0f);
         const float2 spots[4] = { float2(1.0f / 3.0f, 1.0f / 3.0f), float2(0.6f, 0.2f), float2(0.2f, 0.6f), float2(0.2f, 0.2f) };
@@ -92,7 +93,7 @@ bool lamp_reaches(FRAME, float3 corner, float size, uint lamp, uint rays, INOUT(
         Light a = F.lights[part_of_lamp(F, F.lamps[lamp], random(rng))];
         float3 to = near_side(F, p, lamp, light_point(a, random2(rng)) - p);
         float far_ = length(to);
-        if (trace_open(F, p, to / max(far_, 1e-6f), lamp_reach(far_))) return true;
+        if (max3(lamp_left(F, p, to / max(far_, 1e-6f), far_, lamp)) > 0.0f) return true;
     }
     return false;
 }

@@ -102,11 +102,16 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
         std.sys.Fs.write(g.word("out", "sheets.slang"), std.bytes.of_str(ichor.render.sheet_source("shaders", g.word("language", "slang"))?))?
         return 0
     }
+    if name == "kept" {
+        kept()?
+        return 0
+    }
     let dev = ichor.gpu.Gpu.open(Set.new(), g.word("keeps", "build"))?
     defer ichor.gpu.Gpu.close(dev)
     if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""), g.word("film", ""), g.word("jacket", ""))? == 0 { 0 } else { 1 } }
     if name == "walk" { return walk(dev, g)? }
     if name == "often" { return often(dev, g)? }
+    if name == "worn" { return worn(dev, g)? }
     let .Some(cloth) = scene(name, g) else { fail ichor.gpu.GpuError { what: "there is no trial called $name" } }
     let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), pace_of(g))?
     defer r.close()
@@ -125,6 +130,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
     let each = g.num("each", 10.0).to_u64()
     for k in r.sheets.kept { if k.says(if r.cloth.sheets.len() > 1 { "sheet ${k.sheet}, fabric ${k.fabric}" } else { "the cloth" }) is .Some(said) { std.sys.Stdio.write_out("$said\n")? } }
     let worst: u32 = 0
+    let torn: u32 = 0
     for f in 0..frames {
         act(mut r, name, g, mut held)
         r.frame()?
@@ -132,6 +138,16 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
         let counts = f.to_f32() >= g.num("from", 0.0) * r.pace
         if timed && counts { add_parts(mut parts, r.sheets.part_times(dev)) }
         let now = r.points(0)
+        // The first frames in which a side is much longer than on the cloth tell where cloth flies apart.
+        let (share, a, b) = farthest(r.cloth.sheets[0], now)
+        if !(share < g.num("whole", 1.5)) && torn < 12 {
+            torn += 1
+            std.sys.Stdio.write_out("frame ${f + 1}: a side is $share times as long as on the cloth\n")?
+            for p in [a, b] {
+                let (at, was) = (now[p.to_u64()], last[p.to_u64()])
+                std.sys.Stdio.write_out("    point $p at ${at.x} ${at.y} ${at.z}, before at ${was.x} ${was.y} ${was.z}\n")?
+            }
+        }
         if path != "" { for p in now { for v in [p.x, p.y, p.z] { film.push(v.to_bits()) } } }
         if (f + 1) % each == 0 {
             let (low, high) = (now[0], now[0])

@@ -4,6 +4,8 @@
 #define STEADY_SHARE 0.8f
 
 KERNEL(steady_picture) {
+    // Prepare the space that the rays leave for sparks.
+    if (F.spark_count > 0u) F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u;
     float3 c = tex_read(F.fresh, px).rgb;
     if (F.reset != 0u) { tex_write(F.linear_out, px, float4(c, 1.0f)); return; }
     float2 uv = (float2(px) + 0.5f) / F.size_out;
@@ -35,7 +37,14 @@ KERNEL(steady_picture) {
             low = min(low, x);
             high = max(high, x);
         }
-        c = mix(c, clamp(past_picture(F, uv + motion).rgb, low, high), share);
+        // At an exact pixel center the four outer taps have zero weight.
+        // Check the projected position since even zero motion can round
+        // slightly off center at the edge of a bright light.
+        float2 was = uv + motion;
+        float3 past;
+        if (all(was * F.size_out == float2(px) + 0.5f)) past = max(tex_clamp(F.linear_before, uv).rgb, float3(0.0f));
+        else past = past_picture(F, was).rgb;
+        c = mix(c, clamp(past, low, high), share);
     }
     tex_write(F.linear_out, px, float4(c, 1.0f));
 }

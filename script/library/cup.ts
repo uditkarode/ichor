@@ -4,6 +4,11 @@ const glaze = { color: "#c9c4b6", rough: 0.16 } as const
 
 export default model({
   size: [0.118, 0.096, 0.084],
+  hold: { grip: "around", at: [-0.017, 0.03, 0], thumb: "top", thick: 0.084 },
+  rim: 0.08,
+  weight: 0.35,
+  made_of: "ceramic",
+  stands: "floor",
   words: "mug, coffee cup, coffee mug, tea cup, cup of coffee, coffee",
   parts: [
     // The mug with an unglazed foot, its handle on the left, and coffee in it.

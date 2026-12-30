@@ -48,7 +48,7 @@ KERNEL_LINE(sway_leaves) {
     put_blown(F, source, at, p, n, t);
 }
 
-// A hem turns about its upper edge, by an angle that runs along it in waves.
+// A hem turns about its upper edge, by an angle that runs along it in waves. `push.c` says whether the frame of an awning is behind it.
 KERNEL_LINE(sway_cloth) {
     uint at = F.first_blown + push.a + px.x;
     uint source = at - F.wind_shifts[push.b - F.first_swing];
@@ -65,8 +65,7 @@ KERNEL_LINE(sway_cloth) {
         float push_ = dot(F.wind, out_) / mean * speed * speed * 0.01f;
         float s = dot(held, along), high = 0.045f * speed / (1.0f + 0.05f * speed), a = s * 8.0f - F.time * pace + deep * 5.0f, c = s * 17.0f + F.time * pace * 1.31f + deep * 3.0f;
         float angle = push_ / (1.0f + 1.6f * abs(push_)) + high * (0.7f + sin(a) + 0.45f * sin(c));
-        // The frame of the awning is behind the cloth.
-        float room = angle < 0.0f ? 1.0f / (1.0f - 60.0f * angle) : 1.0f;
+        float room = push.c != 0u && angle < 0.0f ? 1.0f / (1.0f - 60.0f * angle) : 1.0f;
         angle *= room;
         float slope = deep * high * room * room * (8.0f * cos(a) + 0.45f * 17.0f * cos(c));
         p = pivot + turned(p - pivot, way, angle);

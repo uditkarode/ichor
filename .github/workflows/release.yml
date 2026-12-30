@@ -39,7 +39,7 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
-      # The libraries are for Blender, MediaPipe and Open3D, which make the models of some games.
+      # The libraries are for Blender and Open3D, which make the models of some games.
       - name: Install the tools
         run: |
           sudo apt-get update -q
@@ -83,7 +83,7 @@ jobs:
             assets/*
             !assets/cache
             games/${{ inputs.game }}/assets
-          key: models-${{ inputs.game }}-${{ hashFiles('tools/*.py', 'tools/*.sh', 'tools/*.json', 'games/*/fetch.sh') }}
+          key: models-${{ inputs.game }}-${{ hashFiles('tools/*.py', 'tools/*.sh', 'tools/*.json', 'tools/*.txt', 'tools/labels/**', 'games/*/fetch.sh') }}
 
       # The list of files comes from here because GitHub answers few questions without a token.
       - name: Download and make the models

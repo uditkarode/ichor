@@ -11,10 +11,10 @@ priv const HANDLES: f32 = 0.075
 priv const HEAVIEST: u64 = 100_000
 
 test "models of the library are as large as they say" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let engine = std.path.resolve(".")?
         let folders = Folders { engine: engine.clone(), game: engine.clone() }
-        let names = [e.name[0..e.name.len() - 3].clone() for e in std.sys.Fs.list("script/library")? if e.name.ends_with(".ts")]
+        let names = [e.name[0..e.name.len() - 3].clone() for e in std.sys.Fs.list("script/library")? if e.name.ends_with(".ts") && std.sys.Fs.read_text("script/library/${e.name}")?.contains("parts: [")]
         assert names.len() > 50
         let text = ask_engine(folders, "{}", "engine_models", std.json.encode(names))?
         let wrong: Vec<str> = []
@@ -46,14 +46,34 @@ test "models of the library are as large as they say" {
 }
 
 test "a model of the library is there for a game without a file of its own" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried([("kinds/box.ts", BOX.replace("\"crate\"", "\"chest\"")), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
+test "models of the library say what they weigh and what they are made of" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let engine = std.path.resolve(".")?
+        let folders = Folders { engine: engine.clone(), game: engine.clone() }
+        let (names, untold): (Vec<str>, Vec<str>) = ([], [])
+        for e in std.sys.Fs.list("script/library")? {
+            if !e.name.ends_with(".ts") { continue }
+            let (name, text) = (e.name[0..e.name.len() - 3].clone(), std.sys.Fs.read_text("script/library/${e.name}")?)
+            if text.contains("parts: [") { names.push(name) } else if !text.contains("  weight: ") || !text.contains("  made_of: ") { untold.push(name) }
+        }
+        let text = ask_engine(folders, "{}", "engine_models", std.json.encode(names))?
+        let s = ichor.scene.Scene.new()
+        let models = add_models(mut s, folders, text)?
+        s.find_colors("")?
+        for x in shapes_of(s, models)? { if x.weight is .None || x.stuff() is .None { untold.push(x.name.clone()) } }
+        // A flash of light weighs nothing.
+        assert names.len() > 50 && untold == ["muzzle_flash"]
+    }
+}
+
 test "a game names a material of its own in models and rooms" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let hull = "import { material } from \"ichor\"\nexport default material({ of: \"steel\", color: \"#24405c\", rough: 0.6 })\n"
         let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: \"hull\" }] })\n"
         let right = tried([("assets/hull.ts", hull.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
@@ -64,7 +84,7 @@ test "a game names a material of its own in models and rooms" {
 }
 
 test "a game says what cloth is made of, and a wrong word tells the right ones" {
-    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+    provide { std.sys.Host, ichor.script.Js } {
         let coat = "import { material } from \"ichor\"\nexport default material({ color: \"#24405c\", fabric: \"wool\" })\n"
         let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: { of: \"coat\", fabric: \"denim\" } }] })\n"
         let game: fn(str, str) -> Vec<(str, str)> = { coat, crate => [("assets/coat.ts", coat.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
@@ -72,6 +92,17 @@ test "a game says what cloth is made of, and a wrong word tells the right ones" 
         let odd = tried(game(coat.replace("wool", "wol"), crate))?
         assert odd.contains("\"at\":\"assets/coat.ts:2\"") && odd.contains("wool")
         assert tried(game(coat, crate.replace("denim", "jeans")))?.contains("\"at\":\"assets/crate.ts:2\"")
+    }
+}
+
+test "thin cloth of a game needs a fabric" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let veil = "import { material } from \"ichor\"\nexport default material({ color: \"#b01010\", fabric: \"silk\", thin: true })\n"
+        let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: { of: \"veil\", thin: true } }] })\n"
+        let game: fn(str, str) -> Vec<(str, str)> = { veil, crate => [("assets/veil.ts", veil.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
+        assert tried(game(veil, crate))?.contains("\"ok\":true")
+        let bare = tried(game(veil.replace(" fabric: \"silk\",", ""), crate))?
+        assert bare.contains("thin cloth needs a fabric") && bare.contains("assets/veil") && bare.contains("assets/crate")
     }
 }
 
@@ -84,14 +115,12 @@ test "games can name all fabrics" {
 }
 
 test "rooms can be made of a material of the game" {
-    provide { std.sys.MemFs, ichor.scene.Fbx } {
-        for x in ["color", "normal", "shine"] {
-            std.sys.Fs.make_dir_all("game/assets/moss")?
-            std.sys.Fs.write("game/assets/moss/$x.jpg", [])?
-        }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("game/assets/moss")?
+        for x in ["color", "normal", "shine"] { std.sys.Fs.write("game/assets/moss/$x.png", image.png_encode(image.Image { w: 1, h: 1, pixels: [96, 112, 80, 255] })?)? }
         let wall = Slab { block: Piece { at: [0.0, 1.0, 0.0], half: [2.0, 1.0, 0.1], turn: 0.0 }, material: "moss" }
         let moss = Surface { name: "moss", of: .None, pictures: .Some("moss"), wide: .Some(2.0), color: .Some("#607050"), rough: .Some(0.9), metal: .None, glow: .None, like: .Some("stone") }
         let s = scene_of(Base { scene: .None, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [wall], lamps: [], materials: [moss] }, Folders { engine: "engine", game: "game" })?
-        assert s.textures.any(|t| t.path == "game/assets/moss/color.jpg" && t.srgb)
+        assert s.textures.any(|t| t.path == "game/assets/moss/color.png" && t.srgb && t.mean is .Some(_))
     }
 }

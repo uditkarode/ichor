@@ -2,10 +2,12 @@
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { actOf, alongside, bodyOf, CALLS, mouthOff, roomOf, speedsOf } from "./animals.js"
-import { CHAIR_FRONT, handle, isLarge, KNOCKS, middleOf, pointOf, standOff, startAct, touches, WHOLE } from "./moves.js"
+import { needSeat } from "./facts.js"
+import { ANYBODY } from "./figures.js"
+import { between, CHAIR_FRONT, handle, isLarge, KNOCKS, middleOf, pointOf, standOff, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import type { PersonState, ThingState, World } from "./world.js"
-import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, scale, sub, unit, wrapped } from "./vec.js"
+import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, scale, turned, sub, unit, wrapped } from "./vec.js"
 import { short } from "./story.js"
 import { facesAim } from "./shots.js"
 import { mostOf, pullUpAt, secondsOf } from "./stances.js"
@@ -269,7 +271,9 @@ function comeNear(w: World, p: PersonState, hand: V3, far: number, from: () => V
   return left < 0.05 && Math.hypot(p.speed, p.side) < 0.05 ? "there" : "on"
 }
 
-const frontOf = (w: World, p: PersonState, chair: ThingState): V3 => add([chair.at[0], p.at[1], chair.at[2]], scale(ahead(w.headingOfThing(chair)), CHAIR_FRONT))
+/** The ground below the seat of a chair. */
+const belowSeat = (w: World, p: PersonState, chair: ThingState): V3 => { const at = add(chair.at, turned(chair.turn, needSeat(w.files, chair.kind, w.kindOf(chair), chair.model))); return [at[0], p.at[1], at[2]] }
+const frontOf = (w: World, p: PersonState, chair: ThingState): V3 => add(belowSeat(w, p, chair), scale(ahead(w.headingOfThing(chair)), CHAIR_FRONT))
 /** From the place before a chair to where someone stands who sits down on it or gets up: beside the chair when something is in
  * the way before it. */
 function besideChair(w: World, p: PersonState, chair: ThingState): V3 | null {
@@ -451,7 +455,7 @@ function work(w: World, p: PersonState, dt: number): void {
     case "lookAround": {
       halt(p, dt)
       const n = Math.floor((now - t.begun) / GLANCE) % GLANCES.length
-      p.looks = add(add(p.at, scale(ahead(t.heading + GLANCES[n]! * RADIANS), 6)), [0, (bodyOf(w, p)?.eyes ?? 1.45) * (1 + 0.17 * Math.sin(n * 2.4)), 0])
+      p.looks = add(add(p.at, scale(ahead(t.heading + GLANCES[n]! * RADIANS), 6)), [0, (w.pointOn(p, 1.45)[1] - p.at[1]) * (1 + 0.17 * Math.sin(n * 2.4)), 0])
       // The body goes along when the neck does not get there.
       let body = 0
       for (const g of GLANCES.slice(0, n + 1)) if (Math.abs(g - body) > 55) body = g - Math.sign(g) * 25
@@ -488,7 +492,7 @@ function work(w: World, p: PersonState, dt: number): void {
       // They go back to the chair once it is behind them.
       const d = left < 0.9 ? glide(p, front, dt) : (halt(p, dt), 1)
       if (now < t.until && (d > 0.03 || left > 0.03 || Math.hypot(p.speed, p.side) > 0.06)) return
-      p.at = add([chair.at[0], p.at[1], chair.at[2]], t.from ?? [0, 0, 0])
+      p.at = add(belowSeat(w, p, chair), t.from ?? [0, 0, 0])
       p.heading = heading
       p.speed = p.side = 0
       p.posture = "sits"
@@ -506,7 +510,7 @@ function work(w: World, p: PersonState, dt: number): void {
       p.posture = "lies"
       p.seat = null
       p.sneaks = false
-      startAct(w, p, "fall", { to: add(p.at, scale(unit([push[0], 0, push[2]]), FALLS + Math.hypot(push[0], push[2]) * 0.12)) })
+      startAct(w, p, "fall", { to: add(p.at, scale(unit([push[0], 0, push[2]]), FALLS + Math.hypot(push[0], push[2]) * 0.12)) }).push = [...push]
       return
     }
     case "use":
@@ -521,9 +525,9 @@ function work(w: World, p: PersonState, dt: number): void {
         const thing = "home" in x ? x : null
         if (thing && (thing.gone || (thing.holder && thing.holder !== p.name))) return giveUp(w, p)
         const takes = t.name === "pickUp" || (thing !== null && !!w.kindOf(thing).carry)
-        const hand = !thing ? add(x.at, [0, 1.15, 0]) : takes ? middleOf(w, thing) : handle(w, p, thing, body?.eyes ?? 1.15)
+        const hand = !thing ? w.pointOn(x as PersonState, 1.15) : takes ? middleOf(w, thing) : handle(w, p, thing, body ? ANYBODY.eyes : 1.15)
         const half = thing && takes ? Math.min(...w.map.sizeOf(thing.model).filter((_, i) => i !== 1)) / 2 : 0
-        const far = body ? mouthOff(body, hand[1] - p.at[1]) : standOff(hand[1] - p.at[1], takes ? (isLarge(w, thing!) ? half + 0.05 : 0) : thing ? 0 : 0.25)
+        const far = body ? mouthOff(body, hand[1] - p.at[1]) : standOff(w, p, hand, takes ? (isLarge(w, thing!) ? half + 0.05 : 0) : thing ? 0 : 0.25)
         const how = comeNear(w, p, hand, far, () => (takes ? beside(w, p, hand) : null) ?? w.map.before(t.who!, p.at) ?? beside(w, p, hand), dt)
         if (how === "stuck") return giveUp(w, p)
         if (how === "on") return
@@ -549,7 +553,7 @@ function work(w: World, p: PersonState, dt: number): void {
         const size = w.map.sizeOf(thing.model)
         const hand = add(t.place!.at, [0, size[1] / 2, 0])
         const body = bodyOf(w, p)
-        const how = comeNear(w, p, hand, body ? mouthOff(body, hand[1] - p.at[1]) : standOff(hand[1] - p.at[1], isLarge(w, thing) ? Math.min(size[0], size[2]) / 2 + 0.05 : 0), () => beside(w, p, t.place!.at), dt)
+        const how = comeNear(w, p, hand, body ? mouthOff(body, hand[1] - p.at[1]) : standOff(w, p, hand, isLarge(w, thing) ? Math.min(size[0], size[2]) / 2 + 0.05 : 0), () => beside(w, p, t.place!.at), dt)
         if (how === "stuck") return giveUp(w, p)
         if (how === "on") return
         t.step = 2
@@ -580,7 +584,7 @@ function work(w: World, p: PersonState, dt: number): void {
         const waits = who !== w.s.player && who.task.name === "none" && who.posture === "stands" && !who.act && Math.abs(wrapped(headingTo(who.at, p.at) - who.heading)) > 0.3
         if (turn(p, headingTo(p.at, who.at), dt) > 0.05 || p.speed > 0.05 || waits) return
         t.step = 2
-        const to: V3 = [(p.at[0] + who.at[0]) / 2, p.at[1] + Math.min(bodyOf(w, p)?.eyes ?? 1.12, 1.12), (p.at[2] + who.at[2]) / 2]
+        const to = between(w, p, who)
         startAct(w, p, "give", { to, thing: thing.name })
         // The other one reaches out, too, when they face each other.
         if (!who.act && who.posture === "stands" && Math.abs(wrapped(headingTo(who.at, p.at) - who.heading)) < 0.8) startAct(w, who, "take", { to, thing: thing.name, seconds: p.act!.seconds, touch: p.act!.touch })
@@ -604,7 +608,7 @@ function work(w: World, p: PersonState, dt: number): void {
         return
       }
       if (!touches(w, p) || !thing) return
-      const from = add(add(p.at, scale(ahead(p.heading), 0.4)), add(scale(ahead(p.heading + Math.PI / 2), 0.18), [0, 1.65, 0]))
+      const from = add(add(w.pointOn(p, 1.65), scale(ahead(p.heading), 0.4)), scale(ahead(p.heading + Math.PI / 2), 0.18))
       const seconds = clamp(distance(from, t.to!) / 9, 0.3, 1.4)
       w.letGo(thing)
       w.place(thing, from, byHeading(p.heading))
@@ -616,7 +620,7 @@ function work(w: World, p: PersonState, dt: number): void {
       if (!x) return giveUp(w, p)
       if (!p.act) {
         if (t.step > 1) return finish(w, p)
-        const hand = handle(w, p, x, 1.5, false)
+        const hand = handle(w, p, x, 1.5, true)
         const how = comeNear(w, p, hand, KNOCKS_FROM, () => w.map.before(t.who!, p.at) ?? beside(w, p, x.at), dt)
         if (how === "stuck") return giveUp(w, p)
         if (how === "on") return

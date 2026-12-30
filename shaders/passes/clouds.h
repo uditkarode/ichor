@@ -99,6 +99,8 @@ KERNEL(draw_clouds) {
         o += uint2((two ^ (two >> 1)) & 1u, two >> 1) << (2u - k);
     }
     uint2 at = px * push.b + o;
+    // With the same sky, shift and jitter, this part is already known.
+    if (push.c != 0u) { tex_write(F.clouds_out, at, tex_read(F.clouds_new, at)); return; }
     uint rng = random_seed(at, F.frame / 64u, 91u);
     tex_write(F.clouds_out, at, min(cloud_view(F, cloud_direction((float2(at) + 0.5f) / float(CLOUD_MAP_SIDE)), F.cloud_shift_out, random(rng)), float4(60000.0f)));
 }

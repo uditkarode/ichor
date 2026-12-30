@@ -1,0 +1,33 @@
+{
+  "person": "man",
+  "bones": {
+    "hips": {"at": [0.0823, 0.9245, 0.0053], "up": [-0.0443, 0.9983, 0.0376], "front": [0.0498, 0.0398, -0.998]},
+    "spine": {"at": [0.0768, 1.0471, 0.01], "up": [-0.0443, 0.9983, 0.0376], "front": [0.1048, 0.0421, -0.9936]},
+    "chest": {"at": [0.0699, 1.2034, 0.0158], "up": [-0.0443, 0.9983, 0.0376], "front": [0.1595, 0.0442, -0.9862]},
+    "upperChest": {"at": [0.0629, 1.3596, 0.0217], "up": [-0.0443, 0.9983, 0.0376], "front": [0.2061, 0.046, -0.9775]},
+    "neck": {"at": [0.0578, 1.538, 0.0154], "up": [-0.0408, 0.999, -0.0199], "front": [0.1088, -0.0154, -0.9939]},
+    "head": {"at": [0.0715, 1.5937, -0.0082], "up": [-0.0441, 0.995, -0.0901], "front": [-0.0114, -0.0907, -0.9958]},
+    "leftUpperArm": {"at": [-0.1443, 1.4682, -0.0169]},
+    "leftLowerArm": {"at": [-0.2104, 1.1837, -0.0285]},
+    "leftHand": {"at": [-0.1815, 0.9216, -0.122], "fingers": [0.0562, -0.8649, -0.4988], "palm": [0.5467, -0.3913, 0.7403]},
+    "leftUpperLeg": {"at": [-0.026, 0.9207, -0.0002]},
+    "leftLowerLeg": {"at": [-0.0462, 0.5196, 0.0696]},
+    "leftFoot": {"at": [-0.0674, 0.1403, 0.2851], "sole": [0.0, -0.1405, -0.0001]},
+    "leftToes": {"at": [-0.0926, 0.0211, 0.1356]},
+    "rightUpperArm": {"at": [0.2605, 1.4696, 0.0685]},
+    "rightLowerArm": {"at": [0.3187, 1.1888, 0.1404]},
+    "rightHand": {"at": [0.4246, 0.9259, 0.2086], "fingers": [0.4087, -0.7258, 0.5533], "palm": [0.1563, -0.5416, -0.826]},
+    "rightUpperLeg": {"at": [0.1905, 0.9284, 0.0109]},
+    "rightLowerLeg": {"at": [0.1786, 0.5176, -0.04]},
+    "rightFoot": {"at": [0.1594, 0.0909, 0.0174], "sole": [0.0, -0.0908, 0.0001]},
+    "rightToes": {"at": [0.1779, 0.0266, -0.1776]},
+    "leftEye": {"at": [0.0395, 1.7092, -0.1025]},
+    "rightEye": {"at": [0.0959, 1.7092, -0.1038]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0040-Body-086.png", "bones": "HSR0040-Body-086_bones.png", "strands": "HSR0040-Body-086_strands.png"}},
+  "figures": {
+    "Male_Scan_shirt": {"about": "man, brown hair, sunglasses, black T-shirt, denim shorts, sandals", "hair": {"style": "brushed", "dense": 105000, "long": 0.038, "short": 0.013, "lift": 0.01, "under": 0.4, "locks": 0.012, "clump": 0.4, "mess": 0.06, "uneven": 0.2, "loose": 0.03, "edge": 0.25, "deep": 0.2, "color": [0.095, 0.046, 0.025]}}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0040-Body-086, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

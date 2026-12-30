@@ -48,6 +48,7 @@ pub fn Motion.load(mut m: Motion, data: [u8]) fails { MotionError } {
         _ => fail damaged
     }
     m.keep(mut t)
+    for b in mut m.bodies { b.puts += 1 }
     m.knocks.clear()
     m.thuds.clear()
 }
@@ -110,6 +111,7 @@ priv fn small_world() -> Motion fails { MotionError } {
     let crate = s.add_box(math.Vec3.splat(0.25), m)
     for i in 0..3 {
         let object = s.add_object("crate", true)
+        s.objects[object.to_u64()].kg = 12.0
         s.instances.push(ichor.scene.Instance { mesh: crate, object, to_world: math.Transform.from_translation(math.Vec3.new(0.1 * i.to_f32(), 0.3 + 0.6 * i.to_f32(), 0.0)) })
     }
     let ball = s.add_ball(0.2, m)

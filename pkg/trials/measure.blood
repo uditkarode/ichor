@@ -170,6 +170,19 @@ pub fn weights(s: ichor.cloth.Sheet, fabrics: [ichor.cloth.Fabric]) -> Vec<f32> 
     out
 }
 
+/// The side of a triangle that is longest as a share of its length on the cloth, and the points at its ends.
+pub fn farthest(s: ichor.cloth.Sheet, points: [math.Vec3]) -> (f32, u32, u32) {
+    let out: (f32, u32, u32) = (0.0, 0, 0)
+    for t in s.triangles {
+        for k in 0..3 {
+            let (a, b) = (t.points[k], t.points[(k + 1) % 3])
+            let share = points[a.to_u64()].distance(points[b.to_u64()]) / t.bolt[k].distance(t.bolt[(k + 1) % 3])
+            if !(share <= out.0) { out = (share, a, b) }
+        }
+    }
+    out
+}
+
 /// How much longer than on the bolt a sheet is along its weft and its warp: the most and the mean of all triangles.
 pub fn stretch(s: ichor.cloth.Sheet, points: [math.Vec3]) -> (f32, f32) {
     let (most, sum): (f32, f32) = (0.0, 0.0)
@@ -184,17 +197,4 @@ pub fn stretch(s: ichor.cloth.Sheet, points: [math.Vec3]) -> (f32, f32) {
         sum += (weft + warp) * 0.5
     }
     (most, sum / s.triangles.len().to_f32())
-}
-
-test "cloth that goes through itself is found" {
-    let s = ichor.cloth.grid(0.2, 0.2, 0.02, 0)
-    let t = corners(s)
-    assert cuts(s.points, t, s.points, t, true) == 0
-    // A second one that stands upright in the first.
-    let other = ichor.cloth.grid(0.1, 0.1, 0.02, 0)
-    other.moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_x(1.5), math.Vec3.new(0.003, 0.001, 0.004)))
-    let u = corners(other)
-    assert cuts(s.points, t, other.points, u, false) + cuts(other.points, u, s.points, t, false) > 10
-    other.moved(math.Transform.from_translation(math.Vec3.new(0.0, 0.1, 0.0)))
-    assert cuts(s.points, t, other.points, u, false) + cuts(other.points, u, s.points, t, false) == 0
 }

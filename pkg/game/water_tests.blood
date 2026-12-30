@@ -2,7 +2,7 @@
 namespace ichor.game
 
 test "people swim, dive and get out of a lake and a pool, and what is light floats" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_field([
             ("kinds/cork.ts", """
                 import { kind } from "ichor"

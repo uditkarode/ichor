@@ -27,7 +27,7 @@ fn Session.direct(mut s: Session, seconds: f32) fails { ichor.motion.MotionError
     }
     if s.plays[0].stage.riding is .Some(r) { s.player.sit_along(r.heading) } else { s.player.face(s.yaw * RADIANS, seconds) }
     s.look_out(seconds)
-    if f.jumps { s.r.jumps = true }
+    if f.jumps { s.camera_was_put() }
     if !f.has_lens() { return }
     s.plays[0].lens = .Some(Lens { fov_y: s.r.camera.fov_y, focus: s.r.look.focus, aperture: s.r.look.aperture })
     if f.directed {
@@ -55,7 +55,7 @@ const LONGEST_FILM: u64 = 36000
 const MOST_SHOTS: u64 = 64
 
 /// Plays a cutscene and saves a picture of each shot side by side: from its middle, or from its begin and its end when its camera moves.
-fn Session.strip_film(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+fn Session.strip_film(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let _ = s.ask_play("engine_film", w.text("cutscene") ?? "")?
     let (width, height) = (s.r.settings.width, s.r.settings.height)
     let p = Strip.new(false, width, height, OF_ALL)

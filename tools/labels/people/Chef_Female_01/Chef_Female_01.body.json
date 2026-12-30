@@ -1,0 +1,12 @@
+{
+  "person": "woman",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "f110_body": {"layer": "body", "labels": "f110_body.png", "threads": "f110_body_threads.png"},
+    "f110_A_head": {"layer": "head", "labels": "f110_A_head.png", "strands": "f110_A_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}, "cropped": true}
+  },
+  "hair": {"style": "straight", "long": 0.09, "short": 0.09},
+  "about": "woman, a cook in white with a cap and a long apron",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Professions/Chef_Female_01, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
+}

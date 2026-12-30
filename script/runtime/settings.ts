@@ -205,6 +205,9 @@ let choices: Choices
 /** What enlarges the picture, or an empty text where that has no name that players know. */
 let upscaler = ""
 export const upscalerName = (): string => upscaler
+/** Whether the graphics card makes up frames between drawn ones. */
+let makes = false
+export const makesFrames = (): boolean => makes
 /** Whether the graphics card has DLSS 5. */
 let paints = false
 export const hasPhotoLook = (): boolean => paints
@@ -216,6 +219,6 @@ let sizes: readonly string[] = [], size = "auto"
 export const resolutions = (): readonly string[] => (sizes.length === 0 ? [] : [...new Set(["auto", ...sizes, choices.face.resolution])])
 export const resolutionNow = (): string => size
 /** Begins with the settings that a player has, or with the usual ones for a test. */
-export function useSettings(files: Files, given: Partial<Settings> | null, tells: boolean, enlarges = "", detail = "auto", photo = false, offered: readonly string[] = [], resolution = "auto"): void { upscaler = enlarges; paints = photo; opened = detail; sizes = offered; size = resolution; choices = new Choices(files, given, tells); choices.tell(true) }
+export function useSettings(files: Files, given: Partial<Settings> | null, tells: boolean, enlarges = "", detail = "auto", photo = false, offered: readonly string[] = [], resolution = "auto", frames = false): void { upscaler = enlarges; makes = frames; paints = photo; opened = detail; sizes = offered; size = resolution; choices = new Choices(files, given, tells); choices.tell(true) }
 export const settings = (): Choices => choices
 export const actionsOf = (files: Files): string[] => [...Object.keys(ACTIONS), ...Object.keys(files.game.keys ?? {})]

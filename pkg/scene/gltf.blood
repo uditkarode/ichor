@@ -1,4 +1,4 @@
-/// Makes scenes and clips out of model files, which `open_file` and `open_model` have brought into a plain form of glTF 2.0.
+/// Makes scenes and clips out of model files, which `open_file` has brought into a plain form of glTF 2.0.
 namespace ichor.scene
 
 @derive(std.Json) priv struct GBuffer { uri: str = "" }
@@ -30,14 +30,20 @@ namespace ichor.scene
     @std.Json(rename: "TANGENT") tangent: Option<u64>
     @std.Json(rename: "TEXCOORD_0") uv: Option<u64>
     @std.Json(rename: "TEXCOORD_1") second_uv: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_2") third_uv: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_3") fourth_uv: Option<u64> = .None
     @std.Json(rename: "COLOR_0") color: Option<u64> = .None
     @std.Json(rename: "JOINTS_0") joints: Option<u64>
     @std.Json(rename: "WEIGHTS_0") weights: Option<u64>
+    /// What holds each vertex, and which way the edge runs that holds it: see `Held`.
+    @std.Json(rename: "_PIVOT") pivot: Option<u64> = .None
+    @std.Json(rename: "_ALONG") along: Option<u64> = .None
 }
 @derive(std.Json) priv struct GPrimitive { attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
 @derive(std.Json) priv struct GMesh { name: str = "", primitives: Vec<GPrimitive> }
 @derive(std.Json) priv struct GLod { ids: Vec<u64> = [] }
-@derive(std.Json) priv struct GNodeExtensions { @std.Json(rename: "MSFT_lod") lod: Option<GLod> }
+@derive(std.Json) priv struct GVisibility { visible: bool = true }
+@derive(std.Json) priv struct GNodeExtensions { @std.Json(rename: "MSFT_lod") lod: Option<GLod>, @std.Json(rename: "KHR_node_visibility") visibility: Option<GVisibility> = .None }
 @derive(std.Json) priv struct GNode {
     name: str = ""
     mesh: Option<u64>
@@ -51,11 +57,24 @@ namespace ichor.scene
     extensions: Option<GNodeExtensions>
     extras: Option<GNodeExtras>
 }
-/// Someone who sits or stands at a node and looks along its -z, as `Placed` has it. `way` has x and z of each corner. What is below a node that
-/// `swings` hangs from its top and moves in the wind, and a mesh that is `loose` can be pushed.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [] }
+/// What a node says about itself.
+@derive(std.Json) priv struct GNodeExtras {
+    /// Someone who sits or stands at the node and looks along its -z, as `Placed` has it. `sits` is how high they sit, and `chair` the name of
+    /// the node that they sit on. `way` has x and z of each corner.
+    person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, sits: f64 = 0.0, chair: str = "", dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], walk: str = "", way: Vec<f64> = []
+    /// What all that is below it is: a word for scripts. It makes one object of it, as the facts in the next line do.
+    is: str = ""
+    alive: Option<GBody> = .None, seat: Option<GSeat> = .None, table: bool = false, wheel: Option<u64> = .None, loose: bool = false, kg: f64 = 0.0, made_of: str = ""
+    /// What holds for all that is below it. See `told.blood`. What is `hidden` is not there.
+    wind: Option<GWind> = .None, solid: str = "", lit: str = "", hidden: bool = false
+    /// A bottle, a glass or the like, through which the sun throws a pattern of light.
+    vessel: bool = false
+    /// The name of the node that it stands, lies or hangs on. tools/base_things.py lists for scripts what goes when a place takes that away.
+    on: str = ""
+}
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
-@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
+/// Values that a session starts with, a point on the ground where someone can stand, a list of props beside the file, and what one hears outside.
+@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [], start: Vec<f64> = [], props: str = "", outside: str = "" }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
 priv fn picture_of(t: GTexture) -> Option<u64> {
     if t.extensions is .Some(e) {
@@ -67,7 +86,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// How a material moves, turns and scales its texture coordinates.
 @derive(std.Json) priv struct GShift { offset: Vec<f64> = [], rotation: f64 = 0.0, scale: Vec<f64> = [], @std.Json(rename: "texCoord") set: Option<u64> }
 @derive(std.Json) priv struct GRefExtensions { @std.Json(rename: "KHR_texture_transform") shift: Option<GShift> }
-@derive(std.Json) priv struct GTextureRef { index: u64, @std.Json(rename: "texCoord") set: u64 = 0, extensions: Option<GRefExtensions> = .None }
+/// `scale` is only there for normals: how much steeper they are than in their picture.
+@derive(std.Json) priv struct GTextureRef { index: u64, @std.Json(rename: "texCoord") set: u64 = 0, scale: f64 = 1.0, extensions: Option<GRefExtensions> = .None }
 @derive(std.Json) priv struct GMetalRough {
     @std.Json(rename: "baseColorFactor") base: Vec<f64> = []
     @std.Json(rename: "metallicFactor") metallic: f64 = 1.0
@@ -94,7 +114,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// How much of the usual 0.04 what is no metal mirrors.
 @derive(std.Json) priv struct GSpecular { @std.Json(rename: "specularFactor") factor: f64 = 1.0 }
 @derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
-@derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
+/// The color is that of the cloth where the file has none.
+@derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0, @std.Json(rename: "diffuseTransmissionColorFactor") color: Option<Vec<f64>> = .None }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 /// A color that shows without any light on it.
 @derive(std.Json) priv struct GUnlit {}
@@ -117,31 +138,37 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     @std.Json(rename: "pbrMetallicRoughness") metal_rough: Option<GMetalRough>
     @std.Json(rename: "normalTexture") normal: Option<GTextureRef>
     @std.Json(rename: "emissiveTexture") emissive_texture: Option<GTextureRef>
+    /// How much light from the surroundings gets to each place. The specification says that programs should ignore it when they work that out
+    /// themselves, as this one does, so it is only listed.
+    @std.Json(rename: "occlusionTexture") occlusion: Option<GTextureRef> = .None
     @std.Json(rename: "emissiveFactor") emissive: Vec<f64> = []
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. Then what `tools/people.py` says
-/// about the materials of people, when something shines ("night" for from dusk to dawn, and "dims" for what has less light then, "runs" for
-/// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
-/// with "shadows" those of its normal map cast shadows on it in the sun, as those of walls and ground do, and with "carved" its triangles
-/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef> }
+/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. `layer` is which part of a figure it
+/// is, as in figure.blood, with `gloss`, how glossy that is and where it is skin, and `strands`, which way its hair runs. A `scanned` one has the
+/// pits of a scan. When something shines is "night" for from dusk to dawn, "dims" for what has less light then, and "runs" for that with a pattern
+/// that moves. `around` is the index of refraction of what is around solid glass, and a `drink` is one in a glass. `dust` is how much dust lies on
+/// it, and `gray` the share of the color that feet, wheels and weather have taken from ground. What is `finished` shows all of weather, wear and
+/// gloss in its pictures already. With the `relief` "shadows" the bumps of its normal map cast shadows on it in the sun, and with "carved" its
+/// triangles have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place. How its threads run
+/// is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the warp is turned clockwise from up in the
+/// picture, or else `threads`: "flat" or "hang", as in `Threads`. `stones` is a map of the single stones of a wall or of paving, which
+/// tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else and don't show. `grip` is that of
+/// `Material`.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false, grip: f64 = 1.0, drink: bool = false }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
-/// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
-@derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
 @derive(std.Json) priv struct GSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
-@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0, loops: bool = true }
 @derive(std.Json) priv struct GAnimation { name: str = "", channels: Vec<GChannel>, samplers: Vec<GSampler>, extras: Option<GClipExtras> }
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds>, @std.Json(rename: "EXT_texture_webp") webp: Option<GDds> = .None }
 @derive(std.Json) priv struct GTexture { source: Option<u64>, extensions: Option<GTextureExtensions> }
-@derive(std.Json) priv struct GImage { uri: str = "", @std.Json(rename: "bufferView") view: Option<u64> }
+@derive(std.Json) priv struct GImage { name: str = "", uri: str = "", @std.Json(rename: "bufferView") view: Option<u64> }
 @derive(std.Json) priv struct GPerspective { yfov: f64 = 0.9 }
 @derive(std.Json) priv struct GCamera { perspective: Option<GPerspective> }
-@derive(std.Json) priv struct GAsset { version: str = "2.0", generator: str = "" }
+@derive(std.Json) priv struct GAsset { version: str = "2.0" }
 @derive(std.Json) priv struct GFile {
     asset: GAsset = GAsset {}
     @std.Json(rename: "extensionsRequired") required: Vec<str> = []
@@ -158,15 +185,7 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     cameras: Vec<GCamera> = []
     skins: Vec<GSkin> = []
     animations: Vec<GAnimation> = []
-    /// Whether other programs than the engine's tools have made it, so that its lamps are not made for the tint that all lamps get.
-    foreign: bool = false
 }
-
-/// Varnish from this roughness on is no mirror.
-priv const DULL_VARNISH: f32 = 0.25
-
-/// The least that the base color of leaves is scaled by.
-priv const DARKEST_LEAF: f32 = 0.22
 
 priv const COMPONENT_U8: u64 = 5121
 priv const COMPONENT_U16: u64 = 5123
@@ -194,6 +213,9 @@ priv fn use_texture(mut s: Scene, g: GFile, pictures: [TextureFile], r: Option<G
     s.add_texture(TextureFile { srgb, ..pictures[image].clone() })
 }
 
+/// Meters that the pits and steps in the surface of a scan are deep.
+priv const SCAN_PITS: f32 = 0.003
+
 priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) -> Material {
     let out = Material { cutoff: m.cutoff.to_f32(), emissive: vec3_or(m.emissive, math.Vec3.ZERO), matter: matter_of(m) }
     if m.alpha_mode == "MASK" { out.flags |= MATERIAL_CUTOUT }
@@ -201,28 +223,46 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     if m.two_sided { out.flags |= MATERIAL_TWO_SIDED }
     match out.matter {
         .Leaves => out.flags |= MATERIAL_FOLIAGE
-        .Wall => out.flags |= MATERIAL_WALL
-        .Ground => out.flags |= MATERIAL_GROUND
-        .Paint => out.flags |= MATERIAL_PAINT
+        .Curtain => out.flags |= MATERIAL_CURTAIN
         _ => {}
+    }
+    // Shaders add weather, wear and gloss to what has these flags.
+    if !(if m.extras is .Some(e) { e.finished } else { false }) {
+        match out.matter {
+            .Wall => out.flags |= MATERIAL_WALL
+            .Ground | .Sidewalk | .Curb => out.flags |= MATERIAL_GROUND
+            .Road => out.flags |= MATERIAL_GROUND | MATERIAL_ROAD
+            .Paint => out.flags |= MATERIAL_PAINT
+            _ => {}
+        }
     }
     out.normal_texture = use_texture(mut s, g, pictures, m.normal, false)
     if out.normal_texture != NO_TEXTURE {
         s.textures[out.normal_texture.to_u64()].normals = true
+        out.normal_at = placing_in(m, m.normal)
         let relief = if m.extras is .Some(e) { e.relief.clone() } else { "" }
         if relief == "carved" { out.flags |= MATERIAL_CARVED }
-        else if relief == "shadows" || out.flags & (MATERIAL_WALL | MATERIAL_GROUND) != 0 { out.flags |= MATERIAL_RELIEF }
+        else if relief == "shadows" { out.flags |= MATERIAL_RELIEF }
     }
     out.emissive_texture = use_texture(mut s, g, pictures, m.emissive_texture, true)
+    out.emissive_at = placing_in(m, m.emissive_texture)
     if m.extras is .Some(e) {
         out.dust = e.dust.to_f32()
+        out.dye.keeps = 1.0 - e.gray.to_f32()
+        out.solid = Solidity.read(e.solid)
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
         if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
-        out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
+        if e.layer == "head" || e.layer == "hair" { out.strand_texture = use_texture(mut s, g, pictures, e.strands, false) }
         out.fabric = fabric_number(e.fabric)
         out.fabric_texture = use_texture(mut s, g, pictures, e.fabrics, false)
-        if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
+        out.stones = use_texture(mut s, g, pictures, e.stones, false)
+        if out.stones != NO_TEXTURE { s.textures[out.stones.to_u64()].stones = true }
+        out.threads = Threads.read(e.threads, e.bolt) ?? Threads.Unsaid
+        if e.layer == "head" || e.layer == "body" || e.layer == "skin" { out.flags |= MATERIAL_PERSON }
+        if e.layer == "body" || e.layer == "cloth" { out.flags |= MATERIAL_WORN }
+        out.head = e.layer == "head"
+        if e.scanned { out.pits = SCAN_PITS }
     }
     let spec_gloss = false
     let mirrors: f32 = 0.04
@@ -234,9 +274,9 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
             out.roughness = 1.0 - p.gloss.to_f32()
             out.base_texture = use_texture(mut s, g, pictures, p.diffuse_texture, true)
             out.specular_texture = use_texture(mut s, g, pictures, p.specular_texture, true)
+            out.specular_at = placing_in(m, p.specular_texture)
         }
         if e.specular is .Some(x) { mirrors *= x.factor.to_f32() }
-        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.coat is .Some(x) {
             out.coat = x.factor.to_f32()
@@ -250,15 +290,19 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
                     out.depth = v.distance.to_f32()
                 }
                 if e.index is .Some(x) { out.index = x.ior.to_f32() }
-                if m.extras is .Some(x) { out.index /= x.around.to_f32() }
+                if m.extras is .Some(x) {
+                    out.index /= x.around.to_f32()
+                    if x.drink { out.liquid = .Drink }
+                }
             }
         }
     }
     let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
-    if shines == "" { out.emissive = if g.foreign { out.emissive.div(LAMP_TINT) } else { warm_light(out.emissive) } }
+    // All lamps get their tint later.
+    out.emissive = out.emissive.div(LAMP_TINT)
     if shines == "dims" { out.flags |= MATERIAL_SIGN }
     if shines == "runs" { out.flags |= MATERIAL_SIGN | MATERIAL_RUNS }
-    if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(out.matter == .Lamp, out.emissive_texture != NO_TEXTURE)) }
+    if shines == "night" { out.flags |= MATERIAL_LANTERN }
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
@@ -267,34 +311,47 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         out.roughness = p.roughness.to_f32()
         out.base_texture = use_texture(mut s, g, pictures, p.base_texture, true)
         out.specular_texture = use_texture(mut s, g, pictures, p.texture, false)
+        out.specular_at = placing_in(m, p.texture)
         if out.specular_texture != NO_TEXTURE { s.textures[out.specular_texture.to_u64()].rough = true }
-    }
-    // Varnish this rough shows no images. On what is no metal it is the same as a plain surface as rough as the varnish.
-    if out.coat > 0.0 && out.coat_roughness >= DULL_VARNISH && !spec_gloss && out.specular.x == 0.0 {
-        out.roughness = out.coat_roughness
-        out.specular_texture = NO_TEXTURE
-        out.coat = 0.0
     }
     if out.flags & MATERIAL_PERSON != 0 {
         if m.extras is .Some(e) {
             out.specular_texture = use_texture(mut s, g, pictures, e.gloss, false)
-            // What is not skin is hair on a head, and cloth elsewhere.
-            out.roughness = if e.layer == "head" { 0.5 } else { 0.92 }
+            out.specular_at = Placing {}
+            // That of hair. Cloth and skin take theirs from the picture.
+            if out.head { out.roughness = 0.5 }
         }
     }
     if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
-    if out.flags & MATERIAL_WALL != 0 {
-        out.base = warm_stone(out.base)
-        out.roughness = std.f32.max(out.roughness, 0.8)
-    }
-    if out.matter == .Wood || out.matter == .Trunk || out.matter == .Twigs { out.roughness = std.f32.max(out.roughness, 0.5) }
-    if out.flags & MATERIAL_FOLIAGE != 0 {
-        // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
-        out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
-        out.roughness = std.f32.max(out.roughness, 0.45)
+    if passing(m) is .Some(x) {
+        let share = x.factor.to_f32()
+        if out.matter == .Leaves {
+            // How light gets through leaves follows from what they give back.
+            out.base = out.base.scale(1.0 - share)
+        } else {
+            if says_cloth(m) { out.flags |= MATERIAL_CLOTH }
+            out.passes = share
+            if x.color is .Some(c) { out.passes_color = .Some(vec3_or(c, math.Vec3.ONE)) }
+        }
     }
     out
 }
+
+/// What a material says of light that it passes on to all sides of its other side, if it does.
+priv fn passing(m: GMaterial) -> Option<GThin> {
+    let .Some(e) = m.extensions else { return .None }
+    let .Some(x) = e.thin else { return .None }
+    if x.factor > 0.0 { .Some(x.clone()) } else { .None }
+}
+
+/// Whether it says that it is cloth: what it is woven of, or that it is a curtain or an awning.
+priv fn says_cloth(m: GMaterial) -> bool {
+    let .Some(e) = m.extras else { return false }
+    e.fabric != "" || e.fabrics is .Some(_) || e.is == "curtain" || e.is == "awning"
+}
+
+/// Whether light gets through it and nobody says through what.
+fn passes_unsaid(m: GMaterial) -> bool { passing(m) is .Some(_) && !says_cloth(m) && matter_of(m) != .Leaves }
 
 /// Where an accessor's first element is in its buffer, and the bytes from one element to the next.
 priv fn place(g: GFile, accessor: u64, tight: u64) -> (u64, u64, u64) {
@@ -343,6 +400,12 @@ priv fn numbers(g: GFile, files: [std.bytes.Bytes], accessor: u64, width: u64) -
     out
 }
 
+/// An accessor of points.
+priv fn vectors(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<math.Vec3> {
+    let v = numbers(g, files, accessor, 3)
+    [math.Vec3.new(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]) for i in 0..v.len() / 3]
+}
+
 /// The four bones of each vertex, a byte each.
 priv fn joints(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
     let wide = g.accessors[accessor].component == COMPONENT_U16
@@ -361,6 +424,46 @@ priv fn joints(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
     out
 }
 
+/// The corners of triangles, by the numbers of their vertices.
+priv fn corners(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
+    let kind = g.accessors[accessor].component
+    let width: u64 = match kind { COMPONENT_U8 => 1, COMPONENT_U16 => 2, _ => 4 }
+    let (buffer, from_, step) = place(g, accessor, width)
+    let b = files[buffer].view_of()
+    let out: Vec<u32> = Vec.with_capacity(g.accessors[accessor].count)
+    for k in 0..g.accessors[accessor].count {
+        let at = from_ + k * step
+        out.push(match kind { COMPONENT_U8 => b[at].to_u32(), COMPONENT_U16 => std.bytes.load_u16_le(b, at).to_u32(), _ => std.bytes.load_u32_le(b, at) })
+    }
+    out
+}
+
+/// Whether garments fit the figure in a glTF file: it has a solid for cloth to lie on, and none of its materials has clothes of its own.
+pub fn takes_clothes(text: str) -> bool {
+    let .Some(g) = (try std.json.decode<GFile>(text)).ok() else { return false }
+    g.nodes.any(|n| is_for_cloth(n)) && !g.materials.any(|m| if m.extras is .Some(e) { e.layer == "body" || e.layer == "cloth" } else { false })
+}
+
+/// Whether a mesh is only there for cloth to lie on.
+fn is_for_cloth(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
+
+priv fn solid_in(g: GFile, files: [std.bytes.Bytes], m: GMesh, slot: [u32]) -> RigSolid {
+    let out = RigSolid { points: [], triangles: [], joints: [], weights: [] }
+    for p in m.primitives {
+        let .Some(i) = p.indices else { continue }
+        let .Some(j) = p.attributes.joints else { continue }
+        let .Some(w) = p.attributes.weights else { continue }
+        let first = out.points.len().to_u32()
+        let at = numbers(g, files, p.attributes.position, 3)
+        for k in 0..at.len() / 3 { out.points.push(math.Vec3.new(at[k * 3], at[k * 3 + 1], at[k * 3 + 2])) }
+        let c = corners(g, files, i)
+        for k in 0..c.len() / 3 { out.triangles.push([first + c[k * 3], first + c[k * 3 + 1], first + c[k * 3 + 2]]) }
+        out.joints.append_move(renumber(joints(g, files, j), slot))
+        out.weights.append_move(weights(g, files, w))
+    }
+    out
+}
+
 priv fn weights(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
     let w = numbers(g, files, accessor, 4)
     let out: Vec<u32> = Vec.with_capacity(w.len() / 4)
@@ -375,7 +478,7 @@ priv fn weights(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
 priv fn half_root(v: f32) -> f32 { 0.5 * std.f32.sqrt(std.f32.max(1.0 + v, 0.0)) }
 
 /// The turn that takes the axes of the world to these three, which are at right angles to each other and one long.
-priv fn turn_to(x: math.Vec3, y: math.Vec3, z: math.Vec3) -> math.Quat {
+fn turn_to(x: math.Vec3, y: math.Vec3, z: math.Vec3) -> math.Quat {
     let w = half_root(x.x + y.y + z.z)
     let (a, b, c) = (half_root(x.x - y.y - z.z), half_root(y.y - x.x - z.z), half_root(z.z - x.x - y.y))
     // The largest of the four is safe to divide by.
@@ -447,10 +550,14 @@ priv fn skeleton(g: GFile, files: [std.bytes.Bytes], skin: GSkin) -> (Skeleton, 
             )
         })
     }
-    if skin.extras is .Some(f) && f.shifts.len() == skin.joints.len() * 3 {
-        let shifts = [math.Vec3.new(f.shifts[x.1 * 3].to_f32(), f.shifts[x.1 * 3 + 1].to_f32(), f.shifts[x.1 * 3 + 2].to_f32()) for x in depth]
-        out.fit = .Some(Fit { size: f.size.to_f32(), shifts, face: f.face.to_f32(), woman: f.woman })
+    if skin.extras is .Some(f) {
+        if f.shifts.len() == skin.joints.len() * 3 {
+            let shifts = [math.Vec3.new(f.shifts[x.1 * 3].to_f32(), f.shifts[x.1 * 3 + 1].to_f32(), f.shifts[x.1 * 3 + 2].to_f32()) for x in depth]
+            out.fit = .Some(Fit { size: f.size.to_f32(), shifts, face: f.face.to_f32() })
+        }
+        out.person = person_of(f, out.names)
     }
+    out.joints = slot.clone()
     (out, slot)
 }
 
@@ -475,14 +582,20 @@ priv fn nodes_in(a: GAnimation) -> Vec<u64> {
     out
 }
 
+/// Whether nobody is meant to see a node and what is below it.
+fn is_hidden(n: GNode) -> bool { if n.extras is .Some(e) { e.hidden } else { false } }
+
+fn is_vessel(n: GNode) -> bool { if n.extras is .Some(e) { e.vessel } else { false } }
+
 /// The nodes of a file, to ask where its meshes are while its clips play.
 struct Nodes { g: GFile }
 
-/// Where the meshes without bones are at a moment, in the order in which `Scene.add_gltf` adds them.
-fn Nodes.meshes_at(n: Nodes, clips: [Clip], seconds: f32) -> Vec<math.Transform> {
+/// Where the meshes without bones are at a moment of those of its clips that `played` names by their places, in the order in which
+/// `Scene.add_gltf` adds them.
+fn Nodes.meshes_at(n: Nodes, clips: [Clip], played: [u64], seconds: f32) -> Vec<math.Transform> {
     let g = n.g
     let own = [local(x) for x in g.nodes]
-    for c in 0..clips.len() {
+    for c in played {
         let moved = nodes_in(g.animations[c])
         let tracks = [i.to_u32() for i in 0..moved.len()]
         let poses = clips[c].at(Skeleton { rest: [Pose {} for _ in moved] }, tracks, seconds)
@@ -493,6 +606,7 @@ fn Nodes.meshes_at(n: Nodes, clips: [Clip], seconds: f32) -> Vec<math.Transform>
     if g.scene < g.scenes.len() { for x in g.scenes[g.scene].nodes { todo.push((x, math.Transform.IDENTITY)) } }
     while (try todo.pop()).ok() is .Some(next) {
         let node = g.nodes[next.0]
+        if is_hidden(node) { continue }
         let world = next.1.mul(own[next.0])
         if node.mesh is .Some(m) && node.skin is .None { for p in g.meshes[m].primitives { if p.mode == 4 { out.push(world) } } }
         for c in node.children { todo.push((c, world)) }
@@ -503,7 +617,7 @@ fn Nodes.meshes_at(n: Nodes, clips: [Clip], seconds: f32) -> Vec<math.Transform>
 /// The clips in a `.gltf` or `.glb` file.
 pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { clips_of(open_file(path, [])?, path)? }
 
-priv fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
+fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
     let out: Vec<Clip> = []
     for a in o.g.animations {
         let seconds: f32 = 0.0
@@ -545,19 +659,33 @@ priv fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
                 }
             }
         }
-        let speed = if a.extras is .Some(e) { e.speed.to_f32() } else { 0.0 }
-        out.push(Clip { name: a.name.clone(), seconds, speed, loops: if a.extras is .Some(e) { e.loops } else { true }, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
+        let e = a.extras.clone() ?? GClipExtras {}
+        out.push(Clip { name: a.name.clone(), seconds, speed: (e.speed ?? 0.0).to_f32(), loops: e.loops ?? true, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
     }
     out
 }
 
 /// Loads a model file as a scene. What has bones there stands still, as its file leaves it.
-pub fn load_model(path: str) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(path, [])? }
+pub fn load_model(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(FileModel { file: path.clone() })? }
 
-/// The same for a file about whose materials a game says something.
-pub fn load_model_as(path: str, said: [Said]) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// The same for a file about which a game states something. Its size and turn stay those of the file.
+pub fn load_model_as(m: FileModel) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(m.file, m.said)?
+    o.leave_out(m.file, m.hidden)?
+    let s = scene_of(o)
+    s.files.insert(m.file.clone())
+    s
+}
+
+/// The scene in a file of which nobody has stated anything, as near as it can be shown, and what has to be stated before a game takes it.
+pub fn open_as_is(path: str) -> (Scene, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_to_look(path)?
+    (scene_of(o), [x.clone() for x in o.missing])
+}
+
+priv fn scene_of(o: Opened) -> Scene {
     let s = Scene.new()
-    s.add_opened(open_model(path, said)?)
+    s.add_opened(o)
     let rigs = move s.rigs
     s.rigs = []
     for r in rigs { s.add_statue(r) }
@@ -601,26 +729,36 @@ fn Scene.add_statue(mut s: Scene, r: Rig) {
 }
 
 /// Adds what is in a `.gltf` or `.glb` file to a scene. Meshes with bones become rigs.
-pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { s.add_opened(open_file(path, [])?) }
+pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(path, [])?
+    s.files.insert(path.clone())
+    s.add_opened(o)
+}
 
 fn Scene.add_opened(mut s: Scene, o: Opened) {
     let g = o.g
     let files = o.files
-    for n in o.notes { s.notes.push(n.clone()) }
     let first_material = s.materials.len()
     for m in g.materials {
         let made = material(mut s, g, o.pictures, m)
+        if m.extras is .Some(e) { made.grip = e.grip.to_f32() }
         let _ = s.add_material_like(m.name, made, if m.extras is .Some(e) { e.like.clone() } else { "" })
     }
     let plain = s.materials.len()
-    let _ = s.add_material("plain", Material {})
+    let _ = s.add_material("", Material {})
 
     // The meshes that each glTF mesh became, as a range.
     let ranges: Vec<(u64, u64)> = []
     let attributes: Map<u64, u64> = Map.new()
+    let solid: Set<u64> = Set.new()
+    for n in g.nodes { if is_for_cloth(n) { if n.mesh is .Some(m) { let _ = solid.insert(m) } } }
     for at in 0..g.meshes.len() {
         let m = g.meshes[at]
         let first = s.meshes.len()
+        if solid.contains(at) {
+            ranges.push((first, first))
+            continue
+        }
         for k in 0..m.primitives.len() {
             let p = m.primitives[k]
             if p.mode != 4 { continue }
@@ -630,20 +768,12 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
             let first_index = s.indices.len()
             vertices(mut s, g, files, p.attributes)
             if p.indices is .Some(i) {
-                let n = g.accessors[i].count
-                let kind = g.accessors[i].component
-                let width: u64 = match kind { COMPONENT_U8 => 1, COMPONENT_U16 => 2, _ => 4 }
-                let (ib, ia, step) = place(g, i, width)
-                let b = files[ib].view_of()
-                for k in 0..n {
-                    let at = ia + k * step
-                    s.indices.push(match kind { COMPONENT_U8 => b[at].to_u32(), COMPONENT_U16 => std.bytes.load_u16_le(b, at).to_u32(), _ => std.bytes.load_u32_le(b, at) })
-                }
+                s.indices.append_move(corners(g, files, i))
             } else {
                 for k in 0..a.count { s.indices.push(k.to_u32()) }
             }
             if p.attributes.tangent is .None && p.attributes.uv is .Some(_) && p.material is .Some(m) {
-                if m < g.materials.len() && g.materials[m].normal is .Some(_) { s.find_tangents(first_vertex, first_index) }
+                if m < g.materials.len() && g.materials[m].normal is .Some(_) { s.find_tangents(first_vertex, first_index, s.materials[first_material + m].normal_at) }
             }
             s.meshes.push(Mesh {
                 first_vertex: first_vertex.to_u32()
@@ -652,26 +782,51 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
                 triangles: ((s.indices.len() - first_index) / 3).to_u32()
                 material: (if p.material is .Some(m) { first_material + m } else { plain }).to_u32()
                 bounds: math.Aabb.new(vec3_or(a.min, math.Vec3.ZERO), vec3_or(a.max, math.Vec3.ZERO))
+                held: if p.attributes.pivot is .Some(held) { s.add_held(vectors(g, files, held), if p.attributes.along is .Some(x) { vectors(g, files, x) } else { [] }) } else { 0 }
             })
         }
         ranges.push((first, s.meshes.len()))
     }
 
-    // A node's meshes are parts of one object with those of its siblings, which goes by their parent's name.
+    // What is below a node that says what it is, is one object with its name. A mesh without such a node is part of one object with its
+    // siblings, which goes by their parent's name.
     let objects: Map<u64, u32> = Map.new()
-    // Each node with where what is above it is, the node that its object goes by, and whether something above it swings.
-    let todo: Vec<(u64, math.Transform, u64, bool)> = []
+    let lit: Map<(u64, u64), u32> = Map.new()
+    // Where the nodes are that are one object with all below them, and for each person of the file the name of their chair.
+    let places: Map<u64, math.Transform> = Map.new()
+    let chairs: Vec<str> = []
+    // Each node with where what is above it is, the node that its object goes by, and what holds for it since it is said further up.
+    let todo: Vec<(u64, math.Transform, u64, Below)> = []
     if g.scene < g.scenes.len() {
-        for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n, false)) }
-        if g.scenes[g.scene].extras is .Some(e) { for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) } }
+        for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n, Below {})) }
+        if g.scenes[g.scene].extras is .Some(e) {
+            for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) }
+            if e.start.len() == 3 { s.start = .Some(point(e.start)) }
+            s.props = e.props.clone()
+            if e.outside != "" { s.outside = e.outside.clone() }
+        }
     }
+    // The skin that each rig has, and the solids by theirs.
+    let (skins, solids): (Vec<(u64, u64)>, Vec<(u64, RigSolid)>) = ([], [])
     while (try todo.pop()).ok() is .Some(next) {
-        let (index, parent, owner, swings) = next
+        let (index, parent, owner, below) = next
         let node = g.nodes[index]
-        if node.extras is .Some(e) { swings = swings || e.swings != 0.0 }
+        if is_hidden(node) { continue }
         let world = parent.mul(local(node))
+        if node.extras is .Some(e) {
+            below = s.told_by(index, e, world, below)
+            if below.whole == .Some(index) { places.insert(index, world) }
+        }
+        let owner = below.whole ?? owner
         if node.mesh is .Some(m) && node.skin is .Some(k) {
             let (bones, slot) = skeleton(g, files, g.skins[k])
+            if is_for_cloth(node) {
+                let solid = solid_in(g, files, g.meshes[m], slot)
+                solid.arrange()
+                solids.push((k, move solid))
+                continue
+            }
+            skins.push((s.rigs.len(), k))
             let levels: Vec<u64> = [m]
             if node.extensions is .Some(e) { if e.lod is .Some(l) { for other in l.ids { if g.nodes[other].mesh is .Some(x) { levels.push(x) } } } }
             let parts: Vec<RigPart> = []
@@ -689,13 +844,16 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         } else if node.mesh is .Some(m) {
             let object = match objects.get_view(owner) { .Some(v) => v, .None => s.add_object(g.nodes[owner].name, false) }
             objects.insert(owner, object)
-            if node.extras is .Some(e) {
-                if e.alive != 0.0 { s.objects[object.to_u64()].alive = true }
-                if e.loose != 0.0 { s.objects[object.to_u64()].loose = true }
-            }
-            if swings { s.objects[object.to_u64()].swings = true }
+            if is_vessel(node) || is_vessel(g.nodes[owner]) { s.objects[object.to_u64()].vessel = true }
             let (from_, to) = ranges[m]
-            for k in from_..to { s.instances.push(Instance { mesh: k.to_u32(), object, to_world: world }) }
+            for k in from_..to {
+                let mesh = k.to_u32()
+                if below.lit > 0 && s.materials[s.meshes[k].material.to_u64()].flags & MATERIAL_CURTAIN != 0 {
+                    mesh = lit.lookup((k, below.lit)) ?? s.add_lit(mesh, below.lit)
+                    lit.insert((k, below.lit), mesh)
+                }
+                s.instances.push(Instance { mesh, object, to_world: world, wind: below.wind, solid: below.solid })
+            }
         }
         if node.camera is .Some(c) {
             s.view.eye = world.translation
@@ -707,15 +865,18 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         if node.extras is .Some(e) {
             if e.person != "" {
                 let to = world.transform_vector3(math.Vec3.NEG_Z)
+                chairs.push(e.chair.clone())
                 s.people.push(Placed {
-                    name: e.person.clone(), clip: e.clip.clone(), time: e.time.to_f32(), pace: e.pace.to_f32(), seat: e.seat.to_f32()
+                    name: e.person.clone(), clip: e.clip.clone(), time: e.time.to_f32(), pace: e.pace.to_f32(), seat: e.sits.to_f32()
                     at: world.translation, heading: std.f32.atan2(to.x, -to.z), dye: Dye { color: vec3_or(e.dye, math.Vec3.ONE), keeps: e.keeps.to_f32(), hair: vec3_or(e.hair, math.Vec3.ONE) }
                     walk: e.walk.clone(), way: [math.Vec3.new(e.way[k * 2].to_f32(), world.translation.y, e.way[k * 2 + 1].to_f32()) for k in 0..e.way.len() / 2]
                 })
             }
         }
-        for c in node.children { todo.push((c, world, index, swings)) }
+        for c in node.children { todo.push((c, world, index, below)) }
     }
+    s.hear_objects(g, objects, places, chairs)
+    while (try solids.pop()).ok() is .Some(x) { for r in skins { if r.1 == x.0 { s.rigs[r.0].solid = .Some(x.1.clone()) } } }
 }
 
 test "a matrix and its pose do the same" {
@@ -740,42 +901,79 @@ test "texture coordinates may be shorts" {
     assert c[0] == 0.0 && c[1] == 1.0 && (c[2] - 0.2).abs() < 1.0e-5 && (c[3] - 0.8).abs() < 1.0e-5
 }
 
-test "walls, ground and what asks for it have shadows in their joints" {
+test "a material says whether its bumps cast shadows or are there as triangles" {
     let s = Scene.new()
     let bumpy = "\"normalTexture\":{\"index\":0}"
     let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"is\":\"wall\"},$bumpy},{\"extras\":{\"is\":\"ground\"},$bumpy},{$bumpy,\"extras\":{\"relief\":\"shadows\"}},{$bumpy,\"extras\":{\"is\":\"wall\",\"relief\":\"carved\"}},{\"name\":\"brick\",$bumpy},{\"extras\":{\"is\":\"wall\"}}]}")?
     let pictures = [TextureFile { path: "a.png", srgb: false }]
     let made = [material(mut s, g, pictures, x) for x in g.materials]
-    assert [x.flags & MATERIAL_RELIEF != 0 for x in made] == [true, true, true, false, false, false]
+    assert [x.flags & MATERIAL_RELIEF != 0 for x in made] == [false, false, true, false, false, false]
     assert [x.flags & MATERIAL_CARVED != 0 for x in made] == [false, false, false, true, false, false]
+}
+
+test "garments fit a figure with a solid and without clothes of its own" {
+    let figure: fn(str, str) -> str = { layer, solid => "{\"materials\":[{\"extras\":{\"layer\":\"skin\"}},{\"extras\":{\"layer\":\"$layer\"}}],\"nodes\":[{\"mesh\":0,\"skin\":0},{\"mesh\":1,\"skin\":0,\"extras\":{\"solid\":\"$solid\"}}]}" }
+    assert takes_clothes(figure("eyes", "cloth")) && !takes_clothes(figure("eyes", "yes"))
+    assert !takes_clothes(figure("body", "cloth")) && !takes_clothes(figure("cloth", "cloth")) && !takes_clothes("no file")
 }
 
 test "a model says what its clothes are made of" {
     let s = Scene.new()
-    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"fabric\":\"denim\"}},{\"extras\":{\"fabrics\":{\"index\":0}}},{}]}")?
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"fabric\":\"denim\"}},{\"extras\":{\"fabrics\":{\"index\":0},\"threads\":\"flat\"}},{\"extras\":{\"bolt\":[0.5,0.25,90]}}]}")?
     let pictures = [TextureFile { path: "a.png", srgb: false }]
     let made = [material(mut s, g, pictures, x) for x in g.materials]
     assert [x.fabric for x in made] == [3, 0, 0]
     assert [x.fabric_texture for x in made] == [NO_TEXTURE, 0, NO_TEXTURE]
+    assert made[0].threads == Threads.Unsaid && made[1].threads == Threads.Flat
+    assert made[2].threads == Threads.Bolt { wide: 0.5, high: 0.25, turn: std.f32.PI * 0.5 }
 }
 
-test "a light says when it shines, and signs are less bright than lamps" {
+test "a layer says what is skin, clothes, hair and eyes, however rough it is and whatever pictures it has" {
     let s = Scene.new()
-    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"night\"}},{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"dims\"}},{\"emissiveFactor\":[2,1,0.5],\"emissiveTexture\":{\"index\":0}},{\"emissiveFactor\":[2,1,0.5],\"emissiveTexture\":{\"index\":0},\"extras\":{\"is\":\"lamp\"}},{\"name\":\"cross\",\"emissiveFactor\":[0,4,0],\"extras\":{\"shines\":\"runs\"}}]}")?
+    let layers: [(str, u32, bool); 10] = [
+        ("body", MATERIAL_PERSON | MATERIAL_WORN, false), ("head", MATERIAL_PERSON, true), ("skin", MATERIAL_PERSON, false), ("cloth", MATERIAL_WORN, false), ("hair", MATERIAL_HAIR, true)
+        ("strands", MATERIAL_HAIR | MATERIAL_STRANDS, false), ("eyes", MATERIAL_EYE, false), ("glasses", 0, false), ("lashes", 0, false), ("", 0, false)
+    ]
+    let looks = std.text.join(["{\"pbrMetallicRoughness\":{\"roughnessFactor\":0.95},\"extras\":{\"layer\":\"${x.0}\",\"strands\":{\"index\":0}}}" for x in layers], ",")
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[$looks]}")?
+    let pictures = [TextureFile { path: "a.png", srgb: false }]
+    for i in 0..layers.len() {
+        let m = material(mut s, g, pictures, g.materials[i])
+        assert m.flags & (MATERIAL_PERSON | MATERIAL_WORN | MATERIAL_HAIR | MATERIAL_STRANDS | MATERIAL_EYE) == layers[i].1
+        assert (m.strand_texture != NO_TEXTURE) == layers[i].2 && m.head == (layers[i].0 == "head") && m.pits == 0.0
+    }
+    let scan = std.json.decode<GFile>("{\"materials\":[{\"extras\":{\"layer\":\"head\",\"scanned\":true}}]}")?
+    assert material(mut s, scan, [], scan.materials[0]).pits == SCAN_PITS
+}
+
+test "a drink says that it is one, and other glass is none" {
+    let s = Scene.new()
+    let clear = "\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1.0},\"KHR_materials_volume\":{\"thicknessFactor\":1.0}}"
+    let g = std.json.decode<GFile>("{\"materials\":[{$clear,\"extras\":{\"is\":\"glass\",\"drink\":true}},{$clear,\"extras\":{\"is\":\"glass\"}}]}")?
+    assert [material(mut s, g, [], x).liquid for x in g.materials] == [Liquid.Drink, Liquid.None]
+}
+
+test "a light says when it shines, and has the color and the strength of its file" {
+    let s = Scene.new()
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"night\"}},{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"dims\"}},{\"emissiveFactor\":[2,1,0.5],\"emissiveTexture\":{\"index\":0}},{\"emissiveFactor\":[1,0.5,0.25],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":2}}},{\"name\":\"cross\",\"emissiveFactor\":[0,4,0],\"extras\":{\"shines\":\"runs\"}}]}")?
     let m = [material(mut s, g, [TextureFile { path: "a.png", srgb: true }], x) for x in g.materials]
     assert m[0].flags & MATERIAL_LANTERN != 0 && m[0].flags & MATERIAL_SIGN == 0
     assert m[1].flags & MATERIAL_SIGN != 0 && m[1].flags & MATERIAL_LANTERN == 0 && m[1].flags & MATERIAL_RUNS == 0
     assert m[4].flags & MATERIAL_SIGN != 0 && m[4].flags & MATERIAL_RUNS != 0
-    assert m[0].emissive == math.Vec3.new(2.0, 1.0, 0.5)
-    assert m[1].emissive == m[0].emissive.scale(LAMP_GAIN) && m[3].emissive == m[1].emissive && m[2].emissive == m[0].emissive
+    for k in 0..4 { assert m[k].emissive.mul(LAMP_TINT).distance(math.Vec3.new(2.0, 1.0, 0.5)) < 1.0e-5 }
 }
 
-test "dull varnish is a plain surface" {
+test "walls, wood, leaves and varnish have the color and the roughness of their file" {
     let s = Scene.new()
     let g = std.json.decode<GFile>("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":1,\"clearcoatRoughnessFactor\":0.3}}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":1,\"clearcoatRoughnessFactor\":0.05}}}]}")?
     let m = [material(mut s, g, [], x) for x in g.materials]
-    assert m[0].coat == 0.0 && (m[0].roughness - 0.3).abs() < 1.0e-5
+    assert m[0].coat == 1.0 && (m[0].coat_roughness - 0.3).abs() < 1.0e-5 && m[0].roughness == 1.0
     assert m[1].coat == 1.0 && m[1].roughness == 1.0
+    for is in ["wall", "wood", "trunk", "twigs", "leaves", "ground"] {
+        let x = std.json.decode<GFile>("{\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.1,0.1,0.1,1],\"roughnessFactor\":0.25},\"extras\":{\"is\":\"$is\"}}]}")?
+        let one = material(mut s, x, [], x.materials[0])
+        assert one.base.distance(math.Vec3.splat(0.1)) < 1.0e-6 && one.roughness == 0.25
+    }
 }
 
 test "the specular factor scales what a surface mirrors" {
@@ -783,4 +981,28 @@ test "the specular factor scales what a surface mirrors" {
     let g = std.json.decode<GFile>("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_specular\":{\"specularFactor\":0.5}}}]}")?
     let m = [material(mut s, g, [], x) for x in g.materials]
     assert (m[0].specular.y - 0.04).abs() < 1.0e-6 && (m[1].specular.y - 0.02).abs() < 1.0e-6
+}
+
+test "a model says how much light its thin cloth passes on, and in which color" {
+    let s = Scene.new()
+    let thin = "\"extensions\":{\"KHR_materials_diffuse_transmission\":"
+    let g = std.json.decode<GFile>("{\"materials\":[{$thin{\"diffuseTransmissionFactor\":0.25}}},{$thin{\"diffuseTransmissionFactor\":0.5,\"diffuseTransmissionColorFactor\":[1,0.5,0]}},\"extras\":{\"fabric\":\"cotton\"}},{$thin{}}},{}]}")?
+    let m = [material(mut s, g, [], x) for x in g.materials]
+    assert [x.passes_light() for x in m] == [true, true, false, false]
+    assert m[0].passes == 0.25 && m[0].passes_color is .None && !m[0].opens()
+    assert m[1].passes_color == .Some(math.Vec3.new(1.0, 0.5, 0.0)) && m[1].opens()
+}
+
+test "what passes light is cloth when it says so, and leaves are leaves" {
+    let s = Scene.new()
+    let of: fn(str) -> str = { says => "{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.4,0.6,0.2,1]},\"extensions\":{\"KHR_materials_diffuse_transmission\":{\"diffuseTransmissionFactor\":0.5}},\"extras\":{$says}}" }
+    let all: Vec<str> = [of(""), of("\"like\":\"fabric\""), of("\"is\":\"leaves\""), of("\"fabric\":\"silk\""), of("\"fabric\":\"none\""), of("\"is\":\"curtain\""), of("\"is\":\"awning\"")]
+    let g = std.json.decode<GFile>("{\"materials\":[${std.text.join(all, ",")}]}")?
+    let m = [material(mut s, g, [], x) for x in g.materials]
+    assert [x.is_thin() for x in m] == [false, false, false, true, true, true, true]
+    assert [passes_unsaid(x) for x in g.materials] == [true, true, false, false, false, false, false]
+    let color = math.Vec3.new(0.4, 0.6, 0.2)
+    for i in 0..m.len() { if i != 2 { assert m[i].passes_light() && m[i].passes == 0.5 && m[i].base == color } }
+    // What leaves let through is missing from what they give back.
+    assert !m[2].passes_light() && m[2].flags & MATERIAL_FOLIAGE != 0 && m[2].base.distance(color.scale(0.5)) < 1.0e-6
 }

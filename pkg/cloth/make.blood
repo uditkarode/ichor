@@ -40,9 +40,9 @@ priv fn Sheet.add_flat(mut s: Sheet, flat: [math.Vec2], fabric: u32, points: [u3
 /// Vertices that are closer than this are one point.
 priv const SAME: f32 = 1.0e-5
 
-priv fn cell_key(x: i64, y: i64, z: i64) -> u64 { (x & 0x1f_ffff).to_u64() | ((y & 0x1f_ffff).to_u64() << 21) | ((z & 0x1f_ffff).to_u64() << 42) }
+fn cell_key(x: i64, y: i64, z: i64) -> u64 { (x & 0x1f_ffff).to_u64() | ((y & 0x1f_ffff).to_u64() << 21) | ((z & 0x1f_ffff).to_u64() << 42) }
 
-priv fn cell_of(p: math.Vec3, size: f32) -> (i64, i64, i64) { (std.f32.floor(p.x / size).to_i64(), std.f32.floor(p.y / size).to_i64(), std.f32.floor(p.z / size).to_i64()) }
+fn cell_of(p: math.Vec3, size: f32) -> (i64, i64, i64) { (std.f32.floor(p.x / size).to_i64(), std.f32.floor(p.y / size).to_i64(), std.f32.floor(p.z / size).to_i64()) }
 
 /// The number of the point that each vertex becomes when those in the same place are one, and the points.
 pub fn weld(vertices: [math.Vec3]) -> (Vec<u32>, Vec<math.Vec3>) {

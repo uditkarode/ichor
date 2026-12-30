@@ -6,6 +6,10 @@ const [w, h, d] = [0.86, 0.86, 0.86]
 export default model({
   size: [w, h, d],
   top: 0.45,
+  weight: 28,
+  made_of: "fabric",
+  stands: "floor",
+  seat: [0, 0.45, -0.04],
   words: "leather armchair, club chair, brown leather chair",
   parts: [
     each([-1, 1], x => each([-1, 1], z => ({ lathe: [[0.018, 0], [0.024, 0.02], [0.026, 0.085]], at: [x * (w / 2 - 0.09), 0, z * (d / 2 - 0.1)], material: "walnut" }))),

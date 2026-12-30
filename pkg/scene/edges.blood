@@ -5,20 +5,18 @@ namespace ichor.scene
 pub const EDGES_SIDE: u64 = 1024
 /// Meters that the brightest texel stands for.
 pub const EDGES_REACH: f32 = 4.0
-/// Meters above the ground where things are cut, and how long the cut of a triangle has to be. Legs of chairs are thinner.
+/// Meters above the ground where things are cut.
 priv const CUT_HEIGHT: f32 = 0.04
-priv const CUT_LENGTH: f32 = 0.06
 
 /// Distances in bytes, for squares of `step` meters from the corner `x`, `z` on.
 pub struct Edges { pub x: f32, pub z: f32, pub step: f32, pub distances: Vec<u8> }
 
 priv const NO_GROUND: f32 = -1.0e30
 
-/// Whether something can hold dirt at its foot.
+/// Whether dirt gathers at the foot of something: it is solid, and nobody pushes it around.
 priv fn Scene.stands(s: Scene, i: Instance) -> bool {
-    let mesh = s.meshes[i.mesh.to_u64()]
     let object = s.objects[i.object.to_u64()]
-    !mesh.proxy && !object.moves && !object.bends && s.materials[mesh.material.to_u64()].flags & (MATERIAL_CUTOUT | MATERIAL_BLEND | MATERIAL_FOLIAGE | MATERIAL_CLOTH) == 0
+    !s.meshes[i.mesh.to_u64()].proxy && !object.moves && !object.bends && !object.loose && s.solidity(i) == .Yes
 }
 
 pub fn Scene.find_edges(s: Scene) -> Edges {
@@ -92,7 +90,6 @@ pub fn Scene.find_edges(s: Scene) -> Edges {
             }
             if cut.len() != 2 { continue }
             let length = cut[0].distance(cut[1])
-            if length < CUT_LENGTH { continue }
             let steps = (length / (0.5 * out.step)).to_u32() + 1
             for j in 0..steps + 1 {
                 let p = cut[0].lerp(cut[1], j.to_f32() / steps.to_f32())

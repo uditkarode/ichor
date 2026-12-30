@@ -30,31 +30,34 @@ KERNEL_LINE(build_facets) {
     }
     if (m.specular_texture != NO_TEXTURE) {
         float2 size = tex_size(F.textures[m.specular_texture].t);
-        float4 s = tex_repeat(F.textures[m.specular_texture].t, ua + (d1 + d2) / 3.0f, max(0.0f, 0.5f * log2(max(texels * 15.0f * size.x * size.y, 1e-6f))));
+        Texels at = { ua + (d1 + d2) / 3.0f, float2(0.0f), float2(0.0f), texels * 15.0f, 1.0f };
+        at = placed(F, m, PLACED_SPECULAR, at);
+        float4 s = tex_repeat(F.textures[m.specular_texture].t, at.uv, max(0.0f, 0.5f * log2(max(at.density * size.x * size.y, 1e-6f))));
         spec = s.rgb;
         gloss = s.a;
     }
     base *= m.base;
-    float skin = (m.flags & MATERIAL_PERSON) != 0u && m.specular_texture != NO_TEXTURE ? spec.g : 0.0f;
+    float skin = skin_of(m, spec.g);
     base = dyed(m, base, skin);
     // `below` is what the layer under varnish mirrors.
     float3 diffuse, f0, below;
     float rough = m.roughness;
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = m.specular.x * spec.b;
-        if ((m.flags & MATERIAL_PERSON) != 0u) { metal = 0.0f; rough = person_roughness(m, spec.r, spec.g); }
+        if ((m.flags & MATERIAL_PERSON) != 0u) { metal = 0.0f; rough = person_roughness(m, spec.r, spec.g, 1.0f - gloss); }
         else rough *= spec.g;
         diffuse = base * (1.0f - metal);
         f0 = mix(float3(m.specular.y), base, metal);
         below = base * metal;
     } else {
         f0 = max(m.specular * spec, float3(0.02f));
-        below = f0 * smoothstep(0.06f, 0.2f, max3(f0));
+        below = f0 * metal_in(f0);
         diffuse = base * (1.0f - max3(f0));
         rough = 1.0f - (1.0f - rough) * gloss;
     }
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); f0 = max(f0, float3(0.04f)); }
-    bool woven = is_cloth(fabric_at(F, m, ua + (d1 + d2) / 3.0f)) && skin < 0.5f;
+    uint fabric = fabric_at(F, m, ua + (d1 + d2) / 3.0f);
+    bool woven = is_cloth(fabric) && skin < 0.5f;
     if (woven) { f0 = float3(0.0f); diffuse = base; }
     f0 = mix(f0, below, m.coat);
     under_varnish(f0, rough, m.coat, m.coat_roughness);
@@ -68,19 +71,24 @@ KERNEL_LINE(build_facets) {
         diffuse = land_mean_at(F, at, area > 0.0f ? abs(n.y) / area : 1.0f, m.depth > 0.5f);
         if (F.land_map != NO_TEXTURE) land_by_water(F, at, diffuse, rough, f0);
     }
-    if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
-    if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area));
-    if ((m.flags & MATERIAL_CLOTH) != 0u) diffuse *= 1.0f - CLOTH_PASSES;
+    if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(F, diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
+    if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), (m.flags & MATERIAL_ROAD) != 0u);
+    bool thin = passes_light(m);
+    if (thin) {
+        float3 back;
+        f0 = thin_spread(m, fabric, diffuse, back);
+        diffuse = back;
+    }
     if ((m.flags & MATERIAL_FOLIAGE) != 0u) {
         float3 on_plant = leaf_place(F, i, push.a, v, float2(1.0f / 3.0f));
         diffuse = (m.flags & MATERIAL_GROWN) != 0u ? grown_color(diffuse, ua + (d1 + d2) / 3.0f, on_plant, sqrt(area)) : leaf_color(diffuse, on_plant, sqrt(area));
     }
     Facet f;
-    f.diffuse = pack_color(diffuse, float((m.flags & MATERIAL_PASSES) | (is_matte(m, skin) && !woven ? PIXEL_MATTE : 0u)) / 255.0f);
+    f.diffuse = pack_color(diffuse, float((m.flags & MATERIAL_PASSES) | (thin ? MATERIAL_CLOTH : 0u) | (is_matte(m, skin) && !woven ? PIXEL_MATTE : 0u)) / 255.0f);
     f.f0 = pack_color(f0, rough);
     if (i.first_light < UNLISTED) f.diffuse |= FACET_LAMP << 24;
     uint at = F.first_facet[push.a] + px.x;
-    if (push.a < F.first_figure) {
+    if (push.a < F.first_sheet) {
         RigidFacet r;
         r.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
         r.colors = f;

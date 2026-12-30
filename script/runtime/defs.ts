@@ -3,41 +3,55 @@ import type { Scene } from "./areas.js"
 import type { Travel } from "./carriers.js"
 import { Refusal } from "./refusal.js"
 import type { CameraDef } from "./camera.js"
+import { isCloth } from "./cloth.js"
+import type { ClothDef } from "./cloth.js"
 import type { PoseEffect } from "./effects.js"
 import type { LandFacts } from "./land.js"
 import type { V3 } from "./host.js"
+import type { ThingFacts } from "./facts.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
+import type { PersonBody } from "./figures.js"
+import type { GarmentFacts } from "./clothes.js"
 import type { Drives } from "./vehicles.js"
-import type { WornPlace } from "./worn.js"
+import type { Aim } from "./shots.js"
+import type { Worn, WornPlace } from "./worn.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
 export type Rule = (event: any) => void
-export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number }
+export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number; fabric?: string; color?: string; fastened?: Record<string, number | boolean> }
 
-export interface KindDef {
-  model: string | { box: V3; color?: string }
+export interface KindDef extends ThingFacts {
+  model: string | { box: V3; color?: string } | ClothDef
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   body?: "still" | "loose" | "thin" | "flying"
-  weight?: number
   most?: number
-  aim?: boolean | { muzzle?: V3; grip?: V3; rest?: V3 }
-  carry?: boolean | "one_hand" | "two_hands" | "by_handle"
-  worn?: WornPlace | { on: WornPlace; shift?: V3 }
+  names?: readonly string[]
+  forms?: readonly string[]
+  shows?: readonly string[]
+  aim?: Aim
+  target?: boolean
+  carry?: boolean
+  worn?: WornPlace | Worn
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
   travel?: (event: any) => Travel
-  drives?: boolean | Drives
-  climb?: boolean
+  drives?: boolean | Partial<Drives>
+  climb?: boolean | "ladder" | "rope"
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }
+/** A garment by its name, or with what is different about it on this person. */
+export type WearDef = string | { garment: string; dye?: string; tucked?: boolean }
 export interface CharacterDef {
   figure: string
+  wear?: readonly WearDef[]
+  wardrobe?: readonly string[]
   most?: number
+  names?: readonly string[]
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   walk?: number
@@ -51,8 +65,8 @@ export interface CharacterDef {
   events?: Record<string, Rule>
 }
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
-export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
-export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
+export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: readonly string[]; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
+export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; effects?: boolean; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
   base?: string
@@ -75,11 +89,13 @@ export interface ChoiceDef { text: string; if?: (event: any) => boolean; do?: Ru
 export interface StepDef { says: string | Line | readonly Line[]; do?: Rule; choices?: ChoiceDef[]; next?: string | ((event: any) => string | null) }
 export interface DialogueDef { with: string; start?: string; steps: Record<string, StepDef>; end?: Rule; camera?: "cuts" | "stays" }
 /** What a game says about a material of a model file, by its name there. */
-export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string }>>
-export interface ModelDef { size: V3; file?: string; turn?: number; materials?: FileMaterials; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
+export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string; readonly threads?: string; readonly bolt?: readonly number[]; readonly thin?: boolean; readonly pictures?: Readonly<Record<string, string>>; readonly normal?: string; readonly alpha?: string; readonly bright?: number; readonly vertex_colors?: boolean }>>
+export interface ModelDef extends ThingFacts { size: V3; file?: string; origin?: "middle" | "file"; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; vessel?: boolean; body?: "thin"; drives?: Drives; climb?: "ladder" | "rope"; hinge?: "middle" | "left" | "right"; top?: number; credit?: string; placeholder?: boolean }
 /** The name of a material, or what it is made of. */
-export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; glow?: number; beam?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
-export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean }
+export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; thin?: boolean; glow?: number; beam?: number; grain?: boolean; grip?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
+export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
+/** What the engine shows of a game by itself. */
+export type EngineLine = "prompt" | "message" | "lines"
 /** What a file in texts/ has. `main` is the one that says which texts there are. */
 export interface TextsDef { main: boolean; all: Record<string, string | ((...given: never[]) => string)> }
 export interface TestDef { place: string; within?: number; timeout?: number; play(event: any): void; always?: (event: any) => boolean }
@@ -90,8 +106,8 @@ export type Made =
   | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef } | { of: "base"; def: Scene }
 
 export const game = (def: GameDef): Made => ({ of: "game", def })
-/** What is worn can be taken, too. */
-export const kind = (def: KindDef): Made => ({ of: "kind", def: def.worn && !def.carry ? { ...def, carry: true } : def })
+/** What is worn can be taken, too, and a cloth is in nobody's way. */
+export const kind = (def: KindDef): Made => ({ of: "kind", def: isCloth(def.model) ? { body: "thin", ...def } : def.worn && !def.carry ? { ...def, carry: true } : def })
 export const character = (def: CharacterDef): Made => ({ of: "character", def })
 export const place = (def: PlaceDef): Made => ({ of: "place", def })
 export const model = (def: ModelDef): Made => ({ of: "model", def })
@@ -120,12 +136,14 @@ export interface Files {
   characters: Map<string, CharacterDef>
   places: Map<string, PlaceDef>
   models: Map<string, ModelDef>
+  /** The names of the clips in the files of these models. */
+  clips_there: Map<string, readonly string[]>
+  /** Where the middle of the bottom of a model is from the origin of its file, for those with `origin: "file"`. */
+  origins: Map<string, V3>
   materials: Map<string, MaterialDef>
   /** Its own scenes to build places on. */
   bases: Map<string, Scene>
   screens: Map<string, ScreenDef>
-  /** What the screens show of what the engine has for them: "prompt", "message" and "lines". */
-  shows: ReadonlySet<string>
   tests: Map<string, TestDef>
   cutscenes: Map<string, CutsceneDef>
   dialogues: Map<string, DialogueDef>
@@ -134,8 +152,13 @@ export interface Files {
   recordings: Map<string, Recording>
   /** The movements in assets/clips. */
   clips: Map<string, ClipFacts>
+  /** Those of the figures that are people. */
+  people?: Record<string, PersonBody>
   /** The figures that are animals. */
   animals?: Record<string, AnimalBody>
+  /** What there is to wear, and the figures that garments fit. */
+  garments: Record<string, GarmentFacts>
+  bodies: readonly string[]
   /** By the short names of their languages. */
   texts: Map<string, TextsDef>
 }
@@ -157,7 +180,7 @@ const LONGEST_TIMEOUT = 120
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), bases: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
+  const files: Files = { game: { title: "", first: "" }, garments: {}, bodies: [], kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), clips_there: new Map(), origins: new Map(), materials: new Map(), bases: new Map(), screens: new Map(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]

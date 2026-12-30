@@ -2,27 +2,20 @@
 /// once by a clip of the library or of a game.
 namespace ichor.people
 
-/// `Arms` is above the waist, and the legs walk meanwhile. `Low` is a pose of someone who stays, who keeps low when they walk. `Along` goes
-/// on as far as they move over the ground, and `Up` as far as they move up or down. `Stays` goes on by itself.
-@derive(Copy, Eq, Show) pub enum Way { Arms, Low, Along, Up, Stays }
+/// `way` is what the clip says about how the body goes on in it. `clip` is a number in `Cast.moves`, and `still` that of someone who does not
+/// move, when there is one. `aims` is for the clips of those who aim: see `Actor.stance_of_aim`.
+@derive(Copy) pub struct Stance { pub way: ichor.scene.Way, pub clip: u64, pub still: Option<u64> = .None, pub aims: bool = false }
 
-/// `clip` is a number in `Cast.moves`, and `still` that of someone who does not move, when there is one. `aims` is for the clips of those who
-/// aim: see `Actor.stance_of_aim`.
-@derive(Copy) pub struct Stance { pub way: Way, pub clip: u64, pub still: Option<u64> = .None, pub aims: bool = false }
+/// Those of the library. Their clips have the same names with `stance_` before them.
+const STANCES: [str; 8] = ["block", "crouch", "crawl", "climb", "swim", "push", "drive", "ride"]
 
-priv const STANCES: [(str, Way); 8] = [
-    ("block", .Arms), ("crouch", .Low), ("crawl", .Along), ("climb", .Up), ("swim", .Along), ("push", .Along), ("drive", .Stays), ("ride", .Stays)
-]
+priv fn is_ours(name: str) -> bool { STANCES.any(|s| s == name) }
 
-/// The stance of that name for someone of this kind: one of the library, or a clip of the game.
+/// The stance of that name for someone of this kind: one of the library, or a clip of the game that says the way of a stance.
 pub fn Cast.stance(c: Cast, kind: u64, name: str) -> Option<Stance> {
-    for s in STANCES {
-        if s.0 != name { continue }
-        let .Some(clip) = c.find(kind, "stance_$name") else { return .None }
-        return .Some(Stance { way: s.1, clip, still: if name == "swim" { c.find(kind, "stance_float") } else { .None } })
-    }
-    let .Some(clip) = c.find(kind, name) else { return .None }
-    .Some(Stance { way: if c.moves[clip].clip.speed > 0.0 { .Along } else { .Stays }, clip })
+    let .Some(clip) = c.find(kind, if is_ours(name) { "stance_$name" } else { name.clone() }) else { return .None }
+    let .Some(way) = c.moves[clip].way else { return .None }
+    .Some(Stance { way, clip, still: if name == "swim" { c.find(kind, "stance_float") } else { .None } })
 }
 
 /// The number of the clip that someone does once under that name: one of the library, or a clip of the game.
@@ -31,8 +24,8 @@ pub fn Cast.done_by(c: Cast, kind: u64, name: str) -> Option<u64> {
     c.find(kind, name)
 }
 
-/// Whether their weight is not on their feet, so that these go where the clip has them. Whoever pushes something walks.
-priv fn Stance.is_loose(s: Stance, c: Cast) -> bool { match s.way { .Arms | .Low => false, .Along => !c.moves[s.clip].clip.name.ends_with("push"), _ => true } }
+/// Whether their weight is not on their feet, so that these go where the clip has them.
+priv fn Stance.is_loose(s: Stance) -> bool { match s.way { .Arms | .Low | .Walks => false, _ => true } }
 
 /// How much of the pose is that of a clip in which they are down already.
 fn Actor.crouches(a: Actor) -> f32 {
@@ -88,14 +81,14 @@ fn Actor.take_stance(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, go
     a.carriage.much = if fresh { to } else { a.carriage.much + std.f32.clamp(to - a.carriage.much, -dt / GETS_IN, dt / GETS_IN) }
     let .Some(x) = a.carriage.last else { return }
     let much = soft(a.carriage.much)
-    a.carriage.loose = if x.is_loose(c) { much } else { 0.0 }
+    a.carriage.loose = if x.is_loose() { much } else { 0.0 }
     if a.carriage.much <= 0.0 {
         a.carriage = Carriage {}
         return
     }
     let k = c.kinds[a.kind]
     let clip = c.moves[x.clip].clip
-    let v = match x.way { .Up => if dt > 0.0 { rises / dt } else { 0.0 }, .Along => a.pace, _ => 0.0 }
+    let v = match x.way { .Up => if dt > 0.0 { rises / dt } else { 0.0 }, .Along | .Walks => a.pace, _ => 0.0 }
     let moves: f32 = if clip.speed > 0.0 { std.f32.min(v.abs() / (clip.speed * MOVES), 1.0) } else { 0.0 }
     a.carriage.moves += (moves - a.carriage.moves) * part(6.0, dt)
     a.carriage.time += dt
@@ -107,6 +100,11 @@ fn Actor.take_stance(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, go
         .Arms => lay_over(k, mut poses, over, much, if a.seat is .Some(_) { 0.0 } else { much * (1.0 - going) })
         .Low => ichor.scene.mix_poses(mut poses, over, much * (1.0 - going))
         _ => ichor.scene.mix_poses(mut poses, over, much)
+    }
+    let legs = match x.way { .Arms => if a.seat is .Some(_) { 0.0 } else { much * (1.0 - going) }, .Low => much * (1.0 - going), _ => much }
+    if legs > 0.5 {
+        a.legs = Legs { clip: x.clip, at: a.carriage.phase * clip.seconds }
+        if x.way == .Walks { a.raise(k, over) }
     }
 }
 
@@ -157,8 +155,6 @@ pub fn Carriage.keep(mut s: Carriage, mut t: ichor.scene.Tape) {
     s.pitch.keep(mut t)
 }
 
-priv const WAYS: [Way; 5] = [.Arms, .Low, .Along, .Up, .Stays]
-
 fn stance_on(mut t: ichor.scene.Tape, mut x: Option<Stance>) {
     let has = x is .Some(_)
     let s = x ?? Stance { way: .Stays, clip: 0 }
@@ -168,9 +164,9 @@ fn stance_on(mut t: ichor.scene.Tape, mut x: Option<Stance>) {
         return
     }
     let n: u64 = 0
-    for i in 0..WAYS.len() { if WAYS[i] == s.way { n = i } }
-    t.choice(mut n, WAYS.len())
-    s.way = WAYS[n]
+    for i in 0..ichor.scene.WAYS_ON.len() { if ichor.scene.WAYS_ON[i].1 == s.way { n = i } }
+    t.choice(mut n, ichor.scene.WAYS_ON.len())
+    s.way = ichor.scene.WAYS_ON[n].1
     t.long(mut s.clip)
     let rests = s.still is .Some(_)
     let still = s.still ?? 0

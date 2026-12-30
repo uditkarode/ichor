@@ -1,8 +1,13 @@
 /// Buffers and images, and how data gets to them.
 namespace ichor.vulkan
 
-@repr(C) @derive(Copy) priv struct Held { state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64, batch: u64 = 0 }
-@repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: u64, view_: u64, index: u32, mips: u32, format: u32, batch: u64 }
+@repr(C) @derive(Copy) priv struct Held {
+    state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64, batch: u64 = 0
+    /// The CPU and device addresses include the offset. Commands
+    /// that take the Vulkan buffer handle need the offset separately.
+    page: u64 = 0, offset: u64 = 0
+}
+@repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: ImageMemory, view_: u64, index: u32, mips: u32, format: u32, batch: u64 }
 
 /// `VkFormat`. No card writes to sRGB images, so those are kept as linear light in half floats.
 priv fn image_format(f: ichor.gpu.Format, storage: bool) -> u32 {
@@ -31,18 +36,21 @@ priv fn image_format(f: ichor.gpu.Format, storage: bool) -> u32 {
 /// Sampled, and copied from and to.
 priv const IMAGE_READ: u32 = 7
 priv const IMAGE_WRITE: u32 = 8
-/// Allocates memory for a buffer or an image. Takes the first of the `wanted` kinds that it can use and that has room.
-fn State.allocate(s: State, mut d: Desk, requirements: u64, wanted: [u32]) -> Option<u64> needs { Sys, Call, std.Unsafe } {
-    let size: u64 = load(requirements)
-    let bits: u32 = load(requirements + 16)
+/// The memory and the first of the requested kinds that had room.
+fn State.allocate(s: State, mut d: Desk, size: u64, bits: u32, wanted: [u32], next: u64) -> Option<(u64, u32)> needs { Sys, Call, std.Unsafe } {
     let count: u32 = load(s.memory_kinds)
     let out = d.result()
     for flags in wanted {
         for i in 0..count {
             let has: u32 = load(s.memory_kinds + 4 + i.to_u64() * 8)
             if (bits >> i) & 1 == 0 || has & flags != flags { continue }
-            let next = d.put(AllocateFlags {})
-            if Call.c4(s.calls.allocate, s.device, d.put(AllocateInfo { next, size, memory_type: i }), 0, out) == 0 { return .Some(load(out)) }
+            let info = d.put(AllocateInfo { next, size, memory_type: i })
+            let result = Call.c4(s.calls.allocate, s.device, info, 0, out)
+            if result == 0 { return .Some((load(out), flags)) }
+            // Reclaim the empty pages on device memory or allocation pressure.
+            if (result == -2 || result == -10) && s.discard_pages() {
+                if Call.c4(s.calls.allocate, s.device, info, 0, out) == 0 { return .Some((load(out), flags)) }
+            }
         }
     }
     .None
@@ -55,15 +63,18 @@ fn State.buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32], usage: u32) ->
     let buffer: u64 = load(out)
     let requirements = d.room(24, 8)
     let _ = Call.c3(s.calls.buffer_needs, s.device, buffer, requirements)
-    let .Some(memory) = s.allocate(mut d, requirements, wanted) else {
+    let next = d.put(AllocateFlags {})
+    let .Some((memory, flags)) = s.allocate(mut d, load(requirements), load(requirements + 16), wanted, next) else {
         let _ = Call.c3(s.calls.delete_buffer, s.device, buffer, 0)
         fail failed("a buffer of $size bytes", -2)
     }
     let result = Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0)
     let mapped: u64 = 0
-    if result == 0 && wanted[0] & 2 != 0 {
+    if result == 0 && flags & FOR_HOST == FOR_HOST {
         result = Call.c6(s.calls.map, s.device, memory, 0, FOREVER, 0, out)
-        mapped = load(out)
+        if result == 0 { mapped = load(out) }
+        // A private page can still be initialized through staging.
+        else if result != LOST && wanted[wanted.len() - 1] & FOR_HOST == 0 { result = 0 }
     }
     if result < 0 {
         let _ = Call.c3(s.calls.delete_buffer, s.device, buffer, 0)
@@ -74,47 +85,185 @@ fn State.buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32], usage: u32) ->
     Held { state: 0, buffer, memory, mapped, address, size }
 }
 
-fn State.drop_buffer(s: State, h: Held) needs { Call } {
+fn State.drop_buffer(s: State, h: Held) needs { Sys, Call, std.Unsafe } {
+    if h.page != 0 && !s.life.last_slice(h) { return }
     let _ = Call.c3(s.calls.delete_buffer, s.device, h.buffer, 0)
     let _ = Call.c3(s.calls.free, s.device, h.memory, 0)
 }
 
-/// Commands for filling buffers and textures. They run before the next order begins.
-fn State.uploads(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
+/// Consecutive uploads between two buffers can share one Vulkan
+/// command. Extend either end of the destination span without
+/// overlap. Leave copies within one buffer separate.
+@derive(Copy) priv struct Copies {
+    from_: u64 = 0, to: u64 = 0, first: u64 = 0, end: u64 = 0, count: u64 = 0
+}
+
+fn joins_copy(c: Copies, from_: u64, to: u64, at: u64, size: u64) -> bool {
+    c.from_ == from_ && c.to == to && from_ != to && c.count < 256 && (at >= c.end || at + size <= c.first)
+}
+
+test "Vulkan copies can grow either end of a disjoint destination span" {
+    let c = Copies { from_: 1, to: 2, first: 80, end: 128, count: 1 }
+    assert joins_copy(c, 1, 2, 128, 4) && joins_copy(c, 1, 2, 160, 4)
+    assert joins_copy(c, 1, 2, 64, 16) && joins_copy(c, 1, 2, 0, 4)
+    assert !joins_copy(c, 1, 2, 64, 20) && !joins_copy(c, 1, 2, 124, 8)
+    assert !joins_copy(c, 1, 2, 0, 160) && !joins_copy(c, 1, 2, 92, 4)
+    assert !joins_copy(c, 3, 2, 128, 4) && !joins_copy(c, 1, 3, 128, 4)
+    let same = Copies { to: 1, ..c }
+    assert !joins_copy(same, 1, 1, 128, 4)
+    let full = Copies { count: 256, ..c }
+    assert !joins_copy(full, 1, 2, 160, 4)
+}
+
+/// Staged writes to different mip levels of the same image can share
+/// one copy. The bit for a level keeps two parts of a large upload
+/// separate, even when rows straddle a boundary in staging memory.
+@repr(C) @derive(Copy) struct MipCopies {
+    buffer: u64 = 0, image: u64 = 0
+    count: u32 = 0, levels: u32 = 0
+}
+
+priv fn MipCopies.accepts(c: MipCopies, buffer: u64, image: u64, mip: u32) -> bool {
+    c.buffer == buffer && c.image == image && (c.levels & (1u32 << mip)) == 0
+}
+
+test "staged mips can be out of order but must be disjoint and share both handles" {
+    let b = MipCopies { buffer: 7, image: 8, count: 2, levels: 0x8000_0004 }
+    assert b.accepts(7, 8, 0) && b.accepts(7, 8, 4)
+    assert !b.accepts(7, 8, 2) && !b.accepts(7, 8, 31)
+    assert !b.accepts(7, 12, 0) && !b.accepts(12, 8, 1)
+}
+
+fn State.copy_mips(s: State, mut m: Moving) needs { Call, std.Unsafe } {
+    let c = m.copies
+    if c.count == 0 { return }
+    let commands = load<Order>(s.uploader()).commands
+    let _ = Call.c6(s.calls.copy_to_image, commands, c.buffer, c.image, LAYOUT_GENERAL, c.count.to_u64(), s.regions)
+    m.copies = MipCopies {}
+}
+
+fn State.add_mip(s: State, mut d: Desk, buffer: u64, p: Picture, part: BufferImageCopy) needs { Call, Sys, std.Unsafe } {
     let m: Moving = load(s.moving)
-    if m.uploading == 0 {
-        s.start(mut d, s.uploader())
+    let mip = part.layers.mip
+    if !m.copies.accepts(buffer, p.image, mip) {
+        let commands = s.uploads(mut d)
+        if p.mips == 1 {
+            let _ = Call.c6(s.calls.copy_to_image, commands, buffer, p.image, LAYOUT_GENERAL, 1, d.put(part))
+            return
+        }
+        m = load(s.moving)
+        m.copies = MipCopies { buffer, image: p.image }
+    }
+    store(s.regions + m.copies.count.to_u64() * std.mem.size_of<BufferImageCopy>(), part)
+    m.copies.levels |= 1u32 << mip
+    m.copies.count += 1
+    store(s.moving, m)
+}
+
+/// Moving.uploading is zero when idle, one when recording, or
+/// WRITING with writes still to make visible, and SENT until
+/// the uploader and its staging space can be reused.
+priv const WRITING: u32 = 2
+priv const SENT: u32 = 3
+
+/// The next batch needs both the command buffer and the staging space.
+fn State.ready_uploads(s: State, mut d: Desk) -> Moving needs { Sys, Call, std.Unsafe } {
+    let m: Moving = load(s.moving)
+    if m.uploading != SENT { return m }
+    s.flush(mut d)
+    load(s.moving)
+}
+
+/// Fills and clears of new resources can overlap until their first
+/// use or the end of the batch.
+fn State.writes(s: State, mut d: Desk) -> u64 needs { Sys, Call, std.Unsafe } {
+    let m = s.ready_uploads(mut d)
+    if m.uploading == 0 { s.start(mut d, s.uploader()) }
+    if m.uploading != WRITING {
+        m.uploading = WRITING
+        store(s.moving, m)
+    }
+    load<Order>(s.uploader()).commands
+}
+
+/// A build may use the buffers just filled. A copy into a texture
+/// may replace its clear. Wait for all those writes together.
+fn State.uploads(s: State, mut d: Desk) -> u64 needs { Sys, Call, std.Unsafe } {
+    let m = s.ready_uploads(mut d)
+    if m.uploading == 0 { s.start(mut d, s.uploader()) }
+    let commands = load<Order>(s.uploader()).commands
+    if m.uploading != 1 || m.layouts.count != 0 || m.copies.count != 0 {
+        s.copy_mips(mut m)
+        s.set_layouts(mut d, mut m)
+        if m.uploading == WRITING { s.barrier(mut d, commands) }
         m.uploading = 1
         store(s.moving, m)
     }
-    let o: Order = load(s.uploader())
-    o.commands
+    commands
+}
+
+priv fn State.send_uploads(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Unsafe } {
+    s.copy_mips(mut m)
+    s.set_layouts(mut d, mut m)
+    s.set_views(mut d, mut m)
+    s.send(mut d, s.uploader())
+    if m.trouble == 0 { m.trouble = load<Order>(s.uploader()).trouble }
+    m.uploading = SENT
+}
+
+/// The frame follows these commands on the same queue. Wait upon
+/// reuse, except for large batches whose temporary blocks go back now.
+fn State.submit_uploads(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
+    if load<UploadBlock>(s.staging).next != 0 { s.finish_uploads(mut d); return }
+    let m: Moving = load(s.moving)
+    if m.uploading == 0 || m.uploading == SENT { return }
+    s.send_uploads(mut d, mut m)
+    store(s.moving, m)
 }
 
 fn State.flush(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
     let m: Moving = load(s.moving)
     if m.uploading == 0 { return }
-    s.send(mut d, s.uploader())
+    if m.uploading != SENT { s.send_uploads(mut d, mut m) }
     s.finish(mut d, s.uploader())
-    let o: Order = load(s.uploader())
     m.uploading = 0
     m.batch += 1
     m.staged = 0
     m.staging_at = 0
-    if m.trouble == 0 { m.trouble = o.trouble }
+    if m.trouble == 0 { m.trouble = load<Order>(s.uploader()).trouble }
     store(s.moving, m)
+}
+
+priv fn uploading_batch(m: Moving, batch: u64) -> bool {
+    m.uploading != 0 && m.batch == batch
+}
+
+test "freeing an upload waits for its own batch even after submission" {
+    let m = Moving { batch: 3 }
+    assert !uploading_batch(m, 3)
+    for status in [1u32, WRITING, SENT] {
+        m.uploading = status
+        assert uploading_batch(m, 3)
+        assert !uploading_batch(m, 2) && !uploading_batch(m, 0)
+    }
 }
 
 /// Replacing a set of pictures used to submit and wait for each new one
 /// before destroying the old one. Only flush a batch that touches the old
-/// resource. Uploads are synchronous, frames and presentations are not.
+/// resource, even if those uploads are already on their way.
 fn State.before_free(s: State, batch: u64) needs { Sys, Call, std.Unsafe } {
     let m: Moving = load(s.moving)
-    if m.uploading != 0 && m.batch == batch {
+    if uploading_batch(m, batch) {
         let d = s.desk()
         s.flush(mut d)
-        m = load(s.moving)
     }
+    s.wait_if_busy()
+}
+
+/// Waiting on the most recent frame fence already covers the earlier
+/// submissions, including any handover to the denoiser.
+fn State.wait_if_busy(s: State) needs { Call, std.Unsafe } {
+    let m: Moving = load(s.moving)
     if m.busy != 0 && Call.c1(s.calls.wait_idle, s.device) == 0 {
         m.busy = 0
         store(s.moving, m)
@@ -126,39 +275,54 @@ fn State.before_free(s: State, batch: u64) needs { Sys, Call, std.Unsafe } {
 @repr(C) @derive(Copy) priv struct UploadBlock {
     held: Held
     next: u64 = 0
-    room: u64 = STAGING_EXTRA
+    room: u64
+}
+
+/// Even if the next allocation fails, a whole row of the widest
+/// RGBA32F texture must fit after flushing. A power of two keeps
+/// the last block of a full batch at least as big as the first.
+fn first_upload_block(side: u32) -> u64 {
+    let size = 256 * 1024u64
+    while size < side.to_u64() * 16 && size < STAGING_STEP { size *= 2 }
+    size
 }
 
 /// Small assets grow the batch by doubling. A large image level or mesh can
 /// get all the remaining room at once, up to the same 128 MiB total.
 priv fn next_upload_block(size: u64, wanted: u64, room: u64) -> u64 {
     let need = std.num.max(size * 2, std.num.min(wanted, room))
-    std.num.min(room, (need + STAGING_BYTES - 1) / STAGING_BYTES * STAGING_BYTES)
+    std.num.min(room, (need + STAGING_STEP - 1) / STAGING_STEP * STAGING_STEP)
 }
 
 test "staging grows on demand within the batch budget" {
     let mb = 1048576u64
-    assert next_upload_block(STAGING_BYTES, 4, STAGING_EXTRA) == 8 * mb
-    assert next_upload_block(STAGING_BYTES, 13 * mb, STAGING_EXTRA) == 16 * mb
-    assert next_upload_block(STAGING_BYTES, 512 * mb, STAGING_EXTRA) == STAGING_EXTRA
+    assert first_upload_block(16384) == 256 * 1024
+    assert first_upload_block(32768) == 512 * 1024
+    assert next_upload_block(STAGING_STEP, 4, STAGING_LIMIT) == 8 * mb
+    assert next_upload_block(STAGING_STEP, 13 * mb, STAGING_LIMIT) == 16 * mb
     assert next_upload_block(32 * mb, 1, 4 * mb) == 4 * mb
-    let room = STAGING_EXTRA
-    let size = STAGING_BYTES
-    while room > 0 {
-        size = next_upload_block(size, 4, room)
-        assert size >= STAGING_BYTES && size <= room
-        room -= size
+    for side in [4096u32, 16384, 32768, 65536, 131072, 262144] {
+        let first = first_upload_block(side)
+        assert first >= side.to_u64() * 16
+        let room = STAGING_LIMIT - first
+        assert next_upload_block(first, 512 * mb, room) == room
+        let size = first
+        while room > 0 {
+            size = next_upload_block(size, 4, room)
+            assert size >= first && size <= room
+            room -= size
+        }
+        assert next_upload_block(size, 4, room) == 0
     }
-    assert next_upload_block(size, 4, room) == 0
 }
 
 /// The buffer, mapped address, offset and number of whole words or image rows
 /// that fit. A full batch or a failed allocation simply starts a new batch.
 fn State.stage(s: State, mut d: Desk, left: u64, unit: u64) -> (u64, u64, u64, u64) needs { Sys, Call, std.Unsafe } {
-    assert unit > 0 && unit <= STAGING_BYTES
-    let m: Moving = load(s.moving)
+    let m = s.ready_uploads(mut d)
     let current = if m.staging_at == 0 { s.staging } else { m.staging_at }
     let block: UploadBlock = load(current)
+    assert unit > 0 && unit <= block.held.size
     if m.staged != 0 && left > (block.held.size - m.staged) / unit {
         if block.next == 0 && block.room > 0 {
             let add = next_upload_block(block.held.size, left * unit, block.room)

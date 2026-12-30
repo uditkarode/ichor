@@ -21,16 +21,19 @@ KERNEL(unit_normals) {
     F.texels[at] = c.x | (c.y << 8) | (c.z << 16) | (uint(v.w) << 24);
 }
 
-// The next smaller mip of the one that begins at the texel `push.a`, is `push.b` wide and as high as the lower half of `push.c`. It
-// goes to the texel `push.d`. The highest bit of `push.c` is set where bytes are not even steps of light.
-KERNEL(halve_picture) {
-    uint2 size = uint2(push.b, push.c & 0xffffu);
-    bool curved = (push.c >> 31) != 0u;
+// The next mip always rounds down, so only a dimension of one
+// needs its last texel twice.
+uint4 mip_inputs(uint2 size, uint2 p, uint base) {
+    uint at = base + (p.y * size.x + p.x) * 2u;
+    uint x = size.x > 1u ? 1u : 0u, y = size.y > 1u ? size.x : 0u;
+    return at + uint4(0u, x, y, x + y);
+}
+
+uint mip_texel(uint4 values, bool curved) {
     float3 sum = float3(0.0f);
     float alpha = 0.0f, all_ = 0.0f;
     for (uint k = 0u; k < 4u; k++) {
-        uint2 at = min(px * 2u + uint2(k & 1u, k >> 1), size - 1u);
-        float4 v = texel_bytes(F.texels[push.a + at.y * size.x + at.x]);
+        float4 v = texel_bytes(values[k]);
         // Texels that a cutout leaves away give little of their color.
         float share = v.w + 1.0f;
         sum += (curved ? light_of_bytes(v.xyz) : v.xyz) * share;
@@ -40,7 +43,70 @@ KERNEL(halve_picture) {
     sum /= all_;
     if (curved) sum = float3(byte_of_light(sum.x), byte_of_light(sum.y), byte_of_light(sum.z));
     uint3 c = uint3(clamp(sum + 0.5f, float3(0.0f), float3(255.0f)));
-    F.texels[push.d + px.y * max(size.x / 2u, 1u) + px.x] = c.x | (c.y << 8) | (c.z << 16) | (uint(alpha * 0.25f + 0.5f) << 24);
+    return c.x | (c.y << 8) | (c.z << 16) | (uint(alpha * 0.25f + 0.5f) << 24);
+}
+
+uint mip_from_picture(FRAME, uint2 size, uint2 p, uint base, bool curved) {
+    uint4 a = mip_inputs(size, p, base);
+    return mip_texel(uint4(F.texels[a.x], F.texels[a.y], F.texels[a.z], F.texels[a.w]), curved);
+}
+
+// push.a and push.d are texel offsets. push.b and the low half of
+// push.c give the size. Its high bit selects the light curve.
+KERNEL(halve_picture) {
+    uint2 size = uint2(push.b, push.c & 0xffffu);
+    uint to = push.d + px.y * max(size.x / 2u, 1u) + px.x;
+    F.texels[to] = mip_from_picture(F, size, px, push.a, (push.c >> 31) != 0u);
+}
+
+// A square of side 16 and all its smaller levels.
+#define SMALL_TEXELS (256 + 64 + 16 + 4 + 1)
+#ifndef __METAL_VERSION__
+groupshared uint small_texels[SMALL_TEXELS];
+#endif
+
+KERNEL_LINE(small_pictures) {
+#ifdef __METAL_VERSION__
+    threadgroup uint small_texels[SMALL_TEXELS];
+#endif
+    uint2 size = uint2(push.b, push.c & 0xffffu), next = max(size / 2u, uint2(1u));
+    bool curved = (push.c >> 31) != 0u;
+    // One full group makes the rest in order. Keep the same rounded
+    // bytes in the group as in the buffer that pack_picture will read.
+    uint lane = px.x, base = 0u;
+    for (uint i = lane; i < next.x * next.y; i += 64u) {
+        uint v = mip_from_picture(F, size, uint2(i % next.x, i / next.x), push.a, curved);
+        small_texels[i] = v;
+    }
+    uint out_at = push.d;
+    for (;;) {
+#ifdef __METAL_VERSION__
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+#else
+        GroupMemoryBarrierWithGroupSync();
+#endif
+        // A strip four texels wide puts the blocks of every level
+        // in file order. Repeat the edges here as pack_picture does.
+        uint2 grid = (next + 3u) / 4u;
+        uint count = grid.x * grid.y * 16u;
+        for (uint i = lane; i < count; i += 64u) {
+            uint block = i / 16u;
+            uint2 p = uint2(block % grid.x, block / grid.x) * 4u + uint2(i & 3u, (i >> 2u) & 3u);
+            p = min(p, next - 1u);
+            F.texels[out_at + i] = small_texels[base + p.y * next.x + p.x];
+        }
+        if (all(next == 1u)) break;
+        out_at += count;
+        size = next;
+        next = max(size / 2u, uint2(1u));
+        uint to = base + size.x * size.y;
+        if (lane < next.x * next.y) {
+            uint4 a = mip_inputs(size, uint2(lane % next.x, lane / next.x), base);
+            uint v = mip_texel(uint4(small_texels[a.x], small_texels[a.y], small_texels[a.z], small_texels[a.w]), curved);
+            small_texels[to + lane] = v;
+        }
+        base = to;
+    }
 }
 
 // The texels of the second part for each of the 64 ways that mode 1 parts a block, two ways to a word.
@@ -118,7 +184,12 @@ BlockLine line_for(Texels16 x, uint part, bool fine) {
             float d = dot(da, da) + dot(db, db);
             if (d < off) { off = d; l.a = wa; l.b = wb; l.low_a = la; l.low_b = lb; }
         }
+        // The same two endpoints select the same steps and fit.
+        if (round_ > 0u && all(l.a == best.a) && all(l.b == best.b) && l.low_a == best.low_a && l.low_b == best.low_b) break;
         float4 ends_a = read_end(l.a, l.low_a, fine), ends_b = read_end(l.b, l.low_b, fine);
+        // Endpoints are bytes and weights are in sixty-fourths. The
+        // bias and step are exact, and shared by every texel in the part.
+        float4 from_a = ends_a + 0.5f, slope = (ends_b - ends_a) / 64.0f;
         l.steps = uint2(0u);
         l.wrong = 0.0f;
         // Sums for the ends that would fit these steps best.
@@ -130,7 +201,7 @@ BlockLine line_for(Texels16 x, uint part, bool fine) {
             float least = 1e20f, share = 0.0f;
             for (uint k = 0u; k < many; k++) {
                 float w = float(fine ? SIXTEEN_STEPS[k] : EIGHT_STEPS[k]);
-                float4 d = floor((ends_a * (64.0f - w) + ends_b * w + 32.0f) / 64.0f) - x.t[i];
+                float4 d = floor(from_a + slope * w) - x.t[i];
                 float e = dot(d, d);
                 if (e < least) { least = e; chosen = k; share = w / 64.0f; }
             }
@@ -145,6 +216,7 @@ BlockLine line_for(Texels16 x, uint part, bool fine) {
             sum_b += x.t[i] * share;
         }
         if (l.wrong < best.wrong) best = l;
+        if (round_ == 2u) break;
         float det = aa * bb - ab * ab;
         if (abs(det) < 1e-3f || best.wrong == 0.0f) break;
         a = (sum_a * bb - sum_b * ab) / det;
@@ -173,6 +245,11 @@ void put_bits(INOUT(uint4) block, INOUT(uint) at, uint v, uint count) {
     block[word] |= v << shift;
     if (shift + count > 32u) block[word + 1u] |= v >> (32u - shift);
     at += count;
+}
+// Each anchor keeps just the low two bits of its step.
+uint drop_step_bit(uint steps, uint anchor) {
+    uint keep = (1u << (3u * anchor + 2u)) - 1u;
+    return (steps & keep) | ((steps >> 1u) & ~keep);
 }
 // Turns a line around, so that the step of the texel `anchor` is in its lower half.
 void anchor_line(INOUT(BlockLine) l, uint anchor, uint most) {
@@ -220,7 +297,11 @@ KERNEL(pack_picture) {
                 p += float3(c.x * c.y, c.y * c.z, c.z * c.x);
             }
             float off = off_line(count, s, q, p) + off_line(16.0f - count, sum - s, squares - q, products - p);
-            if (off < least) { least = off; way = k; }
+            if (off < least) {
+                least = off;
+                way = k;
+                if (off == 0.0f) break;
+            }
         }
         uint part = (BLOCK_PARTS[way >> 1] >> ((way & 1u) * 16u)) & 0xffffu;
         BlockLine first = line_for(x, part ^ 0xffffu, false), second = line_for(x, part, false);
@@ -238,7 +319,19 @@ KERNEL(pack_picture) {
             }
             put_bits(block, bits, first.low_a, 1u);
             put_bits(block, bits, second.low_a, 1u);
-            for (uint i = 0u; i < 16u; i++) put_bits(block, bits, ((part >> i) & 1u) != 0u ? step_of(second.steps, i) : step_of(first.steps, i), i == 0u || i == anchor ? 2u : 3u);
+            // Pack eight steps in each word before dropping the two
+            // unused bits, so that only one offset depends on the anchor.
+            uint2 steps = uint2(0u);
+            for (uint i = 0u; i < 8u; i++) {
+                uint a = ((part >> i) & 1u) != 0u ? second.steps.x : first.steps.x;
+                uint b = ((part >> (i + 8u)) & 1u) != 0u ? second.steps.y : first.steps.y;
+                steps |= ((uint2(a, b) >> (i * 4u)) & 7u) << (i * 3u);
+            }
+            if (anchor < 8u) steps.x = drop_step_bit(steps.x, anchor);
+            else steps.y = drop_step_bit(steps.y, anchor - 8u);
+            steps.x = drop_step_bit(steps.x, 0u);
+            put_bits(block, bits, steps.x, anchor < 8u ? 22u : 23u);
+            put_bits(block, bits, steps.y, anchor < 8u ? 24u : 23u);
         }
     }
     if (bits == 0u) {
@@ -249,8 +342,10 @@ KERNEL(pack_picture) {
             put_bits(block, bits, whole.b[c], 7u);
         }
         put_bits(block, bits, whole.low_a, 1u);
-        put_bits(block, bits, whole.low_b, 1u);
-        for (uint i = 0u; i < 16u; i++) put_bits(block, bits, step_of(whole.steps, i), i == 0u ? 3u : 4u);
+        // All but the first step are already in place. Its high
+        // bit is zero, leaving one bit for the second endpoint.
+        block.z = (whole.steps.x & ~15u) | ((whole.steps.x & 7u) << 1u) | whole.low_b;
+        block.w = whole.steps.y;
     }
     uint to = push.d + (px.y * ((push.b + 3u) / 4u) + px.x) * 4u;
     for (uint i = 0u; i < 4u; i++) F.blocks[to + i] = block[i];

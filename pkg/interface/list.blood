@@ -79,8 +79,9 @@ priv const FONTS: [str; 6] = ["sans", "sans_bold", "serif", "serif_bold", "mono"
 /// Reads the fonts from their folder, and those in `more`, which are numbered after them. Pictures are numbered in their order here.
 pub fn Interface.new(fonts: str, pictures: [image.Image], more: [str] = []) -> Interface needs { std.sys.Fs } fails { BadFont, std.sys.IoError } {
     let all: Vec<Font> = []
-    for name in FONTS { all.push(Font.new(std.sys.Fs.read(std.path.join(fonts, "$name.ttf"))?)?) }
-    for path in more { all.push(Font.new(std.sys.Fs.read(path)?)?) }
+    let files = [std.path.join(fonts, "$name.ttf") for name in FONTS]
+    for path in more { files.push(path.clone()) }
+    for path in files { all.push(try { Font.new(std.sys.Fs.read(path)?)? } catch { BadFont { why } => fail BadFont { why: "$path: $why" }, _ => ? }) }
     Interface { fonts: move all, pictures: [picture_of(p) for p in pictures], letters: Map.new(), covers: [] }
 }
 

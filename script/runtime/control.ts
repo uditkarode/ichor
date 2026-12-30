@@ -3,6 +3,7 @@
  * and ways that the player walks by themselves. Each tick becomes an input as it is in first person, which world.ts carries out.
  */
 import { hasPointer, isBodiless, looksOn, pointed } from "./camera.js"
+import { wheel } from "./cloth.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -12,8 +13,8 @@ import type { Input, PersonState, ThingState, World } from "./world.js"
 
 /** A way that the player walks by themselves, and what they use at its end. */
 export interface Going { to: V3; near: number; use: string | null; run: boolean; way: V3[] | null; planned: number; held: number }
-/** What the mouse is at: a point of the picture, the place in the world behind it, and the name of the thing or the person there. */
-export interface PointerState { x: number; y: number; at: V3 | null; over: string | null }
+/** What the mouse is at: a point of the picture, how far it went since the last tick, the place in the world behind it, and the name of the thing or the person there. */
+export interface PointerState { x: number; y: number; moved: [number, number]; at: V3 | null; over: string | null }
 
 /** Radians a second that the player turns to where they go. */
 const TURNS = 13
@@ -151,7 +152,7 @@ const isUsable = (w: World, x: ThingState | PersonState): boolean => "home" in x
 /** The place of something that is nearest to the player's eyes, and its middle. */
 function nearest(w: World, x: ThingState | PersonState): { side: V3; middle: V3 } {
   const eyes = w.eyes(w.s.player)
-  if (!("home" in x)) return { side: add(x.at, [0, 1.2, 0]), middle: add(x.at, [0, 1.2, 0]) }
+  if (!("home" in x)) return { side: w.pointOn(x, 1.2), middle: w.pointOn(x, 1.2) }
   const [a, b, c] = w.map.sizeOf(x.model)
   const own = turned([-x.turn[0], -x.turn[1], -x.turn[2], x.turn[3]], sub(eyes, x.at))
   return { side: add(x.at, turned(x.turn, [clamp(own[0], -a / 2, a / 2), clamp(own[1], 0, b), clamp(own[2], -c / 2, c / 2)])), middle: add(x.at, turned(x.turn, [0, b / 2, 0])) }
@@ -185,10 +186,10 @@ export function aimAround(w: World): string | null {
 export function point(w: World, i: Input): void {
   const { s } = w
   if (!hasPointer(w)) { s.pointer = null; return }
-  if (i.pointer) s.pointer = { x: i.pointer[0], y: i.pointer[1], at: null, over: null }
-  else s.pointer ??= { x: w.size[0] / 2, y: w.size[1] / 2, at: null, over: null }
+  const [x, y] = i.pointer ?? (s.pointer ? [s.pointer.x, s.pointer.y] : [w.size[0] / 2, w.size[1] / 2]), was = s.pointer ?? { x, y }
+  s.pointer = { x, y, moved: [(x - was.x) / w.size[0], (y - was.y) / w.size[1]], at: null, over: null }
   Object.assign(s.pointer, pointed(w, s.pointer.x, s.pointer.y))
-  if (i.wheel) s.camera.wheel = clamp(s.camera.wheel * Math.exp(clamp(i.wheel * 0.01, -0.5, 0.5)), 0.45, 1.8)
+  if (i.wheel && !wheel(w, i.wheel)) s.camera.wheel = clamp(s.camera.wheel * Math.exp(clamp(i.wheel * 0.01, -0.5, 0.5)), 0.45, 1.8)
   if (i.click && !s.talk) click(w, s.pointer)
 }
 function click(w: World, { at, over }: PointerState): void {

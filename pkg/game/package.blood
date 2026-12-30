@@ -2,7 +2,9 @@
 Package {
     name: "ichor_game"
     deps: [
+        Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_cloth" }
         Dep { name: "ichor_scene", caps: [.Fs], allow_ffi: true }
         Dep { name: "ichor_light", caps: [.Fs, .Scheduler], allow_ffi: true }
         Dep { name: "ichor_motion", caps: [.Fs, .Scheduler], allow_ffi: true }

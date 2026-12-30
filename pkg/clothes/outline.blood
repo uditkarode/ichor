@@ -1,0 +1,214 @@
+/// The outlines of flat pieces: where their edges run, how long they are, and what lies inside.
+namespace ichor.clothes
+
+/// A bent edge is looked at in so many short lines.
+priv const STEPS: u64 = 256
+
+priv fn cross(a: math.Vec2, b: math.Vec2) -> f32 { a.x * b.y - a.y * b.x }
+
+/// The middle of an arc's circle, the angle where it starts, and the angle that it goes on for, below zero for clockwise.
+priv fn arc(a: math.Vec2, b: math.Vec2, radius: f32, large: bool, right: bool) -> (math.Vec2, f32, f32) {
+    let way = b.sub(a)
+    let half = way.length() * 0.5
+    let off = std.f32.sqrt(std.f32.max(radius * radius - half * half, 0.0))
+    // Someone who goes along an arc that bends to the right has the middle of the circle on their left.
+    let left = math.Vec2.new(-way.y, way.x).normalize_or_zero()
+    let middle = a.add(way.scale(0.5)).add(left.scale(if large == right { -off } else { off }))
+    let (p, q) = (a.sub(middle), b.sub(middle))
+    let turn = std.f32.atan2(cross(p, q), p.dot(q))
+    if right && turn < 0.0 { turn += 2.0 * std.f32.PI }
+    if !right && turn > 0.0 { turn -= 2.0 * std.f32.PI }
+    (middle, std.f32.atan2(p.y, p.x), turn)
+}
+
+/// The point of an edge from `a` to `b` at `t`, which goes from 0 to 1 but not evenly along it.
+fn Bend.point(bend: Bend, a: math.Vec2, b: math.Vec2, t: f32) -> math.Vec2 {
+    let s = 1.0 - t
+    match bend {
+        .Straight => a.lerp(b, t)
+        .Quadratic { by } => a.scale(s * s).add(by.scale(2.0 * s * t)).add(b.scale(t * t))
+        .Cubic { a: p, b: q } => a.scale(s * s * s).add(p.scale(3.0 * s * s * t)).add(q.scale(3.0 * s * t * t)).add(b.scale(t * t * t))
+        .Arc { radius, large, right } => {
+            let (middle, start, turn) = arc(a, b, radius, large, right)
+            let r = a.distance(middle)
+            middle.add(math.Vec2.new(std.f32.cos(start + turn * t), std.f32.sin(start + turn * t)).scale(r))
+        }
+    }
+}
+
+/// Points along an edge at even steps of `t`, and how long the way to each of them is.
+priv struct Way { points: Vec<math.Vec2>, lengths: Vec<f32> }
+
+priv fn Panel.way(p: Panel, edge: u32) -> Way {
+    let e = p.edges[edge.to_u64()]
+    let (a, b) = (p.corners[e.a.to_u64()], p.corners[e.b.to_u64()])
+    let n = if e.bend is .Straight && p.grade is .None { 1 } else { STEPS }
+    let out = Way { points: [p.fitted(a)], lengths: [0.0] }
+    let sum: f64 = 0.0
+    for i in 1..=n {
+        let q = p.fitted(if i == n { b } else { e.bend.point(a, b, i.to_f32() / n.to_f32()) })
+        sum += out.points[i - 1].distance(q).to_f64()
+        out.points.push(q)
+        out.lengths.push(sum.to_f32())
+    }
+    out
+}
+
+/// How long an edge is, in meters.
+pub fn Panel.length(p: Panel, edge: u32) -> f32 {
+    let w = p.way(edge)
+    w.lengths[w.lengths.len() - 1]
+}
+
+/// The points of an edge at these shares of its length, which go up.
+pub fn Panel.along(p: Panel, edge: u32, shares: [f32]) -> Vec<math.Vec2> {
+    let w = p.way(edge)
+    let last = w.points.len() - 1
+    let all = w.lengths[last]
+    let k: u64 = 0
+    let out: Vec<math.Vec2> = []
+    for s in shares {
+        if s <= 0.0 { out.push(w.points[0]); continue }
+        if s >= 1.0 { out.push(w.points[last]); continue }
+        while k + 1 < last && w.lengths[k + 1] < s * all { k += 1 }
+        let span = w.lengths[k + 1] - w.lengths[k]
+        out.push(w.points[k].lerp(w.points[k + 1], if span > 0.0 { std.f32.clamp((s * all - w.lengths[k]) / span, 0.0, 1.0) } else { 0.0 }))
+    }
+    out
+}
+
+/// So many even shares, from 0 to 1 and with both.
+pub fn even_shares(steps: u64) -> Vec<f32> { [i.to_f32() / steps.to_f32() for i in 0..=steps] }
+
+/// The outline as points that are at most `step` apart, with the edge that each of them begins on. It ends before the point that it began with.
+pub fn Panel.border(p: Panel, step: f32) -> (Vec<math.Vec2>, Vec<u32>) {
+    let points: Vec<math.Vec2> = []
+    let of: Vec<u32> = []
+    for e in 0..p.edges.len() {
+        let n = std.num.max(std.f32.ceil(p.length(e.to_u32()) / step).to_u64(), 1)
+        let line = p.along(e.to_u32(), even_shares(n))
+        for i in 0..n {
+            points.push(line[i])
+            of.push(e.to_u32())
+        }
+    }
+    (points, of)
+}
+
+/// The area of the piece in square meters, with its bent edges.
+pub fn Panel.area(p: Panel) -> f32 { (turning(p.border(0.002).0) * 0.5).abs() }
+
+/// Whether a point is inside of a closed line.
+fn is_inside(border: [math.Vec2], p: math.Vec2) -> bool {
+    let inside = false
+    let j = border.len() - 1
+    for i in 0..border.len() {
+        let (a, b) = (border[i], border[j])
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { inside = !inside }
+        j = i
+    }
+    inside
+}
+
+/// The point of a line nearest to `p`, as its share of the way from `a` to `b`, and how far it is.
+fn nearest_on(a: math.Vec2, b: math.Vec2, p: math.Vec2) -> (f32, f32) {
+    let way = b.sub(a)
+    let t = std.f32.clamp(p.sub(a).dot(way) / std.f32.max(way.length_sq(), 1.0e-20), 0.0, 1.0)
+    (t, a.add(way.scale(t)).distance(p))
+}
+
+/// The place of the outline nearest to a point: the edge, the share of its length, and how far it is.
+fn Panel.nearest(p: Panel, at: math.Vec2) -> (u32, f32, f32) {
+    let best: (u32, f32, f32) = (0, 0.0, std.f32.MAX)
+    for e in 0..p.edges.len().to_u32() {
+        let (share, far) = p.share_near(e, at)
+        if far < best.2 { best = (e, share, far) }
+    }
+    best
+}
+
+/// The share of one edge that is nearest to a point, and how far it is from there.
+fn Panel.share_near(p: Panel, edge: u32, at: math.Vec2) -> (f32, f32) {
+    let w = p.way(edge)
+    let all = w.lengths[w.lengths.len() - 1]
+    let best: (f32, f32) = (0.0, std.f32.MAX)
+    for i in 0..w.points.len() - 1 {
+        let (t, far) = nearest_on(w.points[i], w.points[i + 1], at)
+        if far < best.1 { best = (if all > 0.0 { (w.lengths[i] + (w.lengths[i + 1] - w.lengths[i]) * t) / all } else { 0.0 }, far) }
+    }
+    best
+}
+
+/// Whether two lines cross or touch.
+priv fn crosses(a: math.Vec2, b: math.Vec2, c: math.Vec2, d: math.Vec2) -> bool {
+    let side: fn(math.Vec2, math.Vec2, math.Vec2) -> f64 = { a, b, p => (b.x - a.x).to_f64() * (p.y - a.y).to_f64() - (b.y - a.y).to_f64() * (p.x - a.x).to_f64() }
+    let (p, q, r, s) = (side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b))
+    // Along the same line they touch where their boxes do.
+    if p == 0.0 && q == 0.0 { return std.f32.max(a.x, b.x) >= std.f32.min(c.x, d.x) && std.f32.max(c.x, d.x) >= std.f32.min(a.x, b.x) && std.f32.max(a.y, b.y) >= std.f32.min(c.y, d.y) && std.f32.max(c.y, d.y) >= std.f32.min(a.y, b.y) }
+    p * q <= 0.0 && r * s <= 0.0
+}
+
+/// Two edges of a piece that cross each other, if there are any.
+pub fn Panel.tangled(p: Panel) -> Option<(u32, u32)> {
+    let (points, of) = p.border(0.01)
+    let n = points.len()
+    for i in 0..n {
+        let (a, b) = (points[i], points[(i + 1) % n])
+        for k in i + 2..n {
+            if i == 0 && k == n - 1 { continue }
+            if crosses(a, b, points[k], points[(k + 1) % n]) { return .Some((of[i], of[k])) }
+        }
+    }
+    .None
+}
+
+/// Where an edge of a patch runs on the piece that it is sewn to, for a point of the edge as the patch has it.
+pub fn Sewn.place(s: Sewn, patch: Panel, p: math.Vec2) -> math.Vec2 {
+    let e = patch.edges[s.edge.to_u64()]
+    let (a, b) = (patch.corners[e.a.to_u64()], patch.corners[e.b.to_u64()])
+    // The turn and the growth that take the one line to the other, as one number with a real and an imaginary part.
+    let (from_, to) = (b.sub(a), s.b.sub(s.a))
+    let size = from_.length_sq()
+    let (c, d) = (from_.dot(to) / size, cross(from_, to) / size)
+    let q = p.sub(a)
+    s.a.add(math.Vec2.new(q.x * c - q.y * d, q.x * d + q.y * c))
+}
+
+/// How far across the warp and along it a point of the piece lies on the bolt, as one sees the outside of the cloth.
+pub fn Panel.bolt(p: Panel, at: math.Vec2, out: bool) -> math.Vec2 {
+    let across = math.Vec2.new(p.warp.y, -p.warp.x).dot(at)
+    math.Vec2.new(if out { across } else { -across }, p.warp.dot(at))
+}
+
+test "edges are as long as their curves" {
+    let piece = Panel { name: "disc", corners: [math.Vec2.ZERO, math.Vec2.new(2.0, 0.0)], edges: [Edge { a: 0, b: 1, bend: .Arc { radius: 1.0, large: false, right: true } }, Edge { a: 1, b: 0, bend: .Arc { radius: 1.0, large: true, right: true } }] }
+    assert (piece.length(0) - std.f32.PI).abs() < 1.0e-3 && (piece.area() - std.f32.PI).abs() < 1.0e-3
+    // An arc on the right of the way to +x goes below it.
+    assert piece.along(0, [0.5])[0].distance(math.Vec2.new(1.0, -1.0)) < 1.0e-3
+    let small = Panel { name: "part", corners: [math.Vec2.ZERO, math.Vec2.new(1.0, 0.0)], edges: [Edge { a: 0, b: 1, bend: .Arc { radius: 1.0, large: false, right: false } }, Edge { a: 0, b: 1, bend: .Arc { radius: 1.0, large: true, right: false } }] }
+    assert (small.length(0) - std.f32.PI / 3.0).abs() < 1.0e-3 && (small.length(1) - std.f32.PI * 5.0 / 3.0).abs() < 1.0e-3
+    assert small.along(0, [0.5])[0].y > 0.1 && small.along(1, [0.5])[0].y > 1.8
+}
+
+test "shares of a bent edge are even along it" {
+    let p = Panel { name: "p", corners: [math.Vec2.ZERO, math.Vec2.new(1.0, 0.0)], edges: [Edge { a: 0, b: 1, bend: .Cubic { a: math.Vec2.new(0.0, 0.9), b: math.Vec2.new(0.1, 0.9) } }] }
+    let q = p.along(0, even_shares(20))
+    let step = p.length(0) / 20.0
+    for i in 0..20 { assert (q[i].distance(q[i + 1]) / step - 1.0).abs() < 0.05 }
+    assert q[20] == math.Vec2.new(1.0, 0.0)
+}
+
+test "a piece that crosses itself is found" {
+    let bow = Panel { name: "bow", corners: [math.Vec2.ZERO, math.Vec2.ONE, math.Vec2.X, math.Vec2.Y], edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 3 }, Edge { a: 3, b: 0 }] }
+    assert bow.tangled() == .Some((0, 2))
+    let square = Panel { corners: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.ONE, math.Vec2.Y], ..bow }
+    assert square.tangled() is .None && (square.area() - 1.0).abs() < 1.0e-5
+}
+
+test "a patch is laid down as it is drawn" {
+    let square = Panel { name: "s", corners: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.ONE, math.Vec2.Y], edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 3 }, Edge { a: 3, b: 0 }] }
+    // Its second edge goes up. Here it goes to the left, and is twice as long.
+    let s = Sewn { edge: 1, on: 0, a: math.Vec2.new(5.0, 5.0), b: math.Vec2.new(3.0, 5.0) }
+    assert s.place(square, math.Vec2.X).distance(s.a) < 1.0e-6 && s.place(square, math.Vec2.ONE).distance(s.b) < 1.0e-6
+    assert s.place(square, math.Vec2.Y).distance(math.Vec2.new(3.0, 3.0)) < 1.0e-6
+}

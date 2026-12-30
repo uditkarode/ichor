@@ -1,11 +1,9 @@
 /// Whoever stands on something that moves goes along with it: on a lift, a ferry, the roof of a car.
 namespace ichor.motion
 
-/// What feet stand on, and how it lay when they were last on it.
-@derive(Copy) pub struct Footing { pub body: u64, pub at: math.Vec3, pub turn: math.Quat }
+/// What feet stand on, how it lay when they were last on it, and how often it was put somewhere until then.
+@derive(Copy) pub struct Footing { pub body: u64, pub at: math.Vec3, pub turn: math.Quat, puts: u32 }
 
-/// Meters in one step from which on something was put elsewhere, and did not move there.
-priv const LEAPS: f32 = 1.5
 /// Kilograms from which on a loose thing carries whoever stands on it. What is lighter slips away below their feet.
 priv const CARRIES: f32 = 40.0
 /// Meters that a thing can press into someone before that counts.
@@ -33,12 +31,12 @@ priv fn Pawn.ride(mut p: Pawn, m: Motion, seconds: f32) fails { bbox3d.WorldErro
     p.carried = math.Vec3.ZERO
     let .Some(f) = p.footing else { return }
     if !p.on_ground || f.body >= m.bodies.len() || !m.bodies[f.body].shown || seconds <= 0.0 { return }
+    // Something that was put elsewhere leaves them where they are.
+    if m.bodies[f.body].puts != f.puts { return }
     let (at, turn) = placed_at(m, f.body)?
     let more = turn.mul(f.turn.conjugate())
     let to = at.add(more.mul_vec3(p.at.sub(f.at)))
     let way = to.sub(p.at)
-    // Something that was put elsewhere leaves them where they are.
-    if way.length() > LEAPS { return }
     if way.length_sq() == 0.0 && more.w.abs() >= 1.0 { return }
     let own = f.body + 1
     // The one that carries them is no obstacle on this way.
@@ -57,7 +55,7 @@ fn Pawn.hold_footing(mut p: Pawn, m: Motion) fails { bbox3d.WorldError } {
     let .Some(b) = p.stands_on else { return }
     if b >= m.bodies.len() || !carries(m, b)? { return }
     let (at, turn) = placed_at(m, b)?
-    p.footing = .Some(Footing { body: b, at, turn })
+    p.footing = .Some(Footing { body: b, at, turn, puts: m.bodies[b].puts })
 }
 
 /// How fast a body goes at a point, with what `Motion.put` did to it since the last step.

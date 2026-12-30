@@ -1,0 +1,120 @@
+/// Tries what glTF says about each picture of a material and about how much of a surface is there at its corners.
+namespace ichor.scene
+
+/// A reference to the picture of the square that moves it.
+priv fn moved(offset: str, rotation: str, scale: str) -> str { "{\"index\":0,\"extensions\":{\"KHR_texture_transform\":{\"offset\":$offset,\"rotation\":$rotation,\"scale\":$scale}}}" }
+
+test "bumps get as steep as the scale of their picture says" { provide { std.sys.MemFs } {
+    let steep: fn(str) -> str = { much => "\"normalTexture\":{\"index\":0,\"scale\":$much}" }
+    let s = square_of(steep("2"), [])?
+    write_dot("a.jpg", [191, 128, 238, 255])?
+    // (0.498, 0.004, 0.867) with the first two doubled and made one long.
+    assert dot_of(s, s.materials[0].normal_texture)? == [224u8, 128, 211, 255]
+    assert s.textures[s.materials[0].normal_texture.to_u64()].normals
+    let plain = square_of(steep("1"), [])?
+    write_dot("a.jpg", [191, 128, 238, 255])?
+    assert dot_of(plain, plain.materials[0].normal_texture)? == [191u8, 128, 238, 255] && plain.textures.len() == 1
+    assert square_of(steep("0"), [])?.materials[0].normal_texture == NO_TEXTURE
+    // The scale belongs to the picture of the file, and not to one that a game names in its place.
+    write_pictures()?
+    let own = square_of(steep("2"), [Said { name: "it", pictures: Pictures { normal: "p/way.tga" }, normal: "up" }])?
+    assert dot_of(own, own.materials[0].normal_texture)? == [100u8, 200, 250, 255]
+    let down = square_of(steep("2"), [Said { name: "it", normal: "down" }])?
+    write_dot("a.jpg", [128, 64, 238, 255])?
+    assert dot_of(down, down.materials[0].normal_texture)?[1] > 191
+    write_square(("a.jpg", "a.dds"))?
+    std.sys.Fs.write("a.dds", [])?
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(std.sys.Fs.read_text("a.gltf")?.replace("{\"normalTexture\":{\"index\":0}}", "{\"name\":\"it\",${steep("2")}}")))?
+    let why = try { let _ = load_model("a.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert why.contains("material \"it\"") && why.contains("a.dds") && why.contains("Save it as PNG")
+} }
+
+test "each picture of a material lies where the file says" { provide { std.sys.MemFs } {
+    let (color, bumps) = (moved("[0.5,0.25]", "0.5", "[2,3]"), moved("[0,0]", "1.5707963267948966", "[4,4]"))
+    // The light lies as the color, but for whole pictures.
+    let s = square_of("\"pbrMetallicRoughness\":{\"baseColorTexture\":$color,\"metallicRoughnessTexture\":{\"index\":0}},\"normalTexture\":$bumps,\"emissiveFactor\":[1,1,1],\"emissiveTexture\":${moved("[1.5,-1.75]", "0.5", "[2,3]")}", [])?
+    let m = s.materials[0]
+    assert m.specular_at.moves() && m.normal_at.moves() && !m.emissive_at.moves()
+    let apart: fn(f32) -> f32 = { x => (x - std.f32.round(x)).abs() }
+    for i in 0..4u64 {
+        // The corners of the file are at (0, 1), (1, 1), (1, 0) and (0, 0).
+        let (u, v): (f32, f32) = [(0.0f32, 1.0f32), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)][i]
+        let (x, y) = coords_of(s, i)
+        assert apart(x - (0.5 + 2.0 * u * std.f32.cos(0.5) + 3.0 * v * std.f32.sin(0.5))) < 1.0e-4
+        let rough = m.specular_at.way(math.Vec2.new(x, y)).add(m.specular_at.shift)
+        assert apart(rough.x - u) < 1.0e-4 && apart(rough.y - v) < 1.0e-4
+        let normal = m.normal_at.way(math.Vec2.new(x, y)).add(m.normal_at.shift)
+        assert apart(normal.x - 4.0 * v) < 1.0e-4 && apart(normal.y + 4.0 * u) < 1.0e-4
+        // Its u grows where v does in the file, which is towards z.
+        assert unpack_direction(s.attributes[i * ATTRIBUTE_WORDS + 1] & 0xfffe_ffff).distance(math.Vec3.Z) < 0.001
+    }
+    let same = square_of("\"pbrMetallicRoughness\":{\"baseColorTexture\":$color,\"metallicRoughnessTexture\":$color},\"normalTexture\":$color", [])?.materials[0]
+    assert !same.specular_at.moves() && !same.normal_at.moves()
+    // The map of the stones is made to fit the color, and says no more.
+    let stones: fn(str, str) -> str = { color, more => "\"pbrMetallicRoughness\":{\"baseColorTexture\":$color},\"extras\":{\"is\":\"wall\",\"stones\":{\"index\":0$more}}" }
+    assert why_of(stones(color, ""), [])? == "" && why_of(stones(color, ",\"texCoord\":1"), [])?.contains("stones in its extras")
+} }
+
+test "pictures on other coordinates than the first are refused, and what gets no light is worked out here" { provide { std.sys.MemFs } {
+    let with: fn(str) -> str = { more => "\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}},$more" }
+    for x in [("\"normalTexture\":{\"index\":0,\"texCoord\":1}", "normals"), ("\"emissiveFactor\":[1,1,1],\"emissiveTexture\":{\"index\":0,\"texCoord\":1}", "light")] {
+        let why = why_of(with(x.0), [])?
+        assert why.contains("material \"it\"") && why.contains(x.1) && why.contains("on TEXCOORD_1") && why.contains("on TEXCOORD_0") && why.contains("Bake it")
+    }
+    // A picture of light that nothing shows can lie anywhere.
+    assert why_of(with("\"emissiveTexture\":{\"index\":0,\"texCoord\":1}"), [])? == ""
+    assert why_of("\"normalTexture\":{\"index\":0,\"texCoord\":1}", [])?.contains("TEXCOORD_1, which a mesh with it does not have")
+    assert why_of("\"normalTexture\":{\"index\":0,\"texCoord\":7}", [])?.contains("TEXCOORD_7")
+    assert why_of("\"pbrMetallicRoughness\":{\"baseColorTexture\":${moved("[0,0]", "0", "[0,1]")}},\"normalTexture\":{\"index\":0}", [])?.contains("to nothing")
+    let shaded = square_of(with("\"occlusionTexture\":{\"index\":0,\"texCoord\":1,\"strength\":0.5}"), [])?
+    assert shaded.textures.len() == 1 && shaded.materials[0].specular_texture == NO_TEXTURE
+    write_square(("{\"normalTexture\":{\"index\":0}}", "{\"name\":\"it\",${with("\"normalTexture\":{\"index\":0,\"texCoord\":1},\"occlusionTexture\":{\"index\":0}")}}"))?
+    let c = look_into("a.gltf")?
+    assert c.missing.len() == 1 && c.missing[0].contains("TEXCOORD_1") && c.materials[0].pictures.contains(("occlusion", "a.jpg"))
+} }
+
+/// The square with white corners that have these alphas, on a material.
+priv fn fading(m: str, alphas: [f32; 4], said: [Said]) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadFile } {
+    let b = std.bytes.Bytes.new()
+    for a in alphas { for x in [1.0f32, 1.0, 1.0, a] { b.push_u32_le(x.to_bits()) } }
+    std.sys.Fs.write("c.bin", b.into_vec())?
+    write_square(("{\"normalTexture\":{\"index\":0}}", "{\"name\":\"it\",$m}"))?
+    let text = std.sys.Fs.read_text("a.gltf")?.replace("[{\"uri\":\"a.bin\"}]", "[{\"uri\":\"a.bin\"},{\"uri\":\"c.bin\"}]").replace("\"byteLength\":12}]", "\"byteLength\":12},{\"buffer\":1,\"byteLength\":64}]").replace("\"count\":6}]", "\"count\":6},{\"bufferView\":4,\"componentType\":5126,\"count\":4,\"type\":\"VEC4\"}]").replace("\"TEXCOORD_0\":2", "\"TEXCOORD_0\":2,\"COLOR_0\":4")
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(text))?
+    load_model_as(FileModel { file: "a.gltf", said: said.to_vec() })?
+}
+
+priv fn why_faded(m: str, alphas: [f32; 4]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { try { let _ = fading(m, alphas, [])?; "" } catch { BadFile { why, .. } => why, _ => ? } }
+
+test "the alpha of corners says how much of a surface is there" { provide { std.sys.MemFs } {
+    let shown: fn(Scene) -> Material = { s => s.materials[s.meshes[0].material.to_u64()] }
+    let half: [f32; 4] = [0.5, 0.5, 0.5, 0.5]
+    let pictured = "\"pbrMetallicRoughness\":{$PICTURE,\"baseColorFactor\":[1,1,1,0.5]}"
+    let blends = shown(fading("\"alphaMode\":\"BLEND\",$pictured", half, [])?)
+    assert blends.flags & MATERIAL_BLEND != 0 && blends.cutoff == 0.25 && blends.base == math.Vec3.ONE
+    let holes = shown(fading("\"alphaMode\":\"MASK\",\"alphaCutoff\":0.2,$pictured", half, [])?)
+    assert holes.flags & MATERIAL_CUTOUT != 0 && (holes.cutoff - 0.8).abs() < 1.0e-6
+    // Without a picture the corners alone make it see-through.
+    let bare = shown(fading("\"alphaMode\":\"BLEND\"", half, [])?)
+    assert bare.flags & MATERIAL_BLEND != 0 && bare.cutoff == 0.5 && bare.base_texture != NO_TEXTURE
+    // What is opaque takes no alpha, and one that hardly differs from 1 changes nothing.
+    let solid = fading(pictured, half, [])?
+    assert shown(solid).flags & (MATERIAL_BLEND | MATERIAL_CUTOUT) == 0 && solid.materials.len() == 2
+    assert fading("\"alphaMode\":\"BLEND\"", [1.0, 0.99, 1.0, 1.0], [])?.materials[0].flags & MATERIAL_BLEND == 0
+
+    let s = fading("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.5]}", [0.2, 1.0, 1.0, 0.6], [])?
+    let (m, p) = (shown(s), s.textures[shown(s).base_texture.to_u64()].read()?)
+    assert m.flags & MATERIAL_BLEND != 0 && m.cutoff == 0.5 && s.meshes[0].triangles == 2
+    let alpha: fn(image.Image, u64, u64) -> u8 = { p, x, y => p.pixels[(y * p.w.to_u64() + x) * 4 + 3] }
+    // The first corner of both triangles is in the first pixel of their blocks. The others are two and a half pixels from there.
+    assert alpha(p, 0, 0) == 51 && alpha(p, 1, 1) == 214 && alpha(p, 4, 0) == 51 && alpha(p, 5, 1) == 173 && p.pixels[0] == 255
+} }
+
+test "a surface with pictures that fades within its triangles is refused, unless its alpha means something else" { provide { std.sys.MemFs } {
+    let (m, slope): (str, [f32; 4]) = ("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{$PICTURE}", [0.2, 1.0, 1.0, 0.6])
+    let why = why_faded(m, slope)?
+    assert why.contains("material \"it\"") && why.contains("Bake that alpha") && why.contains("vertex_colors: false")
+    let said = fading(m, slope, [Said { name: "it", vertex_colors: false }])?
+    assert said.materials[said.meshes[0].material.to_u64()].cutoff == 1.0
+    assert why_faded("\"alphaMode\":\"BLEND\",\"extras\":{\"is\":\"glass\"}", slope)?.contains("is glass whose corners")
+} }

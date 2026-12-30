@@ -5,11 +5,11 @@ pub const NO_TEXTURE: u32 = 0xffff_ffff
 
 /// The base texture's alpha cuts holes.
 pub const MATERIAL_CUTOUT: u32 = 1
-/// The base texture's alpha is a coverage between 0 and 1, as for decals.
+/// The base texture's alpha is a coverage between 0 and 1.
 pub const MATERIAL_BLEND: u32 = 2
 /// `specular` is (metallic, what it mirrors where it is no metal, 0) and the texture holds roughness in green and metallic in blue.
 pub const MATERIAL_METAL_ROUGH: u32 = 4
-/// Thin cloth: light that arrives on one side also leaves from the other.
+/// Thin cloth: light that arrives on one side also leaves from the other. Only what says that it is woven, or a curtain or an awning, is cloth.
 pub const MATERIAL_CLOTH: u32 = 8
 /// A thin pane: light goes straight through, tinted by the base color.
 pub const MATERIAL_GLASS: u32 = 16
@@ -17,7 +17,8 @@ pub const MATERIAL_GLASS: u32 = 16
 pub const MATERIAL_FOLIAGE: u32 = 32
 /// Hair on strips of texture, whose alpha says how much of the light passes.
 pub const MATERIAL_HAIR: u32 = 128
-/// `specular_texture` holds gloss in red, and in green where the surface is skin.
+/// The skin of a person. `specular_texture` holds gloss in red, in green how much of a spot is skin, and in alpha 0 where an eye is drawn. Without it
+/// all of it is skin.
 pub const MATERIAL_PERSON: u32 = 256
 /// Eyes, which are wet.
 pub const MATERIAL_EYE: u32 = 512
@@ -40,7 +41,7 @@ pub const MATERIAL_SIGN: u32 = 131072
 pub const MATERIAL_RUNS: u32 = 262144
 /// Open ground, whose layers `shaders/core/land.h` works out from where it is. With a `depth` of 1 it is rock everywhere.
 pub const MATERIAL_LAND: u32 = 524288
-/// With `MATERIAL_GLASS`: the surface of a lake, a river or a sea. `cutoff` says how strong its waves are, from 0 to 1.
+/// With `MATERIAL_GLASS`: the surface of open water. `Material.liquid` says which.
 pub const MATERIAL_WATER: u32 = 16777216
 /// With `MATERIAL_FOLIAGE`: leaves that a program grew. The coordinates of each corner say which leaf it is and where on it, as
 /// `shaders/core/leaf.h` reads them.
@@ -49,11 +50,32 @@ pub const MATERIAL_GROWN: u32 = 33554432
 pub const MATERIAL_RELIEF: u32 = 67108864
 /// Its triangles have the shape of its bumps, and their corners the normals of the flat surface without them, on which its normal map lies.
 pub const MATERIAL_CARVED: u32 = 134217728
+/// Where cars drive.
+pub const MATERIAL_ROAD: u32 = 268435456
+/// A curtain or a blind.
+pub const MATERIAL_CURTAIN: u32 = 536870912
+/// Clothes. With `MATERIAL_PERSON` that is what is not skin.
+pub const MATERIAL_WORN: u32 = 1073741824
 /// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
 pub const BEAM_SHIFT: u32 = 20
 
+/// Where a picture lies on a surface. The texture coordinates of the mesh times `across` are how far to the right a point is in the picture, and times
+/// `down` how far from its top, both plus `shift`.
+@derive(Copy, Eq) pub struct Placing {
+    pub across: math.Vec2 = math.Vec2 { x: 1.0, y: 0.0 }
+    pub down: math.Vec2 = math.Vec2 { x: 0.0, y: 1.0 }
+    pub shift: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+}
+
+/// Whether the picture lies anywhere else than on the texture coordinates as they are.
+pub fn Placing.moves(p: Placing) -> bool { p != (Placing {}) }
+
+/// A way along the texture coordinates of the mesh as one in the picture.
+pub fn Placing.way(p: Placing, by: math.Vec2) -> math.Vec2 { math.Vec2.new(p.across.dot(by), p.down.dot(by)) }
+
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// What alpha has to be more than where there are holes, or what it is multiplied with where something blends.
     pub cutoff: f32 = 0.5
     /// Reflectance at normal incidence, or see `MATERIAL_METAL_ROUGH`.
     pub specular: math.Vec3 = math.Vec3 { x: 0.04, y: 0.04, z: 0.04 }
@@ -67,9 +89,14 @@ pub const BEAM_SHIFT: u32 = 20
     pub specular_texture: u32 = NO_TEXTURE
     pub normal_texture: u32 = NO_TEXTURE
     pub emissive_texture: u32 = NO_TEXTURE
-    /// Which way hair runs, as the cosine and sine of twice the angle.
+    /// Where these three lie. All others lie on the texture coordinates as they are.
+    pub specular_at: Placing = Placing {}
+    pub normal_at: Placing = Placing {}
+    pub emissive_at: Placing = Placing {}
+    /// Which way hair runs, as the cosine and sine of twice the angle. Its length is 1 for hair that lies, half that for cropped hair that stands up,
+    /// and 0 for none.
     pub strand_texture: u32 = NO_TEXTURE
-    /// Where the single stones are, which `ichor.render.World.load` finds out.
+    /// Where the single stones of a wall or of paving are: see pkg/render/stones.blood.
     pub stones: u32 = NO_TEXTURE
     pub flags: u32 = 0
     pub dye: Dye = Dye {}
@@ -78,11 +105,52 @@ pub const BEAM_SHIFT: u32 = 20
     pub coat_roughness: f32 = 0.0
     /// The share of it that dust covers where it faces up.
     pub dust: f32 = 0.0
+    /// Whether it is solid, where its file says it: see `Scene.solidity`.
+    pub solid: Option<Solidity> = .None
     pub tuned: Tuned = Tuned {}
     pub matter: Matter = Matter.Plain
+    pub liquid: Liquid = Liquid.None
     /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
     pub fabric: u32 = 0
     pub fabric_texture: u32 = NO_TEXTURE
+    /// For thin cloth of no fabric: the share of light that it passes on to all sides of its other side, and the color of that, where it is not
+    /// the cloth's own.
+    pub passes: f32 = 0.0
+    pub passes_color: Option<math.Vec3> = .None
+    /// How well tires hold on it, beside dry asphalt.
+    pub grip: f32 = 1.0
+    pub threads: Threads = Threads.Unsaid
+    /// How many meters above it shadows on a person begin, for a scan whose surface has pits and steps that people do not have.
+    pub pits: f32 = 0.0
+    /// The face, the ears and the scalp of a person, whose hair is what is not skin.
+    pub head: bool = false
+}
+
+/// How the threads of cloth run over a mesh. `fabric_texture` can turn them at each place.
+@derive(Copy, Eq, Show) pub enum Threads {
+    /// Nothing says it, so none are seen up close.
+    Unsaid
+    /// The texture coordinates are places on the bolt, where 1 is `wide` or `high` meters. The warp runs up in the picture, or `turn` radians clockwise from that.
+    Bolt { wide: f32, high: f32, turn: f32 = 0.0 }
+    /// Each piece that the texture coordinates cut out is laid flat, without what the picture stretches. Its warp runs up in the picture.
+    Flat
+    /// The same, with the warp of each piece running up the thing as it stands.
+    Hang
+}
+
+/// What a material is the surface of. The shaders have waves, foam and colors for each water, and know a drink from the glass around it.
+@derive(Copy, Eq, Show) pub enum Liquid { None, Pool, Lake, River, Sea, Drink }
+
+/// The number of a liquid in the shaders, which is `LIQUID` and its name in `shaders/core/types.h`.
+pub fn Liquid.number(l: Liquid) -> u32 {
+    match l {
+        .None => 0
+        .Pool => 1
+        .Lake => 2
+        .River => 3
+        .Sea => 4
+        .Drink => 5
+    }
 }
 
 /// What someone changed of a material by eye: what is added to its roughness, after its pictures, and factors for what it mirrors
@@ -90,7 +158,7 @@ pub const BEAM_SHIFT: u32 = 20
 @derive(Copy, Eq, Show) pub struct Tuned { pub rough: f32 = 0.0, pub shine: f32 = 1.0, pub bright: f32 = 1.0, pub fabric: Option<u32> = .None }
 
 /// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color
-/// clothes keep.
+/// clothes keep, or ground that people and cars wear down.
 @derive(Copy) pub struct Dye {
     pub color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     pub keeps: f32 = 1.0
@@ -108,6 +176,8 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     pub bounds: math.Aabb
     /// Whether it is made of solid pieces that stand for a mesh with holes.
     pub proxy: bool = false
+    /// What holds its vertices in the wind, as a place in `Scene.held` counted from 1, or 0 for a mesh that does not bend.
+    pub held: u32 = 0
 }
 
 @derive(Copy) pub struct Instance {
@@ -115,6 +185,10 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     /// The object that it is a part of.
     pub object: u32
     pub to_world: math.Transform
+    /// The wind that turns it, as a place in `Scene.winds` counted from 1, or 0 for none.
+    pub wind: u32 = 0
+    /// What its node says about whether it is solid, which goes before what `Scene.solidity` takes from its material.
+    pub solid: Option<Solidity> = .None
 }
 
 pub struct TextureFile {
@@ -127,6 +201,10 @@ pub struct TextureFile {
     pub normals: bool = false
     /// Whether it holds how rough a surface is and whether it is metal, for which half the size is enough.
     pub rough: bool = false
+    /// Whether it is a map of single stones: see pkg/render/stones.blood.
+    pub stones: bool = false
+    /// Whether each block of 4x4 pixels is all that a triangle shows. Smaller mips would mix triangles, so there are none.
+    pub patches: bool = false
     /// Its color on average as shares of light, once `Scene.find_colors` has read it.
     pub mean: Option<math.Vec3> = .None
     /// The bytes of the picture, where they are in no file as they are.
@@ -134,9 +212,14 @@ pub struct TextureFile {
     /// The pictures that this one is mixed from, and where each of its four channels comes from. The path is that of the first.
     pub sources: Vec<TextureFile> = []
     pub channels: Vec<Channel> = []
-    /// Whether nobody says if green goes up or down in a picture of directions, so that its pixels have to tell.
-    pub unsure: bool = false
+    /// For glass: how the first of `sources` colors what is behind it.
+    pub over: Option<Over> = .None
+    /// For normals: how much steeper they are than in the first of `sources`.
+    pub steeper: Option<f32> = .None
 }
+
+/// The color that a picture is multiplied with, and its alpha, before what it leaves of white light is worked out.
+@derive(Copy, Eq) pub struct Over { pub color: math.Vec3, pub much: f32 }
 
 /// A channel of a picture that is mixed from others.
 @derive(Copy, Eq) pub struct Channel {
@@ -159,7 +242,7 @@ pub fn TextureFile.paths(f: TextureFile) -> Vec<str> {
 }
 
 fn TextureFile.same(f: TextureFile, o: TextureFile) -> bool {
-    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.sources.len() != o.sources.len() || f.held != o.held { return false }
+    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.over != o.over || f.steeper != o.steeper || f.patches != o.patches || f.sources.len() != o.sources.len() || f.held != o.held { return false }
     for i in 0..f.sources.len() { if !f.sources[i].same(o.sources[i]) { return false } }
     true
 }
@@ -186,6 +269,8 @@ pub struct Placed {
     /// The way they face, in radians clockwise from north.
     pub heading: f32
     pub dye: Dye
+    /// The object that they sit on, if the scene has it.
+    pub chair: Option<u32> = .None
     /// The clip that they walk with, and the corners of the way that they go again and again. Those without a way stay.
     pub walk: str = ""
     pub way: Vec<math.Vec3> = []
@@ -199,9 +284,9 @@ pub struct Scene {
     /// Relative to the mesh's first vertex.
     pub indices: Vec<u32> = []
     pub meshes: Vec<Mesh> = []
-    /// What its files lack, for whoever makes the game.
-    pub notes: Vec<str> = []
     pub materials: Vec<Material> = []
+    /// What one hears outside in it, as one of `OUTSIDES`, or an empty text where nobody says it.
+    pub outside: str = ""
     /// Whether someone picks fabrics while they look at it, so that the threads of all of them are loaded.
     pub tunes: bool = false
     pub material_names: Vec<str> = []
@@ -210,6 +295,14 @@ pub struct Scene {
     pub objects: Vec<Object> = []
     pub textures: Vec<TextureFile> = []
     pub instances: Vec<Instance> = []
+    /// All cloth that is simulated and what it can touch, and the instances that show its sheets.
+    pub cloth: ichor.cloth.Cloth = ichor.cloth.Cloth {}
+    pub drapes: Vec<Drape> = []
+    /// The fabrics of `cloth` by their numbers in `FABRICS`, and the boxes of rooms as cloth meets them.
+    pub woven: Vec<u32> = []
+    pub walls: Vec<ichor.cloth.Solid> = []
+    /// Fabrics that cloth here can change into, whose threads are loaded with it.
+    pub fabrics_ready: Vec<str> = []
     pub rigs: Vec<Rig> = []
     pub figures: Vec<Figure> = []
     /// `BENT_WORDS` for each flexible vertex of a rig, shared by its figures.
@@ -224,6 +317,14 @@ pub struct Scene {
     /// Values that a session starts with, by the names that the command `set` has for them.
     pub settings: Vec<(str, f32)> = []
     pub people: Vec<Placed> = []
+    /// A point on the ground where someone can stand, if its file says one.
+    pub start: Option<math.Vec3> = .None
+    /// The list of props that belongs to it, by its path from the folder of its file.
+    pub props: str = ""
+    pub seats: Vec<Seat> = []
+    /// What turns in the wind as one piece, which instances name, and what holds the vertices of a mesh, which meshes name.
+    pub winds: Vec<Wind> = []
+    pub held: Vec<Held> = []
     /// Models that there can be copies of beside what is in the scene: see `ichor.render.World.show_copies`.
     pub copied: Vec<Model> = []
     /// Materials beside those of the engine, for rooms and models that name them.
@@ -233,6 +334,8 @@ pub struct Scene {
     pub unseen: Vec<Instance> = []
     /// Doorways that people walk through, from one side of their wall to the other, with the way through along z.
     pub doorways: Vec<Block> = []
+    /// The model files that it is made of.
+    pub files: Set<str> = Set.new()
 }
 
 pub const ATTRIBUTE_WORDS: u64 = 4

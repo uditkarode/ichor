@@ -71,6 +71,10 @@ pub struct Session {
     /// The width of the pictures that a script is about when its commands do not say, or 0 for the full one.
     priv wide: u64 = 0
     priv gpu_ms: f64 = 0.0
+    /// Whether each frame looks over all of the cloth for places where it has flown apart.
+    looks_on: bool = false
+    /// What was told last of cloth that has flown apart.
+    told_cloth: str = ""
     /// Milliseconds of the graphics card, averaged over the last frames.
     priv load: f64 = 0.0
     priv frames: u64 = 0
@@ -123,8 +127,6 @@ const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
 /// Meters.
 const STEPS_HEARD: f32 = 22.0
-priv const ROOM_RAYS: u64 = 16
-priv const ROOM_REACH: f32 = 25.0
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
@@ -208,9 +210,11 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
 
 fn Session.put(mut s: Session, name: str, v: f32) {
     match name {
-        "eye.x" => { s.r.camera.eye.x = v }
-        "eye.y" => { s.r.camera.eye.y = v }
-        "eye.z" => { s.r.camera.eye.z = v }
+        "eye.x" | "eye.y" | "eye.z" => {
+            let e = s.r.camera.eye
+            s.r.camera.eye = match name { "eye.x" => math.Vec3.new(v, e.y, e.z), "eye.y" => math.Vec3.new(e.x, v, e.z), _ => math.Vec3.new(e.x, e.y, v) }
+            s.camera_was_put()
+        }
         "yaw" => { s.yaw = v }
         "pitch" => { s.pitch = std.f32.clamp(v, -89.0, 89.0) }
         "roll" => { s.r.camera.roll = v * RADIANS }
@@ -264,6 +268,12 @@ fn Session.put(mut s: Session, name: str, v: f32) {
     s.aim()
 }
 
+/// Says that the camera was put where it is and did not go there, so that neither light nor sound goes on from where it was.
+fn Session.camera_was_put(mut s: Session) {
+    s.r.jumps = true
+    s.hearing.mixer.put_ear()
+}
+
 /// Points the camera along yaw and pitch.
 pub fn Session.aim(mut s: Session) {
     let y = s.yaw * RADIANS
@@ -297,11 +307,15 @@ fn Session.axis(s: Session, more: str, less: str) -> f32 { (if s.is_down(more) {
 pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.ear(), forward: s.r.camera.forward } }
 
 /// Moves the world on by `seconds` and draws it.
-pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let waits = s.cloth_waits()
     s.come_to(seconds)?
     let own = s.r.camera
     if s.eyes_on is .Some(b) {
         let c = s.with_room(b)
+        // What put the player's camera somewhere is nothing to this one.
+        s.r.jumps = b.jumps_to(c, s.people.all[b.who].placed)
+        c.drawn = true
         s.eyes_on = .Some(c)
         s.r.camera = s.camera_beside(c)
     }
@@ -310,16 +324,17 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
     s.paint_screens()?
     s.screens_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.gpu_ms = s.r.draw(seconds)?
+    if waits { s.settle_cloth(seconds)? }
     s.stale = false
     s.load += (s.gpu_ms - s.load) * (if s.settled == 0 { 1.0 } else { 0.1 })
 }
 
 /// Moves the world on by some frames of `seconds` each. The processor works on each of them while the graphics card still
 /// draws the one before.
-fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     for k in 0..frames {
         // A budget follows the time of each frame, and the last frame has to be there when this returns.
-        if k + 1 == frames || s.budget > 0.0 { s.advance(seconds)? } else {
+        if k + 1 == frames || s.budget > 0.0 || s.cloth_waits() { s.advance(seconds)? } else {
             s.come_to(seconds)?
             s.paint_screens()?
             s.r.draw_ahead(seconds)?
@@ -328,7 +343,7 @@ fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.G
 }
 
 /// Moves the world on by `seconds`, up to where it can be drawn.
-fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let left = seconds
     while left > ichor.motion.LONGEST {
         s.live(ichor.motion.LONGEST)?
@@ -339,50 +354,37 @@ fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
     s.frames += 1
     s.fit()?
     s.r.between = s.between
-    s.r.indoors = s.room_around(if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
-}
-
-/// How much of a room is around a point: 0 where a quarter of the ways up and to the sides lead into the open, and 1 where
-/// nearly all of them end at a ceiling or a wall.
-priv fn Session.room_around(s: Session, at: math.Vec3) -> f32 {
-    let ends: f32 = 0.0
-    for i in 0..ROOM_RAYS {
-        // Evenly over the upper half of a ball.
-        let y = (i.to_f32() + 0.5) / ROOM_RAYS.to_f32()
-        let (flat, turn) = (std.f32.sqrt(1.0 - y * y), i.to_f32() * 2.399963)
-        if s.motion.ray(at, math.Vec3.new(flat * std.f32.cos(turn), y, flat * std.f32.sin(turn)), ROOM_REACH) is .Some(_) { ends += 1.0 }
-    }
-    std.f32.clamp((ends / ROOM_RAYS.to_f32() - 0.75) / 0.2, 0.0, 1.0)
+    s.r.indoors = ichor.game.room_around(s.motion, if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
 }
 
 /// Draws the world once more as it is, without time going by.
-fn Session.draw_still(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.draw_still(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.r.settles = true
     defer s.r.settles = false
     s.advance(0.0)?
 }
 
 /// Makes sure that the picture shows the world as it is now.
-fn Session.refresh(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.refresh(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let frames: u64 = if s.stale { SETTLED } else if s.r.shows_frame() { 0 } else { 1 }
     for _ in 0..frames { s.draw_still()? }
 }
 
 /// Moves the world on by `seconds` while nobody looks.
-pub fn Session.pass(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn Session.pass(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
     s.hearing.update(s.motion, s.ear(), s.weather(), seconds, 1000, TRACE_NS)
     s.stale = true
 }
 
 /// Like `advance`, for a window whose screen shows `rate` pictures a second: it does not wait for the graphics card.
-pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
     s.hearing.update(s.motion, s.ear(), s.weather(), seconds, 1000, TRACE_NS)
     s.frames += 1
     s.rate = rate
     s.fit()?
-    s.r.indoors = s.room_around(s.r.camera.eye)
+    s.r.indoors = ichor.game.room_around(s.motion, s.r.camera.eye)
     // With a fixed size, only the time of a frame tells that a game is slow. Making pictures up takes time too, so it stays on.
     let slow = s.pace > 0 || (s.fixed && s.load > 18.0)
     s.r.between = worth_making(s.load * rate / 1000.0, if s.fills_all || (s.fills_in && slow) { std.num.max(s.between, s.r.fill_in()) } else { s.between }, s.r.between)
@@ -573,7 +575,7 @@ priv fn Session.fly(mut s: Session, seconds: f32) {
 }
 
 /// Moves the world on by `seconds`, without a picture.
-fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let plays = s.plays.len() > 0
     if !s.player.on { s.fly(seconds) } else if !plays { s.walk_on(seconds)? }
     s.time += seconds.to_f64()
@@ -584,22 +586,28 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     if plays { s.play_on(seconds)? } else {
         s.people.brace(mut s.motion, seconds)?
         s.motion.step(seconds)?
-        for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
+        for p in s.motion.places()? {
+            s.r.world.place(p.mover, p.to_world, p.shown)
+            if p.put { s.r.world.was_put(p.mover) }
+        }
+        s.motion.are_seen()
         if s.player.on { s.look_out(seconds) }
     }
     s.motion_ms = (std.perf.now_ns() - moved).to_f64() / 1000000.0
     let began = std.perf.now_ns()
-    s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds * s.pace())?
+    let player: Option<ichor.crowd.Other> = if s.player.on { .Some(ichor.crowd.Other { at: s.player.pawn.at, speed: s.player.pawn.velocity }) } else { .None }
+    s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, player, seconds * s.pace())?
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
     if plays {
         s.show_held(seconds * s.pace())?
+        s.move_cloths(seconds * s.pace())?
         s.show_effects()?
     }
     if s.hearing.on {
         for a in s.people.all {
             if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }
-            for at in a.landings() { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, surface_at(s.motion, at), std.f32.max(a.now.speed, 0.4)) }
+            for at in a.landings() { if surface_at(s.motion, at) is .Some(of) { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, of, std.f32.max(a.now.speed, 0.4)) } }
         }
     }
 }
@@ -617,8 +625,46 @@ const CHANGES: [str; 14] = ["replay", "material", "set", "undo", "go", "look", "
 
 test "what changes the world is a command" { for c in CHANGES { assert commands().any(|x| x.name == c) } }
 
+/// Commands that draw the world or measure how cloth lies in it. What they show is worth nothing while a cloth has flown apart, so they fail then.
+const SHOWS: [str; 7] = ["step", "wait", "shot", "shots", "strip", "photo", "cloths"]
+
+/// The answer to a command that ran, with what `j` holds of it. `torn` is what is wrong with a cloth, which the others tell beside what they did.
+priv fn answer_to(command: str, move j: std.json.Writer, torn: Option<str>, ms: f64) -> str {
+    let fails_ = torn is .Some(_) && holds(SHOWS, command)
+    if !fails_ {
+        if torn is .Some(fault) { j.field_str("fault", fault) }
+        j.field_bool("ok", true)
+    }
+    j.field_f64("ms", round_to(ms, 10.0))
+    j.end_object()
+    let told = j.finish()
+    if torn is .Some(fault) && fails_ {
+        let first = Refused { why: fault.clone() }.answer()
+        return "${first[0..first.len() - 1]},${told[1..]}"
+    }
+    told
+}
+
+priv fn ninth_frame(command: str, torn: Option<str>) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_u64("frame", 9)
+    answer_to(command, move j, torn, 1.5)
+}
+
+test "what shows a cloth that has flown apart fails, and the rest tells of it" {
+    for c in SHOWS { assert commands().any(|x| x.name == c) }
+    let fault = "the \"silk\" flies apart"
+    for c in SHOWS {
+        let answer = ninth_frame(c, .Some(fault.clone()))
+        assert is_refusal(answer) && error_of(answer) == fault && answer.ends_with(",\"frame\":9,\"ms\":1.5}")
+        assert ninth_frame(c, .None) == "{\"frame\":9,\"ok\":true,\"ms\":1.5}"
+    }
+    assert ninth_frame("press", .Some(fault)) == "{\"frame\":9,\"fault\":\"the \\\"silk\\\" flies apart\",\"ok\":true,\"ms\":1.5}"
+}
+
 /// Runs a command and returns its answer, without a line break.
-pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } {
+pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } {
     let w = words_of(line)
     let j = std.json.Writer.new()
     j.begin_object()
@@ -641,10 +687,7 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, icho
         image.Error.PixelLimit { w, h } => .Some(Refused { why: "a picture of $w by $h pixels is too large" })
     }
     if why is .Some(x) { return x.answer() }
-    j.field_bool("ok", true)
-    j.field_f64("ms", round_to((std.perf.now_ns() - started).to_f64() / 1000000.0, 10.0))
-    j.end_object()
-    j.finish()
+    answer_to(w.command, move j, s.torn_cloth(), (std.perf.now_ns() - started).to_f64() / 1000000.0)
 }
 
 /// The answer to a command that did nothing.
@@ -692,7 +735,7 @@ fn Session.put_state(s: Session, mut j: std.json.Writer) {
     j.field_f64("gpu_ms", round_to(s.gpu_ms, 100.0))
 }
 
-priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed, image.Error } {
+priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed, image.Error } {
     match w.command {
         "help" => if w.plain.len() > 0 { explain(w.plain[0], mut j)? } else { put_names(mut j, "commands", ["${c.name}: ${c.what}" for c in commands()]) }
         "state" => {
@@ -769,6 +812,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let .Ok { value: m } = (try s.past.pop()) else { fail Refused { why: "there is nothing to undo. It takes back set, go, look and load" } }
             s.r.look = m.look
             s.r.camera = m.camera
+            s.camera_was_put()
             s.yaw = m.yaw
             s.pitch = m.pitch
             s.r.speed = m.speed
@@ -788,6 +832,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let d = s.r.camera.forward
             let right = d.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
             s.r.camera.eye = s.r.camera.eye.add(d.scale(f)).add(right.scale(r)).add(math.Vec3.new(0.0, u, 0.0))
+            s.camera_was_put()
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
         }
         "look" => {
@@ -795,7 +840,8 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             if w.plain.len() > 0 {
                 if !s.player.on || s.plays.len() == 0 { fail Refused { why: "only the player of a game can look at something by its name", example: "look x=-14 y=1.2 z=12" } }
                 s.move_player("look", std.json.encode(w.plain[0]))?
-            } else if w.text("x") is .Some(_) {
+            } else if w.text("x") is .Some(_) || w.text("y") is .Some(_) || w.text("z") is .Some(_) {
+                if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "look needs x= and z= of the point to face. Without y= it is as high as the camera", example: "look x=-14 z=12" } }
                 let e = s.r.camera.eye
                 let d = math.Vec3.new(w.number("x", 0.0)?, w.number("y", e.y)?, w.number("z", 0.0)?).sub(e).normalize_or_zero()
                 s.yaw = std.f32.atan2(d.x, -d.z) / RADIANS
@@ -822,6 +868,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
             if s.player.on { s.put_player(mut j) }
         }
+        "drag" => s.drag(w, mut j)?
         "walk" => {
             if w.text("on") is .Some(_) { s.set_walking(w.number("on", 1.0)? != 0.0)? }
             if w.text("body") is .Some(name) {
@@ -833,7 +880,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 s.set_body(who)?
                 if who is .Some(_) && w.text("view") is .None { s.set_behind(true)? }
             }
-            if w.text("view") is .Some(v) { s.set_behind(v == "behind")? }
+            if w.text("view") is .Some(v) {
+                if v == "behind" && s.player.body is .None { fail Refused { why: "the player has no body for the camera to be behind", valid: [s.people.cast.kinds[a.kind].name.clone() for a in s.people.all], example: "walk body=0" } }
+                s.set_behind(v == "behind")?
+            }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
                 if s.plays.len() > 0 { fail Refused { why: "in a game the rules move the player", valid: ["press", "put", "replay"], example: "put bar.middle" } }
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
@@ -915,7 +965,14 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 j.end_object()
             }
             j.end_array()
-            put_names(mut j, "clips", [m.clip.name.clone() for m in s.people.cast.moves])
+            let clips: Vec<str> = []
+            for m in s.people.cast.moves { if !clips.contains(m.clip.name) { clips.push(m.clip.name.clone()) } }
+            put_names(mut j, "clips", clips)
+        }
+        "wears" => {
+            let n = number("index", w.plain[0])?
+            if n < 0.0 || n >= s.people.all.len().to_f32() { fail Refused { why: "there is no person ${w.plain[0]}. The command people lists them", example: "people" } }
+            s.tell_clothes(n.to_u64(), w.text("out"), mut j)?
         }
         "person" => {
             let n = number("index", w.plain[0])?
@@ -931,7 +988,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let clip: Option<u64> = .None
             if w.text("clip") is .Some(name) {
                 clip = s.people.cast.find(a.kind, name)
-                if clip is .None { fail Refused { why: "there is no clip $name", valid: [m.clip.name.clone() for m in s.people.cast.moves] } }
+                if clip is .None { fail Refused { why: "there is no clip $name for ${s.people.cast.kinds[a.kind].name}", valid: s.people.cast.names(a.kind) } }
             }
             let doing: Option<ichor.people.Doing> = .None
             if w.text("doing") is .Some(name) { for d in DOINGS { if d.0 == name { doing = .Some(d.1) } } }
@@ -1006,6 +1063,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "bench" => s.bench(w, mut j)?
         "cost" => s.cost(w, mut j)?
         "stats" => s.stats(w, mut j)?
+        "cloths" => s.tell_cloths(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {
@@ -1061,6 +1119,9 @@ pub fn Session.need_paint(mut s: Session, strength: f32) needs { ichor.gpu.Gpu, 
     if s.r.prepare_paint() is .Some(why) { fail Refused { why } }
 }
 
+/// Whether pictures between drawn ones are made up while someone plays, which goes with DLSS on graphics cards that can.
+fn Session.makes_frames(s: Session) -> bool needs { ichor.gpu.Gpu } { s.r.settings.upscaler == .Dlss && ichor.gpu.Gpu.info(s.r.dev).uses.contains("frames") }
+
 /// Refuses where `count` pictures between others cannot be made up.
 pub fn Session.need_between(mut s: Session, count: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused } {
     if count == 0.0 { return }
@@ -1099,6 +1160,33 @@ fn Session.throws_from(s: Session) -> math.Vec3 {
 fn Session.wide_of(s: Session, w: Words) -> u64 fails { Refused } { w.count("wide", s.wide, WIDEST)? }
 
 /// The frames of 1/60 second that make up a time.
+/// Moves the pointer of a game with a button down.
+priv fn Session.drag(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.plays.len() == 0 || !s.plays[0].mouse_free { fail Refused { why: "there is no pointer to drag: a game has one in its views from outside and on its screens", valid: ["press", "look"], example: "press w seconds=1" } }
+    let frames = std.num.max(s.frames_in(w.number("seconds", 0.5)?)?, 1)
+    let button = w.text("button") ?? "click"
+    let from_ = math.Vec2.new(w.number("x", s.plays[0].pointer.x)?, w.number("y", s.plays[0].pointer.y)?)
+    let to = math.Vec2.new(w.number("to_x", from_.x)?, w.number("to_y", from_.y)?)
+    let wheel = w.number("wheel", 0.0)? / frames.to_f32()
+    let times = FrameTimes {}
+    s.plays[0].put_pointer(from_)
+    s.run_on(1, 1.0 / 60.0)?
+    if button != "none" && !s.is_down(button) { s.hold(button, LONG_AGO)? }
+    for n in 0..frames {
+        s.plays[0].put_pointer(from_.lerp(to, (n + 1).to_f32() / frames.to_f32()))
+        s.plays[0].wheel += wheel
+        s.timed_frame(mut times)?
+    }
+    if button != "none" && w.number("keep", 0.0)? == 0.0 {
+        s.let_go(button)
+        if button == "click" { s.plays[0].released = true }
+        s.run_on(1, 1.0 / 60.0)?
+    }
+    j.field_f64("x", to.x.to_f64())
+    j.field_f64("y", to.y.to_f64())
+    times.tell(mut j)
+}
+
 fn Session.frames_in(s: Session, seconds: f32) -> u64 fails { Refused } {
     if seconds < 0.0 || seconds > LONGEST_WAIT { fail Refused { why: "seconds go from 0 to ${LONGEST_WAIT.to_u64()}" } }
     std.f32.round(seconds * 60.0).to_u64()
@@ -1130,6 +1218,18 @@ fn save_png(path: str, width: u32, height: u32, pixels: [u32], wide: u64) -> (u3
     let h = std.num.max(w * height / width, 1)
     std.sys.Fs.write(path, image.png_encode(image.resize(full, w, h)?)?)?
     (w, h)
+}
+
+/// How bright a picture is on the whole: 0 is black and 1 is white.
+priv fn mean_of(pixels: [u32]) -> f64 {
+    let sum: u64 = 0
+    for p in pixels { sum += distance(p, 0) }
+    sum.to_f64() / (std.num.max(pixels.len(), 1) * 3).to_f64() / 255.0
+}
+
+test "a black picture has a mean of 0 and a white one of 1" {
+    assert mean_of([0xff000000u32, 0xff000000]) == 0.0 && mean_of([0xffffffffu32]) == 1.0
+    assert mean_of([0xff000000u32, 0xffffffff]) == 0.5 && mean_of([0xff0000ffu32]) == 1.0 / 3.0
 }
 
 /// Where and how much two pictures differ. The box holds the blocks of 16 pixels that changed by more than a trace.
@@ -1168,7 +1268,7 @@ fn distance(a: u32, b: u32) -> u64 {
     sum.to_u64()
 }
 
-fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64, between: u32, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64, between: u32, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let index: Option<u32> = .None
     if view_ is .Some(v) {
         for i in 0..ichor.render.VIEWS.len() { if ichor.render.VIEWS[i] == v { index = .Some(i.to_u32()) } }
@@ -1186,11 +1286,12 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     j.field_u64("width", w.to_u64())
     j.field_u64("height", h.to_u64())
     s.put_state(mut j)
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
     if s.last_shot.len() == p.len() { put_change(mut j, s.last_shot, p, s.r.settings.width.to_u64()) }
     s.last_shot = move p
 }
 
-priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let samples = std.num.max(w.count("samples", 300, 100000)?, 1)
     let wide = s.wide_of(w)?
     // The exposure of the frames before is that of the photo.
@@ -1204,6 +1305,7 @@ priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.field_str("path", std.path.join(s.folder, path))
     j.field_u64("width", width.to_u64())
     j.field_u64("height", height.to_u64())
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
 }
 
 /// Steps of a series that looks random, and is the same for the same `dice`.
@@ -1213,7 +1315,7 @@ priv fn random(mut dice: u32) -> f32 {
 }
 
 /// Pictures at moments that nobody chose, which show what a look at the right moment would hide.
-priv fn Session.shots_at_random(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+priv fn Session.shots_at_random(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let count = std.num.clamp(w.count("count", 4, 64)?, 1, 64)
     let frames = std.num.max(s.frames_in(w.number("within", 2.0)?)?, count)
     let folder = w.text("out") ?? "out/shots"
@@ -1235,7 +1337,7 @@ priv fn Session.shots_at_random(mut s: Session, w: Words, mut j: std.json.Writer
     j.end_array()
 }
 
-priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let n = std.num.max(w.count("frames", 60, MOST_FRAMES)?, 1)
     let turn = w.number("turn", 0.0)?
     let all: Vec<f64> = []
@@ -1301,7 +1403,7 @@ priv fn Times.put(t: Times, mut j: std.json.Writer, n: u64) {
 }
 
 /// The mean change between frames of a world that stands still, of 255. Eyes see it where a single picture looks fine.
-priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let n = std.num.max(w.count("frames", 16, MOST_FRAMES)?, 2)
     s.refresh()?
     let before = s.r.picture()?
@@ -1316,7 +1418,7 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
 }
 
 /// Writes down frames with what the denoiser got and what it should have made of it, along a move of the camera.
-priv fn Session.record(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+priv fn Session.record(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     if !s.r.settings.own_denoiser { fail Refused { why: "record needs denoiser=own" } }
     let path = w.text("out") ?? "out/record.bin"
     let frames = std.num.max(w.count("frames", 16, MOST_FRAMES)?, 1)
@@ -1401,7 +1503,7 @@ priv fn light_of_blocks(light: Vec<u32>, width: u64, height: u64) -> Vec<f64> {
     blocks
 }
 
-priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let samples = std.num.max(w.count("samples", 200, 100000)?.to_u32(), 1)
     let frames = std.num.max(w.count("frames", 64, MOST_FRAMES)?, 1)
     let what = w.text("what") ?? "picture"

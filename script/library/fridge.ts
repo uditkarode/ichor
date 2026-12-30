@@ -7,6 +7,10 @@ const front = -d / 2 + 0.085
 
 export default model({
   size: [w, h, d],
+  weight: 65,
+  made_of: "metal",
+  stands: "floor",
+  handle: [-0.25, 1, -0.34],
   words: "refrigerator, freezer, icebox, white fridge",
   parts: [
     // The body, a small door above a large one, and dark rubber between them.

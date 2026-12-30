@@ -1,9 +1,9 @@
 /// The models of a game, as its scripts describe them.
 namespace ichor.game
 
-/// A model as the physics need it, with what most of it is made of. `solids` are its pieces when it is not one, and `beam` is where its
-/// light goes when that goes one way.
-pub struct Shape { pub name: str, pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub round: bool = false, pub solids: Vec<ichor.scene.Solid> = [], pub kind: u8 = 0, pub reel: Option<ichor.scene.Reel> = .None, pub beam: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub wheels: Vec<Option<u64>> = [] }
+/// A model as the physics need it. `solids` are its pieces when it is not one, and `likes` what each of its materials sounds like.
+/// `white` is the share of light that it sends back.
+pub struct Shape { pub name: str, pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub round: bool = false, pub solids: Vec<ichor.scene.Solid> = [], pub weight: Option<f32> = .None, pub made_of: str = "", pub likes: Vec<str> = [], pub white: f32, pub rides: Option<ichor.scene.Bulk> = .None, pub reel: Option<ichor.scene.Reel> = .None, pub wheels: Vec<Option<u64>> = [] }
 
 priv fn number_in(v: std.json.Value, name: str) -> Option<f32> { if v.get_view(name) is .Some(x) { if x.as_f64() is .Some(n) { return .Some(n.to_f32()) } }; .None }
 priv fn word_in(v: std.json.Value, name: str) -> Option<str> { if v.get_view(name) is .Some(x) { x.as_str() } else { .None } }
@@ -14,11 +14,12 @@ priv fn place_in(v: std.json.Value, name: str) -> Option<math.Vec3> {
 }
 
 /// A material: its name, or an object with a color and more.
-priv fn finish_in(v: std.json.Value) -> ichor.scene.Finish {
+priv fn finish_in(v: std.json.Value) -> ichor.scene.Finish fails { ichor.scene.BadFile } {
     if v.as_str() is .Some(name) { return ichor.scene.Finish.read(name) }
     let f = ichor.scene.Finish { of: word_in(v, "of") ?? "", rough: number_in(v, "rough"), glow: number_in(v, "glow") ?? 0.0, beam: number_in(v, "beam") ?? 0.0, fabric: word_in(v, "fabric") ?? "" }
-    if word_in(v, "color") is .Some(c) { f.color = ichor.scene.read_color(c) }
+    if word_in(v, "color") is .Some(c) { f.color = .Some(ichor.scene.need_color(c)?) }
     if v.get_view("metal") is .Some(x) { f.metal = x.as_bool() }
+    if v.get_view("thin") is .Some(x) { f.thin = x.as_bool() ?? false }
     f
 }
 
@@ -40,7 +41,7 @@ priv fn flat_points_in(v: std.json.Value) -> Vec<math.Vec2> { [math.Vec2.new(p.x
 priv const EDGE: f32 = 0.0015
 
 /// What a part looks like, by the name of the field that says what it is.
-priv fn shape_in(v: std.json.Value) -> Option<ichor.scene.Shape> {
+priv fn shape_in(v: std.json.Value) -> Option<ichor.scene.Shape> fails { ichor.scene.BadFile } {
     let round = number_in(v, "round")
     if place_in(v, "box") is .Some(size) {
         let swell = number_in(v, "swell") ?? 0.0
@@ -64,20 +65,33 @@ priv fn shape_in(v: std.json.Value) -> Option<ichor.scene.Shape> {
         return .Some(.Sheet(loops, number_in(v, "depth") ?? 0.01, round ?? EDGE, number_in(v, "corners") ?? 0.0))
     }
     if word_in(v, "text") is .Some(text) { return .Some(.Text(text, number_in(v, "height") ?? 0.1)) }
-    if v.get_view("parts") is .Some(list) { return .Some(.Group(parts_in(list))) }
+    if v.get_view("parts") is .Some(list) { return .Some(.Group(parts_in(list)?)) }
     .None
 }
 
-priv fn part_in(v: std.json.Value) -> Option<ichor.scene.ModelPart> {
-    let .Some(shape) = shape_in(v) else { return .None }
-    let finish = if v.get_view("material") is .Some(m) { finish_in(m) } else { ichor.scene.Finish {} }
-    .Some(ichor.scene.ModelPart { shape, at: place_in(v, "at") ?? math.Vec3.ZERO, turn: place_in(v, "turn") ?? math.Vec3.ZERO, finish })
+priv fn part_in(v: std.json.Value) -> Option<ichor.scene.ModelPart> fails { ichor.scene.BadFile } {
+    let .Some(shape) = shape_in(v)? else { return .None }
+    let finish = if v.get_view("material") is .Some(m) { finish_in(m)? } else { ichor.scene.Finish {} }
+    .Some(ichor.scene.ModelPart { shape, at: place_in(v, "at") ?? math.Vec3.ZERO, turn: place_in(v, "turn") ?? math.Vec3.ZERO, finish, wheel: if v.get_view("wheel") is .Some(n) { n.as_u64() } else { .None }, grain: way_in(v, "grain") ?? math.Vec3.Y, lens: way_in(v, "lens") })
 }
 
-priv fn parts_in(list: std.json.Value) -> Vec<ichor.scene.ModelPart> {
+priv fn parts_in(list: std.json.Value) -> Vec<ichor.scene.ModelPart> fails { ichor.scene.BadFile } {
     let out: Vec<ichor.scene.ModelPart> = []
-    for i in 0..list.len() { if list.at_view(i) is .Some(p) { if part_in(p) is .Some(x) { out.append_move([x]) } } }
+    for i in 0..list.len() { if list.at_view(i) is .Some(p) { if part_in(p)? is .Some(x) { out.append_move([x]) } } }
     out
+}
+
+/// A way of a part in its own space, by the name of a side or of an axis.
+priv fn way_in(v: std.json.Value, name: str) -> Option<math.Vec3> {
+    match word_in(v, name) ?? "" {
+        "front" => .Some(math.Vec3.NEG_Z)
+        "back" | "z" => .Some(math.Vec3.Z)
+        "left" | "x" => .Some(math.Vec3.X)
+        "right" => .Some(math.Vec3.NEG_X)
+        "top" | "y" => .Some(math.Vec3.Y)
+        "bottom" => .Some(math.Vec3.NEG_Y)
+        _ => .None
+    }
 }
 
 /// Materials that come with models.
@@ -85,29 +99,36 @@ priv fn parts_in(list: std.json.Value) -> Vec<ichor.scene.ModelPart> {
 
 /// Adds the models of a place to a scene: those out of parts, those from files of the game, and those of the library.
 /// `text` is what `Game.ask_filling` returned.
-pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
+pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
     let out: Vec<ichor.scene.Model> = []
     let .Some(v) = (try std.json.Value.parse(text)).ok() else { fail odd("models") }
     let .Some(all) = v.get_view("models") else { fail odd("models") }
-    name_materials(mut s, folders, decode<Dressed>(text, "materials")?.materials)
+    try { name_materials(mut s, folders, decode<Dressed>(text, "materials")?.materials)? } catch {
+        ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode(why)},\"at\":${std.json.encode(path)}}]}" }
+        _ => ?
+    }
     for i in 0..all.len() {
         let .Some(m) = all.at_view(i) else { continue }
         let name = word_in(m, "name") ?? ""
         let size = place_in(m, "size") ?? math.Vec3.ONE
-        let parts = if m.get_view("parts") is .Some(list) { parts_in(list) } else { [] }
         if word_in(m, "off") is .Some(lit) {
-            for k in 0..out.len() { if out[k].name == lit { out.append_move([s.without_glow(out[k], name)]) } }
+            for k in 0..out.len() { if out[k].name == lit && s.glows(out[k]) { out.append_move([s.without_glow(out[k], name)]) } }
             continue
         }
         let made = try {
-            let x = if parts.len() > 0 { s.add_model(name, size, parts)? }
-            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size), number_in(m, "turn") ?? 0.0, said_in(m))? }
-            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
-            if m.get_view("wheels") is .Some(list) { s.part_wheels(mut x, hubs_in(list)) }
-            if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list))?) } }
+            let parts = if m.get_view("parts") is .Some(list) { parts_in(list)? } else { [] }
+            let x = if m.get_view("cloth") is .Some(_) { ichor.scene.cloth_model(name, size) }
+            else if parts.len() > 0 { s.add_model(name, size, parts)? }
+            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, file_model(folders, file, .Some(size), number_in(m, "turn") ?? 0.0, m)?)? }
+            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? (fail ichor.scene.BadFile { path: "assets/$name.ts", why: "there is no model of this name: neither a file of the game, nor of the library, nor in assets/props" }) }
+            if m.get_view("wheels") is .Some(list) { x.need_wheels(hubs_in(list))? }
+            if m.get_view("vessel") is .Some(.Bool { value: true }) { x.vessel = true }
+            if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list)?)?) } }
+            x.weight = number_in(m, "weight")
+            x.made_of = word_in(m, "made_of") ?? ""
             x
         } catch {
-            ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode("the model $name: $why")},\"at\":${std.json.encode(path)}}]}" }
+            ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode("the model $name: $why")},\"at\":${std.json.encode(if path == "" { name } else { path })}}]}" }
             _ => ?
         }
         out.append_move([made])
@@ -115,23 +136,39 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
     out
 }
 
-/// What the game says about the materials of the file of a model.
-priv fn said_in(m: std.json.Value) -> Vec<ichor.scene.Said> {
-    let out: Vec<ichor.scene.Said> = []
-    let .Some(list) = m.get_view("said") else { return out }
-    for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(ichor.scene.Said { name: word_in(x, "name") ?? "", is: word_in(x, "is") ?? "", like: word_in(x, "like") ?? "", fabric: word_in(x, "fabric") ?? "" }) } }
-    out
+/// What the game states about the file of a model, as script/runtime/handover.ts has it.
+@derive(std.Json) priv struct Stated { said: Vec<ichor.scene.Said> = [], hidden: Vec<str> = [], clips: Vec<str> = [] }
+priv fn file_model(folders: Folders, file: str, size: Option<math.Vec3>, turn: f32, m: std.json.Value) -> ichor.scene.FileModel fails { Wrong } {
+    let .Some(x) = (try std.json.decode<Stated>(m.encode())).ok() else { fail odd("models") }
+    ichor.scene.FileModel { file: std.path.join(folders.game, "assets/$file"), size, turn, said: at_home(folders, x.said), hidden: x.hidden.clone(), clips: x.clips.clone() }
+}
+
+/// The path of a file in the assets/ of a game, or nothing for none.
+priv fn in_assets(folders: Folders, file: str) -> str { if file == "" { "" } else { std.path.join(folders.game, "assets/$file") } }
+
+/// What a game says about materials, with the whole paths of the pictures in its assets/.
+fn at_home(folders: Folders, said: [ichor.scene.Said]) -> Vec<ichor.scene.Said> {
+    [ichor.scene.Said { pictures: ichor.scene.Pictures { color: in_assets(folders, x.pictures.color), normal: in_assets(folders, x.pictures.normal), rough: in_assets(folders, x.pictures.rough), metal: in_assets(folders, x.pictures.metal), packed: in_assets(folders, x.pictures.packed), glow: in_assets(folders, x.pictures.glow), opacity: in_assets(folders, x.pictures.opacity), stones: in_assets(folders, x.pictures.stones) }, ..x.clone() } for x in said]
 }
 
 /// The wheels that a model has, as script/runtime/vehicles.ts tells them.
 priv fn hubs_in(list: std.json.Value) -> Vec<ichor.scene.Hub> {
     let out: Vec<ichor.scene.Hub> = []
-    for i in 0..list.len() { if list.at_view(i) is .Some(w) { out.push(ichor.scene.Hub { at: place_in(w, "at") ?? math.Vec3.ZERO, radius: number_in(w, "radius") ?? 0.3, wide: number_in(w, "wide") ?? 0.3 }) } }
+    for i in 0..list.len() { if list.at_view(i) is .Some(w) { if place_in(w, "at") is .Some(at) { out.push(ichor.scene.Hub { at, radius: number_in(w, "radius") ?? 0.0, wide: number_in(w, "wide") ?? 0.0 }) } } }
     out
 }
 
 /// The models as the physics need them.
-pub fn shapes_of(s: ichor.scene.Scene, models: [ichor.scene.Model]) -> Vec<Shape> {
-    let kinds = kinds_of(s)
-    [Shape { name: m.name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), kind: kinds[m.material.to_u64()], reel: m.reel.clone(), beam: s.beam_of(m), wheels: m.wheels.clone() } for m in models]
+pub fn shapes_of(s: ichor.scene.Scene, models: [ichor.scene.Model]) -> Vec<Shape> fails { ichor.scene.BadFile } {
+    let out: Vec<Shape> = []
+    for m in models {
+        out.push(Shape {
+            name: m.name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), weight: m.weight, made_of: m.made_of.clone(), likes: s.likes_of(m)
+            white: ichor.motion.white_in_color(s.color_of_model(m)?), rides: m.rides.clone(), reel: m.reel.clone(), wheels: m.wheels.clone()
+        })
+    }
+    out
 }
+
+/// What a thing with this shape is made of: what its model says, or all materials of that alike.
+fn Shape.stuff(s: Shape) -> Option<ichor.sound.Stuff> { ichor.sound.Stuff.read(if s.made_of != "" { s.made_of } else if s.likes.len() == 1 { s.likes[0] } else { "" }) }

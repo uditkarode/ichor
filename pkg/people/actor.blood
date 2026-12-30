@@ -16,6 +16,8 @@ namespace ichor.people
     pub side: f32 = 0.0
     /// Whether they keep low, as someone who sneaks.
     pub low: bool = false
+    /// Whether they were put where they are, and did not go there.
+    pub placed: bool = false
     /// Whether they are in the air, as in a jump.
     pub aloft: bool = false
     pub doing: Doing = .Stand
@@ -38,11 +40,14 @@ namespace ichor.people
     pub stance: Option<Stance> = .None
 }
 
+/// A clip and a second of it.
+@derive(Copy) struct Legs { clip: u64 = 0, at: f32 = 0.0 }
+
 pub struct Actor {
     pub kind: u64
     pub now: State
     pub shown: bool = false
-    pub seat: Option<Seat> = .None
+    pub seat: Option<ichor.scene.Seat> = .None
     pub clip: u64
     pub time: f32 = 0.0
     /// How fast a clip that they were told to play runs.
@@ -53,8 +58,10 @@ pub struct Actor {
     priv doing: Option<Doing> = .None
     /// Whether they have a cup in their hand wherever they go.
     pub carries: bool
-    /// The clip that holds a cup.
+    /// The clip that holds a cup, for a person.
     priv holds: Option<u64>
+    /// The clip whose legs they have in this step of time, and its second, which tells the feet that carry their weight.
+    legs: Legs = Legs {}
     priv tempo: f32
     /// Their own way to walk.
     pub walk: u64
@@ -94,6 +101,10 @@ pub struct Actor {
     priv raised: [f32; 2] = [0.0; 2]
     /// Whether they were put somewhere, so that no foot stays behind.
     fresh: bool = true
+    /// Whether they were put somewhere before the last step of time.
+    pub placed: bool = false
+    /// Whether they sat in the last step.
+    had_seat: bool = false
     was_at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     base: f32 = 0.0
     priv drop: Spring = Spring {}
@@ -163,8 +174,6 @@ pub struct Actor {
 
 /// Seconds from one clip to the next.
 priv const FADE: f32 = 0.45
-/// Farther than this, in meters, someone does not get in one step of time.
-priv const PUT_FROM: f32 = 0.15
 /// How far the hips of someone who sneaks are down and back, as parts of their height, and how far the trunk leans.
 priv const LOW: f32 = 0.3
 priv const LOW_BACK: f32 = 0.06
@@ -179,11 +188,6 @@ priv const LONGER: f32 = 4.0
 /// Meters a second at which people begin to run, and at which they do.
 priv const RUN_FROM: f32 = 1.9
 priv const RUN_AT: f32 = 2.7
-/// Up to this height in the clip, in meters, the ball of a foot comes down, and up to this one it stays there. Faster than this,
-/// in meters a second beside half of the walk's speed, a foot swings.
-priv const ON_GROUND: f32 = 0.02
-priv const ROLLS: f32 = 0.04
-priv const SWINGS: f32 = 0.6
 /// How far the hips of someone who turns on the spot go down, so that the knees have room for the steps.
 priv const TURNS_LOW: f32 = 0.022
 /// The part of the speed of a fall that knees take up, and meters that the feet are drawn up in the air.
@@ -197,7 +201,7 @@ priv const SEAT_MAN: f32 = 0.442
 /// By so many meters a seat can be too high for someone whose feet are on the ground. On a higher one they hang.
 priv const REACHES_DOWN: f32 = 0.03
 
-priv fn clips_for(d: Doing) -> Vec<str> {
+fn clips_for(d: Doing) -> Vec<str> {
     match d {
         .Talk => ["gestic_talk_neutral_01", "gestic_talk_neutral_02", "gestic_talk_relaxed_01"]
         .Listen => ["gestic_listen_neutral_01", "gestic_listen_relaxed_01", "gestic_listen_neutral_01", "gestic_laugh_low"]
@@ -206,15 +210,13 @@ priv fn clips_for(d: Doing) -> Vec<str> {
         _ => ["idle_neutral_01", "idle_neutral_03", "idle_breathe_01", "idle_look_around_01", "idle_waiting_01"]
     }
 }
-priv const WALKS: [str; 8] = ["walk_neutral_01", "walk_neutral_02", "walk_neutral_03", "walk_cool_01", "walk_stroll_01", "walk_self-assured", "walk_slow_01", "walk_fast_01"]
-priv const ON_CHAIRS: [str; 2] = ["sit_chair_idle_neutral_01", "sit_chair_idle_look_around"]
-priv const AT_TABLES: [str; 3] = ["sit_table_idle_neutral_01", "sit_table_gestic_thoughtful", "sit_table_idle_neutral_01"]
+const ON_CHAIRS: [str; 2] = ["sit_chair_idle_neutral_01", "sit_chair_idle_look_around"]
+const AT_TABLES: [str; 3] = ["sit_table_idle_neutral_01", "sit_table_gestic_thoughtful", "sit_table_idle_neutral_01"]
 
 /// Someone of a kind. The same seed gives the same habits.
 pub fn Actor.new(c: Cast, kind: u64, seed: u32) -> Actor {
     let d = Dice.new(seed)
-    let walks = c.some(kind, WALKS)
-    let walk = if walks.len() > 0 { walks[d.pick(walks.len())] } else { 0 }
+    let (stands, walk, run) = if c.kinds[kind].basic is .Some(b) { (b.stands, b.walks[d.pick(b.walks.len())], b.runs) } else { (0u64, 0u64, 0u64) }
     let breath = d.next()
     let phase = d.next()
     let tempo = d.between(0.93, 1.07)
@@ -224,11 +226,11 @@ pub fn Actor.new(c: Cast, kind: u64, seed: u32) -> Actor {
     Actor {
         kind
         now: State { at: math.Vec3.ZERO, heading: 0.0 }
-        clip: c.find(kind, "idle_neutral_01") ?? 0
+        clip: stands
         walk
         carries
-        holds: c.find(kind, "drink_idle")
-        run: c.find(kind, "run_neutral") ?? walk
+        holds: if c.kinds[kind].basic is .Some(b) { .Some(b.drinks) } else { .None }
+        run
         tempo
         phase
         breath
@@ -267,7 +269,7 @@ priv fn Actor.has_cup(a: Actor) -> bool { a.carries && a.holds is .Some(_) && a.
 
 /// Which clips fit what someone does.
 priv fn Actor.choices(a: Actor, c: Cast, d: Doing) -> Vec<u64> {
-    if a.seat is .Some(s) && a.stays_seated() { return if s.table { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
+    if a.seat is .Some(s) && a.stays_seated() { return if s.table is .Some(_) { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
     c.some(a.kind, clips_for(if d == .Phone && a.has_cup() { .Drink } else { d }))
 }
 
@@ -316,13 +318,15 @@ fn Actor.lift_feet(mut a: Actor) { for s in 0..2 { a.feet[s].reset() } }
 /// ground below a place.
 pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.Vec3 -> Option<f32>) -> Vec<ichor.scene.Pose> {
     let k = c.kinds[a.kind]
+    let fresh = a.fresh || a.now.placed
+    a.fresh = fresh
+    a.placed = fresh
+    a.now.placed = false
     if k.creature is .Some(b) { return a.step_creature(k, b, eye, dt, ground) }
-    let way = math.Vec3.new(a.now.at.x - a.was_at.x, 0.0, a.now.at.z - a.was_at.z).length()
-    let fresh = a.fresh || way > 1.0
     let rises = if fresh { 0.0 } else { a.now.at.y - a.was_at.y }
     let loose = a.carriage.loose > 0.5
     if loose { a.now.aloft = false }
-    if a.fresh || way > 1.0 {
+    if fresh {
         a.base = a.now.at.y
         a.drop = Spring {}
         a.pace = a.now.speed
@@ -331,7 +335,11 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         a.was_heading = a.now.heading
         a.lift_feet()
         a.fresh = false
-    } else if way > PUT_FROM { a.carry_over(k.body.root) }
+    } else if a.had_seat != (a.seat is .Some(_)) {
+        // From the place of their feet to that of their seat, or back, while their body stays where it is.
+        a.carry_over(k.body.root)
+    }
+    a.had_seat = a.seat is .Some(_)
     let ducks = a.come_to_view(fresh, dt)
     a.was_at = a.now.at
     if dt > 0.0 { a.spin += (wrapped(a.now.heading - a.was_heading) / dt - a.spin) * part(14.0, dt) }
@@ -368,7 +376,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     if crouch > 0.0 { bow(k, mut poses, BOW * crouch) }
     let shift = a.lean_on(going, dt)
     let sits = a.seat is .Some(_)
-    if a.seat is .Some(s) { shift.y = (s.height - (if k.woman { SEAT_WOMAN } else { SEAT_MAN }) * k.skeleton.size()) * a.on_seat() }
+    if a.seat is .Some(s) { shift.y = (s.height - (if k.moves == .Woman { SEAT_WOMAN } else { SEAT_MAN }) * k.skeleton.size()) * a.on_seat() }
     let steps = (!sits || a.on_seat() < 1.0) && !a.now.aloft && !(a.now.doing == .Own && c.moves[a.clip].clip.speed > 0.0)
     shift = shift.add(math.Vec3.new(0.0, -CROUCH, -BACK).scale(crouch)).add(a.keep_low(k, mut poses, dt))
     if steps && a.carriage.loose < 0.5 { shift.y += ducks }
@@ -376,7 +384,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     a.square_up(k, mut poses, dt)
     let f = frames(k.skeleton, poses)
     let own = if a.carriage.loose > 0.0 { [p for p in poses] } else { [] }
-    shift.y += a.stand(k, f, mut poses, shift, going, steps && a.carriage.loose < 0.5, dt, ground) * (1.0 - a.carriage.loose)
+    shift.y += a.stand(c, f, mut poses, shift, going, steps && a.carriage.loose < 0.5, dt, ground) * (1.0 - a.carriage.loose)
     if a.carriage.loose > 0.0 { for leg in k.body.legs { for i in leg { poses[i] = poses[i].mix(own[i], a.carriage.loose) } } }
     poses[k.body.root].at = poses[k.body.root].at.add(shift)
     a.look(c, f, shift, mut poses, eye, dt)
@@ -446,6 +454,7 @@ priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
     let poses = c.pose(a.kind, a.clip, a.time)
     if a.since < FADE { ichor.scene.mix_poses(mut poses, a.from_, 1.0 - soft(a.since / FADE)) }
     a.last = [p for p in poses]
+    a.legs = Legs { clip: a.clip, at: a.time }
     if going < 0.002 { return poses }
     let runs = soft((a.pace.abs() - RUN_FROM) / (RUN_AT - RUN_FROM))
     let walk = c.moves[a.walk]
@@ -454,13 +463,19 @@ priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
     if !a.now.aloft { a.phase += a.pace * dt / stride }
     a.phase -= std.f32.floor(a.phase)
     // Both clips begin with the left foot in front, so they stay in step.
-    let steps = c.pose(a.kind, a.walk, (walk.lead + a.phase) * walk.clip.seconds)
-    if runs > 0.0 { ichor.scene.mix_poses(mut steps, c.pose(a.kind, a.run, (run.lead + a.phase) * run.clip.seconds), runs) }
-    let k = c.kinds[a.kind]
-    let f = frames(k.skeleton, steps)
-    for s in 0..2 { a.raised[s] = std.f32.max(f.at[k.body.legs[s][3]].y - k.ball, 0.0) }
+    let (walks_at, runs_at) = (walk.lead + a.phase * walk.clip.seconds, run.lead + a.phase * run.clip.seconds)
+    let steps = c.pose(a.kind, a.walk, walks_at)
+    if runs > 0.0 { ichor.scene.mix_poses(mut steps, c.pose(a.kind, a.run, runs_at), runs) }
+    a.raise(c.kinds[a.kind], steps)
+    if going > 0.05 { a.legs = if runs > 0.5 { Legs { clip: a.run, at: runs_at } } else { Legs { clip: a.walk, at: walks_at } } }
     ichor.scene.mix_poses(mut poses, steps, going)
     poses
+}
+
+/// Takes how high the feet are from the pose of a clip that walks.
+fn Actor.raise(mut a: Actor, k: Kind, steps: [ichor.scene.Pose]) {
+    let f = frames(k.skeleton, steps)
+    for s in 0..2 { a.raised[s] = std.f32.max(f.at[k.body.legs[s][3]].y - k.ball, 0.0) }
 }
 
 priv fn Actor.breathe(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, going: f32, dt: f32) {
@@ -510,7 +525,8 @@ priv fn Actor.slip(a: Actor, k: Kind, f: Frames, s: u64, going: f32) -> math.Vec
 }
 
 /// Puts both feet on the ground and returns how far the body goes down for that. `shift` is how far it is moved already.
-priv fn Actor.stand(mut a: Actor, k: Kind, f: Frames, mut poses: Vec<ichor.scene.Pose>, shift: math.Vec3, going: f32, steps: bool, dt: f32, ground: math.Vec3 -> Option<f32>) -> f32 {
+priv fn Actor.stand(mut a: Actor, c: Cast, f: Frames, mut poses: Vec<ichor.scene.Pose>, shift: math.Vec3, going: f32, steps: bool, dt: f32, ground: math.Vec3 -> Option<f32>) -> f32 {
+    let k = c.kinds[a.kind]
     let turn = a.turn()
     let origin = a.origin()
     let ahead = turn.mul_vec3(math.Vec3.Z)
@@ -522,9 +538,7 @@ priv fn Actor.stand(mut a: Actor, k: Kind, f: Frames, mut poses: Vec<ichor.scene
         let ankle = f.at[k.body.legs[s][2]].add(slips[s])
         let ball = f.at[k.body.legs[s][3]].add(slips[s])
         let there = origin.add(turn.mul_vec3(ball))
-        // A foot that swings goes by near the ground, but fast. One that stands rolls over its ball before it leaves.
-        let swings = a.feet[s].goes(there, dt) > SWINGS + a.pace.abs() * 0.5
-        let low = (if going > 0.05 { a.raised[s] } else { ball.y - k.ball }) < (if a.feet[s].stays { ROLLS } else { ON_GROUND }) && !(going > 0.2 && swings)
+        let low = c.moves[a.legs.clip].stands(s, a.legs.at)
         if steps { a.feet[s].go(there, origin, facing, a.spin, low, going > 0.2, !a.feet[1 - s].steps(), dt) } else { a.feet[s].loosen(dt) }
         let toe = if sits { 0.0 } else { rise(there.add(a.feet[s].off), ahead, origin.y, ground) }
         let heel = if sits { 0.0 } else { rise(origin.add(turn.mul_vec3(ankle)).add(a.feet[s].off).sub(ahead.scale(0.03)), ahead, origin.y, ground) }
@@ -600,7 +614,7 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     }
     let to_eye = back.mul_vec3(eye.sub(origin))
     if to_eye.distance(eyes) < NEAR && to_eye.distance(eyes) > 0.25 && yaw_of(to_eye.sub(eyes)).abs() < 1.35 { sights.camera = .Some(to_eye) }
-    if a.phone > 0.5 && c.moves[a.clip].clip.name.contains("text") { sights.thing = .Some(f.at[b.hand].add(shift).add(f.turns[b.hand].mul_vec3(math.Vec3.new(0.09, 0.03, 0.02)))) }
+    if (a.phone > 0.5 || a.cup > 0.5) && c.moves[a.clip].looks && !a.has_cup() { sights.thing = .Some(f.at[b.hand].add(shift).add(f.turns[b.hand].mul_vec3(math.Vec3.new(0.09, 0.03, 0.02)))) }
     let clip_way = f.turns[b.head].mul_vec3(k.ahead)
     let clip_yaw = yaw_of(clip_way)
     let clip_pitch = pitch_of(clip_way)
@@ -652,7 +666,7 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     for i in 0..2 {
         let own = a.gaze.eye_yaw + (if i == 0 { -cross } else { cross })
         let q = math.Quat.from_axis_angle(up, own).mul(math.Quat.from_axis_angle(math.Vec3.new(0.0, 0.0, -1.0), a.gaze.eye_pitch))
-        if k.face.eyes[i] != 0 { poses[k.face.eyes[i]].turn = q.mul(k.skeleton.rest[k.face.eyes[i]].turn).normalize_or_identity() }
+        poses[k.face.eyes[i]].turn = q.mul(k.skeleton.rest[k.face.eyes[i]].turn).normalize_or_identity()
     }
 
     a.blink.step(mut a.dice, if talks { 1.5 } else { 1.0 }, dt)
@@ -678,12 +692,12 @@ pub fn Actor.in_hand(a: Actor) -> Option<str> { if a.phone > 0.5 { .Some("phone"
 
 /// Shows the phone or the cup in the clips that need one.
 priv fn Actor.hold(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
-    let name = c.moves[a.clip].clip.name
+    let holds = c.moves[a.clip].holds
     let stands = a.pace.abs() < 0.6
-    a.phone += ((if stands && !a.has_cup() && name.contains("phone") { 1.0 } else { 0.0 }) - a.phone) * part(14.0, dt)
-    a.cup += ((if a.has_cup() || (stands && name.contains("drink")) { 1.0 } else { 0.0 }) - a.cup) * part(14.0, dt)
+    a.phone += ((if stands && !a.has_cup() && (holds == .Phone || holds == .Call) { 1.0 } else { 0.0 }) - a.phone) * part(14.0, dt)
+    a.cup += ((if a.has_cup() || (stands && holds == .Cup) { 1.0 } else { 0.0 }) - a.cup) * part(14.0, dt)
     let b = c.kinds[a.kind].body
-    a.calls += ((if name.contains("phone_talk") { 1.0 } else { 0.0 }) - a.calls) * part(5.0, dt)
-    if b.phone > 0 { poses[b.phone] = poses[b.phone].mix(AT_THE_EAR, a.calls) }
-    for (i, size) in [(b.phone, a.phone), (b.cup, a.cup)] { if i > 0 { poses[i].scale = math.Vec3.splat(if size < 0.02 { 0.0 } else { size }) } }
+    a.calls += ((if holds == .Call { 1.0 } else { 0.0 }) - a.calls) * part(5.0, dt)
+    if b.phone is .Some(i) { poses[i] = poses[i].mix(AT_THE_EAR, a.calls) }
+    for (thing, size) in [(b.phone, a.phone), (b.cup, a.cup)] { if thing is .Some(i) { poses[i].scale = math.Vec3.splat(if size < 0.02 { 0.0 } else { size }) } }
 }

@@ -16,8 +16,8 @@ struct Crossing {
 };
 
 // The light that comes out of deep water, from the sun and the sky above it.
-float3 water_light(FRAME, float3 p, float strong) {
-    return water_returns(strong) * (sun_at(F, p) * (max(F.sun_direction.y, 0.0f) * INV_PI) + sky_radiance(F, float3(0.0f, 1.0f, 0.0f)));
+float3 water_light(FRAME, float3 p, uint liquid) {
+    return water_returns(liquid) * (sun_at(F, p) * (max(F.sun_direction.y, 0.0f) * INV_PI) + sky_radiance(F, float3(0.0f, 1.0f, 0.0f)));
 }
 
 Crossing cross_glass(FRAME, Hit h, Surface s, float3 dir) {
@@ -87,9 +87,10 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alph
     float a2 = min(bent * bent / 6.0f + SUN_RADIUS * SUN_RADIUS / 8.0f + sq(alpha), 0.1f);
     float noh = max(dot(s.n, normalize(F.sun_direction - dir)), 1e-3f), cos2 = noh * noh;
     float d = mix(exp((cos2 - 1.0f) / (cos2 * a2)) / (PI * a2 * cos2 * cos2), ggx_d(a2, noh), min(sq(alpha) / a2, 1.0f));
-    if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_way(F, rng), 1e6f)) return float3(0.0f);
+    if (d * mirrors < 0.02f) return float3(0.0f);
+    float3 left = light_left(F, offset_origin(s.p, s.ng), sun_way(F, rng), 1e6f);
     // No mirror shows the sun brighter than it is.
-    return min(sun_at(F, s.p) * (mirrors * min(d * smith_v(a2, nol, nov) * nol, 1.0f / (PI * sq(SUN_RADIUS)))), float3(brightest(F)));
+    return min(sun_at(F, s.p) * left * (mirrors * min(d * smith_v(a2, nol, nov) * nol, 1.0f / (PI * sq(SUN_RADIUS)))), float3(brightest(F)));
 }
 
 // The smoothest that varnish can be.
@@ -104,7 +105,7 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float)
     Film f;
     f.light = float3(0.0f);
     f.share = 0.0f;
-    if (!c.solid || c.ratio > 0.7f) return f;
+    if (!c.solid || c.leaves || F.materials[F.instances[h.instance].material].liquid == LIQUID_DRINK) return f;
     uint3 v = triangle_vertices(F, F.instances[h.instance], h.primitive);
     float3 a = F.positions[v.x], p = a + (float3(F.positions[v.y]) - a) * h.bary.x + (float3(F.positions[v.z]) - a) * h.bary.y;
     float marks = smoothstep(0.4f, 0.9f, noise4(p * 55.0f).x * 0.6f + noise4(p * 140.0f).x * 0.4f);
@@ -112,7 +113,7 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float)
     float facing = dot(s.ng, F.sun_direction);
     float3 sun = sun_at(F, s.p) * (abs(facing) * INV_PI);
     if (!shows(F, sun * f.share)) return f;
-    if (sunny < 0.0f) sunny = trace_open(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_way(F, rng), 1e6f) ? 1.0f : 0.0f;
+    if (sunny < 0.0f) sunny = luminance(light_left(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_way(F, rng), 1e6f));
     f.light = sun * (sunny * f.share * (0.7f + 3.0f * sq(sq(saturate(dot(dir, F.sun_direction))))));
     return f;
 }
@@ -156,7 +157,7 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
         float3 to = to_world(sample_cosine(random2(rng)), t, b, s.ng), from_ = offset_origin(s.p, s.ng);
         Hit h;
         sunless = fixed_lamps_on(F, s.p, s.ng, s.ng, 4, rng);
-        float3 apart = spots_on(F, s.p, s.ng, rng), beyond_apart;
+        float3 apart = spots_on(F, s.p, s.ng, false, rng), beyond_apart;
         float2 changed;
         if (!trace_bounce(F, from_, to, h)) sunless += sky_radiance(F, to);
         else {
@@ -168,7 +169,7 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
             }
         }
         cache_add(F, s.p, s.ng, sunless + sun, sunless, apart, rng);
-        sunless += apart + apart_lamps_on(F, s.p, s.ng, s.ng, rng);
+        sunless += apart + apart_lamps_on(F, s.p, s.ng, s.ng, false, rng);
     }
     if (calm) return light;
     if (shaded && max3(sun) > 0.0f && behind_vessel(F, s.p)) sun *= sun_past_glass(F, s.p, s.ng, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 4);
@@ -244,7 +245,7 @@ GlassView look_along(FRAME, HOLES, Ray r, Hit first, uint mask, float gone, bool
                     if (!second) {
                         // The sun comes into a piece of glass about as if its wall were not there. A drink bends it too much.
                         if (!wet) v.light += through * sun_in_glass(F, h, s, pieces > 0 ? air : r.dir, gone * F.pixel_angle, 0.0f, c.mirrors, rng, flat_);
-                        wet = wet || (c.solid && c.ratio > 0.7f && c.ratio < 1.4f);
+                        wet = wet || F.materials[F.instances[h.instance].material].liquid == LIQUID_DRINK;
                         p = offset_origin(s.p, s.ng);
                         to = reflect(r.dir, s.n);
                         mirrored = through * c.mirrors;

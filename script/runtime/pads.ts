@@ -143,13 +143,11 @@ export function takePad(w: World, screens: Screens, i: Input): void {
   i.looked = true
 }
 
-/** Whether the player holds something to aim with, and has someone or something in the middle of the view that hears of a shot. */
+/** Whether the player holds something to aim with, and has someone or a target in the middle of the view. */
 function isTracked(w: World): boolean {
   if (!isOnTarget(w, w.s.player)) return false
   const { hit } = aim(w, w.s.player)
-  if (hit?.person) return true
-  const kind = hit?.thing ? w.kindOf(hit.thing) : null
-  return kind !== null && !kind.carry && Object.keys(kind.events ?? {}).length > 0
+  return !!hit?.person || (!!hit?.thing && w.kindOf(hit.thing).target === true)
 }
 
 /** Goes through a screen and presses what has the focus. */

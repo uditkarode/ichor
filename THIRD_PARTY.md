@@ -14,9 +14,9 @@
 | `pkg/script/quickjs` | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.19.0 by Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saúl Ibarra Corretgé and others | MIT |
 | `pkg/script/minicoro` | [minicoro](https://github.com/edubart/minicoro) by Eduardo Bart | Public domain or MIT-0 |
 | `pkg/script/wasm3` | [wasm3](https://github.com/wasm3/wasm3) 0.9.1-beta.1 by Steven Massey, Volodymyr Shymanskyy and others | MIT |
-| `pkg/scene/fbx/ufbx.c`, `ufbx.h` | [ufbx](https://github.com/ufbx/ufbx) 0.25.0 by Samuli Raivio | MIT or public domain |
 | `pkg/sound/decode/stb_vorbis.c` | [stb_vorbis](https://github.com/nothings/stb) 1.25 by Sean Barrett and others | Public domain or MIT |
 | `pkg/sound/decode/dr_mp3.h` | [dr_mp3](https://github.com/mackron/dr_libs) 0.7.5 by David Reid, after [minimp3](https://github.com/lieff/minimp3) by Lion | Public domain or MIT-0 |
+| `pkg/clothes/samples` | three patterns of [GarmentCode](https://github.com/maria-korosteleva/GarmentCode) by Maria Korosteleva, for the tests of the reader. The format of garment files begins with that of its patterns | MIT |
 | `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |
 | `assets/fonts` of a game, when `tools/fonts.py GAME` made them | parts of [Noto Sans JP, SC, TC and KR](https://github.com/notofonts/noto-cjk) by Adobe | OFL 1.1 |
 
@@ -48,7 +48,7 @@
 
 ## Things in the street
 
-`tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints the cars, puts `car_dark` on the wheels of `car_red`, gives `car_dark` and `van_white` other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.
+`tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints the cars, puts `car_dark` on the wheels of `car_red`, straightens the front wheels of `van_white`, gives `car_dark` and `van_white` other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.
 The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come from Sketchfab by way of [Objaverse](https://huggingface.co/datasets/allenai/objaverse).
 
 | Prop | From | License |
@@ -104,6 +104,7 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `assets/animals/cow` | [Cow+motions](https://sketchfab.com/3d-models/cfacf56db7934b6cb7382fd1c3e428f1) by Kapi777, with other clips and gaits | CC BY 4.0 |
 | `assets/animals/chicken` | [Chicken- Free](https://sketchfab.com/3d-models/f0acb761248b489689ef87c726d43959) by animated3d.us, with other clips and gaits | CC BY 4.0 |
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
+| the letters on the number plates of `car_dark` and `van_white` | the font [Barlow](https://fonts.google.com/specimen/Barlow) | OFL 1.1 |
 | the letters on `menu`, `receipt`, `bill`, `mustard_pot`, `sign_post` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
 
 ## Materials of rooms
@@ -129,18 +130,13 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 ## Fabrics
 
-`tools/fabrics.py` makes the threads, stitches and pile that clothes have up close out of scans of real cloth, which are CC0. It cuts a square out of each that repeats, takes its color away, and makes its relief deeper. Nylon is its own work, and the folds of ribs are too.
+`tools/fabrics.py` makes the threads and pile that these fabrics have up close out of scans of real cloth, which are CC0. It cuts a square out of each that repeats, takes its color away, and makes its relief deeper. It draws denim, jersey, knits, ribs, nylon, silk and wool itself.
 
 | Fabric | From |
 |---|---|
-| shirt | [Stretch Poplin](https://polyhaven.com/a/stretch_poplin) by colormass and Rico Cilliers |
+| cotton | [Stretch Poplin](https://polyhaven.com/a/stretch_poplin) by colormass and Rico Cilliers |
 | twill | [Terlenka](https://polyhaven.com/a/terlenka) by colormass and Rico Cilliers |
-| denim | [Denim Fabric 05](https://polyhaven.com/a/denim_fabric_05) by colormass and Rico Cilliers |
-| jersey | [Cotton Jersey](https://polyhaven.com/a/cotton_jersey) by colormass and Rico Cilliers |
-| rib | [Jogging Melange](https://polyhaven.com/a/jogging_melange) by colormass and Rico Cilliers |
-| knit | [Knitted Fleece](https://polyhaven.com/a/knitted_fleece) by colormass and Rico Cilliers |
 | fleece | [Polar Fleece](https://polyhaven.com/a/polar_fleece) by colormass and Rico Cilliers |
-| wool | [Caban](https://polyhaven.com/a/caban) by colormass and Rico Cilliers |
 | corduroy | [Ribbed Corduroy](https://polyhaven.com/a/ribbed_corduroy) by colormass and Rico Cilliers |
 | satin | [Crepe Satin](https://polyhaven.com/a/crepe_satin) by colormass and Rico Cilliers |
 | linen | [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers |
@@ -150,13 +146,15 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 The scene is modeled after the photograph [Paris 75001 Rue Saint-Honoré Sidewalk café](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg) by Maria Eklind, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/). The photograph gave the camera, the place of things and their colors.
 
-`tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors. Its letters are drawn with fonts that come with macOS: Georgia, Arial, Times New Roman, Brush Script, Snell Roundhand, Didot and Chalkduster.
+`tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors. Its letters are drawn with fonts from [Google Fonts](https://fonts.google.com), all under OFL 1.1: Gelasio, Arimo, Archivo Black, Tinos, Kaushan Script, Pinyon Script, Bodoni Moda, Libre Baskerville, Cabin, Rokkitt and Caveat Brush.
 
-The people whom `tools/scans.py`, `tools/seated.py`, `tools/walkers.py` and `tools/standing.py` put there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tools turn them, take away the floor and some of their triangles, repair and resize their pictures, take the light of the scanner's room out of them, smooth what hair left on their skin, grow strands of hair where they have hair, change the colors of some of the clothes, hair and skin, put a print on one shirt, add glasses and phones, and bend them into other poses, to sit or to walk. `tools/scan_maps.py` finds out where their skin, hair, eyes and clothes are with two networks of Google's [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter), which it downloads: the selfie multiclass segmenter and the face landmarker. `tools/joints.py` finds their joints with two more, the pose landmarker and the hand landmarker, and writes them to `tools/joints.json`. All of these networks are Apache 2.0.
+The letters on its signs and on those of the street are of the fonts [Gelasio](https://fonts.google.com/specimen/Gelasio), [Arimo](https://fonts.google.com/specimen/Arimo), [Archivo Black](https://fonts.google.com/specimen/Archivo+Black), [Pinyon Script](https://fonts.google.com/specimen/Pinyon+Script), [Kaushan Script](https://fonts.google.com/specimen/Kaushan+Script), [Tinos](https://fonts.google.com/specimen/Tinos), [Bodoni Moda](https://fonts.google.com/specimen/Bodoni+Moda), [Libre Baskerville](https://fonts.google.com/specimen/Libre+Baskerville), [Cabin](https://fonts.google.com/specimen/Cabin), [Rokkitt](https://fonts.google.com/specimen/Rokkitt) and [Caveat Brush](https://fonts.google.com/specimen/Caveat+Brush), all under OFL 1.1.
+
+The people whom `tools/scans.py`, `tools/seated.py` and `tools/walkers.py` put there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tools turn them, take away the floor and some of their triangles, repair and resize their pictures, take the light of the scanner's room out of them, smooth what hair left on their skin, grow strands of hair where they have hair, change the colors of some of the clothes, hair and skin, put a print on one shirt, add glasses and phones, and bend them into other poses, to sit or to walk. Where their skin, hair, clothes and bones are is said in the pictures and lists of `tools/labels/people`, which were drawn after the scans.
 
 ## Example games
 
-The alley of `games/still` is [Hidden Alley](https://blog.polyhaven.com/hidden-alley/) by [Poly Haven](https://polyhaven.com), CC0. `tools/alley.py` downloads it with larger versions of its pictures, turns it into glTF, and hangs some of its leaves in the air. The people in it are from HSRD-100, as told above: `tools/standing.py` makes them.
+The alley of `games/still` is [Hidden Alley](https://blog.polyhaven.com/hidden-alley/) by [Poly Haven](https://polyhaven.com), CC0. `tools/alley.py` downloads it with larger versions of its pictures, turns it into glTF, and hangs some of its leaves in the air. The people in it are from HSRD-100, as told above, turned into models in the same way.
 
 Yuna in `games/parcels` is [Asian Girl](https://mcpato.itch.io/asian-girl-ps2-style-character) by McPato, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `ichor add character` scaled the model and gave it the bones that the other people have.
 
@@ -169,8 +167,7 @@ Yuna in `games/parcels` is [Asian Girl](https://mcpato.itch.io/asian-girl-ps2-st
 | [ufbx](https://github.com/ufbx/ufbx), [etcpak](https://github.com/wolfpld/etcpak) and [meshoptimizer](https://github.com/zeux/meshoptimizer), used by the tools | MIT; BSD-3-Clause; MIT |
 | [Numba](https://github.com/numba/numba), used by the tools | BSD-2-Clause |
 | [NumPy](https://github.com/numpy/numpy), [SciPy](https://github.com/scipy/scipy) and [Pillow](https://github.com/python-pillow/Pillow), used by the tools | BSD-3-Clause; BSD-3-Clause; MIT-CMU |
-| [MediaPipe](https://github.com/google-ai-edge/mediapipe), used by `tools/scan_maps.py` and `tools/joints.py` | Apache 2.0 |
-| [Open3D](https://github.com/isl-org/Open3D), used by `tools/scan_maps.py` and `tools/standing.py` | MIT |
+| [Open3D](https://github.com/isl-org/Open3D), used by `tools/scan_maps.py` | MIT |
 | [PyTorch](https://github.com/pytorch/pytorch), used by `tools/denoiser` | BSD-3-Clause |
 
 [DLSS](https://github.com/NVIDIA/DLSS) of NVIDIA cleans, enlarges and makes up pictures on RTX cards. `tools/fetch_dlss.sh` downloads it, and no file of it is in this repository. It comes under [NVIDIA's own license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), which allows to ship its libraries inside of an application. Before a commercial release it asks for a notice to NVIDIA and for NVIDIA's marks in the product.

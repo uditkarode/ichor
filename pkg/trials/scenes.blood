@@ -44,6 +44,9 @@ fn pin_top(mut s: ichor.cloth.Sheet) {
 
 fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
     let fabric = g.fabric()
+    if ichor.scene.fabric_number(g.word("fabric", "")) != 0 {
+        if ichor.scene.measured(ichor.scene.fabric_number(g.word("fabric", ""))) is .Some(m) { fabric = m.cloth() }
+    }
     let (wide, long, spacing) = (g.num("wide", 0.5), g.num("long", 1.0), g.num("spacing", 0.01))
     let (height, rough) = (g.num("height", 0.05), g.num("rough", 0.5))
     let s = ichor.cloth.grid(wide, long, spacing, 0)
@@ -120,6 +123,20 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
             s.moved(put(0.0, 0.66 + height, 0.0))
             cloth.meshes.push(pipe([at(0.0, -1.0e-4, 0.0), at(0.0, 1.0e-4, 0.0)], 0.2, g.num("fine", 0.012)))
             cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: put(0.0, 0.45, 0.0), rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // A globe lamp on a round table, as in games/cloth. `from=table` leaves the lamp out, and `from=globe` the table.
+        "lamp" => {
+            let only = g.word("from", "")
+            s.moved(put(0.0, 1.05 + height, 0.0))
+            if only != "globe" {
+                cloth.meshes.push(round_top(g.num("radius", 0.45), 0.03, 64))
+                cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: put(0.0, 0.72, 0.0), rough })
+            }
+            if only != "table" {
+                cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: cloth.meshes.len().to_u32() }, place: put(0.0, 0.93, 0.0), rough })
+                cloth.meshes.push(pipe([at(0.0, -1.0e-4, 0.0), at(0.0, 1.0e-4, 0.0)], 0.15, g.num("fine", 0.012)))
+            }
             cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
         }
         // Standing on an edge and folding up onto the ground.

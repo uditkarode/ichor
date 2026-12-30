@@ -9,8 +9,8 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { again, buttonNames, buttons, FAINT, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
-import type { Act, Fonts, Held, Laid, Means, Past, Sights, Target, View, Box } from "./ui.js"
+import { again, buttonNames, buttons, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import type { Act, Fonts, Held, Laid, Means, Past, Problem, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
 
@@ -43,19 +43,23 @@ const noted = (line: string): JSX.Element => jsx("box", {
 
 type LargeFont = NonNullable<Fonts["large"]>
 type Sizes = Pick<LargeFont["normal"], "em" | "up" | "down" | "gap" | "widths"> & Partial<Pick<LargeFont["normal"], "first" | "second" | "between">>
-/** Languages whose letters a game brings itself, in the order of `LARGE` in pkg/game/saves.blood. */
-const LARGE: readonly string[] = ["ja", "zh", "zh_tw", "ko"]
-/** The fonts of the game are numbered after the engine's own, in the order of `fonts_of` in pkg/game/saves.blood: those for languages, and then the others by name. One without a bold file is as heavy in both. */
+/** What assets/fonts/fonts.json says about a font: `language` when it has the letters of the one that `name` is. */
+interface GameFont { name: string; language?: boolean; normal: Sizes; bold?: Sizes }
+/** The fonts of the game are numbered after the engine's own, in the order of the list, as `fonts_of` in pkg/game/fonts.blood reads their files. One without a bold file is as heavy in both. */
 function gameFonts(text: string): { large: Record<string, LargeFont>; own: Record<string, LargeFont> } {
-  const all = JSON.parse(text || "{}") as Record<string, { normal: Sizes; bold?: Sizes }>
   const font = (sizes: Sizes): LargeFont["normal"] => ({ first: {}, second: {}, between: [], ...sizes, number: next++ })
   let next = Math.max(...FAMILIES.flatMap(f => [fonts[f].normal.number, fonts[f].bold.number])) + 1
-  const make = (names: readonly string[]): Record<string, LargeFont> => Object.fromEntries(names.map(name => {
-    const { normal, bold } = all[name]!, light = font(normal)
-    return [name, { normal: light, bold: bold ? font(bold) : light }]
-  }))
-  return { large: make(LARGE.filter(l => l in all)), own: make(Object.keys(all).filter(n => !LARGE.includes(n)).sort()) }
+  const large: Record<string, LargeFont> = {}, own: Record<string, LargeFont> = {}
+  for (const { name, language, normal, bold } of JSON.parse(text || "[]") as GameFont[]) {
+    const light = font(normal);
+    (language ? large : own)[name] = { normal: light, bold: bold ? font(bold) : light }
+  }
+  return { large, own }
 }
+
+/** A problem as `ichor try` and `ichor do screens` tell it. */
+interface ToldProblem { why: string; at: string; example: string }
+const toldOf = (p: Problem): ToldProblem => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change })
 
 /** The letters in texts/ that neither the engine nor the game has a font for. */
 export function lettersWithoutFont(files: Files): { why: string; at: string; example: string }[] {
@@ -148,8 +152,8 @@ export class Screens {
       if (menu !== null || MENUS.includes(name)) continue
       // In a cutscene there are only the screens that say so, and these two are for what they are named after.
       if (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes) continue
-      if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
-      const root = this.view(name, () => w.call(`${name}.view`, def.view, event)) as View["root"] | undefined
+      if (def.show && w.view(name, () => w.call(`${name}.show`, def.show, event)) !== true) continue
+      const root = this.view(name, () => w.view(name, () => w.call(`${name}.view`, def.view, event))) as View["root"] | undefined
       if (!root) continue
       views.push({ name, layer: def.layer ?? 0, root })
       if (def.pauses) paused = true
@@ -160,7 +164,7 @@ export class Screens {
       // Another game may be saved since the last time.
       if (!this.asked) { this.means = { ...this.means, pictures: this.pictures() }; this.asked = true }
       const own = this.files.screens.get(menu)
-      const root = this.view(menu, () => own ? w.call(`${menu}.view`, own.view, event) as View["root"] | undefined : menus[menu](w))
+      const root = this.view(menu, () => own ? w.view(menu, () => w.call(`${menu}.view`, own.view, event)) as View["root"] | undefined : menus[menu](w))
       if (root) views.push({ name: menu, layer: own?.layer ?? MENU_LAYER, root })
     }
     if (this.left > 0) {
@@ -258,15 +262,15 @@ export class Screens {
   get mouse(): readonly [number, number] { return this.pointer ?? [this.size[0] / 2, this.size[1] / 2] }
   /** Takes what someone did while the mouse is free. Tells whether a button took the click. */
   handle(w: World, h: Handling): boolean {
-    if (!this.laid) return false
     const [width, height] = this.size
     const at = (this.pointer ??= [width / 2, height / 2])
     if (h.mouse[0] || h.mouse[1]) {
       this.pointed = true
       at[0] = clamp(at[0] + h.mouse[0], 0, width - 1)
       at[1] = clamp(at[1] + h.mouse[1], 0, height - 1)
-      this.act(w, { point: [at[0], at[1]] })
+      if (this.laid) this.act(w, { point: [at[0], at[1]] })
     }
+    if (!this.laid) return false
     if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
     const { asks } = w.s.screens
     if (asks !== null && h.raw?.length) {
@@ -356,37 +360,38 @@ export class Screens {
   /** The picture of the screens, with the mouse when it is free. */
   picture(free: boolean): number[] {
     this.changed = false
-    if (!this.laid) return []
-    const out = this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
+    const out = this.laid && this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
     if (!free) { this.pointer = null; this.pointed = false }
     const p = this.w?.s.pointer
     if (!free || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []
     const [x, y] = this.pointer ?? [this.size[0] / 2, this.size[1] / 2]
-    const r = Math.max(this.size[1] / 150, 4) * (p?.over && p.over === this.w!.s.player.target ? 1.6 : 1)
-    return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, 0x000000c0]
+    // It is larger where a click does something or a pinch takes hold, and full while it holds a cloth.
+    const holds = this.w?.s.grips.some(g => g.by === "pointer"), over = p?.over
+    const r = Math.max(this.size[1] / 150, 4) * (!holds && over && (over === this.w!.s.player.target || this.w!.thing(over)?.cloth) ? 1.6 : 1)
+    return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, holds ? 0xffffffff : 0x000000c0]
   }
 
   /** The screens as text, and what is wrong with them. */
-  told(w: World): { screens: string; problems: { why: string; at: string; example: string }[] } {
+  told(w: World): { screens: string; problems: ToldProblem[] } {
     this.stale = true
     this.update(w)
-    return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w) }
+    return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w).map(toldOf) }
   }
-  private wrong(w: World): { why: string; at: string; example: string }[] {
+  private wrong(w: World): Problem[] {
     // What is behind the pause screen waits.
     const { menu } = w.s.screens
-    return problems(menu === null ? this.views : this.views.filter(v => v.name === menu), this.means, heldIn(w.s.screens)).map(p => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change }))
+    return problems(menu === null ? this.views : this.views.filter(v => v.name === menu), this.means, heldIn(w.s.screens))
   }
   /** Looks at the screens in a test: those that were not there yet, and the others now and then. */
-  check(w: World): { why: string; at: string; example: string }[] {
+  check(w: World): ToldProblem[] {
     const key = this.views.map(v => v.name).join(" ")
     const last = this.checked.get(key)
     if (!key || (last !== undefined && w.s.time - last < LOOKS_AGAIN)) return []
     this.checked.set(key, w.s.time)
     // What fades in or out is hard to read for a moment. Only what is as faint the next time stays that way.
-    const all = this.wrong(w), faint = new Set(all.filter(p => p.why.includes(FAINT)).map(p => p.why)), before = this.faint
-    this.faint = faint
-    return all.filter(p => !faint.has(p.why) || before.has(p.why))
+    const all = this.wrong(w).map(p => ({ faint: p.faint, told: toldOf(p) })), before = this.faint
+    this.faint = new Set(all.filter(p => p.faint).map(p => p.told.why))
+    return all.filter(p => !p.faint || before.has(p.told.why)).map(p => p.told)
   }
   private faint: ReadonlySet<string> = new Set()
 }

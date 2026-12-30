@@ -50,10 +50,11 @@ float thrown_sun(FRAME, float3 p, float3 ng, float3 n, float3 sun, OUT(float3) d
         w = pane_bow(float2(dot(on, t), dot(on, b)), pane);
     }
     if (dot(dir, ng) <= 0.0f || !hits_pane(F, from_, dir, n, h)) return 0.0f;
-    if (!trace_open(F, offset_origin(from_ + dir * h.t, dot(dir, n) < 0.0f ? n : -n), sun, 1e6f)) return 0.0f;
+    float left = luminance(light_left(F, offset_origin(from_ + dir * h.t, dot(dir, n) < 0.0f ? n : -n), sun, 1e6f));
+    if (left <= 0.0f) return 0.0f;
     float l = 2.0f * h.t, det = (1.0f + l * w.xx) * (1.0f + l * w.yy) - sq(l * w.xy);
     float one = fresnel_dielectric(abs(dot(dir, n)), 1.5f);
-    return 2.0f * one / (1.0f + one) * min(1.0f / max(abs(det), 1e-3f), 4.0f);
+    return left * 2.0f * one / (1.0f + one) * min(1.0f / max(abs(det), 1e-3f), 4.0f);
 }
 
 // The patches cover little of what is seen. So one tile in 32 looks for them in each frame, and leaves a mark for the place and

@@ -51,10 +51,11 @@ test "a louder sound is as much louder" {
     assert peak(whole("bell", 0.0, 5)) == 0.0
 }
 
-test "a quiet voice whispers at its level" {
-    let sum: f32 = 0.0
-    for seed in 1..9u32 { sum += eighth(whole("voice", 0.1, seed * 7919)) / 8.0 }
-    assert (sum - 40.0).abs() < 2.0
+test "only a whisper is without tones, however quiet a voice is" {
+    // The tones of a voice are most of what it has below 300 Hz.
+    let (voice, whisper) = (below(whole("voice", 0.05, 5), 300.0), below(whole("whisper", 1.0, 5), 300.0))
+    assert (voice - below(whole("voice", 1.0, 5), 300.0)).abs() < 1.0e-3
+    assert whisper < voice * 0.5
 }
 
 test "sounds begin and end without a click" {

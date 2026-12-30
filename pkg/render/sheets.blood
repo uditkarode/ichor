@@ -654,6 +654,9 @@ pub fn Sheets.refit(mut s: Sheets, dev: ichor.gpu.Device, cloth: ichor.cloth.Clo
     s.thickest = std.f32.max(s.thickest, l.thickest)
 }
 
+/// Lets so much of the wind get to a sheet from now on: all of it with 1, and none with 0, as in a room.
+pub fn Sheets.shelter(mut s: Sheets, sheet: u32, windy: f32) { s.sheets[sheet.to_u64()].windy = windy }
+
 /// Takes a sheet out of the world or puts it back. One that is away neither moves nor touches anything.
 pub fn Sheets.put_away(mut s: Sheets, sheet: u32, away: bool) {
     s.sheets[sheet.to_u64()].away = away

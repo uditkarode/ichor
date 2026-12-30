@@ -106,7 +106,7 @@ Mirror image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughne
 PaneHit pane_hit(FRAME, uint at, uint slot) {
     if (F.pane_hit_mode == PANE_SEPARATE) return F.pane_hits[slot];
     PaneHit h;
-    h.instance = F.pane_hit_mode == PANE_IN_SEEN ? F.seen[at].distance_or_mirror : F.seen[at].instance;
+    h.instance = F.pane_hit_mode == PANE_IN_SEEN ? F.seen[at].distance_or_mirror : F.seen[at].instance & ~SEEN_WATER;
     h.primitive = F.seen[at].primitive;
     h.bary = F.seen[at].bary;
     return h;
@@ -141,13 +141,13 @@ KERNEL_HOLES(primary) {
     float roughness = 1.0f, depth = 0.0f, settled = 0.0f;
     float2 before;
     // Whether something is there, and whether it is solid glass, for which `look_through_glass` does the rest.
-    bool found = false, solid = false;
+    bool found = false, solid = false, put = false;
     float3 was = float3(0.0f);
     Images mirrors;
     mirrors.most = mirrors.sum = mirrors.other_most = 0.0f;
-    // Whether the ray is in water, how strong the waves of that are, and the way that the ray took into it.
-    float strong = 0.0f;
-    bool wet = (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
+    // Which water the ray is in, whether it is in one, and whether it has gone through its surface.
+    uint liquid = 0u;
+    bool wet = (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE && is_in_water(F, r.origin, liquid), bent = false;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
         h.instance = first.instance;
@@ -160,8 +160,8 @@ KERNEL_HOLES(primary) {
         // uses the first hit for the correction to its origin.
         if (pane == 0 && needs_lift(s.flags)) lift = FIRST_LIFT;
         if (wet) {
-            float3 keeps = exp(-water_fades(strong) * h.t);
-            base += through * water_light(F, r.origin, strong) * (1.0f - keeps);
+            float3 keeps = exp(-water_fades(liquid) * h.t);
+            base += through * water_light(F, r.origin, liquid) * (1.0f - keeps);
             through *= keeps;
         }
         if ((CAMERA_OMITS & OMIT_WATER) == 0u && (s.flags & MATERIAL_WATER) != 0u) {
@@ -173,7 +173,7 @@ KERNEL_HOLES(primary) {
                 s.roughness = 0.8f;
                 s.relief = s.coat_roughness = 0.0f;
             } else {
-                strong = F.materials[F.instances[h.instance].material].cutoff;
+                liquid = F.materials[F.instances[h.instance].material].liquid;
                 Crossing c = cross_glass(F, h, s, r.dir);
                 gone += h.t;
                 bool flat_;
@@ -202,6 +202,7 @@ KERNEL_HOLES(primary) {
                 x.ng = pack_direction(s.ng);
                 x.n = pack_direction(s.n);
                 was = place_of_hit_before(F, h, s.p);
+                put = was_put(F, h.instance);
                 depth = F.near / max(gone * dot(r.dir, F.camera_forward), F.near);
                 n = s.n;
                 roughness = 0.0f;
@@ -218,6 +219,7 @@ KERNEL_HOLES(primary) {
         }
         age(F, s, true);
         soak(F, s, h.instance < F.first_mover);
+        if (s.water > 0.05f) F.seen[at].instance = first.instance | SEEN_WATER;
         found = true;
         if ((CAMERA_OMITS & OMIT_COAT) == 0u && s.coat > 0.0f) {
             Surface c = s;
@@ -244,6 +246,7 @@ KERNEL_HOLES(primary) {
         was = place_of_hit_before(F, h, s.p);
         // What is in water is seen straight behind the place where the ray went in.
         if (bent) was = F.camera_position + camera_direction(F, float2(px) + 0.5f + F.jitter, F.size) * t;
+        put = !bent && was_put(F, h.instance);
         bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && !bent && length(was - s.p) > MOVED_LEAST;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
@@ -260,9 +263,10 @@ KERNEL_HOLES(primary) {
         }
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
         x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
-        x.f0 = pack_color(s.f0, s.roughness);
         x.cloth = hair ? 0u : pack_cloth(s, unpack_direction(x.n));
+        x.f0 = pack_color(pixel_is_cloth(x) && (s.flags & MATERIAL_CLOTH) != 0u ? s.through : s.f0, s.roughness);
         float3 glow = through * s.emissive;
+        if (cloth_here(F) == CLOTH_OPEN && (s.flags & MATERIAL_CLOTH) != 0u) glow += through * finite_or_zero(seen_through_cloth(F, r, h.t, straight_through(F, h, r.dir), rng));
         float bright = max3(glow) * F.state[0].exposure;
         if (F.denoiser != DENOISER_OWN && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
         base += glow - lamp;
@@ -348,10 +352,10 @@ KERNEL_HOLES(primary) {
         through *= clear_;
     }
     if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
-    if (!found && wet) base += through * water_light(F, r.origin, strong);
+    if (!found && wet) base += through * water_light(F, r.origin, liquid);
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
-    float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
+    float2 now = (float2(px) + 0.5f + F.jitter) / F.size, motion = put ? float2(NO_PAST) : before - now;
     // Round up to a power of two, saturating for sky (negative t). See sum_fog.
     uint far_power = clamp((asuint(x.t) >> 23) + 1u, FOG_FIRST_POWER, FOG_FIRST_POWER + FOG_POWER_MASK);
     F.through[at] = pack_color(through, 0.0f) | image | lift | ((far_power - FOG_FIRST_POWER) << 24);
@@ -360,10 +364,10 @@ KERNEL_HOLES(primary) {
         // Two in alpha marks a lamp.
         tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
         // DLSS in paths already reads motion as shine_motion.
-        if (max3(lamp) > 0.0f && (F.steady_light != 0u || F.denoiser == DENOISER_METALFX)) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
+        if (max3(lamp) > 0.0f && (F.steady_light != 0u || F.denoiser == DENOISER_METALFX)) tex_write(F.shine_motion_out, px, float4(motion, 0.0f, 0.0f));
     }
     if (push.b == 0u && F.steady_light == 0u) {
-        bool due = found && !solid && paths_are_due(F, px, x, before - now);
+        bool due = found && !solid && paths_are_due(F, px, x, motion);
         if (due) {
             list_add(F, LIST_PATHS, at);
         } else {
@@ -375,7 +379,7 @@ KERNEL_HOLES(primary) {
     write_primary_pixel(F, at, x);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
-    tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
+    tex_write(F.motion_out, px, float4(motion, 0.0f, 0.0f));
     // DLSS Super Resolution leaves the alpha channels free. A normal
     // has a half for the hit distance, specular a byte for roughness.
     float probe = push.a != 0u ? 1.0f + 3.0f / 4096.0f : 0.0f;
@@ -518,7 +522,8 @@ KERNEL_LINE_HOLES(reflect_panes) {
         q.dir = l.dir;
         q.t_max = min(l.reach, 1.0f);
         // Lamps behind bottles and glasses are left to the mirror's own ray.
-        if (!(max3(lamps) > 0.0f) || random(rng) > keep || (rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, q, MASK_GLASS, vessel)) || !trace_open(F, offset_origin(g.p, g.n), l.dir, l.reach)) lamps = float3(0.0f);
+        if (!(max3(lamps) > 0.0f) || random(rng) > keep || (rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, q, MASK_GLASS, vessel)) ) lamps = float3(0.0f);
+        else lamps *= light_left(F, offset_origin(g.p, g.n), l.dir, l.reach);
         lamps = finite_or_zero(tame(F, lamps / keep));
     }
     Hit glass;
@@ -535,6 +540,8 @@ KERNEL_LINE_HOLES(reflect_panes) {
         Bounce s = sharp_bounce(F, dir, h, max(rough * rough * 0.5f, F.pixel_angle));
         s.glow *= by_chance;
         light = calm ? calm_light(F, s, dir, h.instance >= F.first_mover) : light_in_mirror(F, s, dir, h.t, rng);
+        // The ray that aims at lamps has gone through cloth already.
+        if (cloth_here(F) == CLOTH_OPEN && !aims) light += seen_through_cloth(F, r, h.t, straight_through(F, h, dir), rng);
     }
     float3 p = float3(w.p) + dir * h.t;
     // What enlarges the picture follows the image where that is most of what a pixel shows.

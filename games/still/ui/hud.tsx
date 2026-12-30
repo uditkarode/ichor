@@ -2,6 +2,7 @@ import { screen } from "ichor"
 import { HOURS } from "../shared/hours.js"
 
 export default screen({
+  shows: ["prompt"],
   show: ({ world }) => world.stage === "play",
   view: ({ world }) => {
     const { opened, hour } = world.state

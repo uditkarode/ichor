@@ -39,11 +39,12 @@ struct Material {
     float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
-    // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
+    // Which way hair runs: the cosine and sine of twice the angle, with a length of 1 for hair that lies, half that for cropped hair that
+    // stands up, and 0 for none.
     uint strand_texture;
-    // Where the single stones of a wall or of paving are: see `pkg/render/stones.blood`.
+    // The map of the single stones of a wall or of paving: see `pkg/render/stones.blood`.
     uint stones;
-    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
+    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays. Of ground too.
     uint dye;
     float dye_keeps;
     // The index of refraction of solid glass over that of what is around it.
@@ -57,7 +58,23 @@ struct Material {
     // The number of what it is woven or knitted of in `core/fabrics.h`, or 0. With a texture each place has its own: 16 times that is
     // in its red.
     uint fabric, fabric_texture;
+    // For thin cloth of no fabric: the share of light that it passes on, and the color of that as `pack_color` has it, whose last byte is
+    // zero where it is that of the cloth.
+    float passes;
+    uint passes_color;
+    // How many meters above it shadows on a person begin whose surface has pits and steps that people do not have, as that of a scan.
+    float pits;
+    // The liquid that it is the surface of, as LIQUID_POOL and so on, or 0.
+    uint liquid;
+    // Where its three `PLACED_*` pictures begin in `placings`, counted from 1, or 0 where all lie on the texture coordinates as they are.
+    uint placed;
 };
+
+// Where a picture lies: see `Placing` in `pkg/scene/scene.blood`.
+struct Placing { packed_float2 across, down, shift; };
+#define PLACED_SPECULAR 0u
+#define PLACED_NORMAL 1u
+#define PLACED_EMISSIVE 2u
 
 struct Light {
     packed_float3 p;
@@ -102,7 +119,7 @@ struct LightRef { uint instance, primitive; };
 struct Facet {
     // The last byte holds MATERIAL_PASSES, PIXEL_MATTE and FACET_LAMP.
     uint diffuse;
-    // The last byte holds the roughness.
+    // The last byte holds the roughness. Thin cloth has what it passes on to its other side in place of what it mirrors.
     uint f0;
 };
 struct RigidFacet { uint normal; Facet colors; };
@@ -128,7 +145,8 @@ struct LampCell {
 // What a frame keeps of a lamp for the next one: where it is, which way it faces and how strong it is, the same for when its last
 // change began, and the frame of that. `apart` is zero, or one more than its place in `LampChanges::apart_of`, with
 // `APART_LIT` if it gave light before, and the frame when it got the place from the ninth bit on.
-struct LampWatch { packed_float3 at; float strength; packed_float3 way; uint apart; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; };
+// `swept` is about the share of its light that thin cloth moving near it has changed of late.
+struct LampWatch { packed_float3 at; float strength; packed_float3 way; uint apart; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; float swept; uint pad_a, pad_b, pad_c; };
 // A lamp that changed. The names that end in `before` are for the last frame, and those in `first` for when the change began.
 // `turned` is the share of its light that went elsewhere because it turned, for a lamp without a beam, and `age` for how many frames it is so.
 struct LampChange {
@@ -153,7 +171,18 @@ struct LampChanges {
     // Changes to the exact inputs of weigh_lamps, even ones too small to
     // warrant throwing out the lighting history. Cells can span many frames.
     uint revision;
+    // How many of `cloth_moving` there are.
+    uint cloth_moves;
 };
+
+// Some triangles of thin cloth that lie together. `placed` is where `placements` has them, or NO_HIT for what stands still.
+struct ClothPart { uint placed; };
+// Parts are made of pieces, which are small enough for one thread each.
+struct ClothPiece { uint instance, first, count, part; };
+// The box around the corners that the pieces of a part have met so far, and how far those went at most, all as `ordered` writes numbers.
+struct ClothSum { uint low_x, low_y, low_z, high_x, high_y, high_z, moved, pad; };
+// The box around a part, and how many meters its corners went at most since the last frame. In `cloth_moving` the box also holds where they were then.
+struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows; };
 
 // See camera_omits in render/world.blood. Pipelines shared between
 // scenes use zero so they can handle all materials.
@@ -163,6 +192,7 @@ struct LampChanges {
 #define OMIT_LAND 8u
 #define OMIT_COAT 16u
 #define OMIT_SOLID 32u
+#define OMIT_CLOTH 64u
 #ifndef CAMERA_OMITS
 #define CAMERA_OMITS 0u
 #endif
@@ -186,7 +216,7 @@ struct LampChanges {
 #define MATERIAL_CUTOUT 1u
 #define MATERIAL_BLEND 2u
 #define MATERIAL_METAL_ROUGH 4u
-// Thin cloth, which light shines through.
+// Thin cloth, which light shines through. On a surface and in a facet it stands for all that is thin and passes light, apart from leaves.
 #define MATERIAL_CLOTH 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u
@@ -213,6 +243,16 @@ struct LampChanges {
 #define MATERIAL_GROWN 33554432u
 #define MATERIAL_RELIEF 67108864u
 #define MATERIAL_CARVED 134217728u
+#define MATERIAL_ROAD 268435456u
+#define MATERIAL_CURTAIN 536870912u
+// Clothes. With `MATERIAL_PERSON` that is what is not skin.
+#define MATERIAL_WORN 1073741824u
+// The numbers of `Liquid` in `pkg/scene/scene.blood`.
+#define LIQUID_POOL 1u
+#define LIQUID_LAKE 2u
+#define LIQUID_RIVER 3u
+#define LIQUID_SEA 4u
+#define LIQUID_DRINK 5u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u
@@ -233,13 +273,18 @@ struct LampChanges {
 // The person whose eyes the camera has, whom only the camera's own rays miss. These are the bits above, moved up by 5.
 #define MASK_SELF 32u
 #define MASK_SELF_HOLES 128u
+// What is in the way of light, with solid pieces for leaves, and with the leaves themselves.
+#define MASK_LIGHT (MASK_SOLID | MASK_PROXY | MASK_SELF)
+#define MASK_LIGHT_HOLES (MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES)
 
 struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
 // What a camera ray meets first. `instance` is NO_HIT for the sky.
 // For a reflection behind glass, primary can replace the distance with
-// the mirror instance. The first instance stays available to rain.
+// the mirror instance. The first instance stays available to rain, with
+// SEEN_WATER where rain has left water behind it.
+#define SEEN_WATER 0x80000000u
 struct Seen { uint instance, primitive; packed_float2 bary; uint distance_or_mirror; };
 
 // Camera-relative positions for repeated taps of the denoisers. LitPoint
@@ -304,7 +349,7 @@ struct Pixel {
     uint diffuse;
     // The last byte holds the roughness.
     uint f0;
-    // What `pack_cloth` makes of a fabric, or zero.
+    // What `pack_cloth` makes of a fabric or of thin cloth, or zero.
     uint cloth;
 };
 
@@ -338,6 +383,10 @@ struct Shift { uint light; float jacobian; };
 // signed bytes since the largest pairing table is 254 across.
 #define PAIRS 2
 struct Sharing { uint light, offsets; Shift to[PAIRS]; };
+// What thin cloth leaves of the light between a pixel and the end of its path, as `pack_light` has it, in scenes where some goes straight through: for
+// the path of the last frame, for the one that is found now, and for that one at each partner. Until there are partners, `to` first holds what is left
+// along a new ray and the chance that cloth gave it, and then what is left from here to the old path and from the old place to the new one.
+struct PathLeft { uint before, now; uint to[PAIRS]; };
 
 // What the rays of a frame bring to a cell of the fog.
 struct FogSum { uint r, g, b, count; };
@@ -369,15 +418,32 @@ struct PatchSum { uint r, g, b, around, x, y, z, open, count; };
 struct PatchSpot { packed_float3 light; float around; packed_float3 way; uint count; };
 // Every ray contributes to both sums while a lamp is apart. Keep
 // their common count in PatchSum.
-struct PatchSpotSum { uint r, g, b, around, open; };
+struct PatchSpotSum { uint r, g, b, around, open_r, open_g, open_b; };
 // Where a cell adds up the spots, the share of their light that arrives, and what comes by
 // more than one bounce: see `core/spots.h`. The sample count is shared
 // with the result in PatchSpot.
-struct PatchApart { packed_float3 p; float share; packed_float3 rest; };
+struct PatchApart { packed_float3 p, share, rest; };
 
 // A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
 // on its other side. `size2` is the square of its radius.
-struct Spot { packed_float3 p; float size2; packed_float3 n; float pad; packed_float3 front; float pad_front; packed_float3 back; float pad_back; };
+// Several layers of thin cloth on each other are one spot, whose front is `deep` meters before `p`.
+struct Spot { packed_float3 p; float size2; packed_float3 n; float deep; packed_float3 front; float pad_front; packed_float3 back; float pad_back; };
+// A spot as its lamp alone makes it, and for thin cloth what the light of the other spots adds to that. `area` is over pi. `passes` is what the threads pass
+// on, or zero where there is no thin cloth, and `gives_back` what they send back. `arrives` is the share of the light of the others that is not hidden, by
+// color, and `from_others` what they bring to a white surface over pi: that of this frame and of the last one, which take turns.
+struct SpotLit {
+    Spot s;
+    packed_float3 passes;
+    float area;
+    packed_float3 gives_back;
+    float pad_a;
+    packed_float3 arrives;
+    float pad_b;
+    packed_float3 from_others_a;
+    float pad_c;
+    packed_float3 from_others_b;
+    float pad_d;
+};
 
 #define PATH_NONE 0u
 #define PATH_EXISTS 1u
@@ -403,7 +469,9 @@ struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
 // path from here at its place.
-#define PAST_PIXEL 0x3fffffffu
+#define PAST_PIXEL 0x1fffffffu
+// That rays were sent to find out about both ways, so that `PathLeft.to` holds what cloth leaves on them.
+#define PAST_LOOKED 0x20000000u
 #define PAST_OPEN_HERE 0x40000000u
 #define PAST_OPEN_THERE 0x80000000u
 

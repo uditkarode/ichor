@@ -5,16 +5,17 @@ Places are in the world, in meters. Someone's heading is clockwise from -z. A cl
 is made from, while what it holds on to stays in place.
 """
 import json
-import pathlib
 
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+import clip_says
 from pack import Gltf
+from people_labels import Refused
 
 # The seat below the middle of a figure in the clips that sit, as in pkg/people/actor.blood.
-SEATS = {"f": 0.455, "m": 0.442}
+SEATS = {"woman": 0.455, "man": 0.442}
 # Every so many moments of the clip are kept.
 STEP = 6
 TYPES = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}
@@ -55,7 +56,9 @@ class Clip:
             for c in n.get("children", []):
                 self.parents[c] = i
         x = g["animations"][0]
-        self.speed = x.get("extras", {}).get("speed", 0.0)
+        self.said = x.get("extras", {})
+        if missing := [k for k in ("for", "does", "speed", "loops") if k not in self.said]:
+            raise Refused(f"The clip {path} does not say {', '.join(missing)}. Make it again with tools/people.py")
         self.times = read(x["samplers"][0]["input"])[:, 0]
         self.move = np.zeros((len(self.times), len(self.nodes), 3))
         self.turn = np.zeros((len(self.times), len(self.nodes), 4))
@@ -148,7 +151,7 @@ class Body:
 def to_rig(pose):
     """The way from the world to the space of the figure."""
     turn = Rotation.from_rotvec([0, np.pi - np.radians(pose["heading"]), 0])
-    down = pose["seat"] - SEATS[pose["base"][0]] if pose["seat"] > 0 else 0.0
+    down = pose["seat"] - SEATS[pose["for"]] if pose["seat"] > 0 else 0.0
     at = np.array([pose["at"][0], down, pose["at"][1]])
     return (lambda q: turn.inv().apply(np.asarray(q, float) - at)), (lambda d: turn.inv().apply(np.asarray(d, float))), (lambda q: turn.apply(q) + at)
 
@@ -234,32 +237,37 @@ def shape(clip, keys, pose, lengths=None):
     return body, lean
 
 
-def save(clip, times, move, turns, out, speed=0.0):
-    """Writes a clip with the bones of another one. Places and turns have a row for each bone, with those of each moment."""
+def save(clip, times, body, out, ball, speed=0.0, ground=0.0):
+    """Writes the moments `times` of a body as a clip like the one that it was made from. `ball` is how high the joints of the toes are when
+    this body stands, and `ground` how high the floor is on which it sits or stands."""
     g = Gltf("tools/poses.py")
     g.g["nodes"] = [{k: v for k, v in n.items() if k != "mesh"} for n in clip.nodes]
     at = g.floats(times, "SCALAR", {"min": [0.0], "max": [float(times[-1])]})
     channels, samplers = [], []
     for i in range(len(clip.nodes)):
-        turn = np.array(turns[i])
+        turn = body.local[i].as_quat()
         for k in range(1, len(turn)):
             if turn[k] @ turn[k - 1] < 0:
                 turn[k] = -turn[k]
-        for path, a, kind in (("translation", move[i], "VEC3"), ("rotation", turn, "VEC4")):
+        for path, a, kind in (("translation", body.move[i], "VEC3"), ("rotation", turn, "VEC4")):
             samplers.append({"input": at, "output": g.floats(a, kind)})
             channels.append({"sampler": len(samplers) - 1, "target": {"node": i, "path": path}})
-    g.g["animations"] = [{"name": out.stem, "channels": channels, "samplers": samplers, "extras": {"speed": speed}}]
+    said, sides = clip.said, lambda bone: np.stack([body[f"{s} {bone}"] for s in "LR"], 1) - [0, ground, 0]
+    on = clip_says.contacts(sides("Toe0"), body["Root"], ball, times, speed, said["loops"])
+    lead = clip_says.lead(sides("Foot"), times) if speed > 0 else None
+    extras = clip_says.extras(said["for"], said["does"], speed, said["loops"], float(np.float32(times[-1])), on, lead, speaks=said.get("speaks"))
+    g.g["animations"] = [{"name": out.stem, "channels": channels, "samplers": samplers, "extras": extras}]
     g.g["scenes"], g.g["scene"] = [{"nodes": [0]}], 0
     out.parent.mkdir(parents=True, exist_ok=True)
     g.save(out)
 
 
-def make(pose, clips, out, lengths=None):
-    """Writes the clip of a pose, and returns places of the moment `time`, for which its head is where it should be."""
+def make(pose, clips, out, ball, lengths=None):
+    """Writes the clip of a pose, and returns places of the moment `time`, for which its head is where it should be. `ball` is as in `save`."""
     clip = Clip(clips / f"{pose['base']}.gltf")
     body, lean = shape(clip, np.arange(0, len(clip.times), STEP), pose, lengths)
     times = np.linspace(0, clip.times[-1], body.at.shape[1])
-    save(clip, times, body.move, [r.as_quat() for r in body.local], out)
+    save(clip, times, body, out, ball, ground=to_rig(pose)[0]([pose["at"][0], 0, pose["at"][1]])[1])
     _, _, back = to_rig(pose)
     head = body.facing("Head")
     k = int(np.argmin(np.abs(times - pose["time"])))

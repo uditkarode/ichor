@@ -1,0 +1,35 @@
+/// Tests of the way on which clothes get to someone out of sight, with a body that has bones.
+namespace ichor
+
+/// Someone at rest, but for an arm and a leg that turn.
+priv fn reaching(k: ichor.scene.Skeleton, turn: f32) -> Vec<ichor.scene.Pose> {
+    let out = [p for p in k.rest]
+    for i in 0..out.len() { if k.names[i] == "L Forearm" || k.names[i] == "R Thigh" { out[i].turn = out[i].turn.mul(math.Quat.from_rotation_z(turn)) } }
+    out
+}
+
+test "a body comes to the pose of now from that of the drape without a jump, while it goes on moving" {
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let s = ichor.scene.Scene.new()
+        s.add_gltf("/plain/plain.gltf")?
+        let k = s.rigs[0].skeleton
+        let w = ichor.render.Way.new(k, reaching(k, 0.0), reaching(k, 1.6))
+        let before = k.places(w.from_)
+        let (turn, steps) = (1.6f32, 0u32)
+        while !w.is_over() {
+            // The arm goes on at 1.2 radians a second.
+            turn += 0.02
+            for poses in w.next(reaching(k, turn), 8) {
+                let now = k.places(poses)
+                for i in 0..now.len() { assert now[i].translation.distance(before[i].translation) < ichor.render.WAY_SPEED * 1.3 / 60.0 }
+                before = move now
+                steps += 1
+            }
+        }
+        assert steps == w.moves + ichor.render.WAY_RESTS && steps > 40 && steps < 120
+        let end = k.places(reaching(k, turn))
+        for i in 0..end.len() { assert before[i].translation.distance(end[i].translation) < 1.0e-5 }
+        assert w.next(reaching(k, turn), 8).len() == 0
+    }
+}

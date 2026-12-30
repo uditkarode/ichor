@@ -1,0 +1,217 @@
+/// Small engine buffers share ordinary Vulkan buffers.
+/// Internal scratch, acceleration structures and exported memory
+/// keep their own allocation paths.
+namespace ichor.vulkan
+
+/// Keep each slice aligned even for a frame descriptor. A bit per
+/// slot covers a 16 KiB page. Larger buffers stand on their own.
+priv const SLOT_BYTES: u64 = 256
+priv const PAGE_BYTES: u64 = SLOT_BYTES * 64
+priv const SMALL_BYTES: u64 = PAGE_BYTES / 4
+
+/// At most 256 KiB of empty pages across all memory types. Keep these
+/// apart so that a new buffer fills gaps before taking an empty page.
+priv const SPARE_PAGES: u64 = 16
+@derive(Copy) priv struct Pages { active: u64 = 0, idle: u64 = 0, count: u64 = 0, images: u64 = 0 }
+
+@derive(Copy) priv struct BufferPage {
+    held: Held
+    kind: u32
+    next: u64
+    used: u64 = 0
+}
+
+priv fn slots(size: u64) -> u64 { (size + SLOT_BYTES - 1) / SLOT_BYTES }
+
+/// Each shift doubles the known free run up to the length wanted.
+priv fn available(used: u64, count: u64) -> Option<u64> {
+    let free = ~used
+    let n = 1u64
+    while n < count && free != 0 {
+        let more = std.num.min(n, count - n)
+        free &= free >> more
+        n += more
+    }
+    if free == 0 { return .None }
+    .Some(free.trailing_zeros())
+}
+
+test "small Vulkan buffers take a whole free run, including the last slot" {
+    assert slots(1) == 1 && slots(256) == 1 && slots(257) == 2
+    assert available(0, slots(SMALL_BYTES)) == .Some(0)
+    assert available(0b1011, 2) == .Some(4)
+    assert available(0b1011, 1) == .Some(2)
+    assert available(std.u64.mask_below(63), 1) == .Some(63)
+    assert available(std.u64.mask_below(63), 2) == .None
+    assert available(FOREVER, 1) == .None
+}
+
+priv fn slice_of(page: BufferPage, at: u64, first: u64, size: u64) -> Held needs { std.Unsafe } {
+    let used = page.used | (std.u64.mask_below(slots(size)) << first)
+    store(at, BufferPage { used, ..page })
+    let offset = first * SLOT_BYTES
+    let b = page.held
+    Held {
+        page: at, offset, size, address: b.address + offset
+        mapped: if b.mapped == 0 { 0 } else { b.mapped + offset }
+        ..b
+    }
+}
+
+priv fn detach_page(head: u64, at: u64, next: u64) -> u64 needs { std.Unsafe } {
+    if head == at { return next }
+    let before = head
+    let page: BufferPage = load(before)
+    while page.next != at {
+        before = page.next
+        page = load(before)
+    }
+    page.next = next
+    store(before, page)
+    head
+}
+
+priv fn Lifetime.try_slice(l: Lifetime, kind: u32, size: u64) -> Option<Held> needs { std.Unsafe } {
+    let pages: Pages = load(l.pages)
+    let at = pages.active
+    while at != 0 {
+        let p: BufferPage = load(at)
+        if p.kind == kind && p.used != FOREVER {
+            if available(p.used, slots(size)) is .Some(first) { return .Some(slice_of(p, at, first, size)) }
+        }
+        at = p.next
+    }
+    at = pages.idle
+    while at != 0 {
+        let p: BufferPage = load(at)
+        if p.kind == kind {
+            pages.idle = detach_page(pages.idle, at, p.next)
+            pages.count -= 1
+            p.next = pages.active
+            pages.active = at
+            store(l.pages, pages)
+            return .Some(slice_of(p, at, 0, size))
+        }
+        at = p.next
+    }
+    .None
+}
+
+priv fn Lifetime.first_slice(l: Lifetime, b: Held, kind: u32, size: u64) -> Held needs { Sys, std.Unsafe } {
+    let pages: Pages = load(l.pages)
+    let p = BufferPage { held: b, kind, next: pages.active }
+    pages.active = record(p)
+    store(l.pages, pages)
+    slice_of(p, pages.active, 0, size)
+}
+
+fn State.user_buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32]) -> Held needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let size = std.num.max(bytes, 16)
+    if size > SMALL_BYTES { return s.buffer(mut d, size, wanted, BUFFER_USES)? }
+    // Shared, cached and device buffers each have a distinct first choice.
+    let kind = wanted[0]
+    if s.life.try_slice(kind, size) is .Some(h) { return h }
+    // A tight heap can still have room for the individual buffer.
+    let b = try {
+        // Initialize small private buffers in place where the card
+        // exposes coherent host access to device memory.
+        if kind == IN_CARD { s.buffer(mut d, PAGE_BYTES, [IN_CARD | FOR_HOST, IN_CARD, 0], BUFFER_USES)? }
+        else { s.buffer(mut d, PAGE_BYTES, wanted, BUFFER_USES)? }
+    } catch {
+        ichor.gpu.GpuError { lost, what } => {
+            if lost { fail ichor.gpu.GpuError { lost, what } }
+            return s.buffer(mut d, size, wanted, BUFFER_USES)?
+        }
+    }
+    s.life.first_slice(b, kind, size)
+}
+
+/// The last slice returns the page to the pool or, if full, the driver.
+fn Lifetime.last_slice(l: Lifetime, h: Held) -> bool needs { Sys, std.Unsafe } {
+    let p: BufferPage = load(h.page)
+    let taken = std.u64.mask_below(slots(h.size)) << (h.offset / SLOT_BYTES)
+    assert p.used & taken == taken
+    p.used ^= taken
+    if p.used != 0 {
+        store(h.page, p)
+        return false
+    }
+    let pages: Pages = load(l.pages)
+    pages.active = detach_page(pages.active, h.page, p.next)
+    if pages.count < SPARE_PAGES {
+        p.next = pages.idle
+        pages.idle = h.page
+        pages.count += 1
+        store(l.pages, pages)
+        store(h.page, p)
+        return false
+    }
+    store(l.pages, pages)
+    Sys.free(h.page)
+    true
+}
+
+priv fn Lifetime.take_idle(l: Lifetime) -> Option<Held> needs { Sys, std.Unsafe } {
+    let pages: Pages = load(l.pages)
+    if pages.idle == 0 { return .None }
+    let p: BufferPage = load(pages.idle)
+    Sys.free(pages.idle)
+    pages.idle = p.next
+    pages.count -= 1
+    store(l.pages, pages)
+    .Some(p.held)
+}
+
+/// At shutdown and before retrying a failed allocation.
+fn State.discard_pages(s: State) -> bool needs { Sys, Call, std.Unsafe } {
+    let freed = false
+    while s.life.take_idle() is .Some(b) {
+        s.drop_buffer(b)
+        freed = true
+    }
+    freed
+}
+
+test "buffer slices share storage until the last release and reuse gaps" {
+    provide { std.Unsafe } { provide { Sys, Call } {
+        let life = Lifetime.new()
+        defer { life.finish(0) }
+        let b = Held { state: 1, buffer: 2, memory: 3, mapped: 1024, address: 4096, size: PAGE_BYTES }
+        let a = life.first_slice(b, FOR_HOST, 512)
+        let .Some(c) = life.try_slice(FOR_HOST, 16) else { assert false; return }
+        assert c.buffer == a.buffer && c.memory == a.memory && c.size == 16
+        assert c.offset == 512 && c.address == a.address + 512 && c.mapped == a.mapped + 512
+        assert !life.last_slice(a)
+        let .Some(d) = life.try_slice(FOR_HOST, 16) else { assert false; return }
+        assert d.offset == 0
+        assert life.try_slice(IN_CARD, 16) is .None
+        let e = life.first_slice(Held { mapped: 0, ..b }, IN_CARD, SLOT_BYTES)
+        assert e.mapped == 0
+        assert !life.last_slice(c) && !life.last_slice(d) && !life.last_slice(e)
+        assert load<Pages>(life.pages).count == 2
+        let .Some(f) = life.try_slice(FOR_HOST, 128) else { assert false; return }
+        assert f.mapped == b.mapped && f.size == 128
+        let .Some(g) = life.try_slice(IN_CARD, 32) else { assert false; return }
+        assert g.mapped == 0 && g.size == 32
+        assert load<Pages>(life.pages).count == 0
+        assert !life.last_slice(f) && !life.last_slice(g)
+        assert life.take_idle() is .Some(_) && life.take_idle() is .Some(_)
+        assert life.take_idle() is .None
+    } }
+}
+
+test "the spare page budget is shared across memory types" {
+    provide { std.Unsafe } { provide { Sys, Call } {
+        let life = Lifetime.new()
+        defer { life.finish(0) }
+        let b = Held { state: 1, buffer: 2, memory: 3, mapped: 0, address: 4096, size: PAGE_BYTES }
+        let extra = life.first_slice(b, IN_CARD, 128)
+        for _ in 0..SPARE_PAGES {
+            let h = life.first_slice(b, FOR_HOST, 32)
+            assert !life.last_slice(h)
+        }
+        assert life.last_slice(extra)
+        for _ in 0..SPARE_PAGES { assert life.take_idle() is .Some(_) }
+        assert life.take_idle() is .None
+    } }
+}

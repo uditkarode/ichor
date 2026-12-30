@@ -75,7 +75,6 @@ priv fn forget(dev: ichor.gpu.Device, o: Obj) needs { Mtl } {
 
 priv fn forget_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) needs { Mtl } {
     if a.raw != 0 { forget(dev, obj(a.raw)) }
-    if a.scratch != 0 { forget(dev, obj(a.scratch)) }
     if a.descriptor != 0 { Mtl.release(obj(a.descriptor)) }
 }
 
@@ -474,15 +473,14 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         let s = Mtl.accel_sizes(obj(dev.raw), d)
         let .Some(a) = Mtl.new_accel(obj(dev.raw), s.structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: the scene structure" } }
         keep(dev, a)
-        let scratch = raw_buffer(dev, std.num.max(s.scratch, s.refit), OPTION_PRIVATE)?
-        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw }
+        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), room: std.num.max(s.scratch, s.refit), descriptor: d.raw }
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, room: ichor.gpu.Buffer, timer: u64) {
         let e = timed_accel_encoder(cmd, dev, timer)
         Mtl.set_instance_count(obj(scene.descriptor), count.to_u64())
         Mtl.wait_fence(e, obj(dev.fence))
-        if fit { Mtl.accel_refit(e, obj(scene.raw), obj(scene.descriptor), obj(scene.raw), obj(scene.scratch), 0) } else { Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(scene.scratch), 0) }
+        if fit { Mtl.accel_refit(e, obj(scene.raw), obj(scene.descriptor), obj(scene.raw), obj(room.raw), 0) } else { Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(room.raw), 0) }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
     }
@@ -535,21 +533,33 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.end(e)
     }
 
-    fn copy_buffer_to_texture(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b: ichor.gpu.Buffer, at: u64, t: ichor.gpu.Texture, mip: u32) {
-        let (w, h) = (ichor.gpu.mip_size(t.width, mip).to_u64(), ichor.gpu.mip_size(t.height, mip).to_u64())
+    fn copy_buffer_to_texture(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b: ichor.gpu.Buffer, offsets: [u64], t: ichor.gpu.Texture) {
+        if offsets.len() == 0 { return }
         let block: u64 = if t.format.is_block() { 4 } else { 1 }
-        let row = (w + block - 1) / block * t.format.bytes()
         let e = Mtl.blit_encoder(obj(cmd.raw))
         Mtl.wait_fence(e, obj(dev.fence))
-        Mtl.fill_texture(e, obj(b.raw), at, row, row * ((h + block - 1) / block), move Size3 { w, h, d: 1 }, obj(t.raw), 0, mip.to_u64(), move Origin3 { x: 0, y: 0, z: 0 })
+        for i in 0..offsets.len() {
+            let (w, h) = (ichor.gpu.mip_size(t.width, i.to_u32()).to_u64(), ichor.gpu.mip_size(t.height, i.to_u32()).to_u64())
+            let row = (w + block - 1) / block * t.format.bytes()
+            Mtl.fill_texture(e, obj(b.raw), offsets[i], row, row * ((h + block - 1) / block), move Size3 { w, h, d: 1 }, obj(t.raw), 0, i, move Origin3 { x: 0, y: 0, z: 0 })
+        }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
     }
 
     fn copy_buffers(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, copies: [ichor.gpu.BufferCopy]) {
+        let i = 0u64
+        while i < copies.len() && copies[i].size == 0 { i += 1 }
+        if i == copies.len() { return }
         let e = Mtl.blit_encoder(obj(cmd.raw))
         Mtl.wait_fence(e, obj(dev.fence))
-        for c in copies { Mtl.copy_buffer(e, obj(c.from_.raw), c.from_at, obj(c.to.raw), c.to_at, c.size) }
+        while i < copies.len() {
+            let c = copies[i]
+            let (end, bytes) = ichor.gpu.copy_run(copies, i)
+            i = end
+            if bytes == 0 { continue }
+            Mtl.copy_buffer(e, obj(c.from_.raw), c.from_at, obj(c.to.raw), c.to_at, bytes)
+        }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
     }

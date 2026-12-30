@@ -19,7 +19,7 @@ priv fn range(edits: [(str, str, str)]) -> Folders needs { std.sys.Fs } fails { 
 }
 
 test "rules spawn, shoot, push and blast as the tests of the range tell" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = range([])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let answer = attempt(folders, LIBRARY, Aim {})?
@@ -31,7 +31,7 @@ test "rules spawn, shoot, push and blast as the tests of the range tell" {
 priv const SPAWNS: str = "  on: {\n    start({ world }) { world.spawn(\"guard\", { at: [4, 0, 4], name: \"scout\" }); world.spawn(\"ball\", { at: [0, 3, 0], state: { worth: 7 } }) },\n"
 
 test "what was spawned is in a saved state, goes on from it, and stays when a file changes" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = range([("places/yard.ts", "  on: {\n", SPAWNS)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let a = live(folders)?
@@ -63,7 +63,7 @@ test "what was spawned is in a saved state, goes on from it, and stays when a fi
 }
 
 test "a place that begins anew has nothing left of what was spawned" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         // The first press spawns, and the second one begins anew.
         let folders = range([("places/yard.ts", "world.state.shots += 1", "if (world.all(\"ball\").length > 0) world.restart()\n      else { world.spawn(\"ball\", { at: [0, 0, 0] }); world.spawn(\"guard\", { in: \"yard\", name: \"scout\" }) }")])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -85,7 +85,7 @@ test "a place that begins anew has nothing left of what was spawned" {
 }
 
 test "what can't be spawned is told with what would do" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = range([("kinds/rare.ts", "most: 2", "most: 0")])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         assert trial(folders, LIBRARY, Aim {}, "world.spawn(\"rare\", { at: [0, 0, 0] })")?.contains("which is the most that there can be")
@@ -93,6 +93,39 @@ test "what can't be spawned is told with what would do" {
         assert wrong.contains("\"ok\":false") && wrong.contains("rare")
         assert trial(folders, LIBRARY, Aim {}, "player.shoot()")?.contains("has nothing in their hand that can be aimed")
         assert trial(folders, LIBRARY, Aim {}, "player.launch(\"wall\", 20)")?.contains("wall can't fly")
+    }
+}
+
+/// A yard with a box that nobody can spawn, and with someone in it.
+priv const FEW: [(str, str); 5] = [
+    ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\" })\n")
+    ("kinds/hat.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.3, 0.1, 0.3] }, carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n")
+    ("kinds/guard.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", most: 1, names: [\"scout\"] })\n")
+    ("kinds/post.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\" })\n")
+    ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { post: put(\"post\", { at: [3, 0, 0], items: [\"hat\", \"hat\"] }) }, start: { at: [0, 0, 0] } })\n")
+]
+
+test "a kind is only spawned when its file says how many there can be" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([(x.0.clone(), x.1.clone()) for x in FEW])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        // The types tell it, and the rule does too where these are passed by.
+        for (code, example) in [("world.spawn(\"hat\", { at: [0, 0, 3] })", "most: 8 in kinds/hat.ts"), ("world.spawn(\"hat\" as never, { at: [0, 0, 3] })", "most: 8")] {
+            let told = trial(folders, LIBRARY, Aim {}, code)?
+            assert told.contains("rules can't spawn hat, since no file says how many of it there can be at a time") && told.contains("\"example\":\"$example\"")
+        }
+        assert trial(folders, LIBRARY, Aim {}, "world.spawn(\"crate\", { at: [0, 0, 3] })")?.contains("kinds/crate.ts: export default kind({ model: \\\"crate\\\", most: 8 })")
+        // A name that no file has is refused with the way to tell it, and one of `names` is known.
+        assert trial(folders, LIBRARY, Aim {}, "world.thing(\"boss\").remove()")?.contains("names: [\\\"boss\\\"]")
+        assert trial(folders, LIBRARY, Aim {}, "world.spawn(\"guard\", { at: [0, 0, 3], name: \"scout\" }); return world.thing(\"scout\").kind")?.contains("\"result\":\"guard\"")
+    }
+}
+
+test "someone who comes with two things of a kind has both, though rules spawn none of it" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([(x.0.clone(), x.1.clone()) for x in FEW])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        assert trial(folders, LIBRARY, Aim {}, "return world.thing(\"post\").items.length")?.contains("\"result\":2")
     }
 }
 
@@ -105,7 +138,7 @@ priv fn hits(state: str) -> f64 {
 }
 
 test "a saved game of someone who plays has what was spawned, and its rules go on" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         // The ball jumps half a second after the game was saved, which its own event does, and strikes the ground again.
         let spawns = "  on: { start({ world }) { world.spawn(\"ball\", { at: [1, 0, 0], name: \"mine\", state: { hits: 40 } }).after(1.5, \"jump\"); world.spawn(\"guard\", { at: [-2, 0, 3], name: \"scout\" }).goTo([2, 0, 3]) },"
         let files: Vec<(str, str)> = [(f.0.clone(), if f.0 == "places/yard.ts" { f.1.replace("  on: {", spawns) } else { f.1.clone() }) for f in FILES]

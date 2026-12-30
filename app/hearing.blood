@@ -23,7 +23,7 @@ pub struct Hearing {
     pub gaps: u64 = 0
     priv tables: Vec<math.Vec3>
     /// What there is outside, what is asked for in a look, and what calls or runs there: see outdoors.blood.
-    pub grounds: ichor.sound.Grounds = ichor.sound.Grounds { street: true }
+    pub grounds: ichor.sound.Grounds = ichor.sound.Grounds {}
     pub setting: ichor.sound.Setting = .Own
     pub outside_loud: f32 = 1.0
     wild: Wild = Wild {}
@@ -42,17 +42,17 @@ pub struct Hearing {
 /// A car on a straight street.
 @derive(Copy) priv struct Drive { id: u64, at: math.Vec3, velocity: math.Vec3, left: f32 }
 
-/// Where people sit: the middles of things with a material whose name ends with `name`, as one when they are close.
-fn tables_of(s: ichor.scene.Scene, name: str) -> Vec<math.Vec3> {
-    let out: Vec<math.Vec3> = []
+/// The middles of what the file of a scene calls a table.
+fn tables_of(s: ichor.scene.Scene) -> Vec<math.Vec3> {
+    let around: Map<u32, math.Aabb> = Map.new()
+    let order: Vec<u32> = []
     for i in s.instances {
-        if !s.material_names[s.meshes[i.mesh.to_u64()].material.to_u64()].ends_with(name) { continue }
-        let at = s.bounds(i).center()
-        let known = false
-        for o in out { if o.distance(at) < 1.5 { known = true } }
-        if !known { out.push(at) }
+        if !s.objects[i.object.to_u64()].table { continue }
+        let b = s.bounds(i)
+        if around.lookup(i.object) is .Some(more) { b = b.expand(more.min).expand(more.max) } else { order.push(i.object) }
+        around.insert(i.object, b)
     }
-    out
+    [b.center() for o in order if around.lookup(o) is .Some(b)]
 }
 
 pub fn Hearing.new(tables: Vec<math.Vec3>) -> Hearing { Hearing { mixer: ichor.sound.Mixer.new(1), acoustics: ichor.sound.Acoustics.new(1), tables: tables.clone() } }
@@ -91,16 +91,16 @@ pub fn Hearing.footstep(mut h: Hearing, name: str, at: math.Vec3, surface: ichor
 /// Makes a sound of script/runtime/sounds.ts or a file of the game at `at`. `loud` is 1 for its level there, and `speech` tells which setting counts for it.
 pub fn Hearing.play(mut h: Hearing, m: ichor.motion.Motion, name: str, at: math.Vec3, loud: f32, speech: bool) {
     if !h.on || h.mixer.voices.len() >= MOST_SOUNDS { return }
-    let made = if name == "steps" { Option.Some(ichor.sound.Maker.steps(surface_at(m, at), loud, h.mixer.seed())) } else { h.mixer.maker(name, loud) }
+    let made: Option<ichor.sound.Maker> = if name == "steps" { if surface_at(m, at) is .Some(of) { .Some(ichor.sound.Maker.steps(of, loud, h.mixer.seed())) } else { .None } } else { h.mixer.maker(name, loud) }
     let .Some(maker) = made else { return }
     let id = h.mixer.add(name, move maker, at)
     if speech { h.mixer.is_speech(id) }
 }
 
-/// What the ground below `at` is made of.
-pub fn surface_at(m: ichor.motion.Motion, at: math.Vec3) -> ichor.sound.Stuff {
-    let .Some(hit) = m.ray(at.add(math.Vec3.new(0.0, 0.4, 0.0)), math.Vec3.new(0.0, -1.0, 0.0), 1.2) else { return .Stone }
-    ichor.sound.Stuff.from_index(hit.kind.to_u64())
+/// What the ground below `at` is made of, where a foot that is there can reach any.
+pub fn surface_at(m: ichor.motion.Motion, at: math.Vec3) -> Option<ichor.sound.Stuff> {
+    let .Some(hit) = m.ray(at.add(math.Vec3.new(0.0, 0.4, 0.0)), math.Vec3.new(0.0, -1.0, 0.0), 1.2) else { return .None }
+    .Some(ichor.sound.Stuff.from_index(hit.kind.to_u64()))
 }
 
 /// The meters of a limb, for the sound of someone who falls.

@@ -1,14 +1,23 @@
 /** Finds the model or the material that a few words mean, for `ichor make`. */
-import { nameOf, readLibrary } from "./library.js"
+import type { Made } from "./defs.js"
+import { nameOf, readLibrary, turnedSize } from "./library.js"
 import type { V3 } from "./host.js"
 
-/** What `ichor make` asks. `own` are the files in the game's assets/, and `list` is what Poly Haven has, as its API gives it, or an empty text. */
-export interface Asked { words: string; want: "model" | "material" | ""; size: V3 | null; own: { name: string; text: string }[]; list: string }
+/** What `ichor make` asks. `list` is what Poly Haven has, as its API gives it, or an empty text. */
+export interface Asked { words: string; want: "model" | "material" | ""; size: V3 | null; list: string }
+
+/** What the files in the game's assets/ export, by their names, and why some of them can't be read. */
+export interface OwnAssets { made: ReadonlyMap<string, Made>; unread: readonly string[] }
+/** Those that `ask_with_assets` in pkg/game/game.blood ran. */
+const ran = globalThis as unknown as { own_assets: Record<string, unknown>; unread_assets: string[] }
+ran.own_assets = {}
+ran.unread_assets = []
+export const ownAssets = (): OwnAssets => ({ made: new Map(Object.entries(ran.own_assets).filter((x): x is [string, Made] => typeof x[1] === "object" && x[1] !== null && "of" in x[1])), unread: ran.unread_assets })
 
 /** Something that may fit. Its names are lists of words, of which the last one says what it is. */
 interface Candidate { id: string; names: string[][]; plain: Set<string>; tags: Set<string>; size: V3 | null; triangles?: number; loved?: number; source?: Source }
-/** Where something from elsewhere comes from, and how a surface sounds. */
-interface Source { title: string; by: string; like: string }
+/** Where something from elsewhere comes from, and the words of Poly Haven for what it is. */
+interface Source { title: string; by: string; categories: string[] }
 
 export interface Choice { id: string; size: V3 | null; triangles?: number; source?: Source }
 export interface Answer {
@@ -18,6 +27,9 @@ export interface Answer {
   /** What fits best first, of the game and the library, and of Poly Haven. `sure` says that the first one is what the words name. */
   here: { sure: boolean; without: string[]; list: Choice[] }
   there: { sure: boolean; without: string[]; list: Choice[] }
+  /** Boxes of the game that hold the place of something, which may be replaced, and why some of its models are not among these. */
+  placeholders: string[]
+  unread: readonly string[]
 }
 
 /** Words that mean one thing together. They become one word before anything is compared. */
@@ -143,8 +155,6 @@ const SURFACES_HERE: Record<string, string> = {
 
 /** What Poly Haven tells about one thing. Its lengths are in millimeters, and its models have their height last. */
 interface Entry { name: string; authors?: Record<string, string>; tags?: string[]; categories?: string[]; category?: string; dimensions?: number[]; polycount?: number; download_count?: number }
-/** What a surface of these categories sounds like. The first one that is found counts. */
-const SOUNDS_LIKE = [["raw wood", "wood"], ["wood", "wood"], ["bark", "wood"], ["metal", "metal"], ["fabric", "fabric"], ["leather", "fabric"], ["carpet", "fabric"], ["grass", "grass"], ["tiles", "ceramic"], ["brick", "brick"], ["plaster", "plaster"]] as const
 function listed(text: string, surface: boolean): Candidate[] {
   const all = JSON.parse(text) as Record<string, Entry>
   // Most tags belong to many things.
@@ -162,24 +172,28 @@ function listed(text: string, surface: boolean): Candidate[] {
     const tags = [...(e.tags ?? []), ...(e.categories ?? []).filter(c => !c.startsWith("collection")), ...(e.category ?? "").split("/").slice(1)]
     return {
       id: `polyhaven:${id}`, ...named(e.name), tags: new Set(tags.flatMap(wordsOf)), size, ...(e.polycount ? { triangles: e.polycount } : {}), loved: Math.log10(1 + (e.download_count ?? 0)) * 0.04,
-      source: { title: e.name, by: Object.keys(e.authors ?? {}).join(" and "), like: SOUNDS_LIKE.find(([c]) => e.categories?.includes(c))?.[1] ?? "stone" },
+      source: { title: e.name, by: Object.keys(e.authors ?? {}).join(" and "), categories: e.categories ?? [] },
     }
   })
 }
 
-/** Reads what a file in assets/ says about itself, without running it, so that a mistake elsewhere in the game is no hindrance. */
-function ownOne({ name, text }: Asked["own"][number]): { is: "model" | "material" | ""; c: Candidate } {
-  const size = /\bsize:\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(text)
-  const is = /export default model\(/.test(text) ? "model" : /export default material\(/.test(text) ? "material" : ""
-  return { is, c: { id: name, ...named(name, /\bwords:\s*"([^"]*)"/.exec(text)?.[1]), tags: new Set(), size: size ? [Number(size[1]), Number(size[2]), Number(size[3])] : null } }
+/** The models or materials of the game, without the boxes that hold the place of something. */
+function ownOf(want: "model" | "material", { made }: OwnAssets): Candidate[] {
+  const files = new Map(readLibrary().files.map(f => [f.file, f.size]))
+  return [...made].flatMap(([id, m]) => {
+    if (m.of !== want || (m.of === "model" && m.def.placeholder)) return []
+    const its = m.of === "model" && m.def.file !== undefined ? files.get(m.def.file) : undefined
+    const size = m.of !== "model" ? null : m.def.size ?? (its ? turnedSize(its, m.def.turn ?? 0) : null)
+    return [{ id, ...named(id, m.def.words), tags: new Set<string>(), size }]
+  })
 }
 
-export function find(asked: Asked): Answer {
+export function find(asked: Asked, own: OwnAssets): Answer {
   const words = inWords(asked.words)
   const want = asked.want || (SURFACES.has(words.last) ? "material" : "model")
   const surface = want === "material"
   const library = readLibrary()
-  const here: Candidate[] = asked.own.filter(f => !f.text.includes("a gray box that holds the place")).map(ownOne).filter(o => o.is === want).map(o => o.c)
+  const here = ownOf(want, own)
   const theirs = new Set(here.map(c => c.id))
   if (surface) for (const [id, others] of Object.entries(SURFACES_HERE)) here.push({ id, ...named(id, others), tags: new Set(), size: null })
   else for (const [id, size] of Object.entries(library.models)) if (!theirs.has(id)) here.push({ id, ...named(id, library.parts.get(id)?.words), tags: new Set(), size })
@@ -187,6 +201,7 @@ export function find(asked: Asked): Answer {
   const exact = here.find(c => c.id === asked.words.trim().replace(/ /g, "_"))
   const name = words.raw.slice(-3).join("_") || "thing"
   return {
+    placeholders: [...own.made].filter(([, m]) => m.of === "model" && m.def.placeholder).map(([n]) => n), unread: own.unread,
     want, name: /^\d/.test(name) ? `a_${name}` : name,
     here: exact ? { sure: true, without: [], list: [{ id: exact.id, size: exact.size }] } : ranked(here, words, asked.size, surface),
     there: asked.list ? ranked(listed(asked.list, surface), words, asked.size, surface) : { sure: false, without: words.all, list: [] },
@@ -194,25 +209,25 @@ export function find(asked: Asked): Answer {
 }
 
 /** Names with their sizes, for `ichor help models` and `ichor help materials`, all of them or those that fit the words behind. */
-export function listOf(word: string, own: Asked["own"]): object | null {
+export function listOf(word: string, own: OwnAssets): object | null {
   const m = /^(models?|materials?)\b\s*(.*)$/.exec(word.trim().toLowerCase())
   // A single one is asked about for what it is: `ichor help model`.
   if (!m || (!m[2] && !m[1]!.endsWith("s"))) return null
   const [want, words] = [m[1]!.startsWith("model") ? "model" as const : "material" as const, m[2]!]
   const library = readLibrary()
-  const mine = own.map(ownOne).filter(o => o.is === want)
+  const mine = ownOf(want, own), unread = own.unread.length ? { unread: own.unread } : {}
   const sized = (id: string, s: V3 | null | undefined): string => (s ? `${id} ${s.map(x => Number(x.toPrecision(2))).join("x")}` : id)
   if (words) {
-    const { list } = find({ words, want, size: null, own, list: "" }).here
-    return { ok: true, fits: list.map(c => sized(c.id, c.size)), ...(list.length ? {} : { why: `nothing here is called "${words}"` }), more: `ichor make "${words}" looks for more` }
+    const { list } = find({ words, want, size: null, list: "" }, own).here
+    return { ok: true, fits: list.map(c => sized(c.id, c.size)), ...(list.length ? {} : { why: `nothing here is called "${words}"` }), more: `ichor make "${words}" looks for more`, ...unread }
   }
-  if (want === "material") return { ok: true, of_the_game: mine.map(o => o.c.id).sort().join(", "), of_the_engine: Object.keys(SURFACES_HERE).join(", "), more: 'ichor make "mossy stone floor" finds another one' }
+  if (want === "material") return { ok: true, of_the_game: mine.map(o => o.id).sort().join(", "), of_the_engine: Object.keys(SURFACES_HERE).join(", "), more: 'ichor make "mossy stone floor" finds another one', ...unread }
   const lines = (names: string[], size: (n: string) => V3 | null | undefined): string => names.sort().map(n => sized(n, size(n))).join(", ")
-  const mySizes = new Map(mine.map(o => [o.c.id, o.c.size]))
+  const mySizes = new Map(mine.map(o => [o.id, o.size]))
   for (const f of library.files) if (!f.why && !mySizes.has(nameOf(f.file))) mySizes.set(nameOf(f.file), f.size)
   return {
     ok: true, sizes: "width x height x depth in meters", of_the_game: lines([...mySizes.keys()], n => mySizes.get(n)),
     library: lines(Object.keys(library.models), n => library.models[n]),
-    more: 'ichor help models WORD shows those that fit a word, and ichor make "WORDS" finds others and shows pictures',
+    more: 'ichor help models WORD shows those that fit a word, and ichor make "WORDS" finds others and shows pictures', ...unread,
   }
 }

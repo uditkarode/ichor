@@ -58,10 +58,10 @@ export const host = {
   },
   /** Hands the land of a place over, before the place is there. `landAt` is about the last one. */
   land(land: object): void { ask("land", JSON.stringify(land)) },
-  /** The height of the land, that of the water there or nothing, and the meters to the shore of that, below 0 in the water. */
-  landAt(x: number, z: number): { y: number; water: number | null; shore: number } {
+  /** The height of the land, that of the water there or nothing, the meters to the shore of that, below 0 in the water, and the place of the shape in the land that it belongs to. */
+  landAt(x: number, z: number): { y: number; water: number | null; shore: number; whose: number | null } {
     const n = numbers("land_at", "", [x, z])
-    return { y: n[0] ?? 0, water: n[1] === undefined || n[1] < -1e5 ? null : n[1], shore: n[2] ?? 1e6 }
+    return { y: n[0] ?? 0, water: n[1] === undefined || n[1] < -1e5 ? null : n[1], shore: n[2] ?? 1e6, whose: (n[3] ?? -1) < 0 ? null : n[3]! }
   },
   /** The cells that the engine walks on: how many there are on each side, how wide each one is, and the corner in the north west. */
   cells(): { side: number; wide: number; x: number; z: number } { const n = numbers("cells"); return { side: n[0]!, wide: n[1]!, x: n[2]!, z: n[3]! } },
@@ -82,7 +82,8 @@ export const host = {
   // --- Things. They are numbered in the order that the place has them in.
 
   /** Puts a thing somewhere at once. */
-  put(thing: number, at: V3, turn: Q4): void { ask("put", "", [thing, at[0], at[1], at[2], turn[0], turn[1], turn[2], turn[3]]) },
+  /** Moves a thing to a place, with what is in its way. One that is `placed` is there at once, and did not go there. */
+  put(thing: number, at: V3, turn: Q4, placed = false): void { ask("put", "", [thing, at[0], at[1], at[2], turn[0], turn[1], turn[2], turn[3], placed ? 1 : 0]) },
   /** 0: gone. 1: solid and still. 2: loose. 3: drawn, but not solid. */
   body(thing: number, as: 0 | 1 | 2 | 3): void { ask("body", "", [thing, as]) },
   /** Another model for a thing. Tells whether it is one that the thing can have. */
@@ -94,6 +95,8 @@ export const host = {
     const n = numbers("where", "", [thing])
     return { at: [n[0]!, n[1]!, n[2]!], turn: [n[3]!, n[4]!, n[5]!, n[6]!], speed: [n[7]!, n[8]!, n[9]!] }
   },
+  /** The number of what a thing is made of, as in `strike`. */
+  madeOf(thing: number): number { return numbers("made_of", "", [thing])[0]! },
   /** Who has a thing in their hands: 0 for nobody, 1 for the player, and 2 for the first of the characters. */
   hold(thing: number, who: number): void { ask("hold", "", [thing, who]) },
   push(thing: number, speed: V3): void { ask("push", "", [thing, ...speed]) },
@@ -118,13 +121,13 @@ export const host = {
 
   // --- The player's body
 
-  stand(at: V3): void { ask("stand", "", at) },
-  /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
+  stand(at: V3, placed = false): void { ask("stand", "", [...at, placed ? 1 : 0]) },
+  /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are, and `size` how large they are beside someone who is 1.8 m tall. Returns the feet, the
    * speed, whether they are on the ground, and the thing that they stand against, or -1. `pressed` is the thing
-   * that moves and presses them against something, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number, dives = false): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number; swims: boolean; deep: number } {
-    const n = numbers("walk", "", [speedX, speedZ, jump, eyes, seconds, dives ? 1 : 0])
-    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]!, swims: n[9] !== 0, deep: n[10]! }
+   * that moves and presses them against something, or -1. Whoever fell out of the world was `put` back to where they stood. */
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number, dives: boolean, sneaks: boolean, size: number): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number; swims: boolean; deep: number; put: boolean } {
+    const n = numbers("walk", "", [speedX, speedZ, jump, eyes, seconds, dives ? 1 : 0, sneaks ? 1 : 0, size])
+    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]!, swims: n[9] !== 0, deep: n[10]!, put: n[11] !== 0 }
   },
   /** Whether there is water in the place, and the height of its surface at a point, or null where there is none. */
   wet(): boolean { return numbers("wet")[0] === 1 },
@@ -138,9 +141,10 @@ export const host = {
   // --- What is shown and heard. In a test only the bodies of characters count.
 
   /** Where a character is and what they do: `ahead` and `side` are their speed along the heading and to the right of it, `doing`
-   * is one of DOING, `seat` the height of what they sit on, and `looks` the point that their eyes are on. */
-  person(who: number, at: V3, heading: number, ahead: number, side: number, low: boolean, doing: number, seat: number, looks: V3 | null): void {
-    const given = [who, at[0], at[1], at[2], heading, ahead, side, low ? 1 : 0, doing, seat]
+   * is one of DOING, `seat` the height of what they sit on, `eyes` how high their eyes are above `at`, and `looks` the point that their eyes are on. Those who are `placed` were put there
+   * and did not go there. */
+  person(who: number, at: V3, heading: number, ahead: number, side: number, low: boolean, doing: number, seat: number, eyes: number, looks: V3 | null, placed = false): void {
+    const given = [who, at[0], at[1], at[2], heading, ahead, side, low ? 1 : 0, doing, seat, placed ? 1 : 0, eyes]
     if (looks) given.push(looks[0], looks[1], looks[2])
     ask("person", "", given)
   },
@@ -155,6 +159,8 @@ export const host = {
    * as for `hold`, seconds since it began, its seconds, the moment of the touch, the thing or -1, and whether there is a point
    * that it is about, with that point. */
   acts(names: string[], list: number[]): void { engine("acts", names.join(" "), list) },
+  /** What someone wears from now on, from the skin outwards. `who` is as for `hold`. */
+  wears(who: number, clothes: object[]): void { ask("wears", JSON.stringify(clothes), [who]) },
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
@@ -185,10 +191,29 @@ export const host = {
   /** Meters a second along the front of something that drives, those that its tires slide, and the gas that it has. */
   drivesAt(thing: number): { speed: number; slides: number; gas: number } { const n = numbers("drives_at", "", [thing]); return { speed: n[0]!, slides: n[1]!, gas: n[2]! } },
   /** Puts the player's body into a thing, or takes it out: the top of the seat, the heading of the thing, the eyes above the seat, and where the camera is behind and above them. */
-  ride(r: { thing: number; at: V3; heading: number; eyes: number; back: number; up: number } | null): void { if (r) ask("ride", "", [r.thing, ...r.at, r.heading, r.eyes, r.back, r.up]); else ask("ride") },
+  ride(r: { thing: number; at: V3; heading: number; eyes: number; back: number; up: number; placed?: boolean } | null): void { if (r) ask("ride", "", [r.thing, ...r.at, r.heading, r.eyes, r.back, r.up, r.placed ? 1 : 0]); else ask("ride") },
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { engine("copies", `${thing} ${model}`, copies) },
+  // --- Cloth. `put` lays it down flat again.
+
+  /** The fabric and the color of a cloth, and how far each of its fastenings is closed. Tells whether there are such. */
+  dress(thing: number, fabric: string, color: string, closed: readonly number[]): boolean { return numbers("dress", `${fabric} ${color}`, [thing, ...closed]).length > 0 },
+  /** All that holds cloth, as JSON: see `Held` in pkg/game/cloths.blood. */
+  grips(all: string): void { ask("grips", all) },
+  /** The numbers of those that something pulled the cloth out of since the last time. */
+  slips(): number[] { return numbers("slips") },
+  /** The middle of each cloth as it is now, and whether it lies still. */
+  cloths(): { thing: number; at: V3; rests: boolean }[] {
+    const n = numbers("cloths"), out = []
+    for (let i = 0; i < n.length; i += 5) out.push({ thing: n[i]!, at: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, rests: n[i + 4] !== 0 })
+    return out
+  },
+  /** The first cloth on a straight way, the way out of it, and the point of the cloth there: from 0 to 1 across it and along its warp. */
+  clothRay(from: V3, to: V3): { share: number; thing: number; normal: V3; part: [number, number] } | null {
+    const n = numbers("cloth_ray", "", [...from, ...to])
+    return n.length ? { share: n[0]!, thing: n[1]!, normal: [n[2]!, n[3]!, n[4]!], part: [n[5]!, n[6]!] } : null
+  },
   /** All effects that there are, in place of those of the last time. `time` is that of the world, and `thing` a number or null. */
   effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },
@@ -216,7 +241,7 @@ export const host = {
   },
   moveAs(thing: number, speed: V3, spin: V3): void { ask("move_as", "", [thing, ...speed, ...spin]) },
   /** The player's body in the middle of a movement. */
-  standAs(at: V3, speed: V3, grounded: boolean, swims = false): void { ask("stand_as", "", [...at, ...speed, grounded ? 1 : 0, swims ? 1 : 0]) },
+  standAs(at: V3, speed: V3, grounded: boolean, swims = false, placed = false): void { ask("stand_as", "", [...at, ...speed, grounded ? 1 : 0, swims ? 1 : 0, placed ? 1 : 0]) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
   frame(yaw: number, pitch: number): boolean { return numbers("frame", "", [yaw, pitch])[0] !== 0 },

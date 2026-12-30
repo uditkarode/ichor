@@ -20,15 +20,20 @@ priv fn dog() -> ichor.scene.Skeleton {
     s
 }
 
-/// A cast with that animal, whose legs swing by 0.45 m a second in its walk.
-priv fn cast_of(s: ichor.scene.Skeleton) -> Cast {
-    let leg: fn(u64, u64) -> LegFacts = { a, foot => LegFacts { bones: [a, a + 1, a + 2, foot], bend: [a, a + 1, a + 2], sole: [0.0, -0.02, 0.0] } }
-    let clip: fn(str, f64, f64) -> ClipFacts = { name, seconds, speed => ClipFacts { name: name.clone(), does: name.clone(), seconds, speed, lead: 0.0, loops: true } }
-    let facts = CreatureFacts {
-        kind: "dog", height: 0.75, shoulder: 0.5, long: 1.0, wide: 0.2, reach: 0.55, eyes: [0.0, 0.05, 0.06], eye_height: 0.75, mouth: [0.0, -0.02, 0.14]
-        hips: 0, chest: 2, spine: [0, 1, 2], neck: [3], head: 4, jaw: -1, tail: [5], legs: [leg(6, 9), leg(10, 13), leg(14, 17), leg(18, 21)], wings: false
-        clips: [clip("idle", 1.0, 0.0), clip("walk", 1.0, 0.45)]
+/// What is known of that animal, whose legs swing by 0.45 m a second in its walk.
+priv fn facts_of() -> CreatureFacts {
+    let leg: fn(u64, u64, bool) -> LegFacts = { a, foot, front => LegFacts { front, bones: [a, a + 1, a + 2, foot], bend: [a, a + 1, a + 2], ahead: !front, sole: [0.0, -0.02, 0.0] } }
+    let clip: fn(str, f64, move Vec<Vec<Vec<f64>>>) -> ClipFacts = { name, speed, move contacts => ClipFacts { name: name.clone(), does: name.clone(), seconds: 1.0, speed, lead: 0.0, loops: true, eyes: 0.74, contacts } }
+    CreatureFacts {
+        height: 0.75, shoulder: 0.5, long: 1.0, wide: 0.2, reach: 0.55, eyes: [0.0, 0.05, 0.06], eye_height: 0.75, hips_height: 0.5, mouth: [0.0, -0.02, 0.14]
+        hips: 0, chest: 2, spine: [0, 1, 2], neck: [3], head: 4, jaw: -1, tail: [5], legs: [leg(6, 9, true), leg(10, 13, true), leg(14, 17, false), leg(18, 21, false)], wings: false
+        speeds: SpeedFacts { walk: 0.9, trot: 2.4, run: 5.0, creep: 0.6 }
+        clips: [clip("idle", 0.0, [[[0.0, 1.0]], [[0.0, 1.0]], [[0.0, 1.0]], [[0.0, 1.0]]]), clip("walk", 0.45, [[[0.0, 0.75]], [[0.0, 0.25], [0.5, 1.0]], [[0.25, 1.0]], [[0.0, 0.5], [0.75, 1.0]]])]
     }
+}
+
+/// A cast with an animal of that skeleton.
+priv fn cast_of(s: ichor.scene.Skeleton, move facts: CreatureFacts) -> Cast {
     let steps: Vec<ichor.scene.Pose> = []
     for n in 0..=30u64 {
         let poses = [p for p in s.rest]
@@ -37,7 +42,7 @@ priv fn cast_of(s: ichor.scene.Skeleton) -> Cast {
             part -= std.f32.floor(part)
             // Three quarters of the time a foot goes back, and then ahead again.
             let ahead = if part < 0.75 { 0.5 - part / 0.75 } else { (part - 0.75) / 0.25 - 0.5 }
-            let first = facts.legs[i].bones[0]
+            let first = 6 + i * 4
             poses[first].turn = math.Quat.from_rotation_x(-0.8 * ahead)
             if part > 0.75 { poses[first + 1].turn = math.Quat.from_rotation_x((if i < 2 { -0.9 } else { 0.9 }) * std.f32.sin((part - 0.75) * 4.0 * std.f32.PI)) }
         }
@@ -45,8 +50,8 @@ priv fn cast_of(s: ichor.scene.Skeleton) -> Cast {
     }
     let names: Vec<str> = [n.clone() for n in s.names]
     let clips: Vec<ichor.scene.Clip> = [ichor.scene.Clip { name: "idle", seconds: 1.0, names: names.clone(), poses: [p for p in s.rest] }, ichor.scene.Clip { name: "walk", seconds: 1.0, speed: 0.45, names, poses: steps }]
-    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2)]])
-    c.add_creature("dog", s, facts, clips)
+    let c = Cast.new([])
+    c.add_creature("dog", s, move facts, move clips)
     c
 }
 
@@ -56,7 +61,7 @@ priv fn toes(a: Actor, c: Cast) -> Vec<math.Vec3> {
 }
 
 test "the feet of an animal that walks stay where they stand" {
-    let c = cast_of(dog())
+    let c = cast_of(dog(), facts_of())
     let a = Actor.new(c, 0, 1)
     let dt: f32 = 1.0 / 60.0
     let speed: f32 = 0.6
@@ -83,7 +88,7 @@ test "the feet of an animal that walks stay where they stand" {
 }
 
 test "an animal that stands on a slope has all feet on the ground, and its trunk goes along" {
-    let c = cast_of(dog())
+    let c = cast_of(dog(), facts_of())
     let a = Actor.new(c, 0, 1)
     a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
     let up = a.turn().mul_vec3(math.Vec3.Z)
@@ -94,7 +99,7 @@ test "an animal that stands on a slope has all feet on the ground, and its trunk
 }
 
 test "an animal sits, lies down and stands up again" {
-    let c = cast_of(dog())
+    let c = cast_of(dog(), facts_of())
     let a = Actor.new(c, 0, 1)
     a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
     let run: fn(mut Actor, Cast, u64) -> (f32, f32) = { mut a, c, ticks =>
@@ -104,7 +109,7 @@ test "an animal sits, lies down and stands up again" {
     }
     let (hips, chest) = run(mut a, c, 30)
     assert (hips - 0.5).abs() < 0.03
-    a.seat = .Some(Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
+    a.seat = .Some(ichor.scene.Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
     let (sits, front) = run(mut a, c, 120)
     assert sits < 0.25
     assert front > chest - 0.1
@@ -119,7 +124,7 @@ test "an animal sits, lies down and stands up again" {
 }
 
 test "an animal takes a thing from the ground with its mouth" {
-    let c = cast_of(dog())
+    let c = cast_of(dog(), facts_of())
     let a = Actor.new(c, 0, 1)
     a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
     let front = a.turn().mul_vec3(math.Vec3.Z)
@@ -136,7 +141,7 @@ test "an animal takes a thing from the ground with its mouth" {
 }
 
 test "what an animal does goes on after it was saved" {
-    let c = cast_of(dog())
+    let c = cast_of(dog(), facts_of())
     let a = Actor.new(c, 0, 1)
     a.now = State { at: math.Vec3.ZERO, heading: 0.0, stunt: .Some(Stunt { habit: .Some(.Sniff), since: 0.5, seconds: 3.0 }) }
     for _ in 0..40 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) }) }
@@ -150,4 +155,246 @@ test "what an animal does goes on after it was saved" {
         let _ = b.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
     }
     assert a.in_mouth().at.distance(b.in_mouth().at) < 1.0e-6
+}
+
+test "facts of an animal that lack something or have something wrong are refused with what it is" {
+    let whole = std.json.encode(facts_of())
+    let why: fn(str) -> str = { text => try { let _ = read_creature("cat/creature.json", text)?; "" } catch { ichor.scene.BadFile { path, why } => "$path: $why" } }
+    assert why(whole) == ""
+    let without: fn(str, str) -> str = { text, key =>
+        let from_ = text.find("\"$key\":") ?? 0
+        let to = from_ + (text[from_..].find(",\"") ?? 0) + 1
+        "${text[..from_]}${text[to..]}"
+    }
+    for key in ["shoulder", "ahead", "does", "loops", "lead"] {
+        let told = why(without(whole, key))
+        assert told.starts_with("cat/creature.json: $key is missing")
+        assert told.contains("tools/animals.py")
+    }
+    assert why(whole.replace("\"creep\":0.6", "\"gallop\":0.6")).contains("creep is missing")
+    assert why(whole.replace("\"creep\":0.6", "\"creep\":0")).contains("speeds.creep is not above 0")
+    assert why(whole.replace("\"does\":\"idle\"", "\"does\":\"stand\"")).contains("clips.idle.does is stand, and can be walk, trot,")
+    let twice = facts_of()
+    twice.clips[0].does = "walk"
+    twice.clips[0].speed = 0.3
+    assert why(std.json.encode(twice)).contains("more than one that does walk")
+    assert why(whole.replace("\"speed\":0.45", "\"speed\":0")).contains("clips.walk.speed is 0")
+    let late = facts_of()
+    late.clips[1].contacts[2] = [[0.25, 3.0]]
+    assert why(std.json.encode(late)).contains("clips.walk.contacts has a span")
+    late.clips[1].contacts = [[], [], []]
+    assert why(std.json.encode(late)).contains("clips.walk.contacts has 3 legs of 4")
+    let turned = facts_of()
+    turned.legs[0].front = false
+    assert why(std.json.encode(turned)).contains("legs[1].front does not fit")
+    let mixed = facts_of()
+    for i in 0..2u64 {
+        mixed.legs[i].front = false
+        mixed.legs[i + 2].front = true
+    }
+    assert why(std.json.encode(mixed)).contains("legs[2].front does not fit")
+    let blind = facts_of()
+    blind.eyes = [0.05, 0.06]
+    assert why(std.json.encode(blind)).contains("eyes has 2 numbers of 3")
+    assert why(whole.replace("\"shoulder\":0.5", "\"shoulder\":0")).contains("shoulder is not above 0")
+    assert facts_of().beyond(22) == .None
+    assert facts_of().beyond(21) == .Some("legs[3].bones names bone 21 of 21")
+}
+
+/// How high the eyes and the mouth of an animal are after four seconds.
+priv fn eyes_and_mouth(c: Cast, habit: Option<Habit>, down: bool) -> (f32, f32) {
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    for n in 0..240u64 {
+        a.now.stunt = if habit is .Some(_) { .Some(Stunt { habit, since: n.to_f32() / 60.0, seconds: 100.0 }) } else { .None }
+        a.now.down = down
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+    }
+    (a.eyes.y, a.in_mouth().at.y)
+}
+
+test "the eyes of an animal are as high as its facts say when it lies and when it fell" {
+    let c = cast_of(dog(), facts_of())
+    let (stands, lies, sleeps, fell) = (eyes_and_mouth(c, .None, false), eyes_and_mouth(c, .Some(.Lie), false), eyes_and_mouth(c, .Some(.Sleep), false), eyes_and_mouth(c, .None, true))
+    let told: fn(str) -> f32 = { does => facts_of().eyes_in(does).to_f32() }
+    assert (stands.0 - told("creep")).abs() < 0.01
+    assert (lies.0 - told("lie")).abs() < 0.01
+    assert (fell.0 - told("die")).abs() < 0.01
+    assert (sleeps.0 - told("sleep")).abs() < 0.03
+    // Its head is on the ground, and not in it.
+    assert sleeps.1 > 0.0 && sleeps.1 < 0.06
+    let own = facts_of()
+    own.clips[0].does = "lie"
+    assert own.eyes_in("lie") == 0.74
+}
+
+test "the head of one that lies is not in the ground, wherever its idle clip has it" {
+    let s = dog()
+    // It smells the ground all the time.
+    let poses = [p for p in s.rest]
+    poses[3].turn = math.Quat.from_rotation_x(1.9)
+    let names: Vec<str> = [n.clone() for n in s.names]
+    let facts = facts_of()
+    facts.clips = [facts.clips[0].clone()]
+    let c = Cast.new([])
+    c.add_creature("dog", s, move facts, [ichor.scene.Clip { name: "idle", seconds: 1.0, names, poses }])
+    let (smells, lies, sleeps, eats) = (eyes_and_mouth(c, .None, false), eyes_and_mouth(c, .Some(.Lie), false), eyes_and_mouth(c, .Some(.Sleep), false), eyes_and_mouth(c, .Some(.Eat), false))
+    assert smells.1 < 0.35
+    assert (lies.0 - facts_of().eyes_in("lie").to_f32()).abs() < 0.01
+    assert (eyes_and_mouth(c, .None, true).0 - facts_of().eyes_in("die").to_f32()).abs() < 0.01
+    assert sleeps.1 > 0.0 && sleeps.1 < 0.06
+    assert eats.1 > 0.0 && eats.1 < 0.2
+}
+
+test "the elbows of an animal that lies are on the ground, and its forearms ahead of them" {
+    let c = cast_of(dog(), facts_of())
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    let front = a.turn().mul_vec3(math.Vec3.Z)
+    for n in 0..240u64 {
+        a.now.stunt = .Some(Stunt { habit: .Some(.Lie), since: n.to_f32() / 60.0, seconds: 100.0 })
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let (now, _) = a.bones(c)
+        for first in [6u64, 10] {
+            assert now[first + 1].at.y > 0.02
+            assert (now[first].at.distance(now[first + 1].at) - 0.199).abs() < 0.002
+            assert (now[first + 1].at.distance(now[first + 2].at) - 0.175).abs() < 0.002
+        }
+    }
+    let (now, _) = a.bones(c)
+    for first in [6u64, 10] {
+        assert now[first + 1].at.y < 0.05
+        assert now[first + 2].at.sub(now[first + 1].at).dot(front) > 0.15
+    }
+}
+
+test "one with two legs sleeps with its head up" {
+    let facts = facts_of()
+    facts.legs = [facts.legs[2].clone(), facts.legs[3].clone()]
+    for c in mut facts.clips { c.contacts = [c.contacts[2].clone(), c.contacts[3].clone()] }
+    let told = facts.eyes_in("sleep").to_f32()
+    let c = cast_of(dog(), move facts)
+    let (sleeps, lies) = (eyes_and_mouth(c, .Some(.Sleep), false), eyes_and_mouth(c, .Some(.Lie), false))
+    assert (sleeps.0 - told).abs() < 0.01 && (sleeps.0 - lies.0).abs() < 0.01
+    assert told > 0.45 && told < facts_of().eye_height.to_f32()
+}
+
+test "a foot is held where it stands as long as the clip says that it is on the ground" {
+    let slides: fn(move CreatureFacts) -> f32 = { move facts =>
+        let c = cast_of(dog(), move facts)
+        let a = Actor.new(c, 0, 1)
+        a.now = State { at: math.Vec3.ZERO, heading: 0.0, speed: 0.6 }
+        let ahead = a.turn().mul_vec3(math.Vec3.Z)
+        let (was, slid) = (math.Vec3.ZERO, 0.0f32)
+        for n in 0..300u64 {
+            a.now.at = ahead.scale(n.to_f32() * 0.01)
+            let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+            let now = toes(a, c)[0]
+            if n > 60 && now.y < 0.027 && was.y < 0.027 { slid += now.distance(was) }
+            was = now
+        }
+        slid
+    }
+    // The legs swing for 0.45 m/s, so feet slide in a clip that says more, unless they are held.
+    let told = facts_of()
+    told.clips[1].speed = 0.6
+    let never = facts_of()
+    never.clips[1].speed = 0.6
+    never.clips[1].contacts = [[], [], [], []]
+    assert slides(move never) > slides(move told) * 2.0
+}
+
+test "a straight leg bends the way that the file says" {
+    let knee: fn(bool) -> f32 = { ahead =>
+        let s = dog()
+        // The front legs hang straight down.
+        for i in [7u64, 8, 9, 11, 12, 13] { s.rest[i].at.z = 0.0 }
+        let facts = facts_of()
+        for i in 0..2u64 { facts.legs[i].ahead = ahead }
+        facts.clips = [facts.clips[0].clone()]
+        let c = Cast.new([])
+        c.add_creature("dog", s, move facts, [ichor.scene.Clip { name: "idle", seconds: 1.0, names: [n.clone() for n in s.names], poses: [p for p in s.rest] }])
+        let a = Actor.new(c, 0, 1)
+        a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+        let left = a.turn().mul_vec3(math.Vec3.X).x
+        // The left front foot stands on a stone.
+        for _ in 0..90 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { p => Option.Some(if p.x * left > 0.0 { 0.12 } else { 0.0 }) }) }
+        let (bones, _) = a.bones(c)
+        bones[7].at.sub(bones[6].at.add(bones[8].at).scale(0.5)).dot(a.turn().mul_vec3(math.Vec3.Z))
+    }
+    assert knee(true) > 0.02
+    assert knee(false) < -0.02
+}
+
+test "what an animal has a clip for is not made without one, whatever the clip is called" {
+    let (s, facts) = (dog(), facts_of())
+    facts.clips = [facts.clips[0].clone()]
+    facts.clips[0].name = "rest"
+    facts.clips[0].does = "lie"
+    let b = Creature.new(s, move facts, [ichor.scene.Clip { name: "rest", seconds: 1.0, names: [n.clone() for n in s.names], poses: [p for p in s.rest] }])
+    let plays: fn(Creature, str) -> (Option<u64>, Option<Habit>) = { b, name => if b.stunt(name, 0.0, 1.0, .None) is .Some(x) { (x.clip, x.habit) } else { (.None, .None) } }
+    assert plays(b, "rest") == (.Some(0), .None) && plays(b, "lie") == (.Some(0), .None)
+    assert plays(b, "sleep") == (.None, .Some(.Sleep)) && plays(b, "wave") == (.None, .None)
+}
+
+test "a clip in which an animal sits goes on or stays as it ends, as the file says" {
+    let hips: fn(bool) -> f32 = { loops =>
+        let s = dog()
+        let facts = facts_of()
+        let sit = facts.clips[0].clone()
+        sit.name = "sit"
+        sit.does = "sit"
+        sit.seconds = 3.0
+        sit.loops = loops
+        sit.contacts = [[[0.0, 3.0]] for _ in 0..4]
+        facts.clips = [sit]
+        // The hips sink all the time.
+        let poses: Vec<ichor.scene.Pose> = []
+        for n in 0..=30u64 { for i in 0..s.rest.len() {
+            let p = s.rest[i]
+            if i == 0 { p.at.y -= n.to_f32() * 0.01 }
+            poses.push(p)
+        } }
+        let c = Cast.new([])
+        c.add_creature("dog", s, move facts, [ichor.scene.Clip { name: "sit", seconds: 3.0, names: [n.clone() for n in s.names], poses }])
+        let a = Actor.new(c, 0, 1)
+        a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+        a.seat = .Some(ichor.scene.Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
+        for _ in 0..240 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) }) }
+        let (bones, _) = a.bones(c)
+        bones[0].at.y
+    }
+    assert hips(false) < 0.23
+    assert hips(true) > 0.35
+}
+
+test "the bones of an animal are those that its file counts, in whatever order the skeleton has them" {
+    let mouth: fn(bool) -> math.Vec3 = { turned =>
+        let (s, facts) = (dog(), facts_of())
+        if turned {
+            // The last joint of the file is the first bone.
+            let last = s.names.len() - 1
+            s.joints = [(last - i).to_u32() for i in 0..=last]
+            for i in [0u64, 1, 2] { facts.spine[i] = last - facts.spine[i] }
+            facts.hips = last - facts.hips
+            facts.chest = last - facts.chest
+            facts.head = last - facts.head
+            facts.neck = [last - x for x in facts.neck]
+            facts.tail = [last - x for x in facts.tail]
+            for l in mut facts.legs {
+                l.bones = [last - x for x in l.bones]
+                l.bend = [last - x for x in l.bend]
+            }
+        }
+        let c = cast_of(s, move facts)
+        let a = Actor.new(c, 0, 1)
+        a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+        for n in 0..120u64 {
+            a.now.stunt = .Some(Stunt { habit: .Some(.Eat), since: n.to_f32() / 60.0, seconds: 100.0 })
+            let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        }
+        a.in_mouth().at
+    }
+    assert mouth(false).y < 0.2
+    assert mouth(true).distance(mouth(false)) < 1.0e-5
 }
