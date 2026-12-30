@@ -188,3 +188,27 @@ test "indigo wears by its measured colors, a new dye is a plain color, and what 
         assert read_garment(tube("").replace("#ff8000", "indigo")).garment.panels[1].indigo
     }
 }
+
+test "wear that can't be drawn as the file says is refused" {
+    let wear: fn(str) -> str = { of => ", \"wear\": [$of]" }
+    let faults: fn(str) -> Vec<Fault> = { text => read_garment(tube(text)).faults }
+    let edge = faults(wear("{\"what\": \"fray\", \"panel\": \"front\", \"edge\": 0, \"amount\": 0.5}"))
+    assert edge.len() == 1 && edge[0].at == "wear[0].size" && edge[0].right.contains("how far in from the edge")
+    assert faults(wear("{\"what\": \"fray\", \"panel\": \"front\", \"edge\": 0, \"size\": 0.3, \"amount\": 0.5}")) == []
+    assert faults(wear("{\"what\": \"fray\", \"panel\": \"front\", \"edge\": 0, \"size\": 0.3, \"turn\": 10, \"amount\": 0.5}"))[0].at == "wear[0].turn"
+    let dirt = faults(wear("{\"what\": \"dirt\", \"panel\": \"front\", \"at\": [20, 20], \"size\": [10, 10], \"amount\": 0.5}"))
+    assert dirt.len() == 1 && dirt[0].at == "wear[0].what" && dirt[0].right.contains("whiskers")
+
+    let was = "\"fabric\": \"denim\""
+    assert tube("").contains(was)
+    let of_: fn(str, str, str) -> Vec<Fault> = { was, fabric, more => read_garment(tube(more).replace(was, fabric)).faults }
+    let (washed, spot) = (", \"wash\": {\"fade\": 0.2}", wear("{\"what\": \"fade\", \"panel\": \"front\", \"at\": [20, 20], \"size\": [10, 10], \"amount\": 0.5}"))
+    let leather = "\"fabric\": \"leather\""
+    assert of_(was, leather, "") == [] && of_(was, leather, ", \"wash\": {\"creased\": 0.2}") == []
+    assert [f.at.clone() for f in of_(was, leather, washed)] == ["wash"] && [f.at.clone() for f in of_(was, leather, spot)] == ["wear[0]"]
+    assert of_(was, "\"fabric\": \"wool\"", washed) == []
+    // Indigo goes over blue to white on cotton.
+    let blue: fn(str, str) -> Vec<Fault> = { fabric, more => let t = tube(more).replace("\"fabric\": \"denim\"", "\"fabric\": \"$fabric\""); let at = t.find("\"dye\": \"") ?? 0; read_garment("${t[0..at]}\"dye\": \"indigo\"${t[at + 16..]}").faults }
+    assert blue("denim", washed) == [] && blue("wool", "") == []
+    assert blue("wool", washed).any(|f| f.at == "pattern.panels.front.dye" && f.why.contains("cotton"))
+}

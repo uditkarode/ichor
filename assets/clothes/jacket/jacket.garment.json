@@ -4826,42 +4826,49 @@
    "what": "fray",
    "panel": "cuff_left",
    "edge": 0,
+   "size": 0.28,
    "amount": 0.3
   },
   {
    "what": "fray",
    "panel": "cuff_left",
    "edge": 1,
+   "size": 0.28,
    "amount": 0.25
   },
   {
    "what": "fray",
    "panel": "collar",
    "edge": 5,
+   "size": 0.28,
    "amount": 0.25
   },
   {
    "what": "fray",
    "panel": "front_left",
    "edge": 3,
+   "size": 0.28,
    "amount": 0.12
   },
   {
    "what": "fray",
    "panel": "flap_left",
    "edge": 1,
+   "size": 0.28,
    "amount": 0.2
   },
   {
    "what": "fray",
    "panel": "flap_left",
    "edge": 2,
+   "size": 0.28,
    "amount": 0.2
   },
   {
    "what": "fray",
    "panel": "flap_left",
    "edge": 3,
+   "size": 0.28,
    "amount": 0.2
   },
   {
@@ -4896,54 +4903,63 @@
    "what": "fray",
    "panel": "cuff_right",
    "edge": 0,
+   "size": 0.28,
    "amount": 0.3
   },
   {
    "what": "fray",
    "panel": "cuff_right",
    "edge": 5,
+   "size": 0.28,
    "amount": 0.25
   },
   {
    "what": "fray",
    "panel": "collar",
    "edge": 3,
+   "size": 0.28,
    "amount": 0.25
   },
   {
    "what": "fray",
    "panel": "front_right",
    "edge": 1,
+   "size": 0.28,
    "amount": 0.12
   },
   {
    "what": "fray",
    "panel": "flap_right",
    "edge": 1,
+   "size": 0.28,
    "amount": 0.2
   },
   {
    "what": "fray",
    "panel": "flap_right",
    "edge": 2,
+   "size": 0.28,
    "amount": 0.2
   },
   {
    "what": "fray",
    "panel": "flap_right",
    "edge": 3,
+   "size": 0.28,
    "amount": 0.2
   },
   {
    "what": "fray",
    "panel": "collar",
    "edge": 4,
+   "size": 0.28,
    "amount": 0.3
   },
   {
    "what": "fray",
    "panel": "waistband",
    "edge": 0,
+   "size": 0.28,
    "amount": 0.25
   },
   {

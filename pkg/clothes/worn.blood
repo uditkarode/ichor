@@ -207,8 +207,7 @@ fn Mark.at_place(k: Mark, r: Relief, piece: u32, p: math.Vec2, seed: u32) -> f32
             if side.piece != piece { return 0.0 }
             let l = r.shapes[piece.to_u64()].edges[side.edge.to_u64()]
             let (s, d) = l.nearest(p, 0, l.points.len() - 2)
-            let wide = if k.size.y > 0.0 { k.size.y } else { 0.0028 }
-            let off = d / wide
+            let off = d / std.f32.max(k.size.y, 1.0e-6)
             if off.abs() > 3.0 { return 0.0 }
             std.f32.exp(-off * off) * std.f32.max(0.55 + 0.6 * wander(seed, s / 0.007) + 0.3 * wander(seed + 1, s / 0.0019), 0.0)
         }
@@ -240,6 +239,17 @@ fn dyed(dye: f32, clean: f32, left: f32) -> f32 {
 
 /// Cotton that was washed often.
 priv const CLEAN: math.Vec3 = math.Vec3 { x: 0.80, y: 0.80, z: 0.76 }
+
+/// Whether a fabric is spun of cotton, whose own color is that of twill.
+fn of_cotton(fabric: str) -> bool { undyed(fabric) == undyed("twill") }
+
+priv fn undyed(fabric: str) -> math.Vec3 {
+    let .Some(m) = ichor.scene.measured(ichor.scene.fabric_number(fabric)) else { return math.Vec3.ZERO }
+    math.Vec3.new(m.undyed[0], m.undyed[1], m.undyed[2])
+}
+
+/// The color to which a fabric fades. Washing bleaches cotton, and leaves other threads as they grew or were spun.
+priv fn clean(fabric: str) -> math.Vec3 { if of_cotton(fabric) { CLEAN } else { undyed(fabric) } }
 
 /// A number as light as pictures have it.
 fn as_picture(x: f32) -> u8 { (std.f32.clamp(if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 }, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
@@ -336,11 +346,12 @@ pub fn Garment.painted(g: Garment, w: Wear) -> Picture needs { std.tasks.Tasks }
 fn Panel.after(p: Panel, share: f32) -> math.Vec3 {
     if p.fabric == "leather" { return p.dye.scale(0.7 + 0.6 * share) }
     let left = std.f32.exp(-5.5 * MOST_GONE * share)
+    let bare = clean(p.fabric)
     if p.indigo {
-        let c = ichor.scene.indigo(dyed(p.dye.y, CLEAN.y, left))
+        let c = ichor.scene.indigo(dyed(p.dye.y, bare.y, left))
         return math.Vec3.new(c[0], c[1], c[2])
     }
-    math.Vec3.new(dyed(p.dye.x, CLEAN.x, left), dyed(p.dye.y, CLEAN.y, left), dyed(p.dye.z, CLEAN.z, left))
+    math.Vec3.new(dyed(p.dye.x, bare.x, left), dyed(p.dye.y, bare.y, left), dyed(p.dye.z, bare.z, left))
 }
 
 /// The different colors of all threads in rows, in the order in which they come.
@@ -457,7 +468,7 @@ fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, b
     let streaks = 0.6 * wander2(31 + piece, bolt.x / 0.0010, bolt.y / 0.022) + 0.25 * wander2(32 + piece, bolt.x / 0.0034, bolt.y / 0.050)
     let clouds = 0.6 * wander2(21 + piece, bolt.x / 0.05, bolt.y / 0.07) + 0.4 * wander2(22 + piece, bolt.x / 0.017, bolt.y / 0.025)
     let marks: f32 = 0.0
-    for k in 0..g.wear.len() { let m = g.wear[k]; if m.what != "dirt" && m.what != "whiskers" { marks += m.amount * m.at_place(r, piece, at, 500 + k.to_u32() * 3) } }
+    for k in 0..g.wear.len() { let m = g.wear[k]; if m.what != "whiskers" { marks += m.amount * m.at_place(r, piece, at, 500 + k.to_u32() * 3) } }
     // What the wearer rubs on a leg is the pocket, where one lies on it.
     if piece.to_u64() >= g.panels.len() && !r.behind(g, piece) {
         if r.below(g, piece, at) is .Some(q) {
@@ -535,6 +546,39 @@ test "a fold is worn in a line along its top, 2 to 5 mm wide with sharp borders,
     if !(along[0] >= along[1] && along[1] > along[2] && along[2] > along[3] && along[3] < 0.1) { std.test.fail_msg("$along from the middle to the end") }
     let leg = Folds.found([p.extend(std.f32.sqrt(0.0064 - p.x * p.x)) for p in places], corners, laid)
     for x in [-0.03f32, 0.0, 0.021] { let f = leg.at(finder, 0, math.Vec2.new(x, 0.08), 1.0); if f.line > 0.0 || f.stands > 0.05 { std.test.fail_msg("a leg is worn by ${f.line} at $x, where it stands out by ${f.stands}") } }
+}
+
+test "a dye fades to the color that its fabric has without any" {
+    let of_: fn(str) -> math.Vec3 = { fabric => (Panel { name: "p", fabric: fabric.clone(), dye: math.Vec3.new(0.02, 0.03, 0.1) }).after(1.0) }
+    let (cotton, wool, linen, nylon) = (of_("jersey"), of_("wool"), of_("linen"), of_("nylon"))
+    for (fabric, is_, own) in [("jersey", cotton, CLEAN), ("wool", wool, undyed("wool")), ("linen", linen, undyed("linen")), ("nylon", nylon, undyed("nylon"))] {
+        // However much is washed out, no cloth gets paler than its threads are, and most of the way there is gone.
+        for (now, bare) in [(is_.x, own.x), (is_.y, own.y), (is_.z, own.z)] { if now > bare + 1.0e-4 || now < bare * 0.5 { std.test.fail_msg("$fabric fades to $now, and is $bare without dye") } }
+    }
+    assert linen.x < wool.x && wool.x < nylon.x && [of_cotton(f) for f in ["cotton", "twill", "denim", "jersey", "rib", "corduroy"]].all(|x| x) && ![of_cotton(f) for f in ["knit", "fleece", "wool", "nylon", "satin", "linen", "silk"]].any(|x| x)
+}
+
+test "an edge is worn as far in as its file says" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("assets/clothes/plain_shirt/plain_shirt.garment.json")? }
+    let shirt: fn(str, f32) -> Garment = { text, size => read_garment("${text.trim_end()[0..text.trim_end().len() - 1]}, \"wear\": [{\"what\": \"fray\", \"panel\": \"front\", \"edge\": 0, \"size\": $size, \"amount\": 1}]}").garment }
+    let far: Vec<f32> = []
+    for size in [0.3f32, 1.2] {
+        let g = shirt(text, size)
+        assert g.wear.len() == 1 && (g.wear[0].size.y - size * 0.01).abs() < 1.0e-6
+        let r = Relief.new(g)
+        let e = g.panels[0].edges[0]
+        let (a, b) = (g.panels[0].corners[e.a.to_u64()], g.panels[0].corners[e.b.to_u64()])
+        // How far in it is still worn by a third of what the edge is, as the mean of many places along it.
+        let worn: fn(Garment, Relief, math.Vec2, math.Vec2, f32) -> f32 = { g, r, a, b, off =>
+            let way = b.sub(a).normalize_or_zero()
+            [g.wear[0].at_place(r, 0, a.lerp(b, 0.1 + 0.8 * k.to_f32() / 99.0).add(math.Vec2.new(-way.y, way.x).scale(off)), 500) for k in 0..100u32].fold(0.0f32) { s, x => s + x }
+        }
+        let (whole, in_) = (worn(g, r, a, b, 0.0), 0.0f32)
+        assert whole > 10.0
+        while worn(g, r, a, b, in_) > whole / 3.0 { in_ += 0.0001 }
+        far.push(in_)
+    }
+    if (far[0] - 0.0031).abs() > 0.0003 || (far[1] - 0.0126).abs() > 0.0006 { std.test.fail_msg("edges are worn $far m deep, and their file says 0.003 and 0.012") }
 }
 
 test "a garment is dyed but for the pieces with a color of their own" {

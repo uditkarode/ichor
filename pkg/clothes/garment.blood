@@ -51,7 +51,7 @@ pub const FASTENINGS: [str; 6] = ["button", "snap", "hook", "zip", "tie", "rivet
 pub const STUFFS: [str; 10] = ["copper", "brass", "steel", "nickel", "gunmetal", "plastic", "horn", "shell", "wood", "cloth"]
 /// The shapes of a button from its front: with a ring around a raised middle, or sinking towards the middle.
 pub const FACES: [str; 2] = ["ringed", "dished"]
-pub const WORN: [str; 5] = ["fade", "whiskers", "fray", "dirt", "crease"]
+pub const WORN: [str; 4] = ["fade", "whiskers", "fray", "crease"]
 
 /// Something in a file that is missing or wrong: its place, such as `pattern.panels.front.edges[2]`, why, and what would be right.
 @derive(Show, std.Eq) pub struct Fault { pub at: str, pub why: str, pub right: str = "" }
@@ -173,7 +173,8 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 /// close what has two places by its name. `thread` is around the hole of a button, and that of the rows beside it when it is left out.
 pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub face: str = "ringed", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: f32 = 1.0 }
 
-/// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
+/// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge, where the second number of `size` is how far
+/// in from there it goes.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
 
 /// How much of the dye is washed out of all of it, how much more on what stands out, and how strong the small creases are that washing, folding and sitting
@@ -956,8 +957,26 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let amount = r.number(list[i], at, "amount", 0.0, 1.0, .None).to_f32()
         let turn = r.number(list[i], at, "turn", -360.0, 360.0, .Some(0.0)).to_f32() * std.f32.PI / 180.0
         let .Some(h) = r.hold(list[i], at, known) else { continue }
-        let size = if h is .Spot { .. } { r.pair(list[i], at, "size", "[width, height] on the piece", .None) } else { r.pair(list[i], at, "size", "[0, how far from the edge]", .Some(math.Vec2.ZERO)) }
+        let size = if h is .Spot { .. } { r.pair(list[i], at, "size", "[width, height] on the piece", .None) } else {
+            if list[i].get_view("turn") is .Some(_) { r.wrong("$at.turn", "an edge has its own direction", "\"edge\" without it") }
+            if list[i].get_view("size") is .None { r.wrong("$at.size", "it is missing", "how far in from the edge it is worn, as one number") }
+            math.Vec2.new(0.0, r.number(list[i], at, "size", 0.0, 1.0e4, .Some(0.0)).to_f32())
+        }
+        let on = match h { .Spot { piece, .. } => piece, .Along { side } => side.piece }
+        if g.piece(on).fabric == "leather" { r.wrong(at, "${g.piece(on).name} is of leather, on which no worn places are drawn yet", "a piece of another fabric") }
         g.wear.push(Mark { what, at: h, size: size.scale(known.unit), turn, amount })
+    }
+}
+
+/// Tells which dyes can't fade as the file says.
+priv fn Reader.fading(mut r: Reader, g: Garment) {
+    let washed = g.wash.fade > 0.0 || g.wash.uneven > 0.0
+    let pieces = [i.to_u32() for i in 0..g.pieces()]
+    if washed && pieces.len() > 0 && pieces.all(|i| g.piece(i).fabric == "leather") { r.wrong("wash", "all of it is of leather, whose dye isn't washed out", "fade and uneven left out") }
+    for i in pieces {
+        let p = g.piece(i)
+        let worn = washed || g.wear.any(|m| (match m.at { .Spot { piece, .. } => piece, .Along { side } => side.piece }) == i)
+        if worn && p.indigo && p.fabric != "leather" && !of_cotton(p.fabric) { r.wrong("${place_of(g, i)}.dye", "how indigo fades is known of cotton, and ${p.name} is of ${p.fabric}", "a color such as \"#2b3a55\"") }
     }
 }
 
@@ -1000,6 +1019,7 @@ pub fn read_garment(text: str) -> Reading {
         if b.0.to_u64() < g.panels.len() { g.panels[b.0.to_u64()].under = above } else { g.patches[b.0.to_u64() - g.panels.len()].piece.under = above }
     }
     r.details(v, known, places, mut g)
+    r.fading(g)
     if r.faults.len() == 0 && g.ranks() is .None { r.wrong("under", "the pieces lie under each other in a circle", "an order in which each piece that is under another one comes before it") }
     if r.faults.len() == 0 { g.find_bows() }
     Reading { garment: g, faults: r.faults, numbers: r.numbers }

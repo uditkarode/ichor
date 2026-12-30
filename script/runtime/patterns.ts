@@ -40,7 +40,7 @@ export const patternHelp = (): object => ({
     fastenings: "{ name, kind, at, to, size, of, face, thread, closed }: kind is button, snap, hook, zip, tie or rivet, `at` and `to` are { panel, at: [x, y] } or, for a zip, { panel, edge }, and `of` is copper, brass, steel, nickel, gunmetal (dark and dull), plastic, horn, shell, wood or cloth. What `to` is on lies over what `at` is on. A rivet has no `to`, and a button without it is only sewn on and holds nothing together. `face` is the front of a metal button: ringed, as it is unless stated, or dished, with a plain edge and a dent in the middle. `closed`, true when it is left out, says how it is put on: false, or for a zip a share from 0 to 1, and the two sides hang apart from there on. `thread` is the color of the stitches around a buttonhole",
     creases: "{ panel, from, to, angle, toward }: a fold that was pressed in, as of a collar",
     tacks: "{ panel, at, size, turn, thread }: short dense zigzags of thread, as at the corners of pockets",
-    wear: "{ what, panel, at, size, turn, amount } or with `edge`: fade, whiskers, fray, dirt or crease",
+    wear: "{ what, panel, at, size, turn, amount }: fade, whiskers, fray or crease on a spot with size [WIDE, HIGH], or with `edge` in place of `at` and size as one number, how far in from there it is worn. A dye fades to the color that its fabric has without any. Leather neither fades nor wears yet",
   },
   garment_code: "Patterns of GarmentCode can be pasted in as they are. Then each piece needs `around` and `side`, and the garment what is above.",
   example: SKIRT, wear: "ichor help clothes",

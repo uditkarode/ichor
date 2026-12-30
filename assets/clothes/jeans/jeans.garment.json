@@ -3918,18 +3918,21 @@
    "what": "fray",
    "panel": "front_left",
    "edge": 3,
+   "size": 0.28,
    "amount": 0.3
   },
   {
    "what": "fray",
    "panel": "front_left",
    "edge": 0,
+   "size": 0.28,
    "amount": 0.35
   },
   {
    "what": "fray",
    "panel": "back_left",
    "edge": 0,
+   "size": 0.28,
    "amount": 0.35
   },
   {
@@ -4510,18 +4513,21 @@
    "what": "fray",
    "panel": "front_right",
    "edge": 6,
+   "size": 0.28,
    "amount": 0.3
   },
   {
    "what": "fray",
    "panel": "front_right",
    "edge": 0,
+   "size": 0.28,
    "amount": 0.35
   },
   {
    "what": "fray",
    "panel": "back_right",
    "edge": 0,
+   "size": 0.28,
    "amount": 0.35
   }
  ]
