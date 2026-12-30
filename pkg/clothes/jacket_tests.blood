@@ -241,6 +241,44 @@ test "the hole of a button has threads of its own color, all around a dark slit"
     }
 }
 
+test "all holes in the front of the jacket go away from its edge, also the one below the neck" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let count: u64 = 0
+        for f in g.fastenings {
+            if !["neck", "chest", "front_1", "front_2", "front_3"].any(|n| n == f.name) { continue }
+            count += 1
+            if f.way.x < 0.98 { std.test.fail_msg("the hole of ${f.name} goes along ${f.way.x} ${f.way.y}") }
+        }
+        assert count == 5
+    }
+}
+
+test "no triangle of the collar reaches across the line that it is folded along" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let .Some(collar) = g.panels.find_index(|p| p.name == "collar") else { std.test.fail_msg("there is no collar"); return }
+        let folds = [c.clone() for c in g.creases if c.piece.to_u64() == collar]
+        assert folds.len() > 5
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let skin = m.skin(collar.to_u32(), 1.0, false)
+        let across: u64 = 0
+        for t in skin.corners {
+            let p = [skin.at[k.to_u64()] for k in t]
+            let middle = p[0].add(p[1]).add(p[2]).scale(1.0 / 3.0)
+            // Both ends of the line are corners of the collar, whose edges have points of their own there.
+            if middle.distance(folds[0].a) < 0.005 || middle.distance(folds[folds.len() - 1].b) < 0.005 { continue }
+            let (near, least) = (0u64, std.f32.MAX)
+            for i in 0..folds.len() { let d = nearest_on(folds[i].a, folds[i].b, middle).1; if d < least { least = d; near = i } }
+            let c = folds[near]
+            let way = c.b.sub(c.a).normalize_or_zero()
+            let sides = [cross(way, q.sub(c.a)) for q in p]
+            if sides.any(|x| x > 0.0002) && sides.any(|x| x < -0.0002) && middle.sub(c.a).dot(way) > 0.0 && middle.sub(c.a).dot(way) < c.a.distance(c.b) { across += 1 }
+        }
+        if across > 0 { std.test.fail_msg("$across of ${skin.corners.len()} triangles") }
+    }
+}
+
 test "a button is stiff, and nothing of it reaches farther than its rim" {
     provide { std.sys.Host } {
         let g = load_garment(JACKET)?

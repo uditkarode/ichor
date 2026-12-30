@@ -11,13 +11,18 @@ pub struct Drawn {
     pub indices: Vec<u32> = []
 }
 
-/// The normal of each point: the mean of those of its triangles, by their areas.
+/// The normal of each point: the mean of those of its triangles, by the angles that they have there, as in Thürmer and Wüthrich 1998, "Computing Vertex Normals
+/// from Polygonal Facets". Both sides of a fold count alike then, however many triangles each of them has at the point. `shaders/passes/sheets.h` has the same.
 pub fn Sheet.normals(s: Sheet) -> Vec<math.Vec3> {
     let out = std.Vec.filled(s.points.len(), math.Vec3.ZERO)
     for t in s.triangles {
-        let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
-        let n = b.sub(a).cross(c.sub(a))
-        for p in t.points { out[p.to_u64()] = out[p.to_u64()].add(n) }
+        let at: [math.Vec3; 3] = [s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()]]
+        for k in 0..3 {
+            let (u, v) = (at[(k + 1) % 3].sub(at[k]), at[(k + 2) % 3].sub(at[k]))
+            let face = u.cross(v)
+            let p = t.points[k].to_u64()
+            out[p] = out[p].add(face.normalize_or_zero().scale(std.f32.atan2(face.length(), u.dot(v))))
+        }
     }
     [n.normalize_or_zero() for n in out]
 }
@@ -359,6 +364,25 @@ priv fn dome() -> Sheet {
         s.points[i] = math.Vec3.new(p.x, std.f32.sqrt(0.25 - p.x * p.x - p.z * p.z), p.z)
     }
     s
+}
+
+test "the normals along a sharp fold lie in the middle between its two sides" {
+    // Three columns of points. The fold runs along the middle one, and the cloth reaches three times as far on one side of it as on the other.
+    let turn = 2.8f32
+    let flat: Vec<math.Vec2> = []
+    for j in 0..6u32 { for x in [-0.01f32, 0.0, 0.03] { flat.push(math.Vec2.new(x, j.to_f32() * 0.01)) } }
+    let s = Sheet {}
+    for p in flat { s.points.push(if p.x > 0.0 { math.Vec3.new(p.x * std.f32.cos(turn), p.x * std.f32.sin(turn), p.y) } else { math.Vec3.new(p.x, 0.0, p.y) }) }
+    for j in 0..5u32 { for i in 0..2u32 {
+        let low = j * 3 + i
+        for t in [[low, low + 1, low + 4], [low, low + 4, low + 3]] { s.triangles.push(Triangle { points: t, bolt: [flat[t[0].to_u64()], flat[t[1].to_u64()], flat[t[2].to_u64()]] }) }
+    } }
+    let normals = s.normals()
+    let middle = math.Vec3.new(-std.f32.sin(turn * 0.5), std.f32.cos(turn * 0.5), 0.0)
+    for j in 1..5u64 {
+        let off = normals[j * 3 + 1].dot(middle).abs()
+        if off < 0.9999 { std.test.fail_msg("the normal in row $j has a cosine of $off to the middle") }
+    }
 }
 
 test "a surface is as fine as asked, without gaps, and closer to the round shape than the triangles" {

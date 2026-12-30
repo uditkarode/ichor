@@ -1432,7 +1432,7 @@ KERNEL_LINE(sheet_move) {
     F.states[to + i] = s;
 }
 
-// The normal of each point: the mean of those of its triangles, by their areas.
+// The normal of each point: the mean of those of its triangles, by the angles that they have there, as in `pkg/cloth/wrap.blood`.
 KERNEL_LINE(sheet_face) {
     uint i = push.a + px.x, from_ = sheet_side(F, push.b);
     SheetPoint p = F.points[i];
@@ -1442,7 +1442,11 @@ KERNEL_LINE(sheet_face) {
         SheetRing r = F.rings[ring_of(F, i, p.more, part)];
         float3 at[8];
         UNROLL for (uint k = 0u; k < 8u; k++) at[k] = way_to(s, F.states[from_ + (r.to[k] & RING_POINT)]);
-        UNROLL for (uint k = 0u; k < 8u; k++) if ((r.to[k] & RING_JOINED) != 0u) face += cross(at[k], at[(k + 1u) & 7u]);
+        UNROLL for (uint k = 0u; k < 8u; k++) if ((r.to[k] & RING_JOINED) != 0u) {
+            float3 next = at[(k + 1u) & 7u], one = cross(at[k], next);
+            float size = length(one);
+            face += one * (atan2(size, dot(at[k], next)) / max(size, 1e-20f));
+        }
     }
     F.normals[i] = packed_float3(face / max(length(face), 1e-20f));
 }
