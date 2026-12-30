@@ -117,7 +117,8 @@ priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, pict
         ichor.gpu.Gpu.barrier(pass)
     }
     ichor.gpu.Gpu.end_pass(pass, dev)
-    for i in first..levels.len() { ichor.gpu.Gpu.copy_buffer_to_texture(cmd, dev, blocks, levels[i].block * PACKED_BYTES, t, (i - first).to_u32()) }
+    let offsets = [levels[i].block * PACKED_BYTES for i in first..levels.len()]
+    ichor.gpu.Gpu.copy_buffer_to_texture(cmd, dev, blocks, offsets, t)
     ichor.gpu.Gpu.commit(cmd)
     p.pending = .Some(cmd)
     p.texels = texels

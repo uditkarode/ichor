@@ -75,7 +75,8 @@ fn State.new_reconstruction(s: State, state: u64, desc: ichor.gpu.DenoiserDesc) 
     ichor.gpu.Denoiser { raw: s.life.keep(.Denoiser, Reconstruction { state, feature, enlarges: desc.cleaned }) }
 }
 
-fn State.reconstruct(s: State, commands: u64, r: Reconstruction, f: ichor.gpu.DenoiseFrame) needs { Sys, Call, std.Unsafe } {
+fn State.reconstruct(s: State, order: u64, r: Reconstruction, f: ichor.gpu.DenoiseFrame) needs { Sys, Call, std.Unsafe } {
+    let commands = load<Order>(order).commands
     let d = s.desk()
     let frame = d.put(DlssFrame {
         color: dlss_image(f.color, false)
@@ -100,7 +101,7 @@ fn State.reconstruct(s: State, commands: u64, r: Reconstruction, f: ichor.gpu.De
     })
     let _ = Call.c3(if r.enlarges { s.dlss.enlarge } else { s.dlss.run }, commands, r.feature, frame)
     // It leaves its own tables bound.
-    s.bind_tables(commands)
+    s.bind_tables(order)
     s.barrier(mut d, commands)
 }
 
@@ -126,7 +127,8 @@ fn State.new_generation(s: State, state: u64, desc: ichor.gpu.InterpolatorDesc) 
     ichor.gpu.Interpolator { raw: s.life.keep(.Interpolator, Reconstruction { state, feature }), most: most.to_u32() }
 }
 
-fn State.generate(s: State, commands: u64, g: Reconstruction, f: ichor.gpu.InterpolateFrame) needs { Sys, Call, std.Unsafe } {
+fn State.generate(s: State, order: u64, g: Reconstruction, f: ichor.gpu.InterpolateFrame) needs { Sys, Call, std.Unsafe } {
+    let commands = load<Order>(order).commands
     let d = s.desk()
     let c = f.camera
     let between = d.put(DlssBetween {
@@ -149,6 +151,6 @@ fn State.generate(s: State, commands: u64, g: Reconstruction, f: ichor.gpu.Inter
         aspect: f.aspect
     })
     let _ = Call.c3(s.dlss.run_between, commands, g.feature, between)
-    s.bind_tables(commands)
+    s.bind_tables(order)
     s.barrier(mut d, commands)
 }

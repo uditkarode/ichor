@@ -43,7 +43,7 @@ pub layer NoCard: Gpu {
     fn barrier(pass: Pass) {}
     fn shader_barrier(pass: Pass) {}
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer) {}
-    fn copy_buffer_to_texture(cmd: Cmd, dev: Device, b: Buffer, at: u64, t: Texture, mip: u32) {}
+    fn copy_buffer_to_texture(cmd: Cmd, dev: Device, b: Buffer, offsets: [u64], t: Texture) {}
     fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy]) {}
     fn end_pass(pass: Pass, dev: Device) {}
     fn commit(cmd: Cmd) {}
