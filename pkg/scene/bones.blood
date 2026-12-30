@@ -212,15 +212,16 @@ pub fn Clip.at(c: Clip, s: Skeleton, tracks: [u32], seconds: f32) -> Vec<Pose> {
     out
 }
 
-/// The poses for which `matrices` wrote these bones.
+/// The poses for which `matrices` wrote these bones. When there are fewer than the skeleton has, the ones after them are at rest.
 pub fn Skeleton.poses_of(s: Skeleton, bones: [u32]) -> Vec<Pose> {
-    let places: Vec<math.Transform> = [bone_in(bones, i).mul(s.inverse_bind[i].inverse()) for i in 0..s.names.len()]
-    let out: Vec<Pose> = Vec.with_capacity(places.len())
+    let places: Vec<math.Transform> = [bone_in(bones, i).mul(s.inverse_bind[i].inverse()) for i in 0..bones.len() / BONE_WORDS]
+    let out: Vec<Pose> = Vec.with_capacity(s.rest.len())
     for i in 0..places.len() {
         let own = if s.parents[i] == NO_BONE { places[i] } else { places[s.parents[i].to_u64()].inverse().mul(places[i]) }
         let scale = math.Vec3.new(own.x_axis.length(), own.y_axis.length(), own.z_axis.length())
         out.push(Pose { at: own.translation, turn: turn_to(own.x_axis.scale(1.0 / scale.x), own.y_axis.scale(1.0 / scale.y), own.z_axis.scale(1.0 / scale.z)), scale })
     }
+    for p in s.rest[places.len()..] { out.push(p) }
     out
 }
 

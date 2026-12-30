@@ -87,9 +87,10 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alph
     float a2 = min(bent * bent / 6.0f + SUN_RADIUS * SUN_RADIUS / 8.0f + sq(alpha), 0.1f);
     float noh = max(dot(s.n, normalize(F.sun_direction - dir)), 1e-3f), cos2 = noh * noh;
     float d = mix(exp((cos2 - 1.0f) / (cos2 * a2)) / (PI * a2 * cos2 * cos2), ggx_d(a2, noh), min(sq(alpha) / a2, 1.0f));
-    if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_way(F, rng), 1e6f)) return float3(0.0f);
+    if (d * mirrors < 0.02f) return float3(0.0f);
+    float3 left = light_left(F, offset_origin(s.p, s.ng), sun_way(F, rng), 1e6f);
     // No mirror shows the sun brighter than it is.
-    return min(sun_at(F, s.p) * (mirrors * min(d * smith_v(a2, nol, nov) * nol, 1.0f / (PI * sq(SUN_RADIUS)))), float3(brightest(F)));
+    return min(sun_at(F, s.p) * left * (mirrors * min(d * smith_v(a2, nol, nov) * nol, 1.0f / (PI * sq(SUN_RADIUS)))), float3(brightest(F)));
 }
 
 // The smoothest that varnish can be.
@@ -112,7 +113,7 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float)
     float facing = dot(s.ng, F.sun_direction);
     float3 sun = sun_at(F, s.p) * (abs(facing) * INV_PI);
     if (!shows(F, sun * f.share)) return f;
-    if (sunny < 0.0f) sunny = trace_open(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_way(F, rng), 1e6f) ? 1.0f : 0.0f;
+    if (sunny < 0.0f) sunny = luminance(light_left(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_way(F, rng), 1e6f));
     f.light = sun * (sunny * f.share * (0.7f + 3.0f * sq(sq(saturate(dot(dir, F.sun_direction))))));
     return f;
 }

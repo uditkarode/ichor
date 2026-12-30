@@ -2,23 +2,35 @@
 namespace ichor.clothes
 
 /// How far the upper arms and the thighs are turned out from straight down while clothes are put on, in radians. So far away from the sides cloth
-/// gets between them without a fold.
+/// gets between them without a fold. Legs stay as at rest where nothing goes around a single one, since a skirt would have to go around both.
 priv const ARMS_OUT: f32 = 0.8
 priv const LEGS_OUT: f32 = 0.14
+/// How far feet point down from level while trousers go on over them, in radians. A foot that stands is longer than a hem is wide.
+priv const FEET_DOWN: f32 = 1.2
 
 priv fn bone_of(s: ichor.scene.Skeleton, name: str) -> u64 fails { Fault } {
     s.names.find_index(|n| n == name) ?? fail Fault { at: "the body", why: "it has no bone called $name", right: "a figure that ichor add character made" }
 }
 
-/// The place of each bone in the pose in which clothes are put on: as at rest, with the arms and legs away from each other.
-fn places_apart(s: ichor.scene.Skeleton) -> Vec<math.Transform> fails { Fault } {
+/// The place of each bone in the pose in which clothes are put on: as at rest, with the arms away from the sides, and with `legs` the legs from each other. `feet`
+/// says whether they point down.
+fn places_apart(s: ichor.scene.Skeleton, legs: bool, feet: bool) -> Vec<math.Transform> fails { Fault } {
     let poses = s.rest.clone()
     for (bone, end, out) in [("UpperArm", "Hand", ARMS_OUT), ("Thigh", "Foot", LEGS_OUT)] { for (side, left) in [("L", 1.0f32), ("R", -1.0f32)] {
+        if bone == "Thigh" && !legs { continue }
         let bones = s.bones(poses)
         let (i, k) = (bone_of(s, "$side $bone")?, bone_of(s, "$side $end")?)
         let way = bones[k].at.sub(bones[i].at)
         let turn = math.Quat.from_rotation_z((out - std.f32.atan2(way.x * left, -way.y)) * left).mul(bones[i].turn)
         poses[i].turn = if s.parents[i] == ichor.scene.NO_BONE { turn } else { bones[s.parents[i].to_u64()].turn.inverse().mul(turn) }
+    } }
+    if feet { for side in ["L", "R"] {
+        let bones = s.bones(poses)
+        let (i, k) = (bone_of(s, "$side Foot")?, bone_of(s, "$side Toe0")?)
+        let way = bones[k].at.sub(bones[i].at)
+        let level = math.Vec3.new(way.x, 0.0, way.z)
+        let turn = math.Quat.from_axis_angle(math.Vec3.Y.cross(level).normalize_or_zero(), std.f32.max(FEET_DOWN - std.f32.atan2(-way.y, level.length()), 0.0)).mul(bones[i].turn)
+        poses[i].turn = bones[s.parents[i].to_u64()].turn.inverse().mul(turn)
     } }
     let bones = s.bones(poses)
     let (arms, foot) = (bones[bone_of(s, "L UpperArm")?].at.sub(bones[bone_of(s, "R UpperArm")?].at), bones[bone_of(s, "L Toe0")?].at.sub(bones[bone_of(s, "L Foot")?].at))
@@ -26,45 +38,59 @@ fn places_apart(s: ichor.scene.Skeleton) -> Vec<math.Transform> fails { Fault } 
     s.places(poses)
 }
 
-/// The body that clothes are put on for a figure, and its bones then, as `Skeleton.matrices` writes them.
-fn body_of(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid) -> (Body, Vec<u32>) fails { Fault } {
-    let places = places_apart(s)?
+/// A figure with its bones at these places, and the bones as `Skeleton.matrices` writes them.
+priv fn body_with(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, places: [math.Transform]) -> (Body, Vec<u32>) fails { Fault } {
     let bones: Vec<u32> = []
     s.matrices(places, mut bones)
     (Body.new(s, places, solid.posed(bones, math.Transform.IDENTITY), solid.triangles.clone())?, bones)
 }
 
+/// The body that an outfit is put on for a figure, and its bones then. It is measured in one pose, whatever it puts on, so that a garment is cut the same
+/// with everything that it is worn with.
+fn body_of(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> (Body, Vec<u32>) fails { Fault } {
+    let trousers = outfit.any(|o| o.0.panels.any(|p| p.limb() == Limb.LeftLeg || p.limb() == Limb.RightLeg))
+    let stands = body_with(s, solid, places_apart(s, true, false)?)?.0
+    let (body, bones) = body_with(s, solid, places_apart(s, trousers, trousers)?)?
+    body.floor = stands.floor
+    body.stood = .Some(stands.measures())
+    (body, bones)
+}
+
 /// Dresses a figure. The garments are in any order; `true` tucks one into what is worn on the hips and legs. What can't be put on fails with the
 /// name of the garment first.
 pub fn drape(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> Drape fails { Fault } {
-    let (body, bones) = body_of(s, solid)?
+    let (body, bones) = body_of(s, solid, outfit)?
     let d = body.drape(outfit, SIZE, .None)?
     d.bones = bones
     d
 }
 
-/// The same with one more garment. What lies beneath it stays as it is, and what lies over it is put on again.
+/// The same with one more garment. What lies beneath it stays as it is, and what lies over it is put on again. So is all of it where the first
+/// trousers come to a skirt or a shirt, for which the legs are turned out.
 pub fn add(d: Drape, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garment: Garment, tucked: bool) -> Drape fails { Fault } {
     let outfit = [(o.0.clone(), o.1) for o in d.outfit]
     outfit.push((garment.clone(), tucked))
-    let (body, bones) = body_of(s, solid)?
-    let out = body.drape(outfit, SIZE, .Some(d.clone()))?
+    let (body, bones) = body_of(s, solid, outfit)?
+    let out = body.drape(outfit, SIZE, if bones == d.bones { .Some(d.clone()) } else { .None })?
     out.bones = bones
     out
 }
 
 /// Raise this whenever the same files give another drape.
-priv const VERSION: u32 = 2
+priv const VERSION: u32 = 3
 
-/// The name of the file that has the drape of an outfit on a body. It is another one when anything about them is.
-priv fn kept_name(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> str {
+/// The name of the file that has the drape of an outfit on a body. It is another one when anything about them is. Bones after the last one that moves the body
+/// have no part in it, since games add some for what a hand holds.
+pub fn kept_name(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> str {
     let h = digested(NOTHING_DIGESTED, VERSION.to_u64())
     let words: Vec<u32> = []
+    let bones: u64 = 0
+    for i in 0..solid.joints.len() { for k in 0..4u32 { if (solid.weights[i] >> (k * 8)) & 255 > 0 { bones = std.num.max(bones, ((solid.joints[i] >> (k * 8)) & 255).to_u64() + 1) } } }
     for p in solid.points { for x in [p.x, p.y, p.z] { words.push(x.to_bits()) } }
     for t in solid.triangles { for x in t { words.push(x) } }
-    for r in s.rest { for x in [r.at.x, r.at.y, r.at.z, r.turn.x, r.turn.y, r.turn.z, r.turn.w, r.scale.x, r.scale.y, r.scale.z] { words.push(x.to_bits()) } }
-    for m in s.inverse_bind { for v in [m.x_axis, m.y_axis, m.z_axis, m.translation] { for x in [v.x, v.y, v.z] { words.push(x.to_bits()) } } }
-    for x in [solid.joints.clone(), solid.weights.clone(), s.parents.clone()] { words.append_copy(x) }
+    for r in s.rest[..bones] { for x in [r.at.x, r.at.y, r.at.z, r.turn.x, r.turn.y, r.turn.z, r.turn.w, r.scale.x, r.scale.y, r.scale.z] { words.push(x.to_bits()) } }
+    for m in s.inverse_bind[..bones] { for v in [m.x_axis, m.y_axis, m.z_axis, m.translation] { for x in [v.x, v.y, v.z] { words.push(x.to_bits()) } } }
+    for x in [solid.joints.clone(), solid.weights.clone(), s.parents[..bones].to_vec()] { words.append_copy(x) }
     for w in words { h = digested(h, w.to_u64()) }
     for (g, tucked) in outfit { h = digested(digested(h, g.digest), if tucked { 1 } else { 0 }) }
     "$h.drape"
@@ -75,26 +101,49 @@ priv struct Words { of: Vec<u32>, at: u64 = 0 }
 priv fn Words.next(mut w: Words) -> u32 { w.at += 1; if w.at > w.of.len() { 0 } else { w.of[w.at - 1] } }
 priv fn Words.float(mut w: Words) -> f32 { f32.from_bits(w.next()) }
 
-/// The drape of an outfit out of a folder where `keep` put it, or nothing when it isn't there, or anything about the body or a garment is new.
-pub fn cached(folder: str, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> Option<Drape> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path = std.path.join(folder, kept_name(s, solid, outfit))
-    if outfit.any(|o| o.0.digest == 0) || !std.sys.Fs.exists(path)? { return .None }
+/// How an outfit lies, without its sheets: the places of the points of each garment, and the bones of the figure in the pose that they were put on in, as
+/// `Skeleton.matrices` writes them.
+pub struct Lies { pub points: Vec<Vec<math.Vec3>>, pub bones: Vec<u32>, measures: Measures, rims: Vec<f32>, how: Vec<Drawn> }
+
+/// Reads a file that `keep` wrote, or nothing when it isn't there or was damaged. It takes a few milliseconds, since nothing is sewn.
+pub fn lies_in(path: str) -> Option<Lies> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
     let bytes = std.sys.Fs.read(path)?
     let w = Words { of: [std.bytes.load_u32_le(bytes, i * 4) for i in 0..bytes.len() / 4] }
     // The first two say how many words there are and add them up, so a file that was damaged is made anew.
     if w.next().to_u64() != w.of.len() || w.next() != sum_of(w.of[std.num.min(2, w.of.len())..]) { return .None }
-    let m = Measures {}
-    for x in MEASURES { let v = w.float(); if v > 0.0 { m.put(x.0, v) } }
-    let .Some(t) = (try tailor(outfit, m, SIZE)).ok() else { return .None }
-    let d = Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], outfit: [(o.0.clone(), o.1) for o in outfit], rims: [], lies: [], bones: [] }
-    for i in 0..outfit.len() {
-        d.rims.push(w.float())
-        d.lies.push(Drawn { strain: w.float(), most: w.float(), deep: w.float() })
-        if w.next().to_u64() != d.sheets[i].points.len() { return .None }
-        for k in 0..d.sheets[i].points.len() { d.sheets[i].points[k] = math.Vec3.new(w.float(), w.float(), w.float()) }
+    let out = Lies { points: [], bones: [], measures: Measures {}, rims: [], how: [] }
+    for x in MEASURES { let v = w.float(); if v > 0.0 { out.measures.put(x.0, v) } }
+    for _ in 0..w.next() {
+        out.rims.push(w.float())
+        out.how.push(Drawn { strain: w.float(), most: w.float(), deep: w.float() })
+        out.points.push([math.Vec3.new(w.float(), w.float(), w.float()) for _ in 0..w.next()])
     }
-    d.bones = w.of[w.at..].to_vec()
-    .Some(d)
+    out.bones = w.of[w.at..].to_vec()
+    .Some(out)
+}
+
+/// The drape of an outfit out of a folder where `keep` put it, or nothing when it isn't there, or anything about the body or a garment is new.
+pub fn cached(folder: str, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> Option<Drape> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if outfit.any(|o| o.0.digest == 0) { return .None }
+    let .Some(l) = lies_in(std.path.join(folder, kept_name(s, solid, outfit)))? else { return .None }
+    let .Some(t) = (try tailor(outfit, l.measures, SIZE)).ok() else { return .None }
+    if l.points.len() != outfit.len() { return .None }
+    for i in 0..outfit.len() {
+        if l.points[i].len() != t.made[i].sheet.points.len() { return .None }
+        t.made[i].sheet.points = l.points[i].clone()
+    }
+    .Some(Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], outfit: [(o.0.clone(), o.1) for o in outfit], rims: l.rims.clone(), lies: l.how.clone(), bones: l.bones.clone() })
+}
+
+/// The sheets of garments that were cut and sewn for a figure, with their points where they were cut, which is nowhere on the body. The sheets of a drape have
+/// the same points and triangles in the same order, whatever they are worn with.
+pub fn sewn_for(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garments: [Garment]) -> Drape fails { Fault } {
+    let outfit = [(g.clone(), false) for g in garments]
+    let (body, bones) = body_of(s, solid, outfit)?
+    let t = tailor(outfit, body.measures(), SIZE)?
+    let n = garments.len()
+    Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], outfit, rims: std.Vec.filled(n, -std.f32.MAX), lies: std.Vec.filled(n, Drawn { strain: 0.0, most: 0.0, deep: 0.0 }), bones }
 }
 
 priv fn sum_of(words: [u32]) -> u32 {
@@ -108,6 +157,7 @@ pub fn Drape.keep(d: Drape, folder: str, s: ichor.scene.Skeleton, solid: ichor.s
     if d.garments.len() == 0 { return }
     let words: Vec<u32> = []
     for x in MEASURES { words.push((d.garments[0].made_for.get(x.0) ?? 0.0).to_bits()) }
+    words.push(d.sheets.len().to_u32())
     for i in 0..d.sheets.len() {
         for x in [d.rims[i], d.lies[i].strain, d.lies[i].most, d.lies[i].deep] { words.push(x.to_bits()) }
         words.push(d.sheets[i].points.len().to_u32())

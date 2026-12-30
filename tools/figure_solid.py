@@ -92,5 +92,5 @@ def add(g, name, made):
         },
         "indices": g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
     }]})
-    g.g["nodes"].append({"name": f"{name} solid", "mesh": len(g.g["meshes"]) - 1, "skin": 0, "extras": {"solid": True}})
+    g.g["nodes"].append({"name": f"{name} solid", "mesh": len(g.g["meshes"]) - 1, "skin": 0, "extras": {"solid": "cloth"}})
     return len(g.g["nodes"]) - 1

@@ -92,7 +92,7 @@ bool lamp_reaches(FRAME, float3 corner, float size, uint lamp, uint rays, INOUT(
         Light a = F.lights[part_of_lamp(F, F.lamps[lamp], random(rng))];
         float3 to = near_side(F, p, lamp, light_point(a, random2(rng)) - p);
         float far_ = length(to);
-        if (trace_open(F, p, to / max(far_, 1e-6f), lamp_reach(far_))) return true;
+        if (max3(lamp_left(F, p, to / max(far_, 1e-6f), far_)) > 0.0f) return true;
     }
     return false;
 }

@@ -14,7 +14,7 @@ priv const CELL: f32 = 0.008
 const REACH: f32 = 0.024
 
 /// The shares of the corners of a triangle that make its point nearest to `p`.
-priv fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> math.Vec3 {
+fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> math.Vec3 {
     let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
     let (d1, d2) = (ab.dot(ap), ac.dot(ap))
     if d1 <= 0.0 && d2 <= 0.0 { return math.Vec3.X }
@@ -34,7 +34,7 @@ priv fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> ma
     math.Vec3.new(va / all, vb / all, vc / all)
 }
 
-priv fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 { a.scale(by.x).add(b.scale(by.y)).add(c.scale(by.z)) }
+fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 { a.scale(by.x).add(b.scale(by.y)).add(c.scale(by.z)) }
 
 /// The corners of the grid from the first to the last that may be nearer than `REACH` to something between two places, along one way of it.
 priv fn reached(least: f32, most: f32, count: u64) -> std.Range { std.f32.max(std.f32.ceil((least - REACH) / CELL), 0.0).to_u64()..std.num.min(std.f32.max((most + REACH) / CELL + 1.0, 0.0).to_u64(), count) }
@@ -121,6 +121,20 @@ fn Field.wear(mut f: Field, sheet: ichor.cloth.Sheet) {
     for i in 0..near.len() { f.far[i] = std.f32.min(f.far[i], near[i]) }
 }
 
+/// How far a place is from the skin.
+fn Field.off(f: Field, p: math.Vec3) -> f32 {
+    let q = p.sub(f.low).scale(1.0 / CELL)
+    if q.x < 0.0 || q.y < 0.0 || q.z < 0.0 || q.x >= (f.count[0] - 1).to_f32() || q.y >= (f.count[1] - 1).to_f32() || q.z >= (f.count[2] - 1).to_f32() { return REACH }
+    let (x, y, z) = (q.x.to_u64(), q.y.to_u64(), q.z.to_u64())
+    let (u, v) = (q.x - x.to_f32(), q.y - y.to_f32())
+    let (i, up) = (f.at(x, y, z), f.count[0])
+    let k = i + up * f.count[1]
+    let (a, b) = (f.far[i] + (f.far[i + 1] - f.far[i]) * u, f.far[i + up] + (f.far[i + up + 1] - f.far[i + up]) * u)
+    let (c, d) = (f.far[k] + (f.far[k + 1] - f.far[k]) * u, f.far[k + up] + (f.far[k + up + 1] - f.far[k + up]) * u)
+    let (low, high) = (a + (b - a) * v, c + (d - c) * v)
+    low + (high - low) * (q.z - z.to_f32())
+}
+
 /// How far a place is from the skin, and the way out.
 pub fn Field.look(f: Field, p: math.Vec3) -> (f32, math.Vec3) {
     let q = p.sub(f.low).scale(1.0 / CELL)
@@ -150,7 +164,7 @@ test "a field tells how far places are from a skin" {
         let way = math.Vec3.new(std.f32.sin(i.to_f32() * 1.7), std.f32.cos(i.to_f32() * 2.3), std.f32.sin(i.to_f32() * 0.9 + 1.0)).normalize_or_zero()
         for d in [-0.015f32, -0.004, 0.003, 0.018] {
             let (far, out) = f.look(way.scale(0.1 + d))
-            if (far - d).abs() > 0.002 || out.dot(way) < 0.97 { std.test.fail_msg("$d is $far, out ${out.dot(way)}") }
+            if (far - d).abs() > 0.002 || out.dot(way) < 0.97 || (f.off(way.scale(0.1 + d)) - far).abs() > 1.0e-6 { std.test.fail_msg("$d is $far, out ${out.dot(way)}") }
         }
     }
     assert f.look(math.Vec3.ZERO).0 < -0.02 && f.look(math.Vec3.new(0.0, 0.5, 0.0)).0 > 0.02

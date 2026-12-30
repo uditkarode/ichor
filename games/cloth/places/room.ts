@@ -31,9 +31,9 @@ export default place({
     },
     release({ world, key }) { if (key === "pinch") world.release("fingers") },
     tick({ world, player }) {
-      const p = world.pointer, c = world.camera
+      const p = world.pointer, { down } = world.camera
       if (!p || !player.isDown("turn")) return
-      world.camera.show("angle", { turn: c.turn - p.moved[0] * AROUND, down: Math.min(Math.max(c.down + p.moved[1] * OVER, LOWEST), HIGHEST), seconds: 0 })
+      world.camera.orbit(-p.moved[0] * AROUND, Math.min(Math.max(down + p.moved[1] * OVER, LOWEST), HIGHEST) - down)
     },
   },
 })

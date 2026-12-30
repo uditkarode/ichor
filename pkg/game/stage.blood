@@ -14,7 +14,7 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 /// `thin` boxes are only seen, as skirting boards are.
 @derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false }
 @derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
-@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub fabric: Option<str> = .None }
+@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub fabric: Option<str> = .None, pub thin: bool = false }
 
 /// The things and characters of a place.
 @derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub player_wardrobe: Vec<str> = [], pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
@@ -216,7 +216,7 @@ fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) {
         s.name_material(ichor.scene.NewMaterial {
             name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
             wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { ichor.scene.read_color(c) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
-            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", fabric: x.fabric.clone() ?? ""
+            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", fabric: x.fabric.clone() ?? "", thin: x.thin
         })
     }
 }

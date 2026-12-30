@@ -213,18 +213,49 @@ pub fn Garment.find(g: Garment, name: str) -> Option<u32> {
     .None
 }
 
-/// How far out each piece lies among those of the same garment, from 0 on for what is nearest to the body, or none if they go around in a circle.
-/// A patch is outside of what it is sewn to unless it is `under` that, and what the hole of a button is in is outside of what the button is on.
-pub fn Garment.ranks(g: Garment) -> Option<Vec<u32>> {
+/// Pairs of pieces of which the second lies on the first, or none if they go around in a circle. A patch is outside of what it is sewn to unless it is `under` that, and
+/// what the hole of a button is in is outside of what the button is on. So is the second edge of a zip, unless the other pieces have them the other way
+/// around.
+priv fn Garment.order(g: Garment) -> Option<Vec<(u32, u32)>> {
     let pairs: Vec<(u32, u32)> = []
     for i in 0..g.pieces().to_u32() { if g.piece(i).under is .Some(above) { pairs.push((i, above)) } }
     for k in 0..g.patches.len() {
         let i = (g.panels.len() + k).to_u32()
-        for s in g.patches[k].sewn { if g.patches[k].piece.under != .Some(s.on) { pairs.push((s.on, i)) } }
+        for s in g.patches[k].sewn { if g.patches[k].piece.under != .Some(s.on) {
+            pairs.push((s.on, i))
+            // What covers the piece that it is sewn to covers it too, as the front of trousers does with a coin pocket on the facing.
+            if g.piece(s.on).under is .Some(above) { if above != i { pairs.push((i, above)) } }
+        } }
     }
     for f in g.fastenings { if f.at is .Spot { piece: low, .. } { if f.to is .Some(.Spot { piece: high, .. }) { if low != high { pairs.push((low, high)) } } } }
-    let out: Vec<u32> = std.Vec.filled(g.pieces(), 0u32)
-    for _ in 0..=g.pieces() {
+    let zips = pairs.clone()
+    for f in g.fastenings { if f.at is .Along { side: low } { if f.to is .Some(.Along { side: high }) { if low.piece != high.piece { zips.push((low.piece, high.piece)) } } } }
+    if in_order(g.pieces(), zips) is .Some(_) { .Some(zips) } else if in_order(g.pieces(), pairs) is .Some(_) { .Some(pairs) } else { .None }
+}
+
+/// How far out each piece lies among those of the same garment, from 0 on for what is nearest to the body, or none if they go around in a circle.
+pub fn Garment.ranks(g: Garment) -> Option<Vec<u32>> {
+    let .Some(pairs) = g.order() else { return .None }
+    in_order(g.pieces(), pairs)
+}
+
+/// How many layers one piece lies above another with all that is between them, below zero when it lies beneath, and zero when neither lies on the other.
+fn Garment.layers_up(g: Garment, low: u32, high: u32) -> f32 {
+    let pairs = g.order() ?? []
+    let far: fn([(u32, u32)], u64, u32, u32) -> f32 = { pairs, count, low, high =>
+        // The longest way up from there to each piece, and -1 where none goes.
+        let up: Vec<i32> = std.Vec.filled(count, -1)
+        up[low.to_u64()] = 0
+        for _ in 0..count { for p in pairs { let n = up[p.0.to_u64()]; if n >= 0 && up[p.1.to_u64()] <= n { up[p.1.to_u64()] = n + 1 } } }
+        std.num.max(up[high.to_u64()], 0).to_f32()
+    }
+    far(pairs, g.pieces(), low, high) - far(pairs, g.pieces(), high, low)
+}
+
+/// Numbers from 0 on, so that the second of each pair has a higher one than the first, or none if the pairs go around in a circle.
+priv fn in_order(count: u64, pairs: [(u32, u32)]) -> Option<Vec<u32>> {
+    let out: Vec<u32> = std.Vec.filled(count, 0u32)
+    for _ in 0..=count {
         let changed = false
         for p in pairs {
             if out[p.1.to_u64()] <= out[p.0.to_u64()] {
