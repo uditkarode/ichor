@@ -1,0 +1,32 @@
+/// Garments out of files, for someone in a trial to put on.
+namespace ichor.trials
+
+/// What someone has on: its sheets, the finer meshes that hang on them if there are any, what they are made of, and the pose that they were put on in.
+struct Attire { sheets: Vec<ichor.cloth.Sheet>, fine: Vec<ichor.cloth.Sheet> = [], fabrics: Vec<ichor.cloth.Fabric>, from_: Vec<ichor.scene.Pose> }
+
+/// Reads names such as `jeans,plain_shirt:in`, where `:in` tucks a garment into what is worn on the hips. They are in `assets/clothes`.
+fn garments_in(text: str) -> Vec<(ichor.clothes.Garment, bool)> needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+    let out: Vec<(ichor.clothes.Garment, bool)> = []
+    for word in text.split(",") {
+        let name = word.split(":")[0]
+        let path = "assets/clothes/$name/$name${ichor.clothes.ENDING}"
+        out.push((try { ichor.clothes.load_garment(path)? } catch { ichor.scene.BadFile { path, why } => { fail ichor.gpu.GpuError { what: "$path: $why" } }, _ => ? }, word.ends_with(":in")))
+    }
+    out
+}
+
+/// The fabrics that the triangles of garments have numbers of.
+fn fabrics_of_garments() -> Vec<ichor.cloth.Fabric> {
+    [if ichor.scene.measured(i.to_u32()) is .Some(m) { m.cloth() } else { ichor.cloth.Fabric {} } for i in 0..ichor.scene.FABRICS.len()]
+}
+
+/// Dresses a figure, or takes how its clothes lie out of the folder where they were kept.
+fn attire(rig: ichor.scene.Rig, outfit: [(ichor.clothes.Garment, bool)], keep: str) -> Attire needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+    let .Some(solid) = rig.solid.clone() else { fail ichor.gpu.GpuError { what: "the figure has no solid for cloth to lie on" } }
+    let d = if ichor.clothes.cached(keep, rig.skeleton, solid, outfit)? is .Some(d) { d } else {
+        let d = try { ichor.clothes.drape(rig.skeleton, solid, outfit)? } catch { f => { fail ichor.gpu.GpuError { what: "${f.at}: ${f.why}. Right is ${f.right}" } } }
+        d.keep(keep, rig.skeleton, solid)?
+        d
+    }
+    Attire { sheets: d.sheets.clone(), fabrics: fabrics_of_garments(), from_: rig.skeleton.poses_of(d.bones) }
+}
