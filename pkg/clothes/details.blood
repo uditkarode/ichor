@@ -179,7 +179,7 @@ fn way_at(l: Course, s: f32) -> math.Vec2 {
 priv fn Finish.inset(f: Finish) -> f32 { if f.ending == .Fold || f.ending == .Lap { f.stack * 0.5 } else { 0.0 } }
 
 /// Lays points along the border of a piece, moved in by where its edges begin to bend.
-priv fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<math.Vec2>, Vec<Rim>) {
+fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<math.Vec2>, Vec<Rim>) {
     let shape = m.relief.shapes[piece.to_u64()]
     let finishes = m.relief.finishes[piece.to_u64()]
     let count = shape.edges.len()
@@ -234,7 +234,7 @@ priv fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<ma
 }
 
 /// In how many steps the part of a hem goes on that is folded to the inside. A wide one has to follow the folds of the cloth.
-priv fn Maker.steps_inside(m: Maker, piece: u32) -> u64 {
+fn Maker.steps_inside(m: Maker, piece: u32) -> u64 {
     let wide: f32 = 0.0
     if !m.garment.piece(piece).faced { for f in m.relief.finishes[piece.to_u64()] { if f.ending == .Fold { wide = std.f32.max(wide, f.fold) } } }
     std.num.clamp(std.f32.ceil(wide / (m.level.plain * 1.6)).to_u64(), 2, 8)
@@ -601,8 +601,14 @@ fn Maker.threads(m: Maker, piece: u32) -> Vec<Part> {
 /// How thick the thread of tacks and buttonholes is.
 const TACK: f32 = 0.0005
 
-/// Turns an outline around the middle of something round and flat, from its middle on top to where it meets the cloth.
-fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f32, f32)], up: f32) {
+/// A place of something stiff and its normal after it leans by `lean`: so many meters up for each meter along x and y of the piece.
+fn leaning(lean: math.Vec2, beside: math.Vec2, out: f32, normal: math.Vec3) -> (math.Vec2, f32, math.Vec3) {
+    let flat = math.Vec2.new(normal.x, normal.y)
+    (beside.sub(lean.scale(out)), out + lean.dot(beside), flat.sub(lean.scale(normal.z)).extend(normal.z + lean.dot(flat)).normalize_or_zero())
+}
+
+/// Turns an outline around the middle of something round and flat, from its middle on top to where it meets the cloth. It stands `up` high and leans.
+fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f32, f32)], up: f32, lean: math.Vec2 = math.Vec2.ZERO) {
     let around: u64 = match m.level.round { 6 => 36, 3 => 20, 2 => 10, _ => 6 }
     let first = out.wraps.len().to_u32()
     let wide: f32 = 0.0
@@ -617,7 +623,8 @@ fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f
             let w = i.to_f32() / around.to_f32() * 2.0 * std.f32.PI
             let way = math.Vec2.new(std.f32.cos(w), std.f32.sin(w))
             let normal = way.extend(0.0).scale(-dh / long).add(math.Vec3.Z.scale(dr / long))
-            let _ = out.add(m.fixed(piece, at, way.scale(r), up + h, normal, left_of(way).extend(0.0)), way.scale(r / wide * RIM))
+            let (beside, high, turned) = leaning(lean, way.scale(r), h, normal)
+            let _ = out.add(m.fixed(piece, at, beside, up + high, turned, left_of(way).extend(0.0)), way.scale(r / wide * RIM))
         }
     }
     let n = around.to_u32()

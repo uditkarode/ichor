@@ -15,7 +15,21 @@ fn Maker.highest(m: Maker, piece: u32, at: math.Vec2, radius: f32) -> f32 {
     top
 }
 
-/// A button with a ring around its raised middle. Closed it lies on the piece with the hole. Open it stands on its shank, which is as long as that piece is
+/// The outlines of buttons from the middle of their front to the edge of their back, as shares of their radius. Both are equally high at the rim.
+priv const RINGED: [(f32, f32); 17] = [(0.0, 0.245), (0.18, 0.24), (0.36, 0.215), (0.50, 0.185), (0.555, 0.19), (0.59, 0.225), (0.625, 0.24), (0.66, 0.225), (0.69, PEARLS.1), (0.85, PEARLS.1), (0.885, 0.235), (0.925, 0.255), (0.965, 0.235), (0.995, 0.18), (1.0, 0.13), (0.97, 0.06), (0.88, 0.02)]
+priv const DISHED: [(f32, f32); 16] = [(0.0, 0.135), (0.06, 0.133), (0.10, 0.12), (0.13, 0.09), (0.16, 0.07), (0.22, 0.072), (0.38, 0.105), (0.56, 0.155), (0.74, 0.21), (0.86, 0.243), (0.925, 0.255), (0.965, 0.24), (0.995, 0.19), (1.0, 0.145), (0.97, 0.07), (0.86, 0.02)]
+
+/// How steeply buttons lean at least and at most. No two on a garment lean alike.
+priv const LEANS: (f32, f32) = (0.015, 0.085)
+
+/// How a fastening leans on its piece.
+fn lean_of(at: math.Vec2, piece: u32) -> math.Vec2 {
+    let place = (at.x * 1.0e4).round().to_i64() * 4099 + (at.y * 1.0e4).round().to_i64()
+    let (turn, steep) = (chance(piece * 7 + 51, place) * 2.0 * std.f32.PI, LEANS.0 + (LEANS.1 - LEANS.0) * chance(piece * 7 + 52, place))
+    math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)).scale(steep)
+}
+
+/// A button. Closed it lies on the piece with the hole. Open it stands on its shank, which is as long as that piece is
 /// thick, and the inside of the cloth has the round back of what holds it.
 fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
     let .Spot { piece, at } = f.at else { return [] }
@@ -24,10 +38,16 @@ fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
     let (on, place) = if f.closed { if f.to is .Some(.Spot { piece: p, at: q }) { (p, q) } else { (piece, at) } } else { (piece, at) }
     let through = if f.to is .Some(.Spot { piece: p, at: q }) { m.thick_at(p, q) } else { 2.0 * thickness(m.garment.piece(piece).fabric) }
     let shank = if on == piece && place == at { through + 0.0006 } else { 0.0004 }
-    let face = [(0.0f32, r * 0.245), (r * 0.18, r * 0.24), (r * 0.36, r * 0.215), (r * 0.50, r * 0.185), (r * 0.555, r * 0.19), (r * 0.59, r * 0.225), (r * 0.625, r * 0.24), (r * 0.66, r * 0.225), (r * 0.69, r * PEARLS.1), (r * 0.85, r * PEARLS.1), (r * 0.885, r * 0.235), (r * 0.925, r * 0.255), (r * 0.965, r * 0.235), (r * 0.995, r * 0.18), (r, r * 0.13), (r * 0.97, r * 0.06), (r * 0.88, r * 0.02), (r * 0.36, 0.0), (r * 0.31, -0.0004), (r * 0.30, -shank - 0.0015)]
-    let up = m.highest(on, place, r) + shank
-    m.turned(mut out, on, place, face, up)
-    if m.level.round >= 6 && look_of(f.of, .None).metal { m.pearls(mut out, on, place, r, up) }
+    let outline = if f.face == "dished" { DISHED[..].to_vec() } else { RINGED[..].to_vec() }
+    let face = [(x.0 * r, x.1 * r) for x in outline]
+    // Below the head is the shank, thinner than the hole and long enough to go through the cloth.
+    face.push((r * 0.36, 0.0))
+    face.push((r * 0.31, -0.0004))
+    face.push((r * 0.30, -shank - 0.0015))
+    let lean = lean_of(place, on)
+    let up = m.highest(on, place, r) + shank + lean.length() * r
+    m.turned(mut out, on, place, face, up, lean)
+    if m.level.round >= 6 && f.face == "ringed" && look_of(f.of, .None).metal { m.pearls(mut out, on, place, r, up, lean) }
     if m.level.stitch == 0 || !look_of(f.of, .None).metal { return [out] }
     let back = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
     let b = r * 0.52
@@ -39,13 +59,14 @@ fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
 priv const PEARLS: (f32, f32) = (0.77, 0.19)
 
 /// The pearls: small round bumps that touch each other almost.
-priv fn Maker.pearls(m: Maker, mut out: Part, piece: u32, at: math.Vec2, r: f32, up: f32) {
+priv fn Maker.pearls(m: Maker, mut out: Part, piece: u32, at: math.Vec2, r: f32, up: f32, lean: math.Vec2) {
     let (size, sides) = (r * 0.052, 6u32)
     let count = (2.0 * std.f32.PI * PEARLS.0 * r / (size * 2.1)).round().to_u64()
     for i in 0..count {
         let w = i.to_f32() / count.to_f32() * 2.0 * std.f32.PI
         let middle = math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(PEARLS.0 * r)
-        let top = out.add(m.fixed(piece, at, middle, up + r * PEARLS.1 + size, math.Vec3.Z, math.Vec3.X), middle.scale(RIM / r))
+        let (beside, high, normal) = leaning(lean, middle, r * PEARLS.1 + size, math.Vec3.Z)
+        let top = out.add(m.fixed(piece, at, beside, up + high, normal, math.Vec3.X), middle.scale(RIM / r))
         for ring in 0..2u32 {
             // Halfway up, and at the foot.
             let (wide, high) = if ring == 0 { (0.71f32, 0.71f32) } else { (1.0f32, 0.0f32) }
@@ -53,7 +74,8 @@ priv fn Maker.pearls(m: Maker, mut out: Part, piece: u32, at: math.Vec2, r: f32,
                 let v = (k.to_f32() + 0.5 * ring.to_f32()) / sides.to_f32() * 2.0 * std.f32.PI
                 let way = math.Vec2.new(std.f32.cos(v), std.f32.sin(v))
                 let p = middle.add(way.scale(size * wide))
-                let _ = out.add(m.fixed(piece, at, p, up + r * PEARLS.1 + size * high, way.scale(wide).extend(high), left_of(way).extend(0.0)), p.scale(RIM / r))
+                let (beside, above, normal) = leaning(lean, p, r * PEARLS.1 + size * high, way.scale(wide).extend(high))
+                let _ = out.add(m.fixed(piece, at, beside, up + above, normal, left_of(way).extend(0.0)), p.scale(RIM / r))
             }
         }
         for k in 0..sides {
