@@ -37,6 +37,8 @@ FOLDER = ROOT / "tools/labels/people"
 FABRICS = tuple(re.findall(r'"(\w+)"', re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]))
 # What a picture of a person shows of the body itself, without hair.
 BARE = ("skin", "eyes", "mouth", "nails")
+# How glossy leather is at least. The engine draws clothes with a roughness of 0.95 - 2 * gloss, so this is 0.45.
+LEATHER = 0.25
 KINDS = ("skin", "eyes", "hair", "lashes", "mouth", "nails", "glasses", "cloth", "thing")
 FIELDS = ("is", "garment", "fabric", "part", "drop")
 PERSON = {
@@ -186,6 +188,11 @@ class Labels:
     def fabrics(self):
         """The number that the engine has for the fabric of each kind, 0 for what is none."""
         return np.array([FABRICS.index(x["fabric"]) + 1 if "fabric" in x else 0 for x in self.kinds])
+
+
+def polished(gloss, labels):
+    """A square picture of gloss, from 0 to 1, in which leather is as glossy as leather is."""
+    return np.maximum(gloss, LEATHER * labels.share(len(gloss), fabric="leather"))
 
 
 def ways(path, size, turns=1):

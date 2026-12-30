@@ -337,6 +337,7 @@ def person(name, files):
                 textures["normal"] = texture(n, label + "_normal", "bc5", False)
             shine = picture(m, "SpecularColor")
             shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
+            shine = Image.fromarray((people_labels.polished(np.asarray(shine) / 255, labels) * 255 + 0.5).astype(np.uint8))
             both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), Image.new("L", (size, size))))
             textures["gloss"] = texture(both, label + "_gloss", "bc7", False)
             if is_head:

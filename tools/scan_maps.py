@@ -29,7 +29,7 @@ from pack import put, tangents
 
 TO = scans.MAPS
 # How much cloth shines, by its fabric, or by its `part` when it is `waxed`. What is not here is dull.
-SHINE = {"nylon": 0.22, "leather": 0.22}
+SHINE = {"nylon": 0.22, "leather": people_labels.LEATHER}
 DULL, WAXED, HAIR, THING = 0.03, 0.15, 0.2, 0.22
 SIZE = 2048
 

@@ -83,6 +83,13 @@ class Pictures(Case):
         self.assertAlmostEqual(float(l.share(8, **{"is": "skin"}).mean()), 0.5, places=5)
         self.assertAlmostEqual(float(l.share(2, **{"is": "skin"}).mean()), 0.5, places=5)
 
+    def test_leather_is_glossy(self):
+        boots = KINDS | {"#3060d0": {"is": "cloth", "garment": "boots", "fabric": "leather"}}
+        dull = np.zeros((4, 4))
+        self.assertEqual(people_labels.polished(dull, Labels(self.picture(boots)))[:, 0].tolist(), [0, 0, 0.25, 0.25])
+        self.assertEqual(people_labels.polished(dull + 0.6, Labels(self.picture(boots))).min(), 0.6)
+        self.assertEqual(people_labels.polished(dull, Labels(self.picture())).max(), 0)
+
     def test_color_without_a_name(self):
         with self.refused("m_body.png", "#010203", "at 1, 0", "1 more", "m_body.json does not name"):
             Labels(self.picture(pixels={(0, 1): (1, 2, 3, 255), (1, 1): (1, 2, 3, 255)}))
