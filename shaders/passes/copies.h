@@ -1,9 +1,10 @@
 // Puts the copies of a model into the scene. `pkg/render/copies.blood` writes their words, which begin at `push.a`: where the
 // copies go in `instances`, the parts of the model, where these are there, its structures, where the copies go among those of the
 // scene, and how many copies were there in the last frame. For each structure follow its first part, its mask and its number.
-// Before these are how far the copies lean in the wind and, in tenths of a meter, from where on and up to where they are drawn.
+// Before these are how far the copies lean in the wind, in tenths of a meter from where on and up to where they are drawn, and whether
+// they are trees.
 // Then come the place, the turn and the size of each copy.
-#define FLOCK_WORDS 32u
+#define FLOCK_WORDS 36u
 #define COPY_WORDS 8u
 // A copy that gets farther than so many meters in a frame was put there.
 #define COPY_PUT 3.0f
@@ -32,7 +33,7 @@ KERNEL_LINE(place_copies) {
     float sway = asfloat(head[6]);
     if (sway > 0.0f) {
         float2 go = t.at.xz - F.wind_way.xz;
-        bool heavy = sway < 0.005f;
+        bool heavy = head[8] != 0u;
         float4 gust = noise4(float3(go * (heavy ? 0.04f : 0.14f), 3.0f)), shiver = noise4(float3(t.at.xz * 3.7f, F.time * (heavy ? 0.45f : 1.9f)));
         float2 lean = F.wind.xz * (sway * (0.25f + 1.6f * gust.x * gust.x)) + (shiver.xy - 0.5f) * (sway * (heavy ? 0.5f : 0.9f) * min(length(F.wind.xz), 5.0f) * (0.4f + gust.y));
         t.x.xz += lean * t.x.y;
@@ -65,7 +66,7 @@ KERNEL_LINE(place_copies) {
     }
     for (uint s = 0u; s < head[3]; s++) {
         uint to = head[4] + px.x * head[3] + s;
-        DEVICE_PTR(uint) structure = head + 8u + s * 4u;
+        DEVICE_PTR(uint) structure = head + 12u + s * 4u;
         F.groups[to] = first + structure[0];
         Placed p;
         // Thousands of hidden copies can have the same place.

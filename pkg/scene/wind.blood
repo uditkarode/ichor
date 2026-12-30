@@ -1,5 +1,6 @@
-/// What the wind moves: plants, the hems of awnings, strings of lamps and lamps on cords. Everything turns about the place that holds it,
-/// so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the same way.
+/// What the wind moves: plants, the hems of awnings, strings of lamps and lamps on cords, as their files say it (`told.blood`). Everything
+/// turns about the place that holds it, so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the
+/// same way.
 namespace ichor.scene
 
 /// Instances that turn together, as one piece.
@@ -27,6 +28,8 @@ pub struct Swinger {
     pub first: u32
     pub vertices: u32
     pub cloth: bool
+    /// For cloth: whether the frame of an awning is behind it, which it does not blow through.
+    pub framed: bool
     /// The instance whose wind it takes, and whether that is the only one.
     pub instance: u32
     pub alone: bool
@@ -119,11 +122,10 @@ priv fn join(mut up: Vec<u32>, a: u32, b: u32) {
 }
 
 /// Vertices that hang together, and the box around them.
-struct Piece { vertices: Vec<u32>, middle: math.Vec3, low: math.Vec3, high: math.Vec3 }
+struct Piece { vertices: Vec<u32>, low: math.Vec3, high: math.Vec3 }
 
-/// The pieces of a mesh that are not connected. Small ones that are within the same cube of `lump` meters count as one,
-/// such as the petals of a flower.
-fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3], lump: f32) -> Vec<Piece> {
+/// The pieces of a mesh that are not connected.
+fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3]) -> Vec<Piece> {
     let up: Vec<u32> = [v.to_u32() for v in 0..points.len()]
     let same: Map<u64, u32> = Map.with_capacity(points.len())
     for v in 0..points.len() {
@@ -134,15 +136,6 @@ fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3], lump: f32) -> Vec<Pie
         let at = mesh.first_index.to_u64() + t * 3
         join(mut up, s.indices[at], s.indices[at + 1])
         join(mut up, s.indices[at], s.indices[at + 2])
-    }
-    let first = gather(mut up, points)
-    let small: u64 = 0
-    for p in first { if p.low.distance(p.high) < lump { small += 1 } }
-    if small * 2 < first.len() { return first }
-    let lumps: Map<u64, u32> = Map.new()
-    for p in first {
-        let key = cell_of(p.middle, lump)
-        if lumps.lookup(key) is .Some(other) { join(mut up, other, p.vertices[0]) } else { lumps.insert(key, p.vertices[0]) }
     }
     gather(mut up, points)
 }
@@ -156,61 +149,13 @@ priv fn gather(mut up: Vec<u32>, points: [math.Vec3]) -> Vec<Piece> {
         let k = place.lookup(r) ?? out.len()
         if k == out.len() {
             place.insert(r, k)
-            out.push(Piece { vertices: [], middle: math.Vec3.ZERO, low: p, high: p })
+            out.push(Piece { vertices: [], low: p, high: p })
         }
         out[k].vertices.push(v.to_u32())
-        out[k].middle = out[k].middle.add(p)
         out[k].low = out[k].low.min(p)
         out[k].high = out[k].high.max(p)
     }
-    for k in 0..out.len() { out[k].middle = out[k].middle.scale(1.0 / out[k].vertices.len().to_f32()) }
     out
-}
-
-/// Points in cubes, to find near ones.
-priv struct Points { all: Vec<math.Vec3>, cells: Map<u64, Vec<u32>> }
-
-/// Meters.
-priv const CELL: f32 = 0.12
-
-priv fn Points.of(move all: Vec<math.Vec3>) -> Points {
-    let cells: Map<u64, Vec<u32>> = Map.new()
-    for i in 0..all.len() {
-        let key = cell_of(all[i], CELL)
-        let list = cells.lookup(key) ?? []
-        list.push(i.to_u32())
-        cells.insert(key, list)
-    }
-    Points { all, cells }
-}
-
-/// The nearest point within about three cells.
-priv fn Points.nearest(g: Points, p: math.Vec3) -> Option<math.Vec3> {
-    let best: Option<math.Vec3> = .None
-    let near: f32 = 1.0e30
-    let x = whole(p.x / CELL)
-    let y = whole(p.y / CELL)
-    let z = whole(p.z / CELL)
-    for ring in 0i32..4 {
-        for i in -ring..ring + 1 {
-            for j in -ring..ring + 1 {
-                for k in -ring..ring + 1 {
-                    if std.num.max(std.num.max(i.abs(), j.abs()), k.abs()) != ring { continue }
-                    let .Some(list) = g.cells.get_view(cell_key(x + i, y + j, z + k)) else { continue }
-                    for n in list {
-                        let d = g.all[n.to_u64()].distance_sq(p)
-                        if d < near {
-                            near = d
-                            best = .Some(g.all[n.to_u64()])
-                        }
-                    }
-                }
-            }
-        }
-        // Cells of the next ring are at least this far away.
-        if std.f32.sqrt(near) <= CELL * ring.to_f32() { break }
-    }
-    best
 }
 
 /// A number between 0 and 1 that depends on `n` alone.
@@ -223,97 +168,51 @@ priv fn chance(n: u32) -> f32 {
 /// How one vertex moves.
 @derive(Copy) priv struct Move { pivot: math.Vec3, piece: u32 = 0, way: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, swing: f32 = 0.0, pace: f32 = 0.0, begin: f32 = 0.0 }
 
-/// How the leaves of a mesh move. Each turns about its point that is nearest to `wood`, or without any wood to the middle
-/// of the plant.
-priv fn Scene.leaves(s: Scene, i: Instance, wood: Points) -> Vec<Move> {
-    let mesh = s.meshes[i.mesh.to_u64()]
+/// How the leaves of a mesh move. Vertices with one pivot are one leaf.
+priv fn Scene.leaves(s: Scene, i: Instance, held: Held) -> Vec<Move> {
     let points = s.points(i)
-    let box = s.bounds(i)
-    let size = box.max.sub(box.min)
-    let widest = std.f32.max(std.f32.max(size.x, size.y), size.z)
     let out: Vec<Move> = [Move { pivot: p } for p in points]
-    for p in s.pieces(mesh, points, LUMP) {
-        let across = p.low.distance(p.high)
-        // The dense middle of a hedge is one large piece.
-        if across > 1.2 && across > widest * 0.6 { continue }
-        let held = wood.nearest(p.middle) ?? p.middle.clamp(box.center().sub(size.scale(0.2)), box.center().add(size.scale(0.2)))
-        let pivot = points[p.vertices[0].to_u64()]
-        for v in p.vertices { if points[v.to_u64()].distance_sq(held) < pivot.distance_sq(held) { pivot = points[v.to_u64()] } }
-        let reach: f32 = 0.02
-        for v in p.vertices { reach = std.f32.max(reach, points[v.to_u64()].distance(pivot)) }
-        let n = p.vertices[0]
+    let place: Map<(u32, u32, u32), u64> = Map.new()
+    let leaves: Vec<Vec<u32>> = []
+    for v in 0..points.len() {
+        let p = held.pivots[v]
+        let key = (p.x.to_bits(), p.y.to_bits(), p.z.to_bits())
+        let k = place.lookup(key) ?? leaves.len()
+        if k == leaves.len() {
+            place.insert(key, k)
+            leaves.push([])
+        }
+        leaves[k].push(v.to_u32())
+    }
+    for list in leaves {
+        let pivot = i.to_world.transform_point3(held.pivots[list[0].to_u64()])
+        let (middle, reach) = (math.Vec3.ZERO, 0.0f32)
+        for v in list {
+            middle = middle.add(points[v.to_u64()])
+            reach = std.f32.max(reach, points[v.to_u64()].distance(pivot))
+        }
+        if reach < SMALLEST_LEAF { continue }
+        let n = list[0]
         let m = Move {
             pivot
             piece: n + 1
-            way: p.middle.sub(pivot).normalize_or_zero()
+            way: middle.scale(1.0 / list.len().to_f32()).sub(pivot).normalize_or_zero()
             swing: std.f32.min(0.3 / reach, 1.0) * (0.7 + 0.6 * chance(n))
             pace: 5.6 / std.f32.sqrt(std.f32.max(reach, 0.12)) * (0.8 + 0.4 * chance(n + 77777))
             begin: 6.2832 * chance(n + 33333)
         }
-        for v in p.vertices { out[v.to_u64()] = m }
+        for v in list { out[v.to_u64()] = m }
     }
     out
 }
 
-/// Pieces with a diagonal shorter than this are parts of a flower.
-priv const LUMP: f32 = 0.12
+/// What reaches less far from its pivot than this, in meters, moves too little to be seen.
+priv const SMALLEST_LEAF: f32 = 0.002
 
-/// How the cloth of an awning moves. Only what hangs down from it does, and the rest is stretched over its frame.
-priv fn Scene.hems(s: Scene, i: Instance) -> Vec<Move> {
-    let mesh = s.meshes[i.mesh.to_u64()]
+/// How cloth moves whose edge something holds. What is stretched over a frame stays.
+priv fn Scene.hems(s: Scene, i: Instance, held: Held) -> Vec<Move> {
     let points = s.points(i)
-    let out: Vec<Move> = [Move { pivot: p } for p in points]
-    let level: Vec<f32> = std.Vec.filled(points.len(), 0.0f32)
-    let area: Vec<f32> = std.Vec.filled(points.len(), 0.0f32)
-    for t in 0..mesh.triangles.to_u64() {
-        let at = mesh.first_index.to_u64() + t * 3
-        let a = s.indices[at].to_u64()
-        let n = points[s.indices[at + 1].to_u64()].sub(points[a]).cross(points[s.indices[at + 2].to_u64()].sub(points[a]))
-        level[a] = level[a] + n.y.abs()
-        area[a] = area[a] + n.length()
-    }
-    let pieces = s.pieces(mesh, points, 0.0)
-    let hangs: Vec<bool> = []
-    let headings: Vec<f32> = []
-    for p in pieces {
-        let flat: f32 = 0.0
-        let all: f32 = 0.0
-        let xx: f32 = 0.0
-        let xz: f32 = 0.0
-        let zz: f32 = 0.0
-        for v in p.vertices {
-            flat += level[v.to_u64()]
-            all += area[v.to_u64()]
-            let d = points[v.to_u64()].sub(p.middle)
-            xx += d.x * d.x
-            xz += d.x * d.z
-            zz += d.z * d.z
-        }
-        let tall = p.high.y - p.low.y
-        hangs.push(flat <= all * 0.35 && tall > 0.05 && tall < 0.6)
-        headings.push(0.5 * std.f32.atan2(2.0 * xz, xx - zz))
-    }
-    for n in 0..pieces.len() {
-        if !hangs[n] { continue }
-        // The side away from the cloth above, where no frame is in the way.
-        let middle = pieces[n].middle
-        let above = middle
-        let near: f32 = 1.0e30
-        for k in 0..pieces.len() {
-            let d = middle.clamp(pieces[k].low, pieces[k].high).distance_sq(middle)
-            if !hangs[k] && d < near {
-                near = d
-                above = pieces[k].middle
-            }
-        }
-        let way = math.Vec3.new(std.f32.cos(headings[n]), 0.0, std.f32.sin(headings[n]))
-        if way.dot(middle.sub(above).cross(math.Vec3.new(0.0, 1.0, 0.0))) < 0.0 { way = way.scale(-1.0) }
-        for v in pieces[n].vertices {
-            let q = points[v.to_u64()]
-            out[v.to_u64()] = Move { pivot: math.Vec3.new(q.x, pieces[n].high.y, q.z), way, swing: 1.0, pace: 7.5 }
-        }
-    }
-    out
+    [if held.along[v] == math.Vec3.ZERO { Move { pivot: points[v] } } else { Move { pivot: i.to_world.transform_point3(held.pivots[v]), way: i.to_world.transform_vector3(held.along[v]).normalize_or_zero(), swing: 1.0, pace: 7.5 } } for v in 0..points.len()]
 }
 
 priv fn Windy.point(mut w: Windy, p: math.Vec3) {
@@ -363,26 +262,7 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         if !cloth { w.motions.push(m.begin.to_bits()) }
     }
     s.meshes.push(Mesh { first_vertex: first, ..from_ })
-    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex, body: hips is .Some }
-}
-
-/// What an instance is to the wind.
-@derive(Copy, Eq) priv enum Part { Still, Leaves, Trunk, Twigs, Cloth, String, Pendulum }
-
-priv fn Scene.part(s: Scene, i: Instance) -> Part {
-    let mesh = s.meshes[i.mesh.to_u64()]
-    let object = s.objects[i.object.to_u64()]
-    if mesh.proxy || object.moves || object.bends { return .Still }
-    let box = s.bounds(i)
-    match s.materials[mesh.material.to_u64()].matter {
-        .Awning => .Cloth
-        // Fallen leaves lie flat on the ground.
-        .Leaves => if box.max.y - box.min.y > 0.15 { .Leaves } else { .Still }
-        .Trunk => .Trunk
-        .Twigs => .Twigs
-        .Bulbs => .String
-        _ => if object.swings { .Pendulum } else { .Still }
-    }
+    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, framed: cloth && s.materials[from_.material.to_u64()].matter == .Awning, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex, body: hips is .Some }
 }
 
 /// From 0 below `from_` to 1 above `to`, without a kink.
@@ -391,193 +271,97 @@ priv fn ramp(from_: f32, to: f32, x: f32) -> f32 {
     u * u * (3.0 - 2.0 * u)
 }
 
-/// How the vertices of someone move who stands or sits, for each of the instances that they are made of, and the point
-/// between their hips.
-priv fn Scene.breathing(s: Scene, instances: [u32]) -> (Vec<Vec<Move>>, math.Vec3) {
-    let all: Vec<Vec<math.Vec3>> = [s.points(s.instances[i.to_u64()]) for i in instances]
-    let low: f32 = 1.0e30
-    let top = math.Vec3.new(0.0, -1.0e30, 0.0)
-    for points in all { for p in points {
-        low = std.f32.min(low, p.y)
-        if p.y > top.y { top = p }
-    } }
-    // Someone who sits is less tall than anyone who stands.
-    let seated = top.y - low < 1.45
-    let level = low + if seated { 0.5 } else { 0.92 * (top.y - low) / 1.75 }
-    let head = math.Vec3.ZERO
-    let of_head: f32 = 0.0
-    let hips = math.Vec3.ZERO
-    let of_hips: f32 = 0.0
-    for points in all { for p in points {
-        let aside = math.Vec3.new(p.x - top.x, 0.0, p.z - top.z).length()
-        if p.y > top.y - 0.22 && aside < 0.2 {
-            head = head.add(p)
-            of_head += 1.0
-        }
-        if (p.y - level).abs() < 0.08 && aside < 0.45 {
-            hips = hips.add(p)
-            of_hips += 1.0
-        }
-    } }
-    head = head.scale(1.0 / std.f32.max(of_head, 1.0))
-    hips = if of_hips > 0.0 { hips.scale(1.0 / of_hips) } else { math.Vec3.new(head.x, level, head.z) }
-    let neck = math.Vec3.new(head.x, top.y - 0.25, head.z)
-    let chest = level + 0.62 * (neck.y - level)
+/// How the vertices of someone move who stands or sits, for each of the instances that they are made of.
+priv fn Scene.breathing(s: Scene, instances: [u32], b: Body) -> Vec<Vec<Move>> {
+    let level = b.hips.y
+    let chest = level + 0.62 * (b.neck.y - level)
     let out: Vec<Vec<Move>> = []
-    for points in all {
+    for i in instances {
+        let points = s.points(s.instances[i.to_u64()])
         let moves: Vec<Move> = Vec.with_capacity(points.len())
         for p in points {
-            let u = std.f32.clamp((p.y - level) / std.f32.max(neck.y - level, 0.1), 0.0, 1.0)
-            let spine = hips.lerp(neck, u)
+            let u = std.f32.clamp((p.y - level) / std.f32.max(b.neck.y - level, 0.1), 0.0, 1.0)
+            let spine = b.hips.lerp(b.neck, u)
             let aside = math.Vec3.new(p.x - spine.x, 0.0, p.z - spine.z)
             let wide = aside.length()
-            let from_head = math.Vec3.new(p.x - head.x, 0.0, p.z - head.z).length()
+            let from_head = math.Vec3.new(p.x - b.neck.x, 0.0, p.z - b.neck.z).length()
             let high = (p.y - chest) / 0.16
             moves.push(Move {
-                pivot: neck
+                pivot: b.neck
                 way: aside.normalize_or_zero()
                 swing: ramp(level, level + 0.3, p.y)
-                pace: ramp(neck.y - 0.05, neck.y + 0.06, p.y) * (1.0 - ramp(0.16, 0.24, from_head))
+                pace: ramp(b.neck.y - 0.05, b.neck.y + 0.06, p.y) * (1.0 - ramp(0.16, 0.24, from_head))
                 begin: 0.0035 * std.f32.exp(-high * high) * (1.0 - ramp(0.2, 0.3, wide))
             })
         }
         out.push(moves)
     }
-    (out, hips)
+    out
 }
 
-/// Finds what the wind moves, and gives each mesh whose vertices move on their own a copy of them. This has to come after
+/// Radians that a steady wind of one meter a second leans a tree, a lamp and a string by, those that they swing by, and how fast. What hangs
+/// goes the other way when it turns, since it is below its root.
+priv fn Wind.swinger(w: Wind, instances: [u32]) -> Swinger {
+    let soft = 1.0 - w.stiff
+    let all = [i for i in instances]
+    match w.moves {
+        .Leans => Swinger { instances: all, root: w.root, axis: math.Vec3.ZERO, reach: w.reach, lean: 0.0011 * soft, swing: 0.0016 * soft, pace: 6.5 / std.f32.sqrt(w.reach) }
+        .Hangs => Swinger { instances: all, root: w.root, axis: math.Vec3.ZERO, reach: w.reach, lean: -0.002 * soft, swing: 0.007 * soft, pace: std.f32.sqrt(9.81 / (0.8 * w.reach)) }
+        // The pendulum of a cable that hangs in an arc is about four fifths of its sag long.
+        .Swings => Swinger { instances: all, root: w.root, axis: w.axis.normalize_or_zero(), reach: w.axis.length(), lean: 0.010 * soft, swing: 0.022 * soft, pace: std.f32.sqrt(9.81 / (0.8 * w.reach)) }
+        .Stays => still(instances)
+    }
+}
+
+/// Instances that stay where they are, while their leaves or their hems move.
+priv fn still(instances: [u32]) -> Swinger { Swinger { instances: [i for i in instances], root: math.Vec3.ZERO, axis: math.Vec3.ZERO, reach: 0.0, lean: 0.0, swing: 0.0, pace: 0.0 } }
+
+/// Collects what the wind moves, and gives each mesh whose vertices move on their own a copy of them. This has to come after
 /// everything else that adds vertices.
 pub fn Scene.find_windy(mut s: Scene) -> Windy {
     let w = Windy { first_vertex: s.vertex_count().to_u32() }
     if s.figures.len() == 0 { s.first_bent = w.first_vertex }
-    let parts_of: Vec<Vec<u32>> = [[] for _ in 0..s.objects.len()]
-    let part: Vec<Part> = [s.part(i) for i in s.instances]
-    for i in 0..s.instances.len() { if !s.meshes[s.instances[i].mesh.to_u64()].proxy { parts_of[s.instances[i].object.to_u64()].push(i.to_u32()) } }
+    // What turns together: all that a wind has, each body, and of what has no wind the parts of an object whose vertices are held.
+    let groups: Vec<Vec<u32>> = []
+    let place: Map<(u32, u32), u64> = Map.new()
+    for i in 0..s.instances.len() {
+        let x = s.instances[i]
+        let mesh = s.meshes[x.mesh.to_u64()]
+        let object = s.objects[x.object.to_u64()]
+        if mesh.proxy || object.moves || object.bends || (x.wind == 0 && mesh.held == 0 && object.alive is .None) { continue }
+        let key = if object.alive is .Some(_) || x.wind == 0 { (0u32, x.object) } else { (x.wind, 0u32) }
+        let k = place.lookup(key) ?? groups.len()
+        if k == groups.len() {
+            place.insert(key, k)
+            groups.push([])
+        }
+        groups[k].push(i.to_u32())
+    }
     let done: Map<u32, u64> = Map.new()
-    for object in parts_of {
-        if object.len() > 0 && s.objects[s.instances[object[0].to_u64()].object.to_u64()].alive {
-            let (moves, hips) = s.breathing(object)
-            for n in 0..object.len() {
-                let i = object[n].to_u64()
-                let mesh = s.instances[i].mesh
-                if !done.contains(mesh) {
-                    let local = s.instances[i].to_world.inverse().transform_point3(hips)
-                    let b = s.add_blown(mut w, object[n], moves[n], false, .Some(local))
-                    done.insert(mesh, w.blown.len())
-                    w.blown.push(b)
+    for group in groups {
+        let first = s.instances[group[0].to_u64()]
+        let body = s.objects[first.object.to_u64()].alive
+        let breath: Vec<Vec<Move>> = if body is .Some(b) { s.breathing(group, b) } else { [] }
+        for n in 0..group.len() {
+            let x = s.instances[group[n].to_u64()]
+            let held = s.meshes[x.mesh.to_u64()].held
+            if body is .None && held == 0 { continue }
+            if !done.contains(x.mesh) {
+                let b = if body is .Some(b) { s.add_blown(mut w, group[n], breath[n], false, .Some(x.to_world.inverse().transform_point3(b.hips))) } else {
+                    let h = s.held[(held - 1).to_u64()].clone()
+                    let cloth = h.along.len() > 0
+                    s.add_blown(mut w, group[n], if cloth { s.hems(x, h) } else { s.leaves(x, h) }, cloth, .None)
                 }
-                s.instances[i].mesh = w.blown[done.lookup(mesh) ?? 0].mesh
+                done.insert(x.mesh, w.blown.len())
+                w.blown.push(b)
             }
-            w.swingers.push(Swinger { instances: [i for i in object], root: math.Vec3.ZERO, axis: math.Vec3.ZERO, reach: 0.0, lean: 0.0, swing: 0.0, pace: 0.0 })
-            continue
+            let k = done.lookup(x.mesh) ?? 0
+            if w.blown[k].instance != group[n] && body is .None { w.blown[k].alone = false }
+            s.instances[group[n].to_u64()].mesh = w.blown[k].mesh
         }
-        let kinds: Vec<Part> = [part[i.to_u64()] for i in object]
-        if kinds.contains(.String) {
-            if s.string_of(object) is .Some(b) { w.swingers.push(b) }
-            continue
-        }
-        if kinds.contains(.Pendulum) {
-            w.swingers.push(s.pendulum_of(object))
-            continue
-        }
-        if !kinds.contains(.Leaves) && !kinds.contains(.Cloth) { continue }
-        let tree = kinds.contains(.Trunk)
-        let wood: Vec<math.Vec3> = []
-        let new: Vec<u32> = []
-        for i in object {
-            let p = part[i.to_u64()]
-            let known = done.contains(s.instances[i.to_u64()].mesh)
-            if (p == .Leaves || p == .Cloth) && !known { new.push(i) }
-        }
-        if new.len() > 0 { for i in object { if part[i.to_u64()] == .Trunk || part[i.to_u64()] == .Twigs { wood.append_move(s.points(s.instances[i.to_u64()])) } } }
-        let climbs = kinds.contains(.Twigs) && !tree
-        let near = Points.of(move wood)
-        for i in new {
-            let old = s.instances[i.to_u64()]
-            if done.contains(old.mesh) { continue }
-            let cloth = part[i.to_u64()] == .Cloth
-            let moves = if cloth { s.hems(old) } else { s.leaves(old, near) }
-            if !moves.view_of().any({ m => m.swing > 0.0 }) {
-                part[i.to_u64()] = .Still
-                continue
-            }
-            let b = s.add_blown(mut w, i, moves, cloth, .None)
-            done.insert(old.mesh, w.blown.len())
-            w.blown.push(b)
-        }
-        let together: Vec<u32> = []
-        for i in object {
-            let p = part[i.to_u64()]
-            if p == .Leaves || p == .Cloth {
-                let k = done.lookup(s.instances[i.to_u64()].mesh) ?? 0
-                if w.blown[k].instance != i { w.blown[k].alone = false }
-                s.instances[i.to_u64()].mesh = w.blown[k].mesh
-                together.push(i)
-            } else if tree && p != .Still { together.push(i) }
-        }
-        let held = climbs || kinds.contains(.Cloth)
-        w.swingers.push(if held { Swinger { instances: together, root: math.Vec3.ZERO, axis: math.Vec3.ZERO, reach: 0.0, lean: 0.0, swing: 0.0, pace: 0.0 } } else { s.stem_of(together, part, tree) })
+        w.swingers.push(if body is .None && first.wind != 0 { s.winds[(first.wind - 1).to_u64()].swinger(group) } else { still(group) })
     }
     w
-}
-
-/// A plant leans about the foot of its trunk. One without any trunk does about the foot of the part that begins highest,
-/// since twigs can hang down from a basket.
-priv fn Scene.stem_of(s: Scene, instances: [u32], part: [Part], tree: bool) -> Swinger {
-    let first = s.bounds(s.instances[instances[0].to_u64()])
-    let box = first
-    let foot = first
-    let begun = false
-    for i in instances {
-        let b = s.bounds(s.instances[i.to_u64()])
-        box = box.expand(b.min).expand(b.max)
-        if tree && part[i.to_u64()] != .Trunk { continue }
-        if !begun || (if tree { b.min.y < foot.min.y } else { b.min.y > foot.min.y }) { foot = b }
-        begun = true
-    }
-    let c = foot.center()
-    let root = math.Vec3.new(c.x, foot.min.y, c.z)
-    let reach = std.f32.max(std.f32.max(box.max.y - root.y, root.y - box.min.y), 0.1)
-    // A clipped hedge is stiff.
-    let wide = std.f32.max(box.max.x - box.min.x, box.max.z - box.min.z)
-    let soft = if tree { 1.0 } else { std.f32.min(reach / wide, 1.0) * 0.8 }
-    Swinger { instances: [i for i in instances], root, axis: math.Vec3.ZERO, reach, lean: 0.0011 * soft, swing: 0.0016 * soft, pace: 6.5 / std.f32.sqrt(reach) }
-}
-
-/// A lamp hangs down from the middle of its top.
-priv fn Scene.pendulum_of(s: Scene, instances: [u32]) -> Swinger {
-    let box = s.bounds(s.instances[instances[0].to_u64()])
-    for i in instances {
-        let b = s.bounds(s.instances[i.to_u64()])
-        box = box.expand(b.min).expand(b.max)
-    }
-    let c = box.center()
-    let reach = box.max.y - box.min.y
-    // What is below the root goes the other way when it turns.
-    Swinger { instances: [i for i in instances], root: math.Vec3.new(c.x, box.max.y, c.z), axis: math.Vec3.ZERO, reach, lean: -0.002, swing: 0.007, pace: std.f32.sqrt(9.81 / (0.8 * reach)) }
-}
-
-/// A string turns about the line between its ends, which are its points that are farthest apart.
-priv fn Scene.string_of(s: Scene, instances: [u32]) -> Option<Swinger> {
-    let points: Vec<math.Vec3> = []
-    for i in instances { points.append_move(s.points(s.instances[i.to_u64()])) }
-    if points.len() == 0 { return .None }
-    let a = points[0]
-    let b = points[0]
-    for _ in 0..3 {
-        for p in points { if p.distance_sq(a) > b.distance_sq(a) { b = p } }
-        for p in points { if p.distance_sq(b) > a.distance_sq(b) { a = p } }
-    }
-    let axis = b.sub(a).normalize_or_zero()
-    if axis.length_sq() == 0.0 { return .None }
-    let sag: f32 = 0.05
-    for p in points {
-        let d = p.sub(a)
-        sag = std.f32.max(sag, d.sub(axis.scale(d.dot(axis))).length())
-    }
-    // The pendulum of a cable that hangs in an arc is about four fifths of its sag long.
-    .Some(Swinger { instances: [i for i in instances], root: a, axis, reach: a.distance(b), lean: 0.010, swing: 0.022, pace: std.f32.sqrt(9.81 / (0.8 * sag)) })
 }
 
 test "gusts pass by with the wind and keep their mean" {
@@ -599,17 +383,22 @@ test "a body turns about its hips and neck, and its feet stay" {
     let s = Scene.new()
     let cloth = s.add_material("cloth", Material {})
     let object = s.add_object("someone", false)
-    s.objects[object.to_u64()].alive = true
+    let body = Body { hips: math.Vec3.new(2.0, 0.92, 3.0), neck: math.Vec3.new(2.0, 1.5, 3.0) }
     for (y, size) in [(0.1f32, 0.1f32), (0.9, 0.14), (1.2, 0.15), (1.65, 0.1)] {
         let mesh = s.add_box(math.Vec3.splat(size), cloth)
         s.instances.push(Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(2.0, y, 3.0)) })
     }
-    let (moves, hips) = s.breathing([0, 1, 2, 3])
-    assert (hips.x - 2.0).abs() < 0.05 && hips.y > 0.7 && hips.y < 1.1
+    assert s.find_windy().blown.len() == 0
+    let moves = s.breathing([0, 1, 2, 3], body)
     assert moves[0].view_of().all({ m => m.swing == 0.0 && m.pace == 0.0 })
-    assert moves[3].view_of().all({ m => m.swing > 0.9 && m.pivot.y < 1.6 })
+    assert moves[3].view_of().all({ m => m.swing > 0.9 && m.pivot == body.neck })
     assert moves[3].view_of().any({ m => m.pace > 0.9 })
     assert moves[2].view_of().any({ m => m.begin > 0.0005 })
+    s.objects[object.to_u64()].alive = .Some(body)
+    let w = s.find_windy()
+    assert w.blown.len() == 4 && w.blown.all(|b| b.body) && w.swingers.len() == 1
+    // Its hips come first, in the space of the mesh.
+    assert (f32.from_bits(w.motions[1]) - 0.82).abs() < 1.0e-5
 }
 
 test "a swinger leans with the wind, keeps its root and its lengths, and rests without wind" {
@@ -630,42 +419,66 @@ test "a string swings down the wind and keeps its ends" {
     assert t.transform_point3(math.Vec3.new(9.0, 4.0, 0.0)).distance(math.Vec3.new(9.0, 4.0, 0.0)) < 1.0e-5
 }
 
-test "a lamp on a cord hangs from its top and gives way to the wind" {
+test "a lamp on a cord hangs from its root and gives way to the wind" {
     let s = Scene.new()
     let glass = s.add_material("glass", Material { emissive: math.Vec3.ONE })
-    let object = s.add_object("lamp", false)
-    s.objects[object.to_u64()].swings = true
     let mesh = s.add_box(math.Vec3.new(0.1, 0.5, 0.1), glass)
-    s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    // Two parts of a lamp turn as one. What does not say anything about the wind stays, also when it is on a cord.
+    for name in ["shade", "bulb"] { s.instances.push(Instance { mesh, object: s.add_object(name, false), to_world: math.Transform.IDENTITY, wind: 1 }) }
+    s.instances.push(Instance { mesh, object: s.add_object("another", false), to_world: math.Transform.IDENTITY })
+    s.winds.push(Wind { moves: .Hangs, root: math.Vec3.new(0.0, 0.5, 0.0), reach: 1.0 })
     let w = s.find_windy()
-    assert w.swingers.len() == 1
+    assert w.swingers.len() == 1 && w.swingers[0].instances == [0u32, 1]
     let b = Swinger { instances: [], swing: 0.0, ..w.swingers[0] }
     let t = b.at(math.Vec3.new(4.0, 0.0, 0.0), math.Vec3.ZERO, 0.0)
     assert t.transform_point3(math.Vec3.new(0.0, 0.5, 0.0)).length() < 0.50001
     assert t.transform_point3(math.Vec3.new(0.0, -0.5, 0.0)).x > 0.005
+    // A stiff one moves less, and one that is all stiff not at all.
+    let half = Wind { stiff: 0.5, ..s.winds[0] }.swinger([0])
+    assert (half.lean - b.lean * 0.5).abs() < 1.0e-6 && Wind { stiff: 1.0, ..s.winds[0] }.swinger([0]).at(math.Vec3.new(4.0, 0.0, 0.0), math.Vec3.ZERO, 0.0) == math.Transform.IDENTITY
 }
 
-test "leaves of a plant turn about where they meet its wood" {
+test "leaves turn about the pivots that they have, and what is its own pivot stays" {
     let s = Scene.new()
     let bark = s.add_material("bark", Material { matter: .Trunk })
     let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE, matter: .Leaves })
     let object = s.add_object("tree", false)
     let trunk = s.add_box(math.Vec3.new(0.05, 1.0, 0.05), bark)
     let green = s.add_box(math.Vec3.new(0.2, 0.1, 0.01), leaf)
-    s.instances.push(Instance { mesh: trunk, object, to_world: math.Transform.IDENTITY })
-    s.instances.push(Instance { mesh: green, object, to_world: math.Transform.from_translation(math.Vec3.new(0.25, 1.0, 0.0)) })
+    let bare = s.add_box(math.Vec3.new(0.2, 0.1, 0.01), leaf)
+    let at = math.Transform.from_translation(math.Vec3.new(0.25, 1.0, 0.0))
+    s.instances.push(Instance { mesh: trunk, object, to_world: math.Transform.IDENTITY, wind: 1 })
+    s.instances.push(Instance { mesh: green, object, to_world: at, wind: 1 })
+    s.instances.push(Instance { mesh: bare, object, to_world: at, wind: 1 })
+    s.winds.push(Wind { moves: .Leans, root: math.Vec3.new(0.0, -1.0, 0.0), reach: 2.0 })
+    // Half of the vertices are a leaf, and the others stay where they are.
+    let first = s.meshes[green.to_u64()].first_vertex.to_u64()
+    s.meshes[green.to_u64()].held = s.add_held([if v < 12 { math.Vec3.new(-0.2, 0.0, 0.0) } else { s.position(first + v) } for v in 0..24u64], [])
     let count = s.vertex_count()
     let w = s.find_windy()
-    assert w.swingers.len() == 1
-    assert w.swingers[0].root.y == -1.0
-    assert w.blown.len() == 1
-    assert w.first_vertex.to_u64() == count
-    assert s.vertex_count() == count + 24
-    assert s.instances[1].mesh == w.blown[0].mesh
+    assert w.swingers.len() == 1 && w.swingers[0].instances == [0u32, 1, 2] && w.swingers[0].root.y == -1.0
+    assert w.blown.len() == 1 && w.first_vertex.to_u64() == count && s.vertex_count() == count + 24
+    assert s.instances[1].mesh == w.blown[0].mesh && s.instances[2].mesh == bare
     assert w.first_vertex + w.blown[0].first - w.blown[0].shift == s.meshes[green.to_u64()].first_vertex
-    // The pivot is the side of the leaf at the trunk, in the space of the leaf.
-    assert w.motions.len() == 24 + 7
-    for v in 0..24 { assert w.motions[v] == 24 }
-    assert f32.from_bits(w.motions[24]) == -0.2
-    assert f32.from_bits(w.motions[28]) > 0.0
+    // One record for the leaf, whose pivot is in the space of its mesh, and one for all that stays.
+    assert w.motions.len() == 24 + 2 * 7
+    for v in 0..12 { assert w.motions[v] == 24 && w.motions[v + 12] == 31 }
+    assert f32.from_bits(w.motions[24]) == -0.2 && f32.from_bits(w.motions[28]) > 0.0 && f32.from_bits(w.motions[35]) == 0.0
+}
+
+test "cloth moves below the edge that holds it" {
+    let s = Scene.new()
+    let cloth = s.add_material("cloth", Material { matter: .Awning })
+    let mesh = s.add_box(math.Vec3.new(1.0, 0.2, 0.01), cloth)
+    let first = s.meshes[mesh.to_u64()].first_vertex.to_u64()
+    let points = [s.position(first + v) for v in 0..24u64]
+    s.meshes[mesh.to_u64()].held = s.add_held([math.Vec3.new(p.x, 0.2, p.z) for p in points], [if p.y > 0.0 { math.Vec3.ZERO } else { math.Vec3.X } for p in points])
+    s.instances.push(Instance { mesh, object: s.add_object("awning", false), to_world: math.Transform.IDENTITY })
+    let w = s.find_windy()
+    assert w.blown.len() == 1 && w.blown[0].cloth && w.blown[0].framed && w.swingers.len() == 1 && w.swingers[0].lean == 0.0
+    for v in 0..24u64 { assert (f32.from_bits(w.motions[v * 6 + 4]) > 0.0) == (points[v].y < 0.0) }
+    // A curtain that hangs in the open has no frame.
+    s.materials[cloth.to_u64()].matter = .Curtain
+    let other = s.find_windy()
+    assert other.blown.len() == 1 && other.blown[0].cloth && !other.blown[0].framed
 }

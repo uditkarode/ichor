@@ -68,8 +68,8 @@ KERNEL_LINE(build_facets) {
         diffuse = land_mean_at(F, at, area > 0.0f ? abs(n.y) / area : 1.0f, m.depth > 0.5f);
         if (F.land_map != NO_TEXTURE) land_by_water(F, at, diffuse, rough, f0);
     }
-    if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
-    if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area));
+    if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(F, diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
+    if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), (m.flags & MATERIAL_ROAD) != 0u);
     if ((m.flags & MATERIAL_CLOTH) != 0u) diffuse *= 1.0f - CLOTH_PASSES;
     if ((m.flags & MATERIAL_FOLIAGE) != 0u) {
         float3 on_plant = leaf_place(F, i, push.a, v, float2(1.0f / 3.0f));

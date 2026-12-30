@@ -1,5 +1,5 @@
 /// `ichor add character` and `ichor add clip`: a figure or a movement for a game out of a glTF or VRM file, and `ichor check body`, which says
-/// whether such a file has all that it needs. The tools in tools/ do the work.
+/// whether such a file has all that it needs. The tools in tools/ do the work. `ichor add model` is in add_model.blood.
 namespace ichor
 
 /// Something that one of the tools does: the command and its word, the tool, the options that it has with those of the tool, the ones that
@@ -52,7 +52,9 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
     let what = if words.len() > 0 { given[words[0]].clone() } else { "" }
     let fitting: Vec<u64> = [i for i in known if all[i].what == what]
     if fitting.len() == 0 {
-        return .Err { error: not_added(if what == "" { "$command needs to know what" } else { "there is no way to $command \"$what\"" }, [all[i].what.clone() for i in known], all[known[0]].example) }
+        let there = [all[i].what.clone() for i in known]
+        if command == "add" { there.push("model") }
+        return .Err { error: not_added(if what == "" { "$command needs to know what" } else { "there is no way to $command \"$what\"" }, there, all[known[0]].example) }
     }
     let k = all[fitting[0]]
     let out: Vec<str> = [k.tool.clone()]
@@ -84,8 +86,10 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
     .Ok { value: out }
 }
 
-/// Runs one of the tools and returns what it answers.
-fn run_tool(engine: str, command: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+/// Runs one of the tools, or writes the script of a model, and returns what there is to say about it.
+fn run_tool(engine: str, command: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let words = [a.clone() for a in args if !a.contains("=")]
+    if command == "add" && words.len() > 0 && words[0] == "model" { return add_model(args)? }
     let given = match arguments_of(command, args) { .Ok { value } => value, .Err { error } => { return error } }
     let c = std.sys.command("uv")
     c.args = ["run", "--quiet"]
@@ -110,7 +114,7 @@ priv fn last_lines(text: str) -> str {
 
 test "add says what it takes" {
     let why: fn(str, [str]) -> str = { command, args => match arguments_of(command, args) { .Ok { .. } => "", .Err { error } => error } }
-    assert why("add", []).contains("\"valid\":[\"character\",\"clip\"]")
+    assert why("add", []).contains("\"valid\":[\"character\",\"clip\",\"model\"]")
     assert why("add", ["character", "game=g", "name=a"]).contains("needs a file")
     assert why("add", ["character", "a.glb", "game=g"]).contains("add character needs name=")
     assert why("add", ["character", "a.glb", "name=a", "size=2"]).contains("\\\"size=2\\\" is no option of add character")

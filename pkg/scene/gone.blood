@@ -1,116 +1,76 @@
 /// Takes things out of a scene that a place has no use for, such as a lamp post where its house stands.
 namespace ichor.scene
 
-/// An object of the file by its name, and the block that it is in. One object can have many things in it, such as all lamp posts.
+/// An object of the file by its name, and the block that it is in, since many can have one name.
 pub struct Gone { pub of: str, pub block: Block }
 
 /// How far something may stick out of its block.
 priv const OVER: f32 = 0.03
-/// A mesh that is so many times as wide as a block has more things in it than the one in the block.
-priv const MANY: f32 = 2.0
 
-priv fn Block.holds(b: Block, back: math.Transform, p: math.Vec3) -> bool {
-    let q = back.transform_point3(p)
-    q.x.abs() <= b.half.x + OVER && q.y.abs() <= b.half.y + OVER && q.z.abs() <= b.half.z + OVER
+/// Whether all of a box is in a block. `back` takes points of the world into the block.
+priv fn Block.holds(b: Block, back: math.Transform, box: math.Aabb, frame: math.Transform) -> bool {
+    for c in 0..8u64 {
+        let q = back.transform_point3(frame.transform_point3(math.Vec3.new(if c & 1 != 0 { box.max.x } else { box.min.x }, if c & 2 != 0 { box.max.y } else { box.min.y }, if c & 4 != 0 { box.max.z } else { box.min.z })))
+        if q.x.abs() > b.half.x + OVER || q.y.abs() > b.half.y + OVER || q.z.abs() > b.half.z + OVER { return false }
+    }
+    true
 }
 
-/// Takes away what is wholly in the blocks, and the people who sit or stand there. Returns how many instances changed.
-pub fn Scene.take(mut s: Scene, all: [Gone]) -> u64 {
+/// Takes away the parts of objects that are wholly in the blocks, and whoever sits on them. Returns how many instances went, and
+/// refuses a block without any part of its object.
+pub fn Scene.take(mut s: Scene, path: str, all: [Gone]) -> u64 fails { BadFile } {
     if all.len() == 0 { return 0 }
     let backs = [g.block.frame().inverse() for g in all]
-    let count: u64 = 0
+    let used: Vec<bool> = std.Vec.filled(all.len(), false)
+    let taken: Set<u32> = Set.new()
     let left: Vec<Instance> = Vec.with_capacity(s.instances.len())
-    for n in 0..s.instances.len() {
-        let i = s.instances[n]
-        let name = s.objects[i.object.to_u64()].name.clone()
-        let mine = [k for k in 0..all.len() if all[k].of == name]
-        if mine.len() == 0 {
-            left.push(i)
-            continue
-        }
-        let mesh = s.meshes[i.mesh.to_u64()]
-        let low = mesh.bounds.min
-        let high = mesh.bounds.max
-        let whole = mine.any(|k| {
-            for c in 0..8u64 { if !all[k].block.holds(backs[k], i.to_world.transform_point3(math.Vec3.new(if c & 1 != 0 { high.x } else { low.x }, if c & 2 != 0 { high.y } else { low.y }, if c & 4 != 0 { high.z } else { low.z }))) { return false } }
-            true
-        })
-        if whole {
-            count += 1
-            continue
-        }
-        // Of an object with many things the triangles in the blocks go. A chair that reaches into the block of a table is one thing.
-        let far = i.to_world.transform_vector3(high.sub(low))
-        let wide = std.f32.hypot(far.x, far.z)
-        mine = [k for k in mine if wide > MANY * std.f32.hypot(all[k].block.half.x, all[k].block.half.z) * 2.0]
-        if mine.len() == 0 {
-            left.push(i)
-            continue
-        }
-        let points: Vec<math.Vec3> = [i.to_world.transform_point3(s.position(mesh.first_vertex.to_u64() + v)) for v in 0..mesh.vertices.to_u64()]
-        let inside: Vec<bool> = std.Vec.filled(points.len(), false)
-        for v in 0..points.len() { inside[v] = mine.any(|k| all[k].block.holds(backs[k], points[v])) }
-        let first = s.indices.len()
-        for t in 0..mesh.triangles.to_u64() {
-            let k = [s.indices[mesh.first_index.to_u64() + t * 3 + n] for n in 0..3u64]
-            if inside[k[0].to_u64()] && inside[k[1].to_u64()] && inside[k[2].to_u64()] { continue }
-            for v in k { s.indices.push(v) }
-        }
-        let triangles = ((s.indices.len() - first) / 3).to_u32()
-        if triangles == mesh.triangles {
-            s.indices.truncate(first)
-            left.push(i)
-            continue
-        }
-        count += 1
-        if triangles == 0 { continue }
-        s.meshes.push(Mesh { first_index: first.to_u32(), triangles, ..mesh })
-        i.mesh = (s.meshes.len() - 1).to_u32()
-        left.push(i)
-    }
-    s.instances = left
-    let people: Vec<Placed> = []
-    for p in s.people {
-        let at = p.at
-        let stays = true
+    for i in s.instances {
+        let goes = false
         for k in 0..all.len() {
-            let q = backs[k].transform_point3(at)
-            if q.x.abs() < all[k].block.half.x + OVER && q.z.abs() < all[k].block.half.z + OVER { stays = false }
+            if s.objects[i.object.to_u64()].name != all[k].of || !all[k].block.holds(backs[k], s.meshes[i.mesh.to_u64()].bounds, i.to_world) { continue }
+            used[k] = true
+            goes = true
         }
-        if stays { people.push(p.clone()) }
+        if goes { taken.insert(i.object) } else { left.push(i) }
     }
-    s.people = people
+    for k in 0..all.len() {
+        if used[k] { continue }
+        let at = all[k].block.at
+        let why = if s.objects.any(|o| o.name == all[k].of) { "none of its nodes \"${all[k].of}\" is wholly in the block at ${at.x}, ${at.y}, ${at.z} that shall be empty. A thing can only be left out when it has a node of its own" } else { "it has no node \"${all[k].of}\", which shall be left out" }
+        fail BadFile { path: path.clone(), why }
+    }
+    let count = s.instances.len() - left.len()
+    s.instances = left
+    s.people.retain({ p => if p.chair is .Some(c) { !taken.contains(c) } else { true } })
+    s.seats.retain({ x => !taken.contains(x.object) })
+    for x in mut s.seats { if x.table is .Some(t) { if taken.contains(t) { x.table = .None } } }
     count
 }
 
-test "one post of many goes, and so does a table with its name" {
+test "a table with its name goes, and who sat on a chair goes with it" {
     let s = Scene.new()
     let m = s.add_material("iron", Material {})
-    let posts = Faces { coating: Coating { material: m, wide: 1.0 } }
-    for x in [0.0f32, 5.0] { posts.add_cylinder(0.1, 3.0, math.Transform.from_translation(math.Vec3.new(x, 0.0, 0.0))) }
-    let mesh = s.add_faces(posts)
-    let object = s.add_object("posts", false)
-    s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
     let table = s.add_box(math.Vec3.new(0.4, 0.4, 0.3), m)
     let turn = math.Quat.from_rotation_y(-0.5)
-    for (name, x) in [("table", 2.0f32), ("table", 8.0), ("chair", 2.0)] {
+    for (name, x) in [("table", 2.0f32), ("table", 8.0), ("chair", 2.0), ("chair", 8.0)] {
         let object = s.add_object(name, false)
         s.instances.push(Instance { mesh: table, object, to_world: math.Transform.from_rotation_translation(turn, math.Vec3.new(x, 0.4, 0.0)) })
     }
-    let before = s.triangle_count()
-    let post = Gone { of: "posts", block: Block { at: math.Vec3.new(5.0, 1.5, 0.0), half: math.Vec3.new(0.1, 1.5, 0.1) } }
-    let first = Gone { of: "table", block: Block { at: math.Vec3.new(2.0, 0.4, 0.0), half: math.Vec3.new(0.4, 0.4, 0.3), heading: 0.5 } }
-    assert s.take([post, first]) == 2
-    // Half of the posts, and the table that was meant.
-    assert s.instances.len() == 3 && s.triangle_count() == before - 12 - s.meshes[mesh.to_u64()].triangles.to_u64() / 2
-    assert s.instances[1].to_world.translation.x == 8.0 && s.objects[s.instances[2].object.to_u64()].name == "chair"
-    for t in 0..s.meshes[s.instances[0].mesh.to_u64()].triangles.to_u64() {
-        let i = s.meshes[s.instances[0].mesh.to_u64()]
-        assert s.position((i.first_vertex + s.indices[i.first_index.to_u64() + t * 3]).to_u64()).x < 1.0
+    for (object, table) in [(2u32, 0u32), (3, 1)] {
+        s.seats.push(Seat { object, at: math.Vec3.ZERO, heading: 0.0, height: 0.45, table: .Some(table) })
+        s.people.push(Placed { name: "anna", clip: "", time: 0.0, pace: 1.0, seat: 0.45, at: math.Vec3.ZERO, heading: 0.0, dye: Dye {}, chair: .Some(object) })
     }
-    assert s.take([]) == 0
-    // The first table is gone, and a block that the second one only reaches into leaves it whole.
-    let left = s.triangle_count()
-    assert s.take([Gone { of: "table", block: Block { at: math.Vec3.new(7.7, 0.4, 0.0), half: math.Vec3.new(0.5, 0.5, 0.5) } }]) == 0
-    assert s.triangle_count() == left
+    let block: fn(f32) -> Block = { x => Block { at: math.Vec3.new(x, 0.4, 0.0), half: math.Vec3.new(0.4, 0.4, 0.3), heading: 0.5 } }
+    assert s.take("a.gltf", [Gone { of: "table", block: block(2.0) }])? == 1
+    assert s.instances.len() == 3 && s.instances[0].to_world.translation.x == 8.0
+    assert s.seats.len() == 2 && s.seats[0].table is .None && s.seats[1].table == .Some(1) && s.people.len() == 2
+    assert s.take("a.gltf", [Gone { of: "chair", block: block(8.0) }])? == 1
+    assert s.seats.len() == 1 && s.people.len() == 1 && s.people[0].chair == .Some(2)
+    assert s.take("a.gltf", [])? == 0
+    // What the block only reaches into stays, and so does what has another name.
+    for (name, says) in [("table", "wholly in the block"), ("bench", "no node \"bench\"")] {
+        let told = try { let _ = s.take("a.gltf", [Gone { of: name.clone(), block: Block { at: math.Vec3.new(7.7, 0.4, 0.0), half: math.Vec3.new(0.5, 0.5, 0.5) } }])?; "" } catch { BadFile { why, .. } => why }
+        assert told.contains(says)
+    }
+    assert s.instances.len() == 2
 }

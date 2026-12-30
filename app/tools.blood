@@ -30,7 +30,7 @@ const WELCOME_GAME: str = """
 const WITH_GAME: [str; 21] = ["game", "cost", "stats", "press", "put", "click", "screens", "replay", "mark", "shot", "photo", "material", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
 
 /// The commands about games as tools: the command, what it is for, what it takes and whether it needs that.
-const GAME_TOOLS: [(str, str, str, str, str); 11] = [
+const GAME_TOOLS: [(str, str, str, str, str); 12] = [
     ("brief", "brief", "The game on one screen: places, kinds, characters, tests, how the last try went, and what is done", "", "")
     ("help", "help", "What the language of games has for a word, with an example", "word", "such as kind, sound or patrol. models and materials list all that there are, with sizes, and models lamp those that fit a word")
     ("make", "make", "Finds a model or a material by a few words, in the game, in the library and among free ones that it fetches, and makes it usable by a name. Where nothing fits it writes a box of that size with a label", "description", "such as: old leather armchair, or: mossy stone floor. Several names of models with commas between show them side by side")
@@ -41,6 +41,7 @@ const GAME_TOOLS: [(str, str, str, str, str); 11] = [
     ("add_character", "add", "Makes a figure for the game out of a model of a person, that all clips fit. What the file does not say itself is in MODEL.body.json beside it. When that is missing, this writes it with empty fields and answers what goes into each. Then fill it in and call this again. The answer names a picture of the figure in poses. ichor help bodies tells more", "file", "a .glb, .gltf or .vrm")
     ("check_body", "check", "Tells whether add_character would take a model of a person, and all that is missing or wrong. It changes nothing", "file", "a .glb, .gltf or .vrm")
     ("add_clip", "add", "Makes a movement for all people of the game out of the animation of a person in a file, for self.act(NAME) and self.stance(NAME). Answers when feet are on the ground and how much they slide, and where a picture of it in steps is", "file", "a .glb, .gltf, .vrm or .vrma")
+    ("add_model", "add", "Writes the script of a glTF file in the assets/ of the game, with empty fields for what only a person can know. Answers which materials, nodes, clips and pictures the file has, and what has to be stated before it can be shown", "file", "a .glb or .gltf file in assets/, such as assets/chairs/old_chair.glb")
     ("done", "done", "Tries the whole game, and writes the sentence into its journal when nothing fails", "sentence", "what works now, in a sentence")
 ]
 
@@ -59,7 +60,7 @@ pub struct Display {
 }
 
 /// Answers messages until stdin ends.
-pub fn serve_tools(move d: Display) needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
+pub fn serve_tools(move d: Display) needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
     let all = commands()
     let config = mcp.Session.Config.new("ichor", "0.1.0")
     config.instructions = .Some(if d.game == "" { WELCOME.trim() } else { WELCOME_GAME.trim() })
@@ -152,7 +153,7 @@ priv fn Display.make(d: Display, arguments: str) -> str needs { std.sys.Fs, std.
 }
 
 /// Runs a command about the game.
-priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } {
+priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
     let answer = try {
         if name == "make" { return shown(d.make(if arguments.trim() == "" { "{}" } else { arguments })?) }
         let v = try { std.json.Value.parse(if arguments.trim() == "" { "{}" } else { arguments })? } catch { std.json.Bad { .. } => fail Refused { why: "the arguments are not JSON" } }
