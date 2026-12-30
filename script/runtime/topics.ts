@@ -4,6 +4,8 @@ import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { animalTopic } from "./animals.js"
 import { effectsHelp } from "./effects.js"
+import { clothesHelp } from "./clothes.js"
+import { patternHelp } from "./patterns.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { FEATURES } from "./land.js"
 import { GESTURES } from "./moves.js"
@@ -20,6 +22,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
   add: { about: "Makes a figure for the game out of a model from a file, or a movement for all figures out of the animation in a file", more: 'add clip takes FBX, glTF, VRM and BVH with the bones of any person. clip= is the one to take when the file has several, name= what the game calls it, begin= and end= cut it in seconds, and loop=yes lets it go on. The game has it as self.act("salute"), and as self.stance("salute") when it goes on. Look at the pictures in out/NAME.png before you use it.', example: "ichor add clip from=salute.fbx game=games/cafe_night name=salute" },
+  check: { about: "Looks over the file of a garment and tells everything that is wrong with it at once, each with its line and with what would be right", more: "Now there are clothes, whose patterns are in NAME.garment.json. When nothing is wrong it tells how many pieces and seams the garment has and what it weighs. ichor help patterns tells how to write one.", example: "ichor check clothes assets/clothes/tube_skirt/tube_skirt.garment.json" },
   try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "A place without a test runs for one second, to find rules that fail. place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. It has 20 seconds, and timeout=60 gives it more. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
@@ -454,8 +457,10 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     movements: 'player.act("drink") and the others of `ichor help gestures` move the arms, too',
     aim: "ichor help aiming", worn: "ichor help worn",
   }
-  if (/^(worn|wear(s|ing)?|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|clothes|headlamps?|equip(ment)?)$/.test(w)) return {
-    ok: true, about: '`worn` in a kind is where on someone it is: "head", "face", "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
+  if (/^(patterns?|sewing|tailors?|seams?|garment_files?)$/.test(w)) return patternHelp()
+  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?|cloth)$/.test(w)) return clothesHelp(library)
+  if (/^(worn|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|headlamps?|equip(ment)?)$/.test(w)) return {
+    ok: true, clothes: "ichor help clothes tells about shirts, trousers and all else that is cloth", about: '`worn` in a kind is where on someone it is: "head", "face", "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",
     fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. Around the head goes what is wider than 0.13 m, such as a hat of 0.26 m, and what is narrower is at the forehead. Something longer than 0.4 m, such as a rifle or a sword, goes across the back or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
     own_eyes: "The player does not see what is on their own head, but its light, its shadow and it in a mirror.",

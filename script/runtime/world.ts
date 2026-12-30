@@ -12,7 +12,7 @@ import { filmed, play as playCutscene, roll } from "./cutscene.js"
 import type { CutsceneState, Unframed } from "./cutscene.js"
 import { dialogueFace, goOn as nextLine, listens, overheard, speaks, talk } from "./dialogue.js"
 import type { TalkState } from "./dialogue.js"
-import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
+import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule, WearDef } from "./defs.js"
 import { unlit } from "./handover.js"
 import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
 import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
@@ -44,6 +44,8 @@ import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spaw
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
+import { dress } from "./clothes.js"
+import type { Clothes } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
@@ -133,6 +135,8 @@ export interface PersonState {
   spawned: boolean
   until: number | null
   aim: AimState | null
+  /** What they wear that is made of cloth. */
+  clothes?: Clothes
   /** Since when they fill what they aim with, and for how long. */
   reload?: { begun: number; seconds: number } | null
   /** How fast they slide after a push. */
@@ -326,6 +330,10 @@ export class World {
   readonly played = new Set<string>()
   /** Whether the player has a figure that a camera can show. */
   shows = false
+  /** The garments that are ready for each kind of character and for the player. */
+  wardrobes: Record<string, readonly string[]> = {}
+  /** What the engine heard last about the clothes of each, by the numbers of `host.hold`. */
+  private readonly dressed = new Map<number, string>()
   /** Whether the player aims with their eyes, and not with a pointer or by what is near. */
   private eyed = true
   private faces = new Map<string, any>()
@@ -668,6 +676,7 @@ export class World {
       sneaks: o => me(o).sneaks,
       posture: o => me(o).posture,
       items: o => me(o).items.map(n => w.faceOf(n)),
+      wears: o => (me(o).clothes?.worn ?? []).map(x => ({ ...x })),
       task: o => me(o).task.name,
       notice: o => me(o).notice,
     }, {
@@ -751,6 +760,7 @@ export class World {
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
+      wear: (o, list: readonly WearDef[]) => { const p = me(o); dress(w.files, p, list, w.wardrobes[p.kind] ?? []) },
       stance: (o, name: string | null, how?: { at?: any }) => {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
@@ -1644,6 +1654,13 @@ export class World {
       numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
+    for (const p of [this.s.player, ...this.s.people]) {
+      if (!this.wardrobes[p.kind]?.length || (p !== this.s.player && !this.isThere(p))) continue
+      const who = p === this.s.player ? 1 : p.slot + 2, worn = p.clothes?.worn ?? [], now = JSON.stringify(worn)
+      if (this.dressed.get(who) === now) continue
+      this.dressed.set(who, now)
+      host.wears(who, worn)
+    }
     host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1]))
   }
 }

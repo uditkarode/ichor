@@ -5,6 +5,7 @@ import { Refusal } from "./refusal.js"
 import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
+import type { GarmentFacts } from "./clothes.js"
 
 /** A model file in assets/, as the engine measured it, why it can't be read or an empty text, and what is missing in it. */
 export interface ModelFile { file: string; size: V3; why: string; notes: string[] }
@@ -20,14 +21,17 @@ export interface Library {
   files: ModelFile[]
   /** Those of the figures that are animals. */
   animals: Record<string, AnimalBody>
+  /** Those of the figures that garments fit, and the garments of the engine and of the game. */
+  bodies: string[]
+  garments: Record<string, GarmentFacts>
 }
 
 /** Reads what is there. A model out of parts goes before one from a file with the same name, because the files may be missing. */
 export function readLibrary(): Library {
-  const { models, figures, animals, sounds, files } = JSON.parse(host.library() || "{}") as { models?: Record<string, V3>; figures?: string[]; animals?: Record<string, AnimalBody>; sounds?: Recording[]; files?: ModelFile[] }
+  const { models, figures, animals, bodies, garments, sounds, files } = JSON.parse(host.library() || "{}") as { models?: Record<string, V3>; figures?: string[]; animals?: Record<string, AnimalBody>; bodies?: string[]; garments?: Record<string, GarmentFacts>; sounds?: Recording[]; files?: ModelFile[] }
   const made = (globalThis as unknown as { files_of_library?: Record<string, Made> }).files_of_library ?? {}
   const parts = new Map(Object.entries(made).flatMap(([name, m]) => (m.of === "model" ? [[name, m.def] as const] : [])))
-  return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {}, sounds: sounds ?? [], files: files ?? [] }
+  return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {}, bodies: bodies ?? [], garments: garments ?? {}, sounds: sounds ?? [], files: files ?? [] }
 }
 
 /** The name of a model file: that of the file without its folder and its ending, with _ for all that no name can have. */

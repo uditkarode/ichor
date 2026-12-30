@@ -9,6 +9,7 @@ pub struct Play {
     pub place: str
     /// The characters by their names, in the order that the engine counts them in.
     names: Vec<str>
+    closet: Closet = Closet {}
     /// What the player does with their hands, and what is in them.
     act: Option<ichor.people.Act> = .None
     stance: Option<ichor.people.Stance> = .None
@@ -120,6 +121,7 @@ priv struct Made {
     stage: ichor.game.Stage
     motion: ichor.motion.Motion
     people: People
+    closet: Closet
     /// The names of the characters among them.
     names: Vec<str>
     base: str
@@ -151,12 +153,14 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     // Clips of the game are in its folder assets/clips.
     from_.push(std.path.join(folders.game, "assets"))
     let people = load_people(mut s, from_, 0, chairs, roles)?
+    let closet = Closet.new(s, people, filling)?
     people.enter(mut s, filling.player is .Some(_))
+    closet.give_bodies(mut s)
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
     stage.fill(mut motion, filling, movers)?
     dress(mut s, folders)?
-    Made { scene: move s, stage: move stage, motion: move motion, people: move people, names: [p.name.clone() for p in filling.people], base: base_text, filling: filling_text, bodied: filling.player is .Some(_) }
+    Made { scene: move s, stage: move stage, motion: move motion, people: move people, closet: move closet, names: [p.name.clone() for p in filling.people], base: base_text, filling: filling_text, bodied: filling.player is .Some(_) }
 }
 
 /// Opens a place of a game: the first one when `place` is none. `told` hears now and then how much of the work is done, from 0 to 1.
@@ -170,7 +174,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         if g.tell("engine_runs", mistakes, library)? != "" { fail ichor.game.Wrong { json: g.tell("engine_answer", "", library)? } }
         let which = g.place_named(place)?
         told(0.05)
-        let Made { scene, stage, motion, people, names, base, filling, bodied } = make_place(mut g, folders, library, which)?
+        let Made { scene, stage, motion, people, closet, names, base, filling, bodied } = make_place(mut g, folders, library, which)?
 
         let view_ = scene.view
         let settings_ = [(x.0.clone(), x.1) for x in scene.settings]
@@ -180,7 +184,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         for x in settings_ { session.put(x.0, x.1) }
         session.open_screens(folders, [])?
         session.hearing.mixer.load(ichor.game.recordings_of(folders)?)
-        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp, scene_look: look_in(settings_) })
+        session.plays.push(Play { game: move g, stage: move stage, closet: move closet, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp, scene_look: look_in(settings_) })
         session.hearing.grounds = session.plays[0].stage.grounds.clone()
         session.player.on = true
         session.give_body(bodied)?
@@ -217,7 +221,7 @@ priv fn Session.give_body(mut s: Session, bodied: bool) fails { Refused, ichor.m
 
 /// Shows another place in the window that is open, or the same one made anew.
 priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
-    let Made { scene, stage, motion, people, names, base, filling, bodied } = made
+    let Made { scene, stage, motion, people, closet, names, base, filling, bodied } = made
     let settings_ = [(x.0.clone(), x.1) for x in scene.settings]
     s.r.change_scene(move scene)?
     s.plays[0].outworn = false
@@ -225,6 +229,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.motion = move motion
     s.people = move people
     s.plays[0].stage = move stage
+    s.plays[0].closet = move closet
     s.hearing.come_to(s.plays[0].stage.grounds.clone())
     s.plays[0].place = place.clone()
     s.plays[0].names = names
@@ -255,7 +260,7 @@ fn refusal_in(json: str) -> Refused {
     out
 }
 
-priv fn role_of(p: ichor.game.Role) -> ichor.scene.Placed {
+fn role_of(p: ichor.game.Role) -> ichor.scene.Placed {
     ichor.scene.Placed {
         name: p.figure.clone(), clip: "", time: 0.0, pace: 1.0, seat: 0.0, heading: p.heading.to_f32(), dye: ichor.scene.Dye {}
         at: math.Vec3.new(p.at[0].to_f32(), p.at[1].to_f32(), p.at[2].to_f32())
@@ -452,6 +457,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
         let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), left: s.left_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0, aim: s.aim_of(who) }
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS || (p.doing == ichor.game.RIDES && p.seat > 0.0) { .Some(p.seat) } else { .None }, falls)?
     }
+    for x in news.wears { s.plays[0].closet.wear(x.0, x.1) }
     for x in news.names { if x.0 < s.plays[0].names.len() { s.plays[0].names[x.0] = x.1.clone() } }
     if news.scene_look { s.take_scene_look() }
     s.plays[0].keeping.hear(news)

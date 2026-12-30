@@ -24,6 +24,7 @@ for a in "$@"; do
   args+=("$a")
 done
 if [ "$command" = new ] && [ -n "$2" ]; then args[1]=$(whole "$2"); fi
+if [ "$command" = check ] && [ -n "$3" ]; then args[2]=$(whole "$3"); fi
 case $command in
   brief | help | find | plan | try | bots | run | done | make | add | pack | play | serve | mcp)
     if [ -z "$named" ] && [ -f "$here/game.ts" ]; then args+=("game=$here"); fi ;;
