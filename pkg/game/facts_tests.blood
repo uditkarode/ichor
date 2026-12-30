@@ -32,15 +32,28 @@ test "what goes into a hand says how that has it" {
         // The side at the thumb can't lie on the palm, too.
         assert tried_kind(box_with("carry: true, hold: { grip: \"flat\", thumb: \"back\", palm: \"front\" }"), [])?.contains("the hold of jug says palm: \\\"front\\\" with thumb: \\\"back\\\"")
         assert tried_kind(box_with("carry: true, hold: { grip: \"flat\", thumb: \"back\", palm: \"left\" }"), [])?.contains("\"ok\":true")
-        // What is only given by a rule is asked for when that happens, and what is worn needs none.
+        // What is only given by a rule is asked for when that happens.
         let given = tried_kind(box_with("label: \"jug\""), [playing("player.give(\"jug\")")])?
         assert given.contains("jug goes into a hand")
-        assert tried_kind(box_with("worn: \"head\""), [])?.contains("\"ok\":true")
+        // What is worn is in the hand of whoever takes it.
+        assert tried_kind(box_with("worn: \"head\""), [])?.contains("jug goes into a hand, and neither its kind nor its model says how that has it")
+        assert tried_kind(box_with("worn: \"head\", hold: { grip: \"level\" }"), [])?.contains("\"ok\":true")
         assert tried_kind(box_with("carry: true, hold: { grip: \"level\" }"), [])?.contains("\"ok\":true")
         // What is aimed is held at its grip.
         assert tried_kind(box_with("carry: true, aim: { as: \"pistol\", muzzle: [0, 0.1, -0.05], grip: [0, 0.05, 0.03], rest: [0, 0.04, 0.03] }"), [])?.contains("\"ok\":true")
         let aims = tried_kind(box_with("carry: true, aim: { muzzle: [0, 0.1, -0.05], grip: [0, 0.05, 0.03], rest: [0, 0.04, 0.03] }"), [])?
         assert aims.contains("Property 'as' is missing")
+    }
+}
+
+test "each form of a thing says how it is held, or its kind does for all of them" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let shards: fn(str) -> (str, str) = { more => ("assets/shards.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.2, 0.05, 0.1], $more parts: [{ box: [0.2, 0.05, 0.1], material: \"oak\" }] })\n") }
+        let breaks = "carry: true, forms: [\"shards\"], pose: () => ({})"
+        let own = "import { kind } from \"ichor\"\nexport default kind({ model: \"plate\", $breaks })\n"
+        assert tried_kind(own, [shards("")])?.contains("jug goes into a hand as shards, and neither its kind nor that model says how that has it")
+        assert tried_kind(own, [shards("hold: { grip: \"flat\", thumb: \"left\", palm: \"bottom\" },")])?.contains("\"ok\":true")
+        assert tried_kind(box_with("hold: { grip: \"level\" }, $breaks"), [shards("")])?.contains("\"ok\":true")
     }
 }
 
@@ -59,8 +72,9 @@ test "how something is held and worn arrives in the engine, and a kind goes befo
         let folders = write_game([
             ("game.ts", GAME)
             ("assets/jug.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.1, 0.2, 0.1], hold: { grip: \"handle\", at: [0.05, 0.1, 0], thumb: \"front\", thick: 0.02, raised: true }, rim: 0.07, parts: [{ box: [0.1, 0.2, 0.1], material: \"oak\" }] })\n")
-            ("kinds/jug.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", carry: true })\n")
+            ("kinds/jug.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", forms: [\"shards\"], carry: true, pose: () => ({}) })\n")
             ("kinds/crate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", carry: true, hold: { grip: \"two_hands\", at: [0, 0.1, 0] } })\n")
+            ("assets/shards.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.2, 0.05, 0.1], hold: { grip: \"flat\", thumb: \"left\", palm: \"bottom\" }, parts: [{ box: [0.2, 0.05, 0.1], material: \"oak\" }] })\n")
             ("kinds/rifle.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", worn: { on: \"back\", shift: [0, 0.1, 0], long: true } })\n")
             ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { jug: put(\"jug\", { at: [0, 0, -1] }), crate: put(\"crate\", { at: [1, 0, -1] }), rifle: put(\"rifle\", { at: [2, 0, -1] }) }, start: { at: [0, 0, 1] } })\n")
         ])?
@@ -70,6 +84,9 @@ test "how something is held and worn arrives in the engine, and a kind goes befo
         assert st.holds.len() == 3
         let jug = st.holds[0][0]
         assert jug.grip == "handle" && jug.thumb == [0.0, 0.0, -1.0] && jug.at == .Some([0.05, 0.1, 0.0]) && jug.thick == .Some(0.02) && jug.raised && jug.rim == 0.07
+        // Another form of it is held in its own way, and a kind that says how holds for all.
+        let shards = st.holds[0][2]
+        assert shards.grip == "flat" && shards.thumb == [1.0, 0.0, 0.0] && shards.palm == .Some([0.0, -1.0, 0.0]) && jug.palm is .None
         let crate = st.holds[1][0]
         assert crate.grip == "two_hands" && !crate.raised && crate.rim == 0.07
         let .Some(worn) = st.worn[2] else { fail Broken { why: "nothing is worn" } }

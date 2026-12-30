@@ -356,7 +356,7 @@ declare module "ichor" {
     weight?: number
     /** What most of it is made of, for how it sounds and what comes off it where it is hit. What is solid needs it, unless all of its materials are the same, as with one that is all oak. A box is plastic by default. */
     made_of?: Stuff
-    /** How a hand has it, for what is carried. */
+    /** How a hand has it, for what is carried or worn. A model of the `forms` that a kind can have says its own, unless the kind says one for all. */
     hold?: Hold
     /** How wide the opening at its top is that one drinks from, in meters: 0.08 for a cup, 0.03 for a bottle. `act("drink")` needs it. */
     rim?: number

@@ -45,18 +45,16 @@ export function told<K extends keyof ThingFacts>(files: Files, kind: KindDef, mo
 /** How a hand has a thing. What is made to be aimed has its grip there. */
 export const holdOf = (files: Files, kind: KindDef, model: KindDef["model"]): Hold | null => told(files, kind, model, "hold") ?? (kind.aim ? { grip: "ahead", at: kind.aim.grip, thumb: "top" } : null)
 
-/** Whether a thing of a kind is in a hand while someone has it. What is worn elsewhere is not. */
-const inHand = (k: KindDef): boolean => !k.worn || (typeof k.worn === "string" ? k.worn : k.worn.on) === "left_hand"
-/** Refuses that someone takes what nobody says how to hold. */
+/** Refuses that someone takes what nobody says how to hold. What is worn is in a hand, too, when someone takes it or gives it away. */
 export function needHold(files: Files, name: string, kind: KindDef, model: string): void {
-  const bad = inHand(kind) ? wrongHold(name, holdOf(files, kind, model) ?? holdOf(files, kind, kind.model)) : null
+  const bad = wrongHold(name, holdOf(files, kind, model), kind.forms?.includes(model) ? model : null)
   if (bad) throw bad
 }
 
-/** What is missing or wrong in how something is held. */
-export function wrongHold(name: string, hold: Hold | null): Refusal | null {
+/** What is missing or wrong in how something is held, with its own model or as another one of its `forms`. */
+export function wrongHold(name: string, hold: Hold | null, form: string | null = null): Refusal | null {
   const at = `kinds/${name}`
-  if (!hold) return new Refusal(`${name} goes into a hand, and neither its kind nor its model says how that has it: with \`hold\``, { at, valid: Object.values(GRIPS), example: GRIPS.around })
+  if (!hold) return new Refusal(`${name} goes into a hand${form ? ` as ${form}` : ""}, and neither its kind nor ${form ? "that" : "its"} model says how that has it: with \`hold\``, { at, valid: Object.values(GRIPS), example: GRIPS.around })
   const { grip } = hold
   if (!(grip in GRIPS)) return new Refusal(`there is no grip "${grip}" for the hold of ${name}`, { at, valid: Object.keys(GRIPS), example: GRIPS.around })
   if (WITH_PLACE.includes(grip) && !hold.at) return new Refusal(`the hold of ${name} lacks \`at\`, the point of the model that the hand has${grip === "two_hands" ? ", or that is between both hands" : ""}`, { at, example: GRIPS[grip] })
@@ -97,7 +95,11 @@ export function missingFacts(files: Files): Refusal[] {
     if ((k.body === "loose" || k.body === "flying") && told(files, k, k.model, "weight") === undefined) out.push(new Refusal(`${name} ${k.drives ? "drives" : k.body === "loose" ? "falls and can be pushed" : "flies"}, and neither its kind nor its model says how heavy it is: with \`weight\`, in kilograms`, { at: `kinds/${name}`, example: "weight: 2" }))
     const own = typeof k.model === "string" ? files.models.get(k.model) : undefined
     if (own?.hinge && own.hinge !== "middle" && k.on?.["use"] && !told(files, k, k.model, "handle")) out.push(new Refusal(`${name} turns on its hinge when someone uses it, and neither its kind nor its model says where a hand has it: with \`handle\``, { at: `kinds/${name}`, example: `handle: [${own.hinge === "left" ? -Math.round((own.size[0] / 2 - 0.07) * 100) / 100 : Math.round((own.size[0] / 2 - 0.07) * 100) / 100}, ${Math.round(Math.min(1, own.size[1] / 2) * 100) / 100}, ${-Math.round((own.size[2] / 2 + 0.04) * 100) / 100}]` }))
-    if (k.carry && inHand(k)) { const bad = wrongHold(name, holdOf(files, k, k.model)); if (bad) out.push(bad) }
+    if (!k.carry) continue
+    const bad = wrongHold(name, holdOf(files, k, k.model))
+    if (bad) out.push(bad)
+    // What the kind says holds for all of them.
+    else if (!k.hold) for (const form of k.forms ?? []) { const odd = wrongHold(name, holdOf(files, k, form), form); if (odd) out.push(odd) }
   }
   return out
 }

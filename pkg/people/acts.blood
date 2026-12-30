@@ -490,21 +490,21 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
     match x.deed {
         .Reach | .Take | .Put | .Give => {
             let .Some(at) = to else { return .None }
-            let load = x.load ?? Load.new(math.Vec3.splat(0.05), .Around, math.Vec3.Y)
-            if load.grip == .Both && x.deed != .Reach {
-                let middle = at.add(load.place().mul(math.Vec3.new(-1.0, 1.0, -1.0)))
-                return .Some((load.with_both(k, f, middle, math.Quat.IDENTITY, -0.35, hand, out, elbow), load.fist(k.palms[hand]), out))
-            }
-            if hand != first { return .None }
-            let own = k.palms[hand]
-            let way = at.sub(shoulder).normalize_or_zero()
-            let level = math.Vec3.new(way.x, 0.0, way.z).normalize_or_zero()
+            let (own, way) = (k.palms[hand], at.sub(shoulder).normalize_or_zero())
             if x.deed == .Reach {
+                if hand != first { return .None }
                 let turn = facing(math.Vec3.new(way.x, way.y * 0.6 + 0.1, way.z), math.Vec3.new(0.5 * side, -0.85, 0.0))
                 // The hand closes a little when it is there.
                 let fist = own.loose().mix(own.around(0.07), soft((x.since - x.touch + 0.15) / 0.15))
                 return .Some((Hold { at: at.sub(turn.mul_vec3(own.skin().add(math.Vec3.X.scale(own.parts[0] + own.parts[1] * 0.5)))), turn, much: out, elbow, sure: 0.5 }, fist, out))
             }
+            let .Some(load) = x.load else { return .None }
+            if load.grip == .Both {
+                let middle = at.add(load.place().mul(math.Vec3.new(-1.0, 1.0, -1.0)))
+                return .Some((load.with_both(k, f, middle, math.Quat.IDENTITY, -0.35, hand, out, elbow), load.fist(own), out))
+            }
+            if hand != first { return .None }
+            let level = math.Vec3.new(way.x, 0.0, way.z).normalize_or_zero()
             let stands = load.grip == .Around && load.stands()
             let turn = if x.deed == .Give && load.grip == .Level { facing(math.Vec3.new(0.2 * side, 0.0, 1.0), math.Vec3.Y) }
                 else if load.grip == .Handle { load.turned(own, facing(math.Vec3.new(0.04 * side, -1.0, 0.15), math.Vec3.new(side, 0.0, 0.0))) }
@@ -542,8 +542,8 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
         }
         .Throw => {
             let (t, touch) = (x.since, x.touch)
-            let grip: Grip = if x.load is .Some(l) { l.grip } else { .Around }
-            if x.load is .Some(l) && grip == .Both {
+            let .Some(l) = x.load else { return .None }
+            if l.grip == .Both {
                 // They draw it to the chest and push it away. The hands stay ahead for a moment when it is gone.
                 let (wind, push) = (soft(t / (touch - FLING)), soft((t - touch + FLING) / (FLING * 1.15)))
                 let near = f.at[k.body.root].z - shoulder.z + l.ahead + std.f32.min(l.size.z, 0.7) * 0.5
@@ -564,7 +564,7 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
             let u = fling * fling + PAST * (1.0 - std.f32.exp(-past * 2.0 / (FLING * PAST)))
             let mirror = math.Vec3.new(side, 1.0, 1.0)
             let much = std.f32.min(soft(t / (touch - FLING)), 1.0 - soft((past - 0.2) / std.f32.max(x.seconds - touch - 0.2, 0.1)))
-            if grip == .Handle {
+            if l.grip == .Handle {
                 // What hangs from the hand swings back and then ahead.
                 let way = through([math.Vec3.new(-0.1, -0.98, 0.2), math.Vec3.new(-0.2, -0.88, -0.42), math.Vec3.new(-0.2, -0.95, 0.1), math.Vec3.new(-0.12, -0.55, 0.8), math.Vec3.new(-0.05, -0.25, 0.9), math.Vec3.new(-0.05, -0.5, 0.7), math.Vec3.new(-0.05, -0.8, 0.4)], u * 2.0)
                 return .Some((Hold { at: shoulder.add(way.mul(mirror).scale(long)), turn: facing(way.mul(mirror), math.Vec3.new(side, 0.0, 0.0)), much, elbow: math.Vec3.new(-0.3 * side, -0.3, -0.9).normalize_or_zero(), sure: 0.6 }, k.palms[hand].loose(), much))

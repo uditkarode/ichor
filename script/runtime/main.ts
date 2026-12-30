@@ -88,10 +88,10 @@ const EXPLORES = 60
 const laidOut = new Set<string>()
 /** Where a thing is while someone carries it. */
 const BELOW: [number, number, number] = [0, -60, 0]
-/** How a hand has a thing of a kind, for each model that it can have. A model without a `hold` has that of the first one. */
+/** How a hand has a thing of a kind, for each model that it can have. Without a `hold` the grip is empty, and no hand can have it. */
 function holdsOf(k: KindDef, forms: readonly string[]): HoldMade[] {
-  const { files } = game(), first = holdOf(files, k, k.model)
-  return first ? forms.map(f => { const m = f.replace(unlit(""), ""), h = holdOf(files, k, m) ?? first; return { grip: h.grip, thumb: SIDES[h.thumb ?? "top"], palm: h.palm ? SIDES[h.palm] : null, at: h.at ?? null, thick: h.thick ?? null, raised: h.raised ?? false, rim: factOf(files, k, m, "rim") ?? 0 } }) : []
+  const { files } = game()
+  return forms.map(f => { const m = f.replace(unlit(""), ""), h = holdOf(files, k, m); return { grip: h?.grip ?? "", thumb: SIDES[h?.thumb ?? "top"], palm: h?.palm ? SIDES[h.palm] : null, at: h?.at ?? null, thick: h?.thick ?? null, raised: h?.raised ?? false, rim: factOf(files, k, m, "rim") ?? 0 } })
 }
 const tenth = (x: number): number => Math.round(x * 10) / 10
 

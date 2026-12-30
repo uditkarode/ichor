@@ -745,7 +745,11 @@ export class World {
         begin(o, driveTask(t.name, along.map(x => [...w.point(x)] as V3), how))
       },
       use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
-      pickUp: (o, what) => begin(o, { name: "pickUp", who: w.thingOf(what).name }),
+      pickUp: (o, what) => {
+        const t = w.thingOf(what)
+        needHold(w.files, t.kind, w.kindOf(t), t.model)
+        begin(o, { name: "pickUp", who: t.name })
+      },
       putDown: (o, what, where?) => {
         const p = me(o)
         const name = held(o, what)

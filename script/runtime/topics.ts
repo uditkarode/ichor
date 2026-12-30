@@ -189,11 +189,12 @@ const WORN = `// kinds/headlamp.ts
 export default kind({
   model: { box: [0.07, 0.05, 0.04], color: "#30343a" },
   worn: "forehead",
+  hold: { grip: "around", thumb: "left" },
   state: { on: true },
   pose: ({ self }) => ({ lit: self.on }),
 })
 // kinds/backpack.ts
-export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", worn: "back", most: 4 })
+export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", weight: 3, worn: "back", hold: { grip: "handle", at: [0, 0.4, 0], thumb: "left" }, most: 4 })
 // kinds/torch.ts, which stays on in the left hand while the right one takes other things
 export default kind({ model: "flashlight", worn: "left_hand" })
 // kinds/guard.ts, in a character
@@ -494,6 +495,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
   if (/^(worn|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|headlamps?|equip(ment)?)$/.test(w)) return {
     ok: true, clothes: "ichor help clothes tells about shirts, trousers and all else that is cloth", about: '`worn` in a kind is where on someone it is: around the "head" for a hat, at the "forehead" for a headlamp, "face" for a mask, "eyes" for glasses, "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",
+    hold: "Whoever takes it, puts it down or gives it away has it in the hand for a moment, so it needs a `hold` as all else that is carried: `ichor help hands`.",
     fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. `worn: { on: "back", long: true }` is for a rifle or a sword, which goes across the back, or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
     own_eyes: "The player does not see what is on their own head, but its light, its shadow and it in a mirror.",
   }
