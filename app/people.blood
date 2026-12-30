@@ -15,7 +15,7 @@ pub struct People {
     priv bones: Vec<Vec<u32>>
     priv first_rig: u64
     /// The chairs of those who sit, two for each table.
-    priv seats: Vec<ichor.people.Seat>
+    priv seats: Vec<ichor.scene.Seat>
     /// Everyone's place, kind and chair, when the scene says who is where. The crowd is those of them who have a way then.
     priv placed: Vec<(ichor.scene.Placed, u64, u32)>
     /// The characters of a game, with their kinds. They are the last of all, and go where the game tells them to.
@@ -81,9 +81,9 @@ fn figure_file(folders: [str], name: str) -> Option<str> needs { std.sys.Fs } fa
 }
 
 /// Reads those whom the scene places, from the folders for all scenes and for this one. Without such people it takes `count`
-/// from the first folder, seats some of them on `chairs` and lets the others walk around. `roles` are the characters of a
+/// from the first folder, seats some of them on the seats of the scene and lets the others walk around. `roles` are the characters of a
 /// game, who come after them. `People.enter` puts the figures into the scene.
-pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, chairs: [ichor.people.Seat], roles: [ichor.scene.Placed]) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, roles: [ichor.scene.Placed]) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: s.rigs.len(), seats: [], placed: [], plans: [] }
     if count == 0 && roles.len() == 0 { return out }
     let clips: Vec<ichor.scene.Clip> = []
@@ -91,7 +91,7 @@ pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, chairs:
     if clips.len() == 0 && s.people.len() == 0 && roles.len() == 0 { return out }
     out.cast = ichor.people.Cast.new(move clips)
     let things = ichor.people.Things.new(mut s)
-    if count > 0 { if s.people.len() > 0 { out.place_all(mut s, things, folders, chairs)? } else { out.fill_street(mut s, things, folders[0], count, chairs)? } }
+    if count > 0 { if s.people.len() > 0 { out.place_all(mut s, things, folders)? } else { out.fill_street(mut s, things, folders[0], count)? } }
     for x in roles {
         let kind = out.figure(mut s, things, folders, x.name)?
         out.roles.push((x.clone(), kind))
@@ -121,8 +121,11 @@ priv fn People.figure(mut p: People, mut s: ichor.scene.Scene, things: ichor.peo
     p.cast.kinds.len() - 1
 }
 
+/// Above the point on the ground that the scene tells, or where the camera begins.
+priv fn above_ground(s: ichor.scene.Scene) -> math.Vec3 { if s.start is .Some(p) { p.add(math.Vec3.new(0.0, 1.6, 0.0)) } else { s.view.eye } }
+
 /// Takes `count` people from a folder, some for chairs and the others for the street.
-priv fn People.fill_street(mut p: People, mut s: ichor.scene.Scene, things: ichor.people.Things, folder: str, count: u64, chairs: [ichor.people.Seat]) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+priv fn People.fill_street(mut p: People, mut s: ichor.scene.Scene, things: ichor.people.Things, folder: str, count: u64) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     if !std.sys.Fs.exists(folder)? { return }
     let names: Vec<str> = []
     for e in std.sys.Fs.list(folder)? { if std.sys.Fs.exists(std.path.join(folder, "${e.name}/${e.name}.gltf"))? { names.push(e.name.clone()) } }
@@ -130,25 +133,23 @@ priv fn People.fill_street(mut p: People, mut s: ichor.scene.Scene, things: icho
     if names.len() == 0 { return }
     // Neighbors in the alphabet look alike, so the choice goes through the list in steps.
     for i in 0..std.num.min(count, names.len()) { let _ = p.figure(mut s, things, [folder.clone()], names[i * 7 % names.len()])? }
-    let start = s.view.eye
-    p.seats = choose_seats(chairs, start, count * SIT / 20)
+    let start = above_ground(s)
+    p.seats = choose_seats(s.seats, start, count * SIT / 20)
     p.crowds.append_move([ichor.crowd.Crowd.new(s, start, [], 0)])
     for _ in 0..count { p.bones.push([]) }
 }
 
 /// Reads the figures of those whom the scene places.
-priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, things: ichor.people.Things, folders: [str], chairs: [ichor.people.Seat]) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, things: ichor.people.Things, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let placed: Vec<ichor.scene.Placed> = [x.clone() for x in s.people]
     for x in placed {
         let kind = p.figure(mut s, things, folders, x.name)?
         if p.cast.find(kind, x.clip) is .None { fail ichor.scene.BadFile { path: x.clip.clone(), why: "the scene has ${x.name} play this clip, which is in no file" } }
         if x.way.len() > 0 && p.cast.find(kind, x.walk) is .None { fail ichor.scene.BadFile { path: x.walk.clone(), why: "the scene has ${x.name} walk with this clip, which is in no file" } }
-        let chair = std.u32.MAX
-        for c in chairs { if c.at.distance(x.at) < 0.35 { chair = c.object } }
-        p.placed.push((x.clone(), kind, chair))
+        p.placed.push((x.clone(), kind, x.chair ?? std.u32.MAX))
         p.bones.push([])
     }
-    if placed.any(|x| x.way.len() > 1) { p.crowds.append_move([ichor.crowd.Crowd.new(s, s.view.eye, [], 0)]) }
+    if placed.any(|x| x.way.len() > 1) { p.crowds.append_move([ichor.crowd.Crowd.new(s, above_ground(s), [], 0)]) }
 }
 
 /// The number of the first character of the game.
@@ -174,7 +175,7 @@ pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ic
         p.all[who].now = now
         p.all[who].now.down = falls is .Some(_)
         if far { p.all[who].moved() }
-        p.all[who].seat = if seat is .Some(height) { .Some(ichor.people.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
+        p.all[who].seat = if seat is .Some(height) { .Some(ichor.scene.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
         return
     }
     let lies = p.down.any(|d| d.who == who)
@@ -199,7 +200,7 @@ pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ic
     let far = p.all[who].now.at.distance(now.at) > 0.5
     p.all[who].now = now
     if far { p.all[who].moved() }
-    p.all[who].seat = if seat is .Some(height) { .Some(ichor.people.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
+    p.all[who].seat = if seat is .Some(height) { .Some(ichor.scene.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
 }
 
 /// Lets a character of the game be nowhere until `tell` says where they are.
@@ -240,7 +241,7 @@ priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, cha
     let a = ichor.people.Actor.new(c, kind, seed)
     a.now = ichor.people.State { at: x.at, heading: x.heading }
     a.shown = true
-    if x.seat > 0.0 { a.seat = .Some(ichor.people.Seat { object: chair, at: x.at, heading: x.heading, height: x.seat }) }
+    if x.seat > 0.0 { a.seat = .Some(ichor.scene.Seat { object: chair, at: x.at, heading: x.heading, height: x.seat }) }
     a.carries = false
     a.pace_of_clip = x.pace
     if c.find(kind, x.clip) is .Some(clip) { a.play(clip) }
@@ -397,18 +398,19 @@ priv fn People.restart_crowd(mut p: People) {
 }
 
 /// Up to `pairs` pairs of chairs that face each other over a table, the nearest to `start` first.
-priv fn choose_seats(chairs: [ichor.people.Seat], start: math.Vec3, pairs: u64) -> Vec<ichor.people.Seat> {
-    let seats: Vec<ichor.people.Seat> = [x for x in chairs]
+priv fn choose_seats(chairs: [ichor.scene.Seat], start: math.Vec3, pairs: u64) -> Vec<ichor.scene.Seat> {
+    let seats: Vec<ichor.scene.Seat> = [x for x in chairs]
     seats.sort_by { a, b => if a.at.distance(start) < b.at.distance(start) { Ordering.Less } else { Ordering.Greater } }
     let taken: Vec<u32> = []
-    let out: Vec<ichor.people.Seat> = []
+    let out: Vec<ichor.scene.Seat> = []
     for a in seats {
         if out.len() >= pairs * 2 { break }
-        if !a.table || taken.contains(a.table_object) { continue }
+        let .Some(table) = a.table else { continue }
+        if taken.contains(table) { continue }
         for b in seats {
             // Two chairs on one side of a table do not make a talk.
-            if b.object == a.object || !b.table || b.table_object != a.table_object || std.f32.cos(b.heading - a.heading) > 0.5 { continue }
-            taken.push(a.table_object)
+            if b.object == a.object || b.table != .Some(table) || std.f32.cos(b.heading - a.heading) > 0.5 { continue }
+            taken.push(table)
             out.push(a)
             out.push(b)
             break

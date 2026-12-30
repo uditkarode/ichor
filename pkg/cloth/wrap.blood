@@ -177,6 +177,41 @@ pub fn Sheet.wrap(mut s: Sheet, positions: [math.Vec3], normals: [math.Vec3], ta
     s.wraps = move out
 }
 
+/// Folds the edge of a sheet under, which is a rectangle on the bolt: what of its drawn surface is within `wide` meters of the edge is there once more,
+/// `under` meters below.
+pub fn Sheet.hem(mut s: Sheet, mut d: Drawn, wide: f32, under: f32) {
+    if d.bolt.len() == 0 { return }
+    let (low, high) = (d.bolt[0], d.bolt[0])
+    for p in d.bolt {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    let again: Map<u32, u32> = Map.new()
+    for t in 0..d.indices.len() / 3 {
+        let corners = [d.indices[t * 3], d.indices[t * 3 + 1], d.indices[t * 3 + 2]]
+        let farthest: f32 = 0.0
+        for v in corners {
+            let (a, b) = (d.bolt[v.to_u64()].sub(low), high.sub(d.bolt[v.to_u64()]))
+            farthest = std.f32.max(farthest, std.f32.min(std.f32.min(a.x, a.y), std.f32.min(b.x, b.y)))
+        }
+        // Rounding must not take a row of triangles away.
+        if farthest > wide * 1.001 { continue }
+        for v in corners {
+            let below = if again.lookup(v) is .Some(n) { n } else {
+                let (i, n) = (v.to_u64(), d.positions.len().to_u32())
+                d.positions.push(d.positions[i].sub(d.normals[i].scale(under)))
+                d.normals.push(d.normals[i])
+                d.tangents.push(d.tangents[i])
+                d.bolt.push(d.bolt[i])
+                s.wraps.push(Wrap { out: s.wraps[i].out - under, ..s.wraps[i] })
+                again.insert(v, n)
+                n
+            }
+            d.indices.push(below)
+        }
+    }
+}
+
 /// A vertex of a drawn mesh that is too far from the cloth to hang on it.
 pub struct TooFar { pub vertex: u64 }
 

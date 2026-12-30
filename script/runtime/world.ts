@@ -1064,7 +1064,7 @@ export class World {
     const want = this.ask(t)
     if (want?.play !== undefined) {
       t.played = (t.played ?? 0) + want.play * this.s.dt
-      if (!host.play(t.slot, t.played)) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't play: its model ${t.model} has no clip that moves its parts`, { at: `kinds/${t.kind}`, example: 'model({ size: [2, 3, 2], file: "windmill.glb" })' }))
+      if (!host.play(t.slot, t.played)) this.fail(`${t.kind}.pose`, this.noClips(t))
     }
     const p = t.pose
     // While someone is in its way, its time stands still.
@@ -1084,6 +1084,11 @@ export class World {
       dress(this, t, want)
       return true
     } catch (e) { this.fail(`${t.kind}.pose`, e); return false }
+  }
+  /** Why nothing of a thing plays: its model names none of the clips of its file. */
+  private noClips(t: ThingState): Refusal {
+    const there = this.files.clips_there.get(t.model) ?? []
+    return new Refusal(`${t.name} can't play: ${there.length ? `its model ${t.model} doesn't say which clips of its file that runs` : `there are no clips in the file of its model ${t.model}`}`, { at: `assets/${t.model}`, valid: [...there], example: `clips: ["${there[0] ?? "turn"}"]` })
   }
   /** Asks the kind of a thing for its pose, and shows all of it that takes no time. */
   private ask(t: ThingState): Pose | undefined {
@@ -1453,10 +1458,11 @@ export class World {
     this.fillHands()
     beginCamera(this)
     for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }
+    for (const t of this.s.things) if (t.cloth && !t.gone) lay(this, t)
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
-    for (const t of this.s.things) { if (t.cloth && !t.gone) lay(this, t); this.pose(t) }
+    for (const t of this.s.things) this.pose(t)
     lampsOff(this)
     this.tellEffects()
     tellGrips(this, true)

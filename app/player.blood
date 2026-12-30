@@ -339,7 +339,7 @@ priv fn Session.follow_way(mut s: Session, seconds: f32) -> math.Vec3 {
 
 /// Sends the player to a place, and moves the world on until they are there. A world whose time runs by itself goes on
 /// with other commands meanwhile.
-fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.set_walking(true)?
     if s.r.camera.eye != s.player.left { s.set_down() }
     let to = math.Vec3.new(x, s.player.pawn.at.y, z)

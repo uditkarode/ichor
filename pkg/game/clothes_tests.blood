@@ -7,7 +7,7 @@ priv const WARDROBE_HALL: str = "import { place, put } from \"ichor\"\nexport de
 priv fn clothes_test(what: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"hall\",\n  play({ bot, world, player, expect }) {\n    const bea = world.thing(\"bea\")\n    const has = (names: string): boolean => bea.wears.map(w => w.garment).join(\" \") === names\n    void [bot, player, expect, has]\n    $what\n  },\n})\n" }
 
 /// What `try` says about a game with someone in a hall.
-priv fn dressed(bea: str, what: str, game: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn dressed(bea: str, what: str, game: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let folders = write_game([("game.ts", game.clone()), ("kinds/bea.ts", bea.clone()), ("places/hall.ts", WARDROBE_HALL), ("tests/clothes.ts", clothes_test(what))])?
     let answer = attempt(folders, CLOSET, Aim {})?
     std.sys.Fs.remove_tree(folders.game)?
@@ -16,14 +16,14 @@ priv fn dressed(bea: str, what: str, game: str) -> str needs { ichor.script.Js, 
 priv const WARDROBE_GAME: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"hall\" })\n"
 
 test "someone begins with their clothes, from the skin outwards, and a rule changes them" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = dressed(BEA, "expect(has(\"jeans tee\"), \"dressed\"); expect(bea.wears[1]!.dye === \"#aa3333\", \"red\"); bea.send(\"go_out\"); bot.wait(0.1); expect(has(\"jeans tee jacket\"), \"with a jacket\"); expect(bea.wears[1]!.dye === \"#aa3333\", \"still red\"); bea.wear([]); expect(has(\"\"), \"bare\")", WARDROBE_GAME)?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "wrong clothes are refused with those that there are" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let typo = dressed(BEA.replace("\"jeans\"]", "\"jeens\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
         assert typo.contains("\"at\":\"kinds/bea.ts:4\"") && typo.contains("\"valid\":[\"jeans\"")
         let twice = dressed(BEA.replace("\"jeans\"]", "\"tee\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
@@ -36,7 +36,7 @@ test "wrong clothes are refused with those that there are" {
 }
 
 test "only a body without clothes of its own can wear something" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let own = dressed(BEA.replace("\"Bea\"", "\"Ann\""), "bot.wait(0.1)", WARDROBE_GAME)?
         assert own.contains("Ann can't wear garments") && own.contains("\"valid\":[\"Bea\"]")
         let nobody = dressed(BEA, "bot.wait(0.1)", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { wear: [\"jeans\"] }"))?
@@ -45,7 +45,7 @@ test "only a body without clothes of its own can wear something" {
 }
 
 test "a garment that no file has in quotes was not made ready" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let hidden = dressed(BEA.replace("\"jacket\"", "\"tee\""), "player.wear([`${"$"}{\"jack\"}et` as \"jeans\"])", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
         assert hidden.contains("jacket was not made for player")
         let told = dressed(BEA, "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?

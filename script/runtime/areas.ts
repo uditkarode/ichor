@@ -82,6 +82,10 @@ export interface Scene {
   readonly own?: boolean
   /** What the game says about the materials of the file. */
   readonly materials?: FileMaterials
+  /** The nodes in the file that nobody shall see. */
+  readonly hidden?: readonly string[]
+  /** What one hears outside. */
+  readonly outside?: string
   /** What `ichor help` tells about it. */
   readonly about: string
   readonly start: { readonly at: string; readonly facing: Facing }
@@ -232,7 +236,7 @@ const SILL = { deep: 0.04, thick: 0.03 } as const
 const WHITE = "paint #ece9e1"
 /** A material of a wall. One that is told by a color is painted. */
 const painted = (material: string): string => material.startsWith("#") ? `paint ${material}` : material
-const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "leather", "plaster", "brick", "concrete", "tiles", "glass", "rubber", "cloth", "plastic", "paint"] as const satisfies readonly MaterialName[]
+const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "leather", "plaster", "brick", "concrete", "tiles", "glass", "rubber", "cloth", "plastic", "paint", "opal"] as const satisfies readonly MaterialName[]
 const HANGS = { north_of: "north", east_of: "east", south_of: "south", west_of: "west" } as const satisfies Record<string, Side>
 const EVERYWHERE = ["middle", "north", "east", "south", "west"] as const
 
@@ -926,7 +930,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const look = place.look
   return {
-    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, own: scene.own ?? false, said: saidOf(scene.materials), look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, gone: madeGone(gone), roofs, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
+    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, own: scene.own ?? false, said: saidOf(scene.materials), hidden: [...(scene.hidden ?? [])], outside: scene.outside ?? "", look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, gone: madeGone(gone), roofs, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
     areas, doors, windows, surfaces, spots, standing: stands.filter(s => !gone.has(s)), gone: [...gone], start, refused,
   }
 }

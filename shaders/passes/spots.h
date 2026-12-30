@@ -3,25 +3,18 @@
 // Up to this many widths from its middle a beam is sampled evenly. What little goes further to the side gets each fourth ray.
 #define SPOT_BEAM 2.0f
 
-// Layers of thin cloth that are closer to each other than this give almost all light that leaves one of them to the next.
-#define LAYERS_TOGETHER 0.03f
-
 // What the light of a lamp along `dir` meets first, and what that gives back and passes on. `least` is where the lamp itself ends, before which only cloth
-// that lies on it counts. `straight` is the part of `through` that no thread was in the way of, which rays towards the lamp bring. Several layers together
-// are as one, with all light that goes to and fro between them: Kubelka 1954, "New Contributions to the Optics of Intensely Light-Scattering Materials.
-// Part II".
-struct SpotFound { Bounce to; float3 back, through, straight; float t, deep; };
+// that lies on it counts. `straight` is the part of `through` that no thread was in the way of, which rays towards the lamp bring.
+struct SpotFound { Bounce to; Layers layers; float3 straight; float t, deep; };
 bool find_spot(FRAME, float3 origin, float3 dir, float least, OUT(SpotFound) s) {
     Ray r;
     r.origin = origin;
     r.dir = dir;
     r.t_min = cloth_here(F) != 0u ? 0.0f : least;
     r.t_max = 1e6f;
-    s.back = float3(0.0f);
-    s.through = s.straight = float3(1.0f);
+    s.layers = no_layers();
+    s.straight = float3(1.0f);
     s.t = s.deep = 0.0f;
-    // What the layers so far give back of light that comes from the next one.
-    float3 behind = float3(0.0f);
     bool found = false;
     Hit h;
     for (int i = 0; i < LAYERS_MOST; i++) {
@@ -31,11 +24,8 @@ bool find_spot(FRAME, float3 origin, float3 dir, float least, OUT(SpotFound) s) 
         bool thin = cloth_here(F) != 0u && is_thin_cloth(F, h);
         if (h.t < least && !thin) continue;
         if (found && !thin) return found;
-        // A mirror sends the light on in one direction only.
-        float3 back = mix(to.diffuse, to.white, smoothstep(0.1f, 0.4f, to.roughness)), open = straight_through(F, h, dir), through = min(to.through + open, 1.0f - back), again = 1.0f / max(1.0f - behind * back, float3(0.05f));
-        s.back += s.through * s.through * back * again;
-        behind = back + through * through * behind * again;
-        s.through *= through * again;
+        float3 open = straight_through(F, h, dir);
+        add_layer(s.layers, to, open);
         s.straight *= open;
         s.deep += found ? h.t - s.t : 0.0f;
         s.t = h.t;
@@ -53,11 +43,22 @@ KERNEL_LINE(cast_spots) {
     s.n = float3(0.0f, 1.0f, 0.0f);
     s.size2 = 1.0f;
     s.deep = s.pad_front = s.pad_back = 0.0f;
+    SpotLit one;
+    if (F.has_cloth != 0u) {
+        one = F.spots_lit[at];
+        one.passes = one.gives_back = float3(0.0f);
+        one.area = 0.0f;
+        one.s = s;
+    }
     for (uint i = 0u; i < APART_MOST; i++) {
         uint x = F.changes[0].apart_of[i];
         if (x != 0u && F.lamps_watched[x - 1u].strength > 0.0f) lamps[count++] = x - 1u;
     }
-    if (count == 0u) { F.spots[at] = s; return; }
+    if (count == 0u) {
+        F.spots[at] = s;
+        if (F.has_cloth != 0u) F.spots_lit[at] = one;
+        return;
+    }
     uint lamp = lamps[at % count], nth = at / count, many = (F.spot_count - at % count + count - 1u) / count;
     LampSpot l = F.lamp_spots[lamp];
     Lamp whole = F.lamps[lamp];
@@ -94,9 +95,64 @@ KERNEL_LINE(cast_spots) {
         s.p = to.p;
         s.n = to.ng;
         s.deep = found.deep;
-        s.front = finite_or_zero(light * found.back);
-        s.back = finite_or_zero(light * max(found.through - found.straight, float3(0.0f)));
-        s.size2 = INV_PI * solid * (sq(found.t) + sq(l.radius)) / max(-dot(to.ng, dir), 0.05f);
+        s.front = finite_or_zero(light * found.layers.back);
+        s.back = finite_or_zero(light * max(found.layers.through - found.straight, float3(0.0f)));
+        float across = INV_PI * solid / max(-dot(to.ng, dir), 0.05f);
+        s.size2 = across * (sq(found.t) + sq(l.radius));
+        one.area = across * sq(found.t);
+        if (is_thin(to)) {
+            one.passes = max(found.layers.through - found.straight, float3(0.0f));
+            one.gives_back = found.layers.back;
+        }
     }
     F.spots[at] = s;
+    if (F.has_cloth != 0u) {
+        one.s = s;
+        F.spots_lit[at] = one;
+    }
+}
+
+// What a spot brings to a white surface over pi with all that the others brought to it in the last frame.
+float3 light_of_lit(SpotLit o, float3 from_others, float3 p, float3 n) {
+    float3 dir, more = from_others * o.area;
+    float facing;
+    o.s.front = float3(o.s.front) + more * float3(o.gives_back);
+    o.s.back = float3(o.s.back) + more * float3(o.passes);
+    return light_of_spot(o.s, p, n, dir, facing);
+}
+
+// So many frames the share that arrives is averaged over at most.
+#define SPOT_KEPT 32.0f
+
+// Light that goes to and fro under a cloth before it leaves. Few rays from a room find a cloth over a lamp, so the spots on it gather the light of the others
+// themselves. As between patches in Goral et al. 1984, "Modeling the Interaction of Light Between Diffuse Surfaces", with one more bounce in each frame.
+KERNEL_LINE(light_spots) {
+    uint at = px.x, picked = NO_HIT;
+    SpotLit one = F.spots_lit[at];
+    bool anew = F.relight != 0u || apart_anew(F), first = (F.frame & 1u) == 0u;
+    float3 light = float3(0.0f), of_one = float3(0.0f), arrives = anew ? float3(1.0f) : float3(one.arrives);
+    if (lamps_apart(F) && max3(float3(one.passes)) > 0.0f) {
+        uint rng = random_seed(px, F.frame, 93u);
+        float3 n = one.s.n, p = offset_origin(float3(one.s.p) + n * one.s.deep, n);
+        float total = 0.0f, u = random(rng);
+        for (uint i = 0u; i < F.spot_count; i++) {
+            if (i == at) continue;
+            SpotLit o = F.spots_lit[i];
+            float3 e = light_of_lit(o, anew ? float3(0.0f) : first ? float3(o.from_others_b) : float3(o.from_others_a), p, n);
+            float bright = luminance(e);
+            if (!(bright > 0.0f)) continue;
+            light += e;
+            total += bright;
+            float q = bright / total;
+            if (u < q) { u /= q; picked = i; of_one = e / bright; } else u = (u - q) / (1.0f - q);
+        }
+        if (picked != NO_HIT) {
+            float3 share = of_one * total * spot_arrives(F, float3(one.s.p) + n * one.s.deep, n, picked) / max(light, float3(1e-20f));
+            arrives = mix(arrives, min(share, float3(16.0f)), 1.0f / clamp(float(F.changes[0].calm), 8.0f, SPOT_KEPT));
+        }
+        light = finite_or_zero(light * arrives);
+        F.spots[at].back = finite_or_zero(float3(one.s.back) + light * float3(one.passes) * one.area);
+    }
+    F.spots_lit[at].arrives = arrives;
+    if (first) F.spots_lit[at].from_others_a = light; else F.spots_lit[at].from_others_b = light;
 }

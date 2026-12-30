@@ -224,7 +224,7 @@ priv fn copy_some(from_: str, to: str, ends: [str]) -> u64 needs { std.sys.Fs } 
 priv fn own_system() -> str { if std.os.target() is .MacOs { "mac" } else if std.os.target() is .Windows { "windows" } else { "linux" } }
 
 /// Makes the package and tells about it.
-fn pack(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
+fn pack(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
     try { pack_game(args)? } catch {
         Refused { why, valid, example } => Refused { why, valid, example }.answer()
         ichor.game.Wrong { json } => json
@@ -251,7 +251,7 @@ struct Order {
 }
 
 /// Reads the options, and tries the game.
-fn order_of(args: [str]) -> Order needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
+fn order_of(args: [str]) -> Order needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
     for a in args { if !PACK_OPTIONS.any(|o| a.starts_with("$o=")) { fail Refused { why: "\"$a\" is no option of pack", valid: ["${o}=" for o in PACK_OPTIONS], example: PACK_EXAMPLE } } }
     let system = option(args, "for") ?? own_system()
     if !SYSTEMS.any(|s| s == system) { fail Refused { why: "there are no packages for \"$system\"", valid: [s.clone() for s in SYSTEMS], example: PACK_EXAMPLE } }
@@ -277,7 +277,7 @@ fn check_figure(name: str) fails { Refused } {
 fn without_maker(files: [str], assets: str, words: str) -> Vec<str> {
     let out: Vec<str> = []
     for f in files {
-        if !f.starts_with("$assets/") || ![".gltf", ".glb", ".fbx", ".ogg", ".wav", ".mp3"].any(|x| f.ends_with(x)) { continue }
+        if !f.starts_with("$assets/") || ![".gltf", ".glb", ".ogg", ".wav", ".mp3"].any(|x| f.ends_with(x)) { continue }
         let below = f[assets.len() + 1..].clone()
         let name = below.split("/")
         // Packages have folders in their own one, which is the first.
@@ -298,7 +298,7 @@ fn credit_in(line: str) -> Option<str> {
     if text == "" || text.contains(HOLDS_PLACE) { .None } else { .Some("${text.replace("\\\"", "\"")}") }
 }
 
-priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let Order { system, folders, anyway, dlss, limit, tried } = order_of(args)?
     let engine = folders.engine.clone()
     // The program and what it loads besides, which other systems have in a folder of their own.
@@ -447,12 +447,11 @@ priv const NVIDIA_ASKS: str = "NVIDIA's license lets DLSS be passed on inside of
 priv const NO_SDK: str = "DLSS 5 is inside too. NVIDIA has no public SDK with it yet, and this file is out of NVIDIA's RTX Remix. So ask NVIDIA before you release a game with it"
 
 /// Licenses whose text has to come along, with the file that has it, and what it is for when it is not for all packages.
-priv const LICENSES: [(str, str, str); 12] = [
+priv const LICENSES: [(str, str, str); 11] = [
     ("License of Blood, the language of the engine", "licenses/blood.txt", "")
     ("License of bbox3d", "licenses/bbox3d.txt", "")
     ("License of QuickJS-ng", "pkg/script/quickjs/LICENSE", "")
     ("License of wasm3", "pkg/script/wasm3/LICENSE", "")
-    ("License of ufbx", "pkg/scene/fbx/LICENSE", "")
     ("License of the font Inter", "script/fonts/sans.license.txt", "")
     ("License of the font Source Serif 4", "script/fonts/serif.license.txt", "")
     ("License of the font JetBrains Mono", "script/fonts/mono.license.txt", "")

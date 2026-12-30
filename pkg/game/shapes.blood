@@ -2,11 +2,11 @@
 namespace ichor.game
 
 /// A model file. `len` and `modified` are those of the file when it was measured, `size` is what it had then, `why` is some text
-/// when it can't be read, and `notes` says what is missing in it.
-@derive(std.Json) priv struct Shaped { file: str, len: u64, modified: i64, size: Vec<f64> = [], why: str = "", notes: Vec<str> = [] }
+/// when it can't be read, `clips` are the names of its clips, and `missing` is what somebody has to state before it can be shown.
+@derive(std.Json) priv struct Shaped { file: str, len: u64, modified: i64, size: Vec<f64> = [], why: str = "", clips: Vec<str> = [], missing: Vec<str> = [] }
 
 /// The version of how files are measured, for the list that is kept in out/.
-priv const SHAPED: str = "models-1.json"
+priv const SHAPED: str = "models-2.json"
 /// Folders in assets/ whose files are figures, movements and garments.
 priv const NOT_MODELS: [str; 3] = ["figures", "clips", "clothes"]
 /// How many folders inside each other are looked through. Packages of models have theirs two or three deep.
@@ -29,9 +29,9 @@ priv fn model_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
     out
 }
 
-/// Writes what each model file is like, for the scripts: its file, its width, height and depth, why it can't be read, and what is missing
-/// in it. What was measured once is kept in out/ for as long as the file stays the same.
-pub fn put_model_files(mut j: std.json.Writer, game: str) needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
+/// Writes what each model file is like, for the scripts: its file, its width, height and depth, why it can't be read, its clips, and what
+/// it leaves open. What was measured once is kept in out/ for as long as the file stays the same.
+pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let folder = std.path.join(game, "assets")
     let kept = std.path.join(game, "out/$SHAPED")
     let known: Vec<Shaped> = (try std.json.decode<Vec<Shaped>>(read(kept)?)).ok() ?? []
@@ -40,18 +40,18 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { ichor.scene.Fb
     for file in model_files(folder)? {
         let s = std.sys.Fs.stat(std.path.join(folder, file))?
         let now = Shaped { file: file.clone(), len: s.len, modified: s.modified.ns }
-        // What is missing may have come since.
-        let before = known.find(|k| k.file == file && k.len == now.len && k.modified == now.modified && k.why == "" && k.notes.len() == 0)
+        // A picture that was missing may have come since.
+        let before = known.find(|k| k.file == file && k.len == now.len && k.modified == now.modified && k.why == "")
         if before is .Some(k) {
             all.push(k.clone())
             continue
         }
         is_new = true
         try {
-            let scene = ichor.scene.Scene.new()
-            let size = scene.add_model_file("", std.path.join(folder, file), .None, 0.0, [])?.size
-            now.size = [size.x.to_f64(), size.y.to_f64(), size.z.to_f64()]
-            now.notes = [n.replace("$folder/", "assets/") for n in scene.notes]
+            let c = ichor.scene.look_into(std.path.join(folder, file))?
+            now.size = [c.size.x.to_f64(), c.size.y.to_f64(), c.size.z.to_f64()]
+            now.clips = [x.0.clone() for x in c.clips]
+            now.missing = c.missing.clone()
         } catch { ichor.scene.BadFile { path, why } => { now.why = if path.ends_with(file) { why.clone() } else { "$path: $why" } }, _ => ? }
         all.push(now)
     }
@@ -69,10 +69,12 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { ichor.scene.Fb
         for n in x.size { j.f64(n) }
         j.end_array()
         j.field_str("why", x.why)
-        j.key("notes")
-        j.begin_array()
-        for n in x.notes { j.str(n) }
-        j.end_array()
+        for list in [("clips", x.clips.clone()), ("missing", x.missing.clone())] {
+            j.key(list.0)
+            j.begin_array()
+            for n in list.1 { j.str(n) }
+            j.end_array()
+        }
         j.end_object()
     }
     j.end_array()

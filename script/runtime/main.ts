@@ -52,7 +52,7 @@ import { fonts } from "./metrics.js"
 import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { clipsOf } from "./animals.js"
-import { missingIn, plainKinds, takeModels, readLibrary, takeUsed } from "./library.js"
+import { plainKinds, takeModels, readLibrary, takeUsed } from "./library.js"
 import { readClips } from "./stances.js"
 import { wornOf } from "./worn.js"
 import { clothesOf, keptClothes, wardrobes, wrongClothes } from "./clothes.js"
@@ -638,11 +638,10 @@ const calls: Record<string, (text: string) => unknown> = {
     }
     const slow = Object.entries(found.took).filter(([, ms]) => ms > SLOW).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, ms]) => [n, Math.round(ms / 1000)])
     const places = [...files.places].filter(([n]) => laidOut.has(n)).map(([n, p]) => ({ place: n, goal: !p.goal ? "none" : found.proven.has(n) ? "reached by a test" : "unproven: no test gets there by itself, without changing a state, putting something somewhere or calling win" }))
-    const missing = missingIn(files, game().library)
     return {
       ok: !found.failed.length, passed: found.passed.length, ...(found.failed.length ? { failed: found.failed.slice(0, MOST_FAILED) } : {}),
       ...(found.failed.length > MOST_FAILED ? { more_failed: found.failed.length - MOST_FAILED } : {}),
-      ...(places.length ? { places } : {}), ...(missing.length ? { missing } : {}), ...(slow.length ? { seconds: Object.fromEntries(slow) } : {}), ...(Object.keys(found.log).length ? { log: found.log } : {}),
+      ...(places.length ? { places } : {}), ...(slow.length ? { seconds: Object.fromEntries(slow) } : {}), ...(Object.keys(found.log).length ? { log: found.log } : {}),
     }
   },
 
@@ -779,7 +778,7 @@ const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map
   name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, fabric: m.fabric ?? null, thin: m.thin ?? false, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
-const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, said: saidOf(def?.materials) })
+const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, said: saidOf(def?.materials), hidden: def?.hidden ?? [], clips: def?.clips ?? [], vessel: def?.vessel ?? false })
 
 /**
  * The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files, and `kept` a saved

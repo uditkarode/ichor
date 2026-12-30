@@ -367,7 +367,7 @@ test "whoever can come to wear something gets a body for cloth, and a figure wit
         let s = ichor.scene.Scene.new()
         let folders = ichor.game.Folders { engine: "/engine", game: "/game" }
         let filling = guests(["Bea", "Ann"])
-        let people = load_people(mut s, ["/people"], 0, [], [role_of(p) for p in filling.people])?
+        let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
         assert Closet.new(s, people, filling, folders, ["/people"])?.wearers.len() == 0
 
         filling.people[1].wardrobe = ["plain_shirt"]
@@ -397,7 +397,7 @@ test "clothes change when it is known how they lie, and come off at once" {
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann"])
         filling.people[0].wardrobe = ["plain_shirt", "tube_skirt"]
-        let people = load_people(mut s, ["/people"], 0, [], [role_of(p) for p in filling.people])?
+        let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
         let c = Closet.new(s, people, filling, ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
         let told: Vec<str> = []
         assert c.changes(mut told).len() == 0 && c.is_settled()

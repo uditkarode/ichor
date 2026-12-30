@@ -109,6 +109,34 @@ def tangents(pos, nor, uv, tris):
     return np.concatenate([st, side[:, None]], 1)
 
 
+def smoothen(v, tris):
+    """One step of Boubekeur and Alexa 2008, "Phong Tessellation": four triangles for each, bent towards the normals. `v` has
+    positions, normals, texture coordinates and the weights of bones."""
+    pos, nor, uv, w = v
+    # Copies of a vertex along a seam have to move together.
+    _, same = np.unique(np.round(pos, 6), axis=0, return_inverse=True)
+    same = same.ravel()
+    smooth = np.zeros((same.max() + 1, 3))
+    np.add.at(smooth, same, nor)
+    smooth /= np.maximum(np.linalg.norm(smooth, axis=1, keepdims=True), 1e-9)
+    ns = smooth[same]
+    edges, back = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0, return_inverse=True)
+    a, b = edges[:, 0], edges[:, 1]
+    mid = (pos[a] + pos[b]) / 2
+    pa = mid - ns[a] * np.sum((mid - pos[a]) * ns[a], 1, keepdims=True)
+    pb = mid - ns[b] * np.sum((mid - pos[b]) * ns[b], 1, keepdims=True)
+    # Sharp corners, as at the edge of a sleeve, stay as they are.
+    bend = 0.75 * np.clip((np.sum(ns[a] * ns[b], 1, keepdims=True) - 0.2) / 0.3, 0, 1)
+    mid = mid * (1 - bend) + (pa + pb) / 2 * bend
+    n = nor[a] + nor[b]
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    first = len(pos)
+    ab, bc, ca = (back.ravel().reshape(3, -1) + first)
+    i, j, k = tris.T
+    out = np.concatenate([np.stack([i, ab, ca], 1), np.stack([ab, j, bc], 1), np.stack([ca, bc, k], 1), np.stack([ab, bc, ca], 1)])
+    return (np.concatenate([pos, mid]), np.concatenate([nor, n]), np.concatenate([uv, (uv[a] + uv[b]) / 2]), np.concatenate([w, (w[a] + w[b]) / 2])), out
+
+
 class Gltf:
     def __init__(self, tool):
         self.data = bytearray()

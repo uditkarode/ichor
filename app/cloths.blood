@@ -7,6 +7,8 @@ priv const TAKES: f32 = 0.25
 priv const TAKES_AT_MOST: f32 = 4.0
 /// Frames after a cloth was laid down until the graphics card tells where it is since then.
 priv const TELLS_AFTER: u32 = 4
+/// Up to where it can be drawn out, as a share of its length, cloth is looked through for places where it goes through itself.
+priv const STILL_WHOLE: f32 = 4.0
 
 /// What the graphics card heard last of a cloth.
 struct Draped { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, waits: u32 = 0 }
@@ -22,7 +24,10 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { return }
     let count = s.plays[0].stage.cloths.len()
     if s.plays[0].draped.len() != count { s.plays[0].draped = [Draped { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: std.Vec.filled(c.closed.len(), 0.0f32) } for c in s.plays[0].stage.cloths] }
-    for i in 0..count { s.dress_cloth(i)? }
+    for i in 0..count {
+        s.dress_cloth(i)?
+        s.r.world.sheets[0].shelter(s.plays[0].stage.cloths[i].sheet, s.plays[0].stage.cloths[i].windy(s.motion))
+    }
     s.clasp(seconds)?
     for i in 0..count {
         let sheet = s.plays[0].stage.cloths[i].sheet
@@ -31,6 +36,17 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
             if seconds > 0.0 { s.plays[0].draped[i].waits -= 1 }
         } else if s.r.world.sheets[0].points(sheet) is .Some(now) { s.plays[0].stage.cloths[i].now = now }
     }
+}
+
+/// Whether cloth waits that has to fall before the place shows. The first picture brings it and all that it falls on to the graphics card.
+fn Session.cloth_waits(s: Session) -> bool { s.plays.len() > 0 && s.r.world.sheets.len() > 0 && s.plays[0].draped.len() == 0 && s.plays[0].stage.cloths.any(|c| c.weave.settled > 0.0) }
+
+/// Lets the cloth fall that waits for it, and draws the picture anew. Cloth without `settled` falls along with it.
+fn Session.settle_cloth(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let longest: f32 = 0.0
+    for c in s.plays[0].stage.cloths { longest = std.f32.max(longest, c.weave.settled) }
+    s.r.settle_cloth(longest)?
+    s.gpu_ms = s.r.draw(seconds)?
 }
 
 /// Lays a cloth down where it was put, and shows it as its pose says.
@@ -142,9 +158,12 @@ priv fn Session.holder_of(s: Session, g: ichor.game.ClothGrip) -> Option<math.Tr
 }
 
 /// Lets the world run on for some seconds and tells how each cloth lies then, with the mean milliseconds of each step of the graphics card meanwhile.
-fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays.len() == 0 || s.plays[0].stage.cloths.len() == 0 { fail Refused { why: "no cloth is in this place", example: "model: { cloth: [1.4, 1.4], fabric: \"silk\" } in kinds/NAME.ts" } }
     let frames = std.num.max(s.frames_in(w.number("seconds", 1.0)?)?, 1)
+    let times = FrameTimes {}
+    for _ in 0..frames { s.timed_frame(mut times)? }
+    times.tell(mut j)
     let all: Vec<StepCost> = []
     s.r.apart = true
     defer s.r.apart = false
@@ -162,7 +181,10 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         j.field_str("fabric", c.fabric)
         j.field_u64("points", c.spots.len())
         j.field_bool("rests", c.rests)
-        if c.now.len() > 0 { j.field_u64("crossings", ichor.cloth.cuts(c.now, corners, c.now, corners, true).to_u64()) }
+        let drawn_out = c.drawn_out()
+        j.field_f64("drawn_out", round_to(drawn_out.to_f64(), 100.0))
+        // Cloth that has flown apart crosses everything, and counting that takes minutes.
+        if c.now.len() > 0 && drawn_out < STILL_WHOLE { j.field_u64("crossings", ichor.cloth.cuts(c.now, corners, c.now, corners, true).to_u64()) }
         j.end_object()
     }
     j.end_array()

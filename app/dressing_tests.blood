@@ -9,7 +9,7 @@ test "clothes are on when a place opens, and come and go while the game goes on"
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann"])
         filling.people[0].wardrobe = ["plain_shirt", "tube_skirt"]
-        let people = load_people(mut s, ["/people"], 0, [], [role_of(p) for p in filling.people])?
+        let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
         let c = Closet.new(s, people, filling, ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
         people.enter(mut s, false)
         c.hang(mut s)?
