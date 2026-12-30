@@ -4,6 +4,21 @@ namespace ichor.clothes
 /// How far apart the points of simulated cloth are, in meters.
 pub const SIZE: f32 = 0.016
 
+/// Pieces have at least so many rows of triangles from one long side to the other, or to a crease between them, but triangles of no less than this share of the
+/// usual size. Smaller ones would swing too fast for the steps of the solver.
+priv const ROWS: f32 = 3.0
+priv const FINEST: f32 = 0.5
+
+/// How far apart the points of a piece are: `size`, and less where the piece is narrow, as a band around a neck is.
+fn Garment.fine(g: Garment, piece: u32, size: f32) -> f32 {
+    let p = g.piece(piece)
+    let around: f32 = 0.0
+    for e in 0..p.edges.len().to_u32() { around += p.length(e) }
+    for c in g.creases { if c.piece == piece { around += 2.0 * c.a.distance(c.b) } }
+    // Twice the area over the way around is the width of a long strip.
+    std.f32.clamp(2.0 * p.area() / std.f32.max(around, 1.0e-6) / ROWS, size * FINEST, size)
+}
+
 /// A garment has at most so many times the area between four points in cloth, and at most so many times the way between two of them in edges. That is 26
 /// square meters and 1.6 kilometers at the usual size, and jeans have 3 and 40.
 priv const MOST_CLOTH: f32 = 100000.0
@@ -79,9 +94,12 @@ priv struct Division {
     stops: Vec<Vec<f32>>
     /// The longest edge of each list.
     long: Vec<f32>
+    /// How far apart its points are: as in the finest piece that it is on.
+    sizes: Vec<f32>
 }
 
-priv fn Division.of(g: Garment) -> Division {
+/// `sizes` says how far apart the points of each piece are.
+priv fn Division.of(g: Garment, sizes: [f32]) -> Division {
     let first: Vec<u64> = []
     let count: u64 = 0
     for i in 0..g.pieces() {
@@ -100,12 +118,13 @@ priv fn Division.of(g: Garment) -> Division {
         beside[a].push((b, true))
         beside[b].push((a, true))
     } } }
-    let d = Division { first, lists: std.Vec.filled(count, std.u64.MAX), turned: std.Vec.filled(count, false), stops: [], long: [] }
+    let d = Division { first, lists: std.Vec.filled(count, std.u64.MAX), turned: std.Vec.filled(count, false), stops: [], long: [], sizes: [] }
     for i in 0..count {
         if d.lists[i] != std.u64.MAX { continue }
         let list = d.stops.len()
         d.stops.push([0.0, 1.0])
         d.long.push(0.0)
+        d.sizes.push(std.f32.MAX)
         d.lists[i] = list
         let todo: Vec<u64> = [i]
         while (try todo.pop()).ok() is .Some(e) {
@@ -117,7 +136,7 @@ priv fn Division.of(g: Garment) -> Division {
             }
         }
     }
-    for i in 0..g.pieces() { for e in 0..g.piece(i.to_u32()).edges.len() { let l = d.lists[d.first[i] + e]; d.long[l] = std.f32.max(d.long[l], g.piece(i.to_u32()).length(e.to_u32())) } }
+    for i in 0..g.pieces() { for e in 0..g.piece(i.to_u32()).edges.len() { let l = d.lists[d.first[i] + e]; d.long[l] = std.f32.max(d.long[l], g.piece(i.to_u32()).length(e.to_u32())); d.sizes[l] = std.f32.min(d.sizes[l], sizes[i]) } }
     d
 }
 
@@ -126,9 +145,10 @@ priv fn Division.stop(mut d: Division, s: Side, share: f32) {
     d.stops[d.lists[e]].push(if d.turned[e] { 1.0 - share } else { share })
 }
 
-/// Puts points between the stops, about `size` apart along the longest edge of each list.
-priv fn Division.fill(mut d: Division, size: f32) {
+/// Puts points between the stops, about as far apart along the longest edge of each list as its size says.
+priv fn Division.fill(mut d: Division) {
     for l in 0..d.stops.len() {
+        let size = d.sizes[l]
         d.stops[l].sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
         let least = std.f32.min(CLOSE * size / std.f32.max(d.long[l], 1.0e-6), 0.3)
         let kept: Vec<f32> = [0.0]
@@ -172,7 +192,8 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
         for e in 0..p.edges.len().to_u32() { long += p.length(e) }
     }
     if !(area < size * size * MOST_CLOTH && long < size * MOST_CLOTH) { fail Fault { at: "pattern.units_in_meter", why: "the pieces are ${std.f32.round(area * 10.0) / 10.0} square meters of cloth with ${std.f32.round(long)} m of edges, which is far more than anybody wears", right: "100 for centimeters or 1000 for millimeters" } }
-    let d = Division.of(g)
+    let sizes = [g.fine(i, size) for i in 0..g.pieces().to_u32()]
+    let d = Division.of(g, sizes)
     let lines: Vec<Line> = []
     // Patches whose edge runs along the outline of what they are sewn to: the patch and edge, the edge of the panel, and the shares where it begins and ends.
     let beside: Vec<(Side, Side, f32, f32)> = []
@@ -199,7 +220,7 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
     }
     for c in g.creases {
         for p in [c.a, c.b] { for e in 0..g.piece(c.piece).edges.len().to_u32() { let (share, far) = g.piece(c.piece).share_near(e, p); if far < SNAP { d.stop(Side { piece: c.piece, edge: e }, share) } } }
-        let n = std.num.max(std.f32.round(c.a.distance(c.b) / size).to_u64(), 1)
+        let n = std.num.max(std.f32.round(c.a.distance(c.b) / sizes[c.piece.to_u64()]).to_u64(), 1)
         lines.push(Line { on: c.piece, points: [c.a.lerp(c.b, t) for t in even_shares(n)], crease: .Some(if c.outward { -c.angle } else { c.angle }) })
     }
     // Where the outline has to have a point beside such a line, as at a corner, the line has one as well.
@@ -213,16 +234,16 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
                 let (part, far) = nearest_on(line[k], line[k + 1], q)
                 if far < best.1 { best = ((k.to_f32() + part) / LOOKED.to_f32(), far) }
             }
-            if best.1 < size * SLIVER { d.stop(s, best.0) }
+            if best.1 < sizes[l.on.to_u64()] * SLIVER { d.stop(s, best.0) }
         } }
     }
     let even = d.clone()
-    even.fill(size)
+    even.fill()
     for l in lines { for q in l.places(g, even) {
         let (edge, share, far) = g.piece(l.on).nearest(q)
-        if far < size * SLIVER { d.stop(Side { piece: l.on, edge }, share) }
+        if far < sizes[l.on.to_u64()] * SLIVER { d.stop(Side { piece: l.on, edge }, share) }
     } }
-    d.fill(size)
+    d.fill()
     // The shares of patches along an outline are those of the outline.
     let borrowed: Vec<(Side, Vec<f32>, Vec<f32>)> = []
     for x in beside {
@@ -258,7 +279,7 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
             edges.push([first + k.to_u32() for k in 0..points.len()])
             shares.push(own)
         }
-        if border.len() < 3 { fail Fault { at: place_of(g, i), why: "it is too small to be cut into triangles of $size m", right: "a piece with a longer outline" } }
+        if border.len() < 3 { fail Fault { at: place_of(g, i), why: "it is too small to be cut into triangles of ${sizes[i.to_u64()]} m", right: "a piece with a longer outline" } }
         // The last point of an edge is the first one of the next.
         for e in 0..edges.len() { let k = edges[e].len() - 1; edges[e][k] = edges[(e + 1) % edges.len()][0] }
         let .Some(net) = net_of(border) else { fail Fault { at: place_of(g, i), why: "its outline can't be cut into triangles", right: "edges that go around the piece once and don't touch each other" } }
@@ -267,7 +288,7 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
             let points = lines[l].places(g, d)
             for k in 0..points.len() {
                 let q = seen(points[k], way)
-                if p.nearest(points[k]).2 < size * SLIVER {
+                if p.nearest(points[k]).2 < sizes[i.to_u64()] * SLIVER {
                     let on = border.fold(border[0]) { best, o => if o.distance(q) < best.distance(q) { o } else { best } }
                     // Two points of a line stay two.
                     if k == 0 || net.points[lines[l].found[k - 1].to_u64()] != on { q = on }
@@ -277,7 +298,7 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
             }
             for k in 0..points.len() - 1 { let _ = net.force(lines[l].found[k], lines[l].found[k + 1]) }
         }
-        net.fill(border, size)
+        net.fill(border, sizes[i.to_u64()])
         nets.push(net)
         cuts.push(Cut { flat: [], points: [], corners: [], first: 0, edges, shares })
     }
