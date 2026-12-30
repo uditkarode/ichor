@@ -34,6 +34,16 @@ test "the engine hears who was put somewhere, however near that is, and who went
             l.ticks(2)?
             assert (l.set.stage.news.people[0].at.z + 0.2).abs() < 1.0e-4 && l.set.stage.news.people[0].placed == placed
             assert !l.set.stage.news.stood
+
+            // Nobody is put anywhere when the files of the game are read again and all goes on.
+            let keep = l.ask("engine_save", "")?
+            l.set.stage.news.people[0].placed = false
+            let _ = l.ask("engine_begin", "{\"seed\":1,\"keep\":$keep}")?
+            l.ticks(1)?
+            assert (l.set.stage.news.people[0].at.z + 0.2).abs() < 1.0e-4 && !l.set.stage.news.people[0].placed && !l.set.stage.news.stood
+            let _ = l.ask("engine_begin", "{\"seed\":1,\"anew\":true}")?
+            l.ticks(1)?
+            assert l.set.stage.news.people[0].placed && l.set.stage.news.stood
         }
     }
 }

@@ -1026,10 +1026,15 @@ export class World {
     host.put(this.number(t), t.at, t.turn, placed)
     if (!placed && this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still") takeAlong(this, t, was, riders)
   }
-  /** Tells the engine, which has all things as the place put them, how they are in a state that goes on. */
-  resettle(): void {
+  /** Everyone and everything was put where they are now. */
+  private allPlaced(): void { for (const x of [...this.s.people, ...this.s.things]) this.placed.add(x.name) }
+  /**
+   * Tells the engine, which has all things as the place put them, how they are in a state that goes on. They are `placed` there when that state is a
+   * saved one, and not when the files of the game changed around them.
+   */
+  resettle(placed: boolean): void {
     this.fillHands()
-    for (const x of [...this.s.people, ...this.s.things]) this.placed.add(x.name)
+    if (placed) this.allPlaced()
     for (const p of this.s.removed) host.away(p.slot)
     for (const t of this.s.things) {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
@@ -1435,6 +1440,8 @@ export class World {
   private fillHands(): void { for (const p of [this.s.player, ...this.s.people]) for (const name of p.items) host.hold(this.numberOf(name), p === this.s.player ? 1 : p.slot + 2) }
   /** Begins: `start` rules, and the first poses. */
   begin(): void {
+    this.allPlaced()
+    host.stand(this.s.player.at, true)
     this.fillHands()
     beginCamera(this)
     for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }

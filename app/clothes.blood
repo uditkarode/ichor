@@ -213,8 +213,25 @@ test "what touches a new garment comes with it, and a cap has nothing to do with
     assert taken_over(points, on, on) == []
 }
 
+/// One file with all the clips that people need, in which they stand still for a second.
+priv fn write_still_clips(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b: Vec<u8> = []
+    for x in [0.0f32, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] { b.push_u32_le(x.to_bits()) }
+    let says = "\"extras\":{\"for\":\"all\",\"does\":\"stands still\",\"speed\":0,\"loops\":true,\"contacts\":{\"left\":[[0,1]],\"right\":[[0,1]]}}"
+    let moves = std.text.join(["{\"name\":\"${l[0]}\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}],\"samplers\":[{\"input\":0,\"output\":1}],$says}" for l in ichor.people.needed_clips()], ",")
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write("$folder/still.bin", b)?
+    std.sys.Fs.write("$folder/still.gltf", std.bytes.of_str(std.text.join([
+        "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"Root\"}],\"buffers\":[{\"uri\":\"still.bin\",\"byteLength\":32}]"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"byteLength\":24}]"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]},{\"bufferView\":1,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}]"
+        "\"animations\":[$moves]}"
+    ], ",")))?
+}
+
 /// The files of a small world with the plain bodies Ann and Bea, whose solid is taken away, and two garments of the engine.
 priv fn write_two(garments: [(str, str)]) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    write_still_clips("/people/clips")?
     ichor.people.write_plain_body("/people/Ann", "Ann")?
     ichor.people.write_plain_body("/people/Bea", "Bea")?
     // The last node of the scene in Bea's file is the solid.

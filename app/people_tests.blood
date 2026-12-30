@@ -236,11 +236,12 @@ test "a stance has the arms of someone who walks, and goes when it is over" {
 
 test "a clip of a game is done once over the pose, and a stance out of one goes on as far as they get" {
     let cast = with_clips()?
-    assert cast.done_by(0, "salute") == .Some(3) && cast.done_by(0, "bow") is .None && cast.stance(0, "bow") is .None
+    let .Some(salute) = cast.done_by(0, "salute") else { std.test.fail_msg("there is no such clip"); return }
+    assert cast.moves[salute].clip.name == "salute" && cast.done_by(0, "bow") is .None && cast.stance(0, "bow") is .None
     let a = ichor.people.Actor.new(cast, 0, 1)
     let hand: Vec<f32> = []
     for n in 0..120 {
-        a.now.act = if n >= 10 && n < 70 { .Some(ichor.people.Act { deed: .Play, since: (n - 10).to_f32() * TICK, seconds: 1.0, clip: 3 }) } else { .None }
+        a.now.act = if n >= 10 && n < 70 { .Some(ichor.people.Act { deed: .Play, since: (n - 10).to_f32() * TICK, seconds: 1.0, clip: salute }) } else { .None }
         hand.push(height_of(cast, a.step(cast, FAR_AWAY, TICK, { _ => .Some(0.0) }), "rightHand"))
     }
     assert hand[40] > hand[5] + 0.15 && (hand[115] - hand[5]).abs() < 0.03

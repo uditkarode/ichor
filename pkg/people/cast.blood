@@ -147,19 +147,21 @@ priv fn Kind.lacks(k: Kind, names: [str]) -> ichor.scene.BadFile {
     ichor.scene.BadFile { path: k.name.clone(), why: "it needs clips for ${match k.moves { .Woman => "a woman", .Man => "a man", .All => "everybody" }} that are not there: ${std.text.join([n.clone() for n in names], ", ")}. They come with the people of the library, in assets/people/clips" }
 }
 
-/// Refuses someone for whom a clip is not there that the engine plays by its name.
-pub fn Cast.check(c: Cast, kind: u64) fails { ichor.scene.BadFile } {
-    let missing: Vec<str> = []
-    // Of these lists one is enough.
+/// The clips that the engine plays by their names. Of each list someone needs one.
+pub fn needed_clips() -> Vec<Vec<str>> {
     let lists = [clips_for(d) for d in [Doing.Stand, .Talk, .Listen, .Phone, .Drink]]
-    lists.push([n.clone() for n in ON_CHAIRS])
-    lists.push([n.clone() for n in AT_TABLES])
-    for l in lists { if c.some(kind, l).len() == 0 { missing.push(l[0].clone()) } }
+    for l in [ON_CHAIRS[..], AT_TABLES[..], WALKS[..]] { lists.push([n.clone() for n in l]) }
     let names: Vec<str> = [d.1.clip() for d in DEEDS if d.1.clip() != ""]
     for n in STANCES { names.push("stance_$n") }
-    for n in ["act_crouch", "act_pull_up", "stance_float", "walk_fast_01"] { names.push(n.clone()) }
+    for n in ["act_crouch", "act_pull_up", "stance_float", "walk_fast_01", "run_neutral"] { names.push(n.clone()) }
     for sort in ["pistol", "rifle"] { for n in ["stance_aim", "act_shoot", "act_reload"] { names.push("${n}_$sort") } }
-    for n in names { if c.find(kind, n) is .None { missing.push(n.clone()) } }
+    for n in names { lists.push([n.clone()]) }
+    lists
+}
+
+/// Refuses someone for whom a clip is not there that the engine plays by its name.
+pub fn Cast.check(c: Cast, kind: u64) fails { ichor.scene.BadFile } {
+    let missing = [l[0].clone() for l in needed_clips() if c.some(kind, l).len() == 0]
     if missing.len() > 0 { fail c.kinds[kind].lacks(missing) }
 }
 

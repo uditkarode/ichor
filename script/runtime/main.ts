@@ -803,8 +803,8 @@ function goOn(w: World, kept: Kept | null): void {
   const { cutscenes, dialogues } = w.files
   if (s.cutscene && !cutscenes.has(s.cutscene.name)) s.cutscene = null
   if (s.talk && !(s.talk.step in (dialogues.get(s.talk.name)?.steps ?? {}) && w.person(s.talk.with))) s.talk = null
-  w.resettle()
-  if (!kept) host.stand(s.player.at, true)
+  w.resettle(kept !== null)
+  if (!kept) host.stand(s.player.at)
   for (const t of s.things) {
     if (t.falls && w.kindOf(t).body === "loose" && !t.gone && !t.holder) host.push(t.slot, t.falls)
     delete t.falls
@@ -868,7 +868,7 @@ function fresh(seed: number): WorldState {
     host.model(i, t.model)
     host.body(i, brought.has(t.name) ? 0 : t.body === "still" ? 1 : t.body === "loose" ? 2 : 3)
   })
-  host.stand(s.player.at, true)
+  host.stand(s.player.at)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
   host.music(def.music ?? null, 1, SOFT)
   return s
@@ -912,7 +912,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
   to.player = { ...to.player, ...from.player }
   for (const p of [to.player, ...to.people]) p.items = p.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name))
-  host.stand(to.player.at, true)
+  host.stand(to.player.at, kept !== null)
   // What is not there in these files any more is nobody's aim, and no event waits for it.
   const there = new Set(["player", ...to.things.map(t => t.name), ...to.people.map(p => p.name)])
   for (const p of [to.player, ...to.people]) { mended(p, there, to.time); p.clothes = keptClothes(files, p, ready[p.kind] ?? []) }
