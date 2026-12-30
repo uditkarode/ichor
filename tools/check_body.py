@@ -27,7 +27,7 @@ def check(path, height=None):
         "materials": figure_told.materials(model, told), "face": {x: list(dict.fromkeys(name for _, name in binds)) for x, binds in told.face.items()},
         "moves_with": figure_told.carried(told), "lacks": figure_told.lacking(model, told), "source": told.source, "license": told.license,
         "next": f"ichor add character {path} name=NAME",
-    }  # fmt: skip
+    } | ({"notes": model.left_out} if model.left_out else {})  # fmt: skip
 
 
 def main():

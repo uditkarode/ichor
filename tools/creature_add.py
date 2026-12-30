@@ -99,7 +99,8 @@ def add(source, game, name, height=None):
         if e.file:
             e.has = shown(figure_read.read(source), clips, out, name, path) | e.has
         raise
-    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **answer, "license": told.license, "sheet": str(out / f"{name}.png"), "use": f'figure: "{name}"', "more": "ichor help animals"}
+    notes = {"notes": model.left_out} if model.left_out else {}
+    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **answer, **notes, "license": told.license, "sheet": str(out / f"{name}.png"), "use": f'figure: "{name}"', "more": "ichor help animals"}
 
 
 def shown(model, clips, out, name, path):

@@ -253,6 +253,19 @@ def other_ways(t):
     assert facts["hips"] == 0 and g["nodes"][0]["name"].endswith(" back")
 
 
+def left_out(t):
+    """What a model has that its figure goes without is told."""
+    assert "notes" not in t.says(TOLD)
+    data = t.path.read_bytes()
+    long = int.from_bytes(data[12:16], "little")
+    g = json.loads(data[20 : 20 + long])
+    g["meshes"][0]["primitives"].append(g["meshes"][0]["primitives"][0] | {"mode": 1})
+    text = json.dumps(g).encode()
+    text += b" " * (-len(text) % 4)
+    t.path.write_bytes(data[:8] + (len(data) - long + len(text)).to_bytes(4, "little") + len(text).to_bytes(4, "little") + data[16:20] + text + data[20 + long :])
+    assert t.says(TOLD)["notes"] == ["boxes.glb: left out lines and points of 1 mesh: skin. They have no surface"]
+
+
 def lent(t):
     """The paws of a borrower are turned as those of the other animal, also when its trunk has to be turned for its shoulders."""
     assert t.says(but("clips", "Take 003", to={"does": "sniff", "loops": False}))["ok"]
@@ -272,7 +285,7 @@ def lent(t):
 
 
 def main():
-    for check in (first_time, whole, one_missing, wrong, other_ways, lent):
+    for check in (first_time, whole, one_missing, wrong, other_ways, left_out, lent):
         with tempfile.TemporaryDirectory() as folder:
             check(Trial(pathlib.Path(folder)))
         print("ok", check.__name__, flush=True)

@@ -10,6 +10,7 @@ Run it with: uv run tools/test_bodies.py [NAME OF A TEST ...]
 """
 import argparse
 import copy
+import io
 import json
 import pathlib
 import shutil
@@ -27,6 +28,7 @@ import add_clip
 import bvh
 import check_body
 import figure_motion as motion
+import figure_read
 import clip_says
 import licenses
 from figure_bones import MORE, REQUIRED
@@ -114,6 +116,17 @@ class Body:
 
     def node(self, name):
         return next(n for n in self.g["nodes"] if n["name"] == name)
+
+    def texture(self, color, coordinates=0, **more):
+        """A small picture of one color, as a material names it."""
+        out = io.BytesIO()
+        Image.new("RGB", (4, 4), color).save(out, "PNG")
+        self.data += bytes(-len(self.data) % 4)
+        self.g["bufferViews"].append({"buffer": 0, "byteOffset": len(self.data), "byteLength": len(out.getvalue())})
+        self.data += out.getvalue()
+        self.g.setdefault("images", []).append({"bufferView": len(self.g["bufferViews"]) - 1, "mimeType": "image/png"})
+        self.g.setdefault("textures", []).append({"source": len(self.g["images"]) - 1})
+        return {"index": len(self.g["textures"]) - 1, "texCoord": coordinates} | more
 
     def clip(self, name, moves, seconds=1.0, extras=None):
         """Adds a clip that turns bones or moves the hips. `moves` has a function of the share of the time for each."""
@@ -421,6 +434,68 @@ class Bodies(Case):
         table.write_text(json.dumps({"#ff0000": {"is": "hair", "runs": "v"}, "#00ff00": {"is": "skin"}}))
         self.add(self.folder / "man.glb")
         self.assertEqual(sorted({m["extras"]["layer"] for m in self.figure()[0]["materials"]}), ["cloth", "eyes", "hair", "skin"])
+
+
+class Models(Case):
+    """What is read out of a file, and what is left out of it."""
+
+    def read(self, body):
+        return figure_read.read(body.write(self.folder / "man.glb", SAID))
+
+    def looks(self, **more):
+        """The materials of a body whose first one has these fields, with a second set of texture coordinates."""
+        body = Body()
+        for p in body.g["meshes"][0]["primitives"]:
+            n = body.g["accessors"][p["attributes"]["POSITION"]]["count"]
+            p["attributes"]["TEXCOORD_1"] = body.numbers(np.full((n, 2), 0.25), "VEC2")
+        body.g["materials"][0] |= {k: f(body) for k, f in more.items()}
+        return self.read(body)
+
+    def test_a_relief_is_as_high_as_its_scale_says(self):
+        color = (178, 128, 220)
+        plain, twice = (np.asarray(self.looks(normalTexture=lambda b, s=s: b.texture(color, **s)).looks[0].normal.convert("RGB"))[0, 0] / 127.5 - 1 for s in ({}, {"scale": 2.0}))
+        np.testing.assert_allclose(plain, np.array(color) / 127.5 - 1, atol=1e-6)
+        self.assertAlmostEqual(twice[0] / twice[2], 2 * plain[0] / plain[2], delta=0.03)
+        self.assertAlmostEqual(np.linalg.norm(twice), 1, delta=0.01)
+
+    def test_pictures_that_lie_elsewhere_are_left_out(self):
+        rough = lambda b: {"baseColorTexture": b.texture((9, 9, 9)), "metallicRoughnessTexture": b.texture((0, 51, 102), 1), "metallicFactor": 0.5}
+        out = self.looks(pbrMetallicRoughness=rough, normalTexture=lambda b: b.texture((128, 128, 255), extensions={"KHR_texture_transform": {"scale": [2, 2]}}), emissiveTexture=lambda b: b.texture((255, 0, 0), 1), emissiveFactor=lambda b: [1, 1, 1])
+        look = out.looks[0]
+        self.assertEqual((look.normal, look.rough, look.metal, look.emissive, look.glow), (None, None, None, None, [0, 0, 0]))
+        self.assertAlmostEqual(look.roughness, 0.2)
+        self.assertAlmostEqual(look.metallic, 0.2)
+        self.assertEqual([x.split(" of 1 material: skin. ")[0] for x in out.left_out], [f"man.glb: left out the picture of the {k}" for k in ("metal and roughness", "relief", "glow")])
+        self.assertIn("so the mean of it is everywhere", out.left_out[0])
+        self.assertEqual(self.looks(pbrMetallicRoughness=lambda b: {"baseColorTexture": b.texture((9, 9, 9))}, normalTexture=lambda b: b.texture((128, 128, 255))).left_out, [])
+
+    def test_the_first_picture_says_where_all_lie(self):
+        out = self.looks(normalTexture=lambda b: b.texture((128, 128, 255), 1))
+        self.assertEqual((out.left_out, np.ptp(out.parts[0].uv), np.ptp(out.parts[1].uv)), ([], 0, 1))
+
+    def test_what_is_left_out_is_told(self):
+        self.assertNotIn("notes", self.check())
+        body = Body()
+        parts = body.g["meshes"][0]["primitives"]
+        for k in (0, 2):
+            body.g["materials"][k]["occlusionTexture"] = body.texture((200, 200, 200))
+        parts[0]["targets"] = [{"POSITION": body.numbers(np.zeros((3, 3)), "VEC3")}]
+        parts += [parts[1] | {"mode": 1}, parts[1] | {"indices": body.numbers(np.array([0, 1, 9999]), "SCALAR", 5125)}, parts[1] | {"indices": body.numbers(np.array([0]), "SCALAR", 5125)}]
+        said = SAID | {"face": dict.fromkeys(SAID["face"])}
+        notes = self.check(body, said)["notes"]
+        self.assertEqual(notes, [
+            "man.glb: left out the occlusion of 2 materials: skin, shirt. The engine finds itself how much light gets where",
+            "man.glb: left out damaged shapes: 1 blend shape: body.shut. They have another number of corners than their mesh",
+            "man.glb: left out lines and points of 1 mesh: body. They have no surface",
+            "man.glb: left out damaged parts of 1 mesh: body. Their triangles have corners that are not there",
+            "man.glb: left out empty parts of 1 mesh: body. They have no corners or no triangles",
+        ])  # fmt: skip
+        self.assertEqual(self.add(self.folder / "man.glb")["notes"], notes)
+
+    def test_pictures_need_the_coordinates_that_they_name(self):
+        body = Body()
+        body.g["materials"][2]["pbrMetallicRoughness"]["baseColorTexture"] = body.texture((9, 9, 9), 1)
+        self.refused(lambda: self.read(body), 'the mesh "body" in man.glb has no TEXCOORD_1', 'its material "shirt"')
 
 
 SALUTE = {("rightUpperArm", "rotation"): lambda t: Rotation.from_euler("z", 40 * np.sin(np.pi * t), degrees=True).as_quat()}

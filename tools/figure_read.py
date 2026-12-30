@@ -41,10 +41,12 @@ class Refused(Exception):
 class Look:
     """A material. Pictures are of Pillow, or None. `rough` and `metal` are pictures with one channel. `runs` is the way of the hair on
     it in the layout of its texture, in radians from u towards the top, or a picture of such ways, and `extras` what the file says beside
-    the fields of glTF."""
+    the fields of glTF. All pictures lie on the mesh by the texture coordinates of the number `uv_set`, after what `moves` does to them.
+    `uv_set` is None without a picture."""
 
     def __init__(self, name):
         self.name, self.color, self.roughness, self.metallic, self.glow = name, [1.0, 1.0, 1.0, 1.0], 1.0, 1.0, [0.0, 0.0, 0.0]
+        self.uv_set = self.moves = None
         self.base = self.normal = self.rough = self.metal = self.emissive = self.runs = None
         self.alpha, self.cutoff, self.two_sided, self.passes, self.passes_by_picture, self.extras = "OPAQUE", 0.5, False, 0.0, False, {}
 
@@ -65,8 +67,8 @@ class Model:
         self.names, self.parents, self.local, self.parts, self.looks = [], [], [], [], []
         # Bones that always point at another one.
         self.aims = {}
-        # Pictures that can't be read.
-        self.missing = []
+        # Pictures that can't be read, and a line for each kind of thing in the file that the model does without.
+        self.missing, self.left_out = [], []
 
     def place(self):
         """Where each node is in the world, for nodes in any order."""
@@ -134,7 +136,20 @@ class GltfFile:
         else:
             text = raw
         self.g = json.loads(text.decode("utf-8", "replace"))
-        self.buffers, self.views, self.pictures, self.missing = {}, {}, {}, []
+        self.buffers, self.views, self.pictures, self.missing, self.left = {}, {}, {}, [], {}
+
+    def leave(self, what, kind, name, why):
+        """Notes what a material or a mesh has to do without."""
+        self.left.setdefault((what, kind, why), {})[name] = True
+
+    def left_out(self):
+        """A line for each kind of thing that was left out, with how many had it."""
+        out = []
+        for (what, kind, why), names in self.left.items():
+            many = {"mesh": "meshes"}.get(kind, f"{kind}s") if len(names) > 1 else kind
+            shown = ", ".join(list(names)[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+            out.append(f"{self.path.name}: left out {what} {len(names)} {many}: {shown}. {why}")
+        return out
 
     def uri(self, uri):
         if uri.startswith("data:"):
@@ -248,40 +263,74 @@ def factors(x, count):
     return out
 
 
+def place_of(t):
+    """Where a picture of a material lies: the number of its texture coordinates, and what a KHR_texture_transform does to them."""
+    moves = t.get("extensions", {}).get("KHR_texture_transform") or {}
+    offset, scale = factors(moves.get("offset", [0, 0]), 2), factors(moves.get("scale", [1, 1]), 2)
+    return int(moves.get("texCoord", t.get("texCoord", 0))), *offset, *scale, float(moves.get("rotation", 0.0))
+
+
+def raised(img, by):
+    """A picture of a relief that is so many times as high."""
+    if img is None or by == 1:
+        return img
+    n = (np.asarray(img.convert("RGB"), np.float32) / 127.5 - 1) * [by, by, 1]
+    n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-9)
+    return Image.fromarray(np.round((n + 1) * 127.5).astype(np.uint8))
+
+
+def mean(img):
+    return float(np.asarray(img, np.float32).mean()) / 255
+
+
 def look_of(f, m, i):
     out = Look(str(m.get("name") or f"material_{i}"))
-    more = m.get("extensions", {})
-    shown = lambda t: f.picture(t["index"]) if t else None
-    p = m.get("pbrMetallicRoughness", {})
-    out.color = factors(p.get("baseColorFactor", [1, 1, 1, 1]), 4)
-    out.base = shown(p.get("baseColorTexture"))
-    out.roughness, out.metallic = factors([p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0)], 2)
-    both = shown(p.get("metallicRoughnessTexture"))
-    out.rough, out.metal = channel(both, "G"), channel(both, "B")
-    if "KHR_materials_pbrSpecularGlossiness" in more:
-        x = more["KHR_materials_pbrSpecularGlossiness"]
-        out.color, out.base = factors(x.get("diffuseFactor", [1, 1, 1, 1]), 4), shown(x.get("diffuseTexture"))
-        out.roughness, out.metallic = 1.0 - float(x.get("glossinessFactor", 1.0)), 0.0
-        gloss = shown(x.get("specularGlossinessTexture"))
-        if gloss is not None:
-            out.rough, out.roughness = ImageOps.invert(channel(gloss, "A")), 1.0
+    more, p = m.get("extensions", {}), m.get("pbrMetallicRoughness", {})
+    old, along = more.get("KHR_materials_pbrSpecularGlossiness"), more.get("KHR_materials_anisotropy", {})
+    # The first of the pictures that a material has says where all of them lie on the mesh.
+    pictures = {
+        "color": p.get("baseColorTexture") if old is None else old.get("diffuseTexture"), "metal and roughness": p.get("metallicRoughnessTexture") if old is None else old.get("specularGlossinessTexture"),
+        "relief": m.get("normalTexture"), "glow": m.get("emissiveTexture"), "way of the hair": along.get("anisotropyTexture"),
+    }  # fmt: skip
+    first = next((t for t in pictures.values() if t), None)
+    if first:
+        out.uv_set, out.moves = place_of(first)[0], first.get("extensions", {}).get("KHR_texture_transform")
+    apart = {k for k, t in pictures.items() if t and place_of(t) != place_of(first)}
+    then = {"metal and roughness": ", so the mean of it is everywhere", "glow": ", so nothing glows"}
+    for k in pictures:
+        if k in apart:
+            f.leave(f"the picture of the {k} of", "material", out.name, f"It lies elsewhere on the mesh than the first picture of its material{then.get(k, '')}. Bake both to one UV map")
+    if m.get("occlusionTexture"):
+        f.leave("the occlusion of", "material", out.name, "The engine finds itself how much light gets where")
+    shown = lambda k: f.picture(pictures[k]["index"]) if pictures[k] else None
+    lying = lambda k: shown(k) if k not in apart else None
+    out.base, both = shown("color"), shown("metal and roughness")
+    if old is None:
+        out.color = factors(p.get("baseColorFactor", [1, 1, 1, 1]), 4)
+        out.roughness, out.metallic = factors([p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0)], 2)
+        out.rough, out.metal = channel(both, "G"), channel(both, "B")
+    else:
+        out.color = factors(old.get("diffuseFactor", [1, 1, 1, 1]), 4)
+        out.roughness, out.metallic = 1.0 - float(old.get("glossinessFactor", 1.0)), 0.0
+        if both is not None:
+            out.rough, out.roughness = ImageOps.invert(channel(both, "A")), 1.0
+    if both is not None and "metal and roughness" in apart:
+        out.roughness, out.metallic = out.roughness * mean(out.rough), out.metallic * (mean(out.metal) if out.metal is not None else 1.0)
+        out.rough = out.metal = None
     if "KHR_materials_anisotropy" in more:
-        x = more["KHR_materials_anisotropy"]
-        out.runs = float(x.get("anisotropyRotation", 0.0))
-        if (ways := shown(x.get("anisotropyTexture"))) is not None:
+        out.runs = float(along.get("anisotropyRotation", 0.0))
+        if (ways := lying("way of the hair")) is not None:
             a = np.asarray(ways.convert("RGB"), np.float32) / 127.5 - 1
             out.runs = out.runs + np.arctan2(a[..., 1], a[..., 0])
     through = more.get("KHR_materials_transmission", {})
     out.passes, out.passes_by_picture = float(through.get("transmissionFactor", 0.0)), "transmissionTexture" in through
-    out.normal = shown(m.get("normalTexture"))
-    out.emissive, out.glow = shown(m.get("emissiveTexture")), factors(m.get("emissiveFactor", [0, 0, 0]), 3)
+    out.normal = raised(lying("relief"), float((m.get("normalTexture") or {}).get("scale", 1.0)))
+    out.emissive, out.glow = lying("glow"), factors(m.get("emissiveFactor", [0, 0, 0]), 3)
     strength = float(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0))
-    out.glow = [x * strength for x in out.glow]
+    out.glow = [x * strength for x in out.glow] if "glow" not in apart else [0.0, 0.0, 0.0]
     out.alpha, out.cutoff, out.two_sided = m.get("alphaMode", "OPAQUE"), float(m.get("alphaCutoff", 0.5)), bool(m.get("doubleSided", False))
     if out.alpha not in ("OPAQUE", "MASK", "BLEND"):
         raise ValueError(f"alphaMode is {out.alpha!r}")
-    out.moves = (p.get("baseColorTexture") or {}).get("extensions", {}).get("KHR_texture_transform")
-    out.uv_set = (out.moves or {}).get("texCoord", (p.get("baseColorTexture") or {}).get("texCoord", 0))
     out.extras = m["extras"] if isinstance(m.get("extras"), dict) else {}
     return out
 
@@ -348,21 +397,29 @@ def read_gltf(path):
         skin = g["skins"][n["skin"]] if "skin" in n else None
         for p in m["primitives"]:
             if p.get("mode", 4) not in (4, 5, 6):
+                f.leave("lines and points of", "mesh", out.names[i], "They have no surface")
                 continue
             packed, tris = draco(f, p) if "KHR_draco_mesh_compression" in p.get("extensions", {}) else ({}, None)
             get = lambda name, whole=False: packed[name] if name in packed else f.numbers(p["attributes"][name], whole) if name in p["attributes"] else None
             pos = get("POSITION")
             if pos is None or len(pos) == 0:
+                f.leave("empty parts of", "mesh", out.names[i], "They have no corners or no triangles")
                 continue
             if tris is None:
                 index = f.numbers(p["indices"], True)[:, 0].astype(np.int64) if "indices" in p else np.arange(len(pos))
                 tris = listed(index, p.get("mode", 4))
-            if len(tris) == 0 or tris.max() >= len(pos):
+            if len(tris) == 0:
+                f.leave("empty parts of", "mesh", out.names[i], "They have no corners or no triangles")
+                continue
+            if tris.max() >= len(pos):
+                f.leave("damaged parts of", "mesh", out.names[i], "Their triangles have corners that are not there")
                 continue
             look = p.get("material")
             made = out.looks[look] if look is not None else None
-            uv = get(f"TEXCOORD_{getattr(made, 'uv_set', 0)}")
-            uv = moved(uv if uv is not None else get("TEXCOORD_0"), getattr(made, "moves", None))
+            of = made.uv_set if made else None
+            uv = moved(get(f"TEXCOORD_{of or 0}"), made.moves if made else None)
+            if uv is None and of is not None:
+                raise Refused(f'the mesh "{out.names[i]}" in {path.name} has no TEXCOORD_{of}, by which the pictures of its material "{made.name}" lie on it. Give it texture coordinates (a UV map in Blender), or take the pictures out of the material')
             part = Part(out.names[i], i, look, pos.astype(float), tris, get("NORMAL"), uv, get("COLOR_0"))
             if skin:
                 sets = [k for k in range(4) if f"JOINTS_{k}" in p["attributes"]]
@@ -381,15 +438,17 @@ def read_gltf(path):
                     part.inverse = {int(j): inverse[k] for k, j in enumerate(nodes_of)}
             for k, t in enumerate(p.get("targets", [])):
                 if "POSITION" in t:
-                    by = f.numbers(t["POSITION"])
-                    if by.shape == pos.shape and np.abs(by).max() > 0:
-                        name = str(names[k]) if k < len(names) else f"shape_{k}"
+                    by, name = f.numbers(t["POSITION"]), str(names[k]) if k < len(names) else f"shape_{k}"
+                    if by.shape != pos.shape:
+                        f.leave("damaged shapes:", "blend shape", f"{out.names[i]}.{name}", "They have another number of corners than their mesh")
+                    elif np.abs(by).max() > 0:
                         part.morphs[name], part.order[name] = by.astype(float), k
             wide = ((part.pos, (3,)), (part.nor, (3,)), (part.uv, (2,)), (part.color, (3, 4)), (part.joints, (4, 8, 12, 16)), (part.weights, (4, 8, 12, 16)))
             if any(a is not None and (len(a) != len(pos) or a.shape[1] not in widths) for a, widths in wide) or tris.min() < 0 or not np.isfinite(pos).all():
                 raise ValueError(f"the numbers of the mesh {part.name} do not fit each other")
             out.parts.append(part)
     out.missing += dict.fromkeys(f.missing)
+    out.left_out = f.left_out()
     return out
 
 

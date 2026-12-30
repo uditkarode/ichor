@@ -79,7 +79,7 @@ def add(args):
         "ok": True, "name": args.name, "file": str(file), "person": told.person, "height": round(fitted.body.height, 2), "triangles": dict(zip(("near", "middle", "far"), counts)),
         "foot_slide_cm": round(slides, 1), "materials": figure_told.materials(model, told), "face_moves": face, "moves_with": figure_told.carried(told), "lacks": figure_told.lacking(model, told),
         "source": told.source, "license": told.license, "sheet": str(sheet), "use": f'figure: "{args.name}"',
-    }  # fmt: skip
+    } | ({"notes": model.left_out} if model.left_out else {})  # fmt: skip
 
 
 def main():
