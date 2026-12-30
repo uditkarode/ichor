@@ -205,3 +205,13 @@ test "a prop is refused when its file has what only a scene or a game can use" {
     let why = try { let _ = s.add_props("list.txt", "p")?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert why.contains("its scene has start")
 } }
+
+test "what a node says about an object is about the mesh that it has" { provide { std.sys.MemFs } {
+    let s = told_scene("{\"name\":\"stone\",\"mesh\":0,\"extras\":{\"kg\":4}},{\"name\":\"floor\",\"mesh\":0}", WOODEN)?
+    assert s.objects.len() == 2 && s.objects.any(|o| o.name == "stone" && o.kg == 4.0)
+    assert refused("{\"name\":\"stone\",\"extras\":{\"kg\":4}},{\"name\":\"floor\",\"mesh\":0}", WOODEN)?.contains("it has kg, and there is no mesh at it or below it")
+    let lid = "\"nodes\":[{\"name\":\"chest\",\"children\":[1],\"extras\":{\"loose\":true,\"kg\":5}},{\"name\":\"lid\",\"mesh\":0,\"extras\":{\"kg\":3}}]"
+    assert why_not("\"nodes\":[{\"mesh\":0}]", lid)?.contains("it has kg, and it is a part of \"chest\"")
+    let fine = why_not("\"nodes\":[{\"mesh\":0}]", lid.replace("{\"kg\":3}", "{\"vessel\":true}"))?
+    if fine != "1" { std.test.fail_msg(fine) }
+} }

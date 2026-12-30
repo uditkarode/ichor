@@ -150,6 +150,46 @@ priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
     .None
 }
 
+/// Whether a node makes one object of all that is below it, wherever it is.
+priv fn is_whole(e: GNodeExtras) -> bool { e.is != "" || e.loose || e.table || e.alive is .Some(_) || e.seat is .Some(_) || e.wheel is .Some(_) }
+
+/// Whether it does so where nothing above it makes one: these are facts about an object, and none is meant but itself.
+priv fn tells_of_whole(e: GNodeExtras) -> bool { e.kg != 0.0 || e.made_of != "" || e.vessel }
+
+/// The names of the fields of a node that are about an object.
+priv fn object_facts(e: GNodeExtras) -> Vec<str> {
+    [x.0.clone() for x in [("is", e.is != ""), ("loose", e.loose), ("table", e.table), ("seat", e.seat is .Some(_)), ("alive", e.alive is .Some(_)), ("wheel", e.wheel is .Some(_)), ("kg", e.kg != 0.0), ("made_of", e.made_of != ""), ("vessel", e.vessel)] if x.1]
+}
+
+/// For each node the one above it that makes one object of it and others.
+priv fn wholes_above(g: GFile) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = std.Vec.filled(g.nodes.len(), Option<u64>.None)
+    let below: Vec<bool> = std.Vec.filled(g.nodes.len(), false)
+    for n in g.nodes { for c in n.children { below[c] = true } }
+    let todo: Vec<(u64, Option<u64>)> = [(i, Option<u64>.None) for i in 0..g.nodes.len() if !below[i]]
+    while (try todo.pop()).ok() is .Some((i, above)) {
+        out[i] = above
+        let whole = above
+        if g.nodes[i].extras is .Some(e) { if is_whole(e) || (above is .None && tells_of_whole(e)) { whole = .Some(i) } }
+        for c in g.nodes[i].children { todo.push((c, whole)) }
+    }
+    out
+}
+
+/// Whether there is a mesh at a node or below it.
+priv fn has_mesh(g: GFile, node: u64) -> bool { g.nodes[node].mesh is .Some(_) || g.nodes[node].children.any(|c| has_mesh(g, c)) }
+
+/// What is wrong with the place of what a node says about an object, if something is.
+priv fn wrong_place(g: GFile, i: u64, e: GNodeExtras, above: Option<u64>) -> Option<str> {
+    let facts = object_facts(e)
+    if facts.len() > 0 && !e.hidden && !has_mesh(g, i) { return .Some("it has ${std.text.join(facts, " and ")}, and there is no mesh at it or below it. Give that to the node that has the mesh") }
+    if above is .Some(w) { if !is_whole(e) {
+        let lost = [f.clone() for f in facts if f != "vessel" || g.nodes[i].mesh is .None]
+        if lost.len() > 0 { return .Some("it has ${std.text.join(lost, " and ")}, and it is a part of \"${g.nodes[w].name}\", which is one thing with all that is below it. Say it there") }
+    } }
+    .None
+}
+
 /// Whether a node, or one below it, has a mesh with a curtain.
 priv fn has_curtain(g: GFile, node: u64) -> bool {
     if g.nodes[node].mesh is .Some(m) { for p in g.meshes[m].primitives { if p.material is .Some(x) { if matter_of(g.materials[x]) == .Curtain { return true } } } }
@@ -169,9 +209,11 @@ priv fn wrong_held(g: GFile, p: GPrimitive) -> Option<str> {
 
 /// Refuses a file whose nodes say something that nobody can follow.
 fn check_told(g: GFile, path: str) fails { BadFile } {
+    let above = wholes_above(g)
     for i in 0..g.nodes.len() {
         let .Some(e) = g.nodes[i].extras else { continue }
         let why = wrong_node(g, i, e)
+        if why is .None { why = wrong_place(g, i, e, above[i]) }
         if why is .None && e.lit != "" && !has_curtain(g, i) { why = .Some("it is lit, and below it is no material that says is: curtain") }
         if why is .Some(why) { fail BadFile { path: path.clone(), why: "node \"${g.nodes[i].name}\" (number $i): $why" } }
     }
@@ -203,7 +245,7 @@ fn Scene.told_by(mut s: Scene, node: u64, e: GNodeExtras, world: math.Transform,
     if e.wind is .Some(w) { out.wind = s.add_wind(w, world) }
     if Solidity.read(e.solid) is .Some(x) { out.solid = .Some(x) }
     for k in 0..LITS.len() { if LITS[k] == e.lit { out.lit = k + 1 } }
-    if e.is != "" || e.loose || e.table || e.alive is .Some(_) || e.seat is .Some(_) || e.wheel is .Some(_) { out.whole = .Some(node) }
+    if is_whole(e) || (above.whole is .None && tells_of_whole(e)) { out.whole = .Some(node) }
     out
 }
 
