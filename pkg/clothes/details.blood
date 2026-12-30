@@ -212,9 +212,12 @@ fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<math.Ve
             let angle = std.f32.atan2(turn, o.dot(u))
             let n = if m.level.round > 2 { std.f32.ceil(angle / 0.45).to_u64() } else { 1 }
             for i in 0..=n {
+                let (edge, inner) = (if i * 2 <= n { before } else { e }, i > 0 && i < n)
+                // What goes on below the next piece ends with its seam.
+                if inner && finishes[edge].ending == .Tongue { continue }
                 let w = angle * i.to_f32() / n.to_f32()
                 let (x, y) = (std.f32.cos(w), std.f32.sin(w))
-                rims.push(Rim { vertex, out: math.Vec2.new(o.x * x - o.y * y, o.x * y + o.y * x), edge: (if i * 2 <= n { before } else { e }).to_u32(), inner: i > 0 && i < n })
+                rims.push(Rim { vertex, out: math.Vec2.new(o.x * x - o.y * y, o.x * y + o.y * x), edge: edge.to_u32(), inner })
             }
         } else {
             rims.push(Rim { vertex, out: o.add(u).normalize_or_zero(), edge: e.to_u32(), inner: false })
