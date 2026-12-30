@@ -572,9 +572,19 @@ pub fn load_model(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoErr
 
 /// The same for a file about which a game states something. Its size and turn stay those of the file.
 pub fn load_model_as(m: FileModel) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let s = Scene.new()
     let o = open_file(m.file, m.said)?
     o.leave_out(m.file, m.hidden)?
+    scene_of(o)
+}
+
+/// The scene in a file of which nobody has stated anything, as near as it can be shown, and what has to be stated before a game takes it.
+pub fn open_as_is(path: str) -> (Scene, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_to_look(path)?
+    (scene_of(o), [x.clone() for x in o.missing])
+}
+
+priv fn scene_of(o: Opened) -> Scene {
+    let s = Scene.new()
     s.add_opened(o)
     let rigs = move s.rigs
     s.rigs = []

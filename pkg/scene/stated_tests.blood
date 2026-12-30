@@ -233,3 +233,15 @@ test "a scene that says nothing about itself lists what it could say" { provide 
     let less = left_open("a.gltf")?
     assert less.len() == 6 && !less.any(|l| l.starts_with("wind") || l.starts_with("loose"))
 } }
+
+test "a scene that a game refuses can be looked at, with what it has to state" { provide { std.sys.MemFs } {
+    write_square(("{\"normalTexture\":{\"index\":0}}", "{\"name\":\"shade\",\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":0.9}}}"))?
+    let why = try { let _ = load_model("a.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert why.contains("\"shade\"") && why.contains("90 %")
+    let (s, missing) = open_as_is("a.gltf")?
+    assert s.instances.len() == 1 && missing == [why]
+    // What is wrong in it is refused all the same.
+    write_square(("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"mesh\":0,\"extras\":{\"lit\":\"often\"}}]"))?
+    let wrong = try { let _ = open_as_is("a.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert wrong.contains("often")
+} }

@@ -329,8 +329,9 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
     out
 }
 
-priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
-    let s = ichor.scene.load_model(scene)?
+priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let (s, missing) = ichor.scene.open_as_is(scene)?
+    if missing.len() > 0 { std.sys.Stdio.eprintln("This is as near as $scene can be shown. Before a game can take it:\n  ${std.text.join(missing, "\n  ")}") }
     // The scene names its own list, by the path from its file.
     let own = if s.props == "" { "" } else { std.path.normalize(std.path.join(std.path.parent(scene) ?? ".", s.props)) }
     let props_ = list ?? own
