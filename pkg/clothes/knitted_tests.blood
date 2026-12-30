@@ -299,6 +299,7 @@ test "the lower piece of a seam puckers beside the upper one, and lies flat wher
             if at_edge > 0.00005 || beside < 0.0001 { std.test.fail_msg("puckers are $at_edge m high at the seam and $beside m beside it") }
             checked += 1
         }
-        assert checked == 2
+        // Both parts of its head below the armhole, and one side of the seam under the arm.
+        assert checked == 3
     }
 }
