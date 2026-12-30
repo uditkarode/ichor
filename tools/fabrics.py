@@ -39,12 +39,12 @@ Image.MAX_IMAGE_PIXELS = None
 # stitches are, how many quarters it is turned for its warp to stand, how much larger it is made, how much deeper its relief is made, and
 # the share of what is seen that is warp and what tells it from weft: "slopes" that are steep along the warp are weft, a long warp is "held" down
 # at points that are steep all around, and "pile" hides both. Scans show soft yarn flatter than it is, since light goes on inside of it: with
-# these numbers the relief is about half as deep as the yarn is thick.
+# these numbers the relief is about half as deep as the yarn is thick. The ribs of corduroy are so large that light from the side shows them as steep as they are.
 SCANS = {
     "cotton": ("haven", "stretch_poplin", 8, 291.02, 45.0, 0.47, 0, 1.0, 1.9, 0.62, "slopes"),
     "twill": ("haven", "terlenka", 8, 265.71, 45.0, 0.55, 0, 1.0, 1.7, 0.67, "slopes"),
     "fleece": ("haven", "polar_fleece", 4, 273.29, 85.0, 0.0, 0, 1.0, 2.0, 0.5, "pile"),
-    "corduroy": ("haven", "ribbed_corduroy", 8, 266.40, 60.0, 2.35, 0, 1.0, 1.5, 0.5, "pile"),
+    "corduroy": ("haven", "ribbed_corduroy", 8, 266.40, 60.0, 2.35, 0, 1.0, 1.0, 0.5, "pile"),
     "satin": ("haven", "crepe_satin", 8, 263.20, 40.0, 0.50, 0, 1.0, 1.0, 0.92, "held"),
     "linen": ("haven", "rough_linen", 8, 270.71, 60.0, 0.55, 0, 1.0, 1.8, 0.5, "slopes"),
     "leather": ("ambient", "Leather030", 2, 450.0, 300.0, 0.0, 0, 0.3, 0.65, 0.5, "pile"),
