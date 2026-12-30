@@ -48,6 +48,7 @@ fn credits_of(title: str, all: Sources, used: [u64], said: [Credited], own: str,
         if lines.len() > notes { add_part(mut out, p.name, lines) }
     }
     for c in said { licenses.insert(c.license.clone()) }
+    for l in all.licenses_in(own) { licenses.insert(l.clone()) }
     add_part(mut out, "Where the licenses are", ["${l.name}: ${l.url}" for l in all.licenses if licenses.contains(l.name) && l.url != ""])
     for t in texts { add_part(mut out, t.0, [t.1.trim().clone()]) }
     out
@@ -80,9 +81,20 @@ test "credits name what is inside and leave out the rest" {
     // A heading without anything below it is left out, with its note.
     let c = credits_of("Night", all, [2], [], "", [])
     for x in ["THIS GAME", "THINGS", "smaller", "FIGURES", "CC0"] { assert !c.contains(x) }
+    // A license that only the game names has its address too.
+    let c = credits_of("Night", all, [2], [], "chair: \"Chair\" by Bob, CC0", [])
+    assert c.contains("CC0: https://c.0") && c.contains("MIT: https://m.t")
     // Something that names a work of the list is credited with it, once.
     let c = credits_of("Game", all, [], [Credited { what: "a", source: "Van", license: "CC0" }, Credited { what: "b", source: "https://v.w", license: "CC0" }], "", [])
     assert c.split("Van,").len() == 2 && !c.contains("FIGURES")
+}
+
+test "licenses are found in a text by their whole names" {
+    let all = Sources { licenses: [License { name: n.clone(), passes_on: true } for n in ["MIT", "CC0", "CC BY 3.0", "CC BY 4.0", "MIT or public domain"]], parts: [], own: [], sources: [] }
+    assert all.licenses_in("chair: \"Chair\" by Bob, CC BY 4.0, https://a.b\nbell: CC0.") == ["CC BY 4.0", "CC0"]
+    assert all.licenses_in("MIT or public domain") == ["MIT or public domain"]
+    assert all.licenses_in("SUMMIT by MITRE, MIT-0") == [] && all.licenses_in("") == []
+    assert all.licenses_in("(MIT)") == ["MIT"]
 }
 
 test "a line of credits.txt is about the names before its colon" {

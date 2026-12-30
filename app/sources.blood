@@ -55,6 +55,29 @@ fn Sources.of_file(s: Sources, path: str) -> Option<Vec<u64>> {
     }
 }
 
+/// Whether a word goes on with this byte.
+priv fn in_word(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b >= 128 }
+
+/// The licenses of the list whose names are in a text as whole words. The longest name counts, so "MIT or public domain" is not "MIT" too.
+fn Sources.licenses_in(s: Sources, text: str) -> Vec<str> {
+    let names = [l.name.clone() for l in s.licenses]
+    names.sort_by { a, b => b.len().cmp(a.len()) }
+    let out: Vec<str> = []
+    let left = text.clone()
+    for n in names {
+        let parts = left.split(n)
+        let rest = parts[0].clone()
+        for k in 1..parts.len() {
+            let (before, after) = (std.bytes.of_str(parts[k - 1]), std.bytes.of_str(parts[k]))
+            let whole = (before.len() == 0 || !in_word(before[before.len() - 1])) && (after.len() == 0 || !in_word(after[0]))
+            if whole && !out.contains(n) { out.push(n.clone()) }
+            rest.push("${if whole { "\n" } else { n }}${parts[k]}")
+        }
+        left = rest
+    }
+    out
+}
+
 /// The number of the work that a file names as its source, by its title or its address.
 fn Sources.named(s: Sources, source: str) -> Option<u64> {
     for k in 0..s.sources.len() { if s.sources[k].title == source || s.sources[k].url == source { return .Some(k) } }
