@@ -10,7 +10,7 @@ priv fn hall() -> Motion fails { MotionError } {
     Motion.new(s, [], [7], [])?
 }
 
-priv fn box_of(x: f32, y: f32, z: f32) -> Form { Form { size: math.Vec3.new(x, y, z), middle: math.Vec3.new(0.0, y * 0.5, 0.0), kind: 3 } }
+priv fn box_of(x: f32, y: f32, z: f32) -> Form { Form { white: 0.2, size: math.Vec3.new(x, y, z), middle: math.Vec3.new(0.0, y * 0.5, 0.0), kind: 3 } }
 
 priv fn heavy(kg: f32, form: Form) -> Form { Form { weight: .Some(kg), ..form.clone() } }
 
@@ -215,7 +215,7 @@ priv fn slab(x: f32, y: f32, z: f32, at: (f32, f32, f32)) -> ichor.scene.Solid {
 
 /// A cupboard of 0.6 by 0.8 by 0.5 m that is open to -z, with a shelf whose top is at 0.4 m.
 priv fn cupboard() -> Form {
-    Form { solids: [
+    Form { white: 0.2, solids: [
         slab(0.05, 0.8, 0.5, (-0.275, 0.4, 0.0)), slab(0.05, 0.8, 0.5, (0.275, 0.4, 0.0)), slab(0.5, 0.05, 0.5, (0.0, 0.025, 0.0)), slab(0.5, 0.05, 0.5, (0.0, 0.775, 0.0))
         slab(0.5, 0.7, 0.05, (0.0, 0.4, 0.225)), slab(0.5, 0.02, 0.45, (0.0, 0.39, -0.025))
     ], ..box_of(0.6, 0.8, 0.5) }

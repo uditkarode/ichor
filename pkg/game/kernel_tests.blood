@@ -172,7 +172,7 @@ test "a kernel that stops tells its line, the line of the rule, and a file that 
         let folders = moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; if scare.z < 8.0 { let n = swarm.at.len(); stirred += swarm.at[n].x; }")])?
         let answer = attempt(folders, LIBRARY, Aim {})?
         assert answer.contains("the rule lamp.tick failed: index out of bounds: the len is 300 but the index is 300")
-        assert answer.contains("\"at\":\"kernels/moths.rs:28\"") && answer.contains("\"called_from\":\"kinds/lamp.ts:13\"")
+        assert answer.contains("\"at\":\"kernels/moths.rs:28\"") && answer.contains("\"called_from\":\"kinds/lamp.ts:14\"")
         let file = "out/try/${answer.splitn("\"replay\":\"out/try/", 2)[1].split("\"")[0]}"
         assert file.starts_with("out/try/moths.step-") && file.ends_with(".case")
         let again = call_again(folders, LIBRARY, file)?
@@ -217,17 +217,24 @@ test "a kernel that never ends stops at the same step each time, and changes not
     }
 }
 
+test "a thing shows only copies of models that its kind names" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let told = tried_moths([("kinds/lamp.ts", "  shows: [\"moth\"],\n", "")])?
+        assert told.contains("lamp can't show copies of moth, since its file does not say that it does") && told.contains("shows: [\\\"moth\\\"]")
+    }
+}
+
 test "mistakes in kernels and in calls of them are told with their line" {
     provide { std.sys.Host, ichor.script.Js } {
         let rust = tried_moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; let x = 3;")])?
         assert rust.contains("{\"why\":\"unused variable: `x`\",\"at\":\"kernels/moths.rs:28\",\"example\":\"let mut stirred = 0.0; let _x = 3;\"}")
         let both = tried_moths([("kernels/moths.rs", "swarm.at.len() as f32 }", "swarm.att.len() as f32 }"), ("kinds/lamp.ts", "dt: world.dt", "dt: `$${world.dt}`")])?
         assert both.contains("no field `att`") && both.contains("\"at\":\"kernels/moths.rs:37\"")
-        assert both.contains("Type 'string' is not assignable to type 'number'") && both.contains("\"at\":\"kinds/lamp.ts:13\"")
+        assert both.contains("Type 'string' is not assignable to type 'number'") && both.contains("\"at\":\"kinds/lamp.ts:14\"")
         let unsafe_ = tried_moths([("kernels/moths.rs", "stirred += fear;", "stirred += unsafe { *(&raw const fear) };")])?
         assert unsafe_.contains("usage of an `unsafe` block") && unsafe_.contains("\"at\":\"kernels/moths.rs:35\"")
         let count = tried_moths([("kinds/lamp.ts", "count: 300", "count: 2.5")])?
-        assert count.contains("count of moths.new has to be a whole number from 0 to 4294967295, and it is 2.5") && count.contains("\"at\":\"kinds/lamp.ts:11\"")
+        assert count.contains("count of moths.new has to be a whole number from 0 to 4294967295, and it is 2.5") && count.contains("\"at\":\"kinds/lamp.ts:12\"")
         let big = tried_moths([("kernels/moths.rs", "count: u32", "count: u64")])?
         assert big.contains("count can't be u64") && big.contains("\"at\":\"kernels/moths.rs:20\",\"valid\":[\"f64\",\"u32\",\"i32\"]")
     }

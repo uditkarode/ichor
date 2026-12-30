@@ -333,13 +333,14 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (skin >= 0.5f || s.fabric == NO_FABRIC_AT_ALL) s.fabric = NO_FABRIC;
     base = dyed(m, base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
-        float metal = spec.x;
-        s.diffuse = base * (1.0f - metal);
-        s.f0 = mix(float3(m.specular.y), base, metal);
+        s.metal = spec.x;
+        s.diffuse = base * (1.0f - s.metal);
+        s.f0 = mix(float3(m.specular.y), base, s.metal);
     } else {
         // Both layers together reflect no more than they get.
         s.f0 = max(spec, float3(0.02f));
         s.diffuse = base * (1.0f - max3(s.f0));
+        s.metal = metal_in(s.f0);
     }
     // What one yarn mirrors falls on the next, so dark cloth keeps most of it.
     if (is_worn(m) && s.fabric == NO_FABRIC) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
@@ -409,7 +410,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.coat_roughness = m.coat_roughness;
     if (s.coat > 0.0f) {
         // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
-        float3 below = (m.flags & MATERIAL_METAL_ROUGH) != 0u ? base * spec.x : s.f0 * smoothstep(0.06f, 0.2f, max3(s.f0));
+        float3 below = ((m.flags & MATERIAL_METAL_ROUGH) != 0u ? base : s.f0) * s.metal;
         s.f0 = mix(s.f0, below, s.coat);
         rough = max(rough, 0.25f);
     }
@@ -417,6 +418,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         float k = dust_on(F, m.dust, float3(F.positions[v.x]) * wa + float3(F.positions[v.y]) * h.bary.x + float3(F.positions[v.z]) * h.bary.y, s.smooth_.y, abs(dot(s.smooth_, dir)));
         s.diffuse = mix(s.diffuse, DUST_COLOR, k);
         s.f0 = mix(s.f0, float3(0.04f), k);
+        s.metal *= 1.0f - k;
         s.coat *= 1.0f - k;
         rough = mix(rough, 1.0f, k);
     }
@@ -485,7 +487,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if ((CAMERA_OMITS & OMIT_WATER) == 0u && (m.flags & MATERIAL_WATER) != 0u) {
         // `depth` becomes the share of foam, `relief` the slopes that are too small for the pixel, and `coat_roughness` how
         // much water there is below the surface.
-        Water w = water_at(F, s.p, m.cutoff, s.wide);
+        Water w = water_at(F, s.p, m.liquid, s.wide);
         float below = dir.y > 0.0f ? -1.0f : 1.0f;
         s.n = normalize(float3(-w.slope.x, 1.0f, -w.slope.y)) * below;
         s.smooth_ = float3(0.0f, below, 0.0f);

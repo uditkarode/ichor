@@ -14,8 +14,8 @@ import { filmed, play as playCutscene, roll } from "./cutscene.js"
 import type { CutsceneState, Unframed } from "./cutscene.js"
 import { dialogueFace, goOn as nextLine, listens, overheard, speaks, talk } from "./dialogue.js"
 import type { TalkState } from "./dialogue.js"
-import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule, WearDef } from "./defs.js"
-import { unlit } from "./handover.js"
+import type { CharacterDef, Data, EngineLine, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule, WearDef } from "./defs.js"
+import { showModel } from "./handover.js"
 import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
 import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
 import { DOING, host } from "./host.js"
@@ -39,7 +39,7 @@ import type { Kept } from "./saves.js"
 import { needHold, needSeat, told as factOf } from "./facts.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
-import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
+import { noNumber, notNumber, Refusal, unknown } from "./refusal.js"
 import { CLEAR, COVERS, FAINT } from "./sounds.js"
 import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloads, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
@@ -297,7 +297,7 @@ const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
 /** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
 const FORGETS = 6
 /** Sounds of the engine that the loudness of speech in the settings counts for. */
-const SPOKEN = ["voice", "shout"]
+const SPOKEN = ["voice", "whisper", "shout"]
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
@@ -355,6 +355,16 @@ export class World {
   slots: (ThingState | undefined)[] = []
   roles: (PersonState | undefined)[] = []
   readonly spares: Spares
+  /** The screen that runs now, which has to say whether it shows what the engine shows by itself. */
+  private screen: string | null = null
+  view<T>(screen: string, run: () => T): T {
+    this.screen = screen
+    try { return run() } finally { this.screen = null }
+  }
+  private reads(line: EngineLine): void {
+    if (this.screen === null || this.files.screens.get(this.screen)!.shows) return
+    throw new Refusal(`the screen ${this.screen} reads world.${line} and does not say whether it shows it in place of the engine`, { at: `ui/${this.screen}.tsx`, example: `shows: ["${line}"], or shows: [] while the engine goes on to show it` })
+  }
   /** Whether someone aimed in the last tick. */
   aiming = false
   heard: { name: string; at: V3; level: number; by: string | null }[] = []
@@ -831,13 +841,13 @@ export class World {
       state: () => w.sharedFace,
       stage: () => w.s.stage,
       ending: () => w.s.ending,
-      message: () => (w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null),
-      prompt: () => w.prompt(),
+      message: () => { w.reads("message"); return w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null },
+      prompt: () => { w.reads("prompt"); return w.prompt() },
       camera: () => w.camera,
       pointer: () => { const p = w.s.pointer; return p && { at: p.at && [...p.at], over: p.over && w.faceOf(p.over), moved: [...p.moved] } },
       cutscene: () => w.s.cutscene?.name ?? null,
       dialogue: () => dialogueFace(w),
-      lines: () => [w.s.player, ...w.s.people].filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })),
+      lines: () => { w.reads("lines"); return [w.s.player, ...w.s.people].filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })) },
       saves: () => list(w.files),
       settings: () => settings().face,
       texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
@@ -988,10 +998,8 @@ export class World {
   /** Shows copies of a model for a thing. */
   spread(t: ThingState, copies: Copies, model: string): void {
     if (t.spawned && t.gone && copies.count) return
-    if (!(model in t.showed) && !host.size(model)) {
-      const there = [...new Set([...this.files.models.keys(), ...this.s.things.map(x => x.model)])]
-      throw new Refusal(`there is no model "${model}" here to show copies of`, { valid: nearest(model, there) })
-    }
+    const { shows = [] } = this.kindOf(t)
+    if (copies.count && !shows.includes(model)) throw new Refusal(`${t.kind} can't show copies of ${model}, since its file does not say that it does`, { at: `kinds/${t.kind}.ts`, example: `shows: ${JSON.stringify([...shows, model])}` })
     t.showed[model] = [this.s.tick, t.showed[model]?.[0] ?? -1]
     if (copies.count) t.copies[model] = copies
     else delete t.copies[model]
@@ -1000,6 +1008,7 @@ export class World {
   /** Begins an effect that is over by itself. */
   effect(name: string, at: V3, look: EffectLook = {}): void { this.addEffect(newEffect(name, look, { id: ++this.s.effects_made, thing: null, at, begun: this.s.time }, false)) }
   private addEffect(e: EffectState): void {
+    if (!this.files.game.effects) throw new Refusal(`there is no ${e.name} in this game, since game.ts does not say that it has effects`, { at: "game.ts", example: "effects: true" })
     const all = this.s.effects
     all.push(e)
     if (all.length > MOST_EFFECTS) all.splice(Math.max(all.findIndex(x => x.until !== null), 0), 1)
@@ -1017,8 +1026,8 @@ export class World {
     const { name, at, ...look } = typeof want === "string" ? { name: want } as PoseEffect : want
     const size = this.map.sizeOf(t.model)
     const e = newEffect(name, look, { id: ++this.s.effects_made, thing: t.name, at: at ?? [0, this.modelOf(t)?.top ?? size[1], 0], begun: this.s.time }, true, Math.min(size[0], size[2]))
-    t.effect = { as: as!, id: e.id }
     this.addEffect(e)
+    t.effect = { as: as!, id: e.id }
   }
   /** Tells the engine of the effects that are there now, when others are than the last time. */
   tellEffects(always = false): void {
@@ -1067,7 +1076,7 @@ export class World {
       // The engine has it as its kind says, and the pose may say otherwise.
       if (t.cloth) showCloth(this, t, {}, true)
       this.ask(t)
-      host.model(t.slot, t.lit ? t.model : unlit(t.model))
+      showModel(t)
       host.body(t.slot, bodyFor(this.kindOf(t), t))
       if (!t.holder && !t.gone) this.settle(t, true)
     }
@@ -1126,13 +1135,13 @@ export class World {
         t.shown = shown
         if (!t.holder) host.body(t.slot, bodyFor(def, t))
       }
-      this.letBurn(t, shown ? want.effect ?? null : null)
+      try { this.letBurn(t, shown ? want.effect ?? null : null) } catch (e) { this.fail(`${t.kind}.pose`, e) }
       t.own_light = want.lit !== undefined
       const [model, lit] = [want.model ?? t.model, want.lit ?? (this.kindOf(t).drives ? t.lit : true)]
       if (model !== t.model || lit !== t.lit) {
         t.model = model
         t.lit = lit
-        if (!host.model(this.number(t), lit ? model : unlit(model))) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't have the model ${model}: the file of its kind does not name it`, { at: `kinds/${t.kind}`, example: `pose: ({ self }) => ({ model: self.full ? "${model}" : "${t.model}" })` }))
+        if (!showModel(t)) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't have the model ${model}, since the file of its kind does not say that it does`, { at: `kinds/${t.kind}.ts`, example: `forms: ${JSON.stringify([...def.forms ?? [], model])}` }))
       }
     }
     return want

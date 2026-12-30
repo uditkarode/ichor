@@ -3,6 +3,7 @@ import { screen } from "ichor"
 const PANEL = "#0c0e12b8"
 
 export default screen({
+  shows: ["prompt", "message", "lines"],
   show: ({ world }) => world.stage === "play",
   view: ({ player, world }) => {
     const seen = world.thing("guard").notice

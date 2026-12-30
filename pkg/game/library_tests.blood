@@ -64,7 +64,9 @@ test "models of the library say what they weigh and what they are made of" {
         }
         let text = ask_engine(folders, "{}", "engine_models", std.json.encode(names))?
         let s = ichor.scene.Scene.new()
-        for x in shapes_of(s, add_models(mut s, folders, text)?) { if x.weight is .None || x.stuff() is .None { untold.push(x.name.clone()) } }
+        let models = add_models(mut s, folders, text)?
+        s.find_colors("")?
+        for x in shapes_of(s, models)? { if x.weight is .None || x.stuff() is .None { untold.push(x.name.clone()) } }
         // A flash of light weighs nothing.
         assert names.len() > 50 && untold == ["muzzle_flash"]
     }
@@ -114,13 +116,11 @@ test "games can name all fabrics" {
 
 test "rooms can be made of a material of the game" {
     provide { std.sys.MemFs } {
-        for x in ["color", "normal", "shine"] {
-            std.sys.Fs.make_dir_all("game/assets/moss")?
-            std.sys.Fs.write("game/assets/moss/$x.jpg", [])?
-        }
+        std.sys.Fs.make_dir_all("game/assets/moss")?
+        for x in ["color", "normal", "shine"] { std.sys.Fs.write("game/assets/moss/$x.png", image.png_encode(image.Image { w: 1, h: 1, pixels: [96, 112, 80, 255] })?)? }
         let wall = Slab { block: Piece { at: [0.0, 1.0, 0.0], half: [2.0, 1.0, 0.1], turn: 0.0 }, material: "moss" }
         let moss = Surface { name: "moss", of: .None, pictures: .Some("moss"), wide: .Some(2.0), color: .Some("#607050"), rough: .Some(0.9), metal: .None, glow: .None, like: .Some("stone") }
         let s = scene_of(Base { scene: .None, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [wall], lamps: [], materials: [moss] }, Folders { engine: "engine", game: "game" })?
-        assert s.textures.any(|t| t.path == "game/assets/moss/color.jpg" && t.srgb)
+        assert s.textures.any(|t| t.path == "game/assets/moss/color.png" && t.srgb && t.mean is .Some(_))
     }
 }

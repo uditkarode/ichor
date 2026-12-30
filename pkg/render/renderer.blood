@@ -1749,10 +1749,18 @@ fn Renderer.run(mut r: Renderer, w: Work, label: str, groups: [Vec<Task>]) needs
 }
 
 priv fn Renderer.dispatch(r: Renderer, w: Work, pass: ichor.gpu.Pass, tasks: [Task]) needs { ichor.gpu.Gpu } {
+    let group = pass
+    if tasks.len() > 1 {
+        for t in tasks {
+            let .List { .. } = t.over else { continue }
+            group.indirect = true
+            break
+        }
+    }
     for t in tasks {
         let .Some(kernel) = r.kernels.made.get_view(t.name) else { continue }
         match t.over {
-            .Threads { width, height } => ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, t.push, width, height)
+            .Threads { width, height } => ichor.gpu.Gpu.dispatch(group, kernel, r.blocks, w.block, t.push, width, height)
             .List { id } => ichor.gpu.Gpu.dispatch_indirect(pass, kernel, r.blocks, w.block, t.push, r.store.lists, id.to_u64() * LIST_BYTES + 4)
         }
     }
@@ -2942,7 +2950,11 @@ priv fn Renderer.prepare_photo(mut r: Renderer, keep: bool) needs { ichor.gpu.Gp
     r.photo = true
     if !r.cleans_photos { return }
     r.land(0)?
-    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, r.cleaner)?
+    // All frames have landed. A cached filter for a finer trace may
+    // already have space for the whole photo even when the current one doesn't.
+    let idle = r.cleaner
+    for s in r.sizes { if s.2.light.size > idle.light.size { idle = s.2 } }
+    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, idle)?
     r.store.guides = if keep {
         ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 24, .Private)?
     } else { r.photo_cleaner.light }

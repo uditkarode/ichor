@@ -133,8 +133,9 @@ priv const SQUARE_SIDE: f32 = 16.0
 @derive(Copy) priv struct Nearest { away: f32, y: f32, beyond: f32, side: f32 }
 
 /// The ground at a point: its height, the water next to it and how far away its shore is, below zero in the water, and how much
-/// of each layer covers it. `whose` is the shape that this water belongs to, or nothing for the sea around a land.
-@derive(Copy) pub struct GroundAt { pub y: f32, pub water: f32 = NO_WATER, pub shore: f32 = 1.0e6, pub flows: f32 = 0.0, pub cover: f32 = 0.0, pub layer: u64 = 0, pub whose: Option<u64> = .None }
+/// of each layer covers it. `of` is what the water is, and `whose` the shape that it belongs to, or nothing for the
+/// sea around a land.
+@derive(Copy) pub struct GroundAt { pub y: f32, pub water: f32 = NO_WATER, pub shore: f32 = 1.0e6, pub of: Liquid = Liquid.None, pub cover: f32 = 0.0, pub layer: u64 = 0, pub whose: Option<u64> = .None }
 
 pub struct Land {
     pub def: LandDef
@@ -281,7 +282,7 @@ priv fn coast(mut g: GroundAt, level: f32, high: f32, soft: f32, s: f32) {
         let beach = std.f32.min(level + s * 0.07, level + soft * 0.07 + (s - soft) * 0.02)
         g.y = std.f32.max(mix(beach, g.y, smooth(soft * 0.6, soft * 2.5, s)), level + std.f32.min(s, 12.0) * 0.06)
     }
-    if s < g.shore { g = GroundAt { water: level, shore: s, flows: 1.0, ..g } }
+    if s < g.shore { g = GroundAt { water: level, shore: s, of: .Sea, ..g } }
 }
 
 /// Covers the ground with another layer by a share `c`. Where two layers meet, one goes over into the other, and what is below
@@ -321,14 +322,14 @@ priv fn Form.shape(f: Form, x: f32, z: f32, mut g: GroundAt) {
         .Lake => {
             let s = at.away - f.half * (1.0 + 0.17 * rolling(x / f.half * 1.1 + 7.0, z / f.half * 1.1, f.seed, 4))
             if s < 0.0 { g.y = at.y - f.high * bed(std.f32.min(-s / (f.half * 0.8), 1.0)) } else { g.y = bank(g.y, at.y, s, f.soft) }
-            if s < g.shore { g = GroundAt { water: at.y, shore: s, flows: 0.35, ..g } }
+            if s < g.shore { g = GroundAt { water: at.y, shore: s, of: .Lake, ..g } }
         }
         .River => {
             let s = at.away - f.half * (1.0 + 0.3 * rolling(x * 0.07, z * 0.07, f.seed, 3))
             // Where it runs into other water, that has the last word.
             if g.shore < 0.0 && g.water >= at.y - 0.06 { return }
             if s < 0.0 { g.y = std.f32.min(at.y - f.high * bed(std.f32.min(-s / (f.half * 0.75), 1.0)), if g.shore < 0.0 { g.y } else { 1.0e6 }) } else { g.y = bank(g.y, at.y, s, f.soft) }
-            if s < g.shore { g = GroundAt { water: at.y, shore: s, flows: 0.6, ..g } }
+            if s < g.shore { g = GroundAt { water: at.y, shore: s, of: .River, ..g } }
         }
         .Cliff => {
             let wide = f.high * 0.17
@@ -559,7 +560,7 @@ pub fn Land.layers(l: Land, x: f32, z: f32, g: GroundAt, up: f32) -> [f32; 8] {
     if l.layer == GRASS || l.layer == 6 { lay(mut w, 1, 0.75 * smooth(0.90, 0.80, up + 0.06 * (some - 0.5))) }
     if g.shore < 14.0 {
         let above = g.y - g.water
-        let shore = if g.flows >= 0.99 { SAND } else { PEBBLES }
+        let shore = if g.of == .Sea { SAND } else { PEBBLES }
         // The sea leaves a wide beach, and lakes and rivers a narrow one.
         let reach = if shore == SAND { 0.75 } else { 0.10 + 0.16 * some }
         lay(mut w, shore, 1.0 - smooth(reach * 0.75, reach * 1.35, above + 0.3 * reach * (some - 0.5)))
@@ -609,6 +610,7 @@ test "a hill, a lake and a path have the heights that they say" {
     assert (l.height(30.0, 18.0) - 2.0).abs() < 0.01 && (l.height(32.0, 19.0) - 2.0).abs() < 0.01
     let y = l.water(-25.0, 0.0) ?? 9.0
     assert y < 0.0 && y > -0.5 && l.height(-25.0, 0.0) < y - 3.5
+    assert l.at(-25.0, 0.0).of == .Lake
     assert l.water(30.0, -30.0) is .None && l.at(-25.0, 0.0).whose == .Some(1)
     // The ground around the lake holds the water in.
     for k in 0..64 {
@@ -626,7 +628,7 @@ test "a river goes down only, and its banks are above it" {
     for i in 2..f.points.len() - 2 {
         let p = f.points[i]
         assert l.water(p.x, p.y) is .Some(_)
-        assert l.at(p.x, p.y).y < f.ys[i]
+        assert l.at(p.x, p.y).y < f.ys[i] && l.at(p.x, p.y).of == .River
     }
 }
 

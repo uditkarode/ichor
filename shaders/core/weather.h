@@ -118,24 +118,26 @@ bool rained_on(FRAME, float3 p) {
 
 // Rain makes what lies under the open sky darker and smoother, and fills hollows with water.
 void soak(FRAME, INOUT(Surface) s, bool still) {
+    s.water = 0.0f;
     bool person = (s.flags & MATERIAL_PERSON) != 0u;
     float open_ = F.wet * (person ? smoothstep(0.0f, 1.0f, s.smooth_.y) : smoothstep(0.25f, 0.65f, s.smooth_.y));
     if (open_ <= 0.0f || (s.flags & MATERIAL_PASSES) != 0u) return;
     if (!rained_on(F, offset_origin(s.p, s.ng))) return;
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
     // Water runs off metal and varnish, and off all that moves.
-    float metal = smoothstep(0.08f, 0.25f, max3(s.f0)), pores = (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
+    float pores = (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
     bool clothes = person && (s.flags & SURFACE_MATTE) != 0u;
-    if ((s.flags & SURFACE_MATTE) != 0u) pores = clothes ? 1.0f : mix(pores, 1.0f, smoothstep(0.5f, 0.8f, s.roughness) * smoothstep(0.12f, 0.06f, max3(s.f0)));
+    if ((s.flags & SURFACE_MATTE) != 0u) pores = clothes ? 1.0f : mix(pores, 1.0f, smoothstep(0.5f, 0.8f, s.roughness) * (1.0f - s.metal));
     // Open ground lets it run off where a floor would hold it.
     float level_ = (s.flags & MATERIAL_LAND) != 0u ? smoothstep(0.985f, 0.998f, s.ng.y) : smoothstep(0.9f, 0.97f, s.ng.y);
-    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.5f) * level_ * (1.0f - metal) * (1.0f - s.coat) : 0.0f;
+    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.5f) * level_ * (1.0f - s.metal) * (1.0f - s.coat) : 0.0f;
     float dry = sqrt(sqrt(max(sq(sq(s.roughness)) - s.relief, 1e-6f)));
     s.diffuse *= mix(1.0f, mix(mix(1.0f, 0.6f, open_), 0.4f, pool), pores);
     // Clothes, grass and soil drink the water. On stone it stays as a film.
     float drinks = clothes ? 1.0f : (s.flags & MATERIAL_LAND) != 0u ? smoothstep(0.5f, 0.75f, s.roughness) : 0.0f;
     dry = mix(mix(dry, max(dry * mix(0.45f, 0.85f, drinks), min(dry, 0.08f)), open_), 0.03f, pool);
-    s.f0 = mix(s.f0, float3(0.025f), max(pool, open_ * 0.5f * (1.0f - drinks)) * (1.0f - metal));
+    s.f0 = mix(s.f0, float3(0.025f), max(pool, open_ * 0.5f * (1.0f - drinks)) * (1.0f - s.metal));
+    if (still) s.water = max(pool, open_ * (1.0f - drinks) * (1.0f - s.metal) * (1.0f - s.coat));
     s.n = normalize(mix(s.n, s.ng, pool * 0.985f));
     s.roughness = min(sqrt(sqrt(sq(sq(dry)) + s.relief * (1.0f - pool) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, open_ * 0.3f * (1.0f - drinks))))), 1.0f);
 }
