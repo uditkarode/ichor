@@ -298,6 +298,23 @@ priv const PULLS: u64 = 5
 /// So near to the skin is what is tucked in, in meters.
 priv const TUCKED: f32 = 0.006
 
+/// How often it is looked in the end whether a triangle touches the skin between its points.
+priv const AT_LAST: u64 = 20
+
+/// Between its points a triangle can touch the skin as well, where that is bent more than the cloth. This moves such triangles out of it.
+priv fn Field.lift(f: Field, sheet: ichor.cloth.Sheet, mut points: Vec<math.Vec3>, off_skin: [f32]) {
+    for t in sheet.triangles {
+        let (a, b, c) = (t.points[0].to_u64(), t.points[1].to_u64(), t.points[2].to_u64())
+        for (x, y, z) in [(1.0f32 / 3.0, 1.0f32 / 3.0, 1.0f32 / 3.0), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5)] {
+            let p = points[a].scale(x).add(points[b].scale(y)).add(points[c].scale(z))
+            let much = off_skin[a] * x + off_skin[b] * y + off_skin[c] * z - f.off(p) - 0.001
+            if much <= 0.0 { continue }
+            let out = f.look(p).1.scale(much * 1.5)
+            for (k, share) in [(a, x), (b, y), (c, z)] { points[k] = points[k].add(out.scale(share)) }
+        }
+    }
+}
+
 /// Draws a sheet together from where its points are, outside of the skin. What is below the height `rim` is tucked in there, so it is laid
 /// against the body of `s`, and gives way when it has more cloth than there is room. What is `held` stays as high as it is, and
 /// each point as far from the skin as `off_skin` says.
@@ -321,17 +338,7 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
             before[i] = p
             points[i] = p.add(way.scale(much)).sub(math.Vec3.Y.scale(fall))
         }
-        // Between its points a triangle can touch as well, where the skin is bent more than the cloth.
-        for i in 0..sheet.triangles.len() {
-            let t = sheet.triangles[i].points
-            let (a, b, c) = (t[0].to_u64(), t[1].to_u64(), t[2].to_u64())
-            for (x, y, z) in [(1.0f32 / 3.0, 1.0f32 / 3.0, 1.0f32 / 3.0), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5)] {
-                let (far, out) = field.look(points[a].scale(x).add(points[b].scale(y)).add(points[c].scale(z)))
-                let much = off_skin[a] * x + off_skin[b] * y + off_skin[c] * z - far - 0.001
-                if much <= 0.0 { continue }
-                for (k, share) in [(a, x), (b, y), (c, z)] { points[k] = points[k].add(out.scale(much * share * 1.5)) }
-            }
-        }
+        field.lift(sheet, mut points, off_skin)
         for _ in 0..PULLS {
             for i in 0..rods.len() {
                 let r = rods[i]
@@ -364,12 +371,15 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
             }
             for (i, y) in levels { points[i].y += (y - points[i].y) * 0.5 }
             for i in 0..points.len() {
-                let (far, out) = field.look(points[i])
-                if points[i].y < rim && far > TUCKED {
+                let far = field.off(points[i])
+                points[i].y = std.f32.max(points[i].y, s.ground + 0.002)
+                let deep = points[i].y < rim && far > TUCKED
+                if !deep && far >= off_skin[i] { continue }
+                let out = field.look(points[i]).1
+                if deep {
                     let to_middle = math.Vec3.new(s.trunk.at.x - points[i].x, 0.0, s.trunk.at.z - points[i].z)
                     points[i] = points[i].add(if out == math.Vec3.ZERO { to_middle.normalize_or_zero().scale(0.002) } else { out.scale((TUCKED - far) * 0.2) })
                 }
-                points[i].y = std.f32.max(points[i].y, s.ground + 0.002)
                 if far >= off_skin[i] { continue }
                 let p = points[i].add(out.scale(off_skin[i] - far))
                 // Skin holds cloth, so that it stays where it was put instead of sliding down.
@@ -378,6 +388,7 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
             }
         }
     }
+    for _ in 0..AT_LAST { field.lift(sheet, mut points, off_skin) }
     let lies = lying(rods[0..sides], points, field)
     (move points, lies)
 }
