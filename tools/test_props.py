@@ -258,6 +258,34 @@ class Models(Case):
         with self.refused("a car: the node hull has points, lines or strips"):
             props.read_model(self.file({}, {"mode": 1}), "a car")
 
+    def told(self, material, primitive=None, **more):
+        """What is said about a file while it is read. `more` goes into the file."""
+        path = self.file(material, primitive)
+        path.write_text(json.dumps(json.loads(path.read_text()) | more))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            props.read_model(path, "a car")
+        return out.getvalue()
+
+    def test_what_a_file_has_and_nobody_takes_is_said(self):
+        spot = {"attributes": {"POSITION": 0, "TEXCOORD_0": 0}}
+        images = {"images": [{"bufferView": 0}], "textures": [{"source": 0}]}
+        self.patch(props.Image, "open", side_effect=lambda *_: props.Image.new("RGB", (4, 4)))
+        self.assertEqual(self.told({}), "")
+        self.assertEqual(self.told({"normalTexture": {"index": 0, "scale": 1}, "emissiveFactor": [0, 0, 0], "alphaCutoff": 0.5}, spot, **images), "")
+        for material, what in (
+            ({"emissiveFactor": [1, 0, 0]}, "emissiveFactor"), ({"emissiveFactor": [1, 1, 1], "emissiveTexture": {"index": 0}}, "emissiveTexture"),
+            ({"occlusionTexture": {"index": 0}}, "occlusionTexture"), ({"normalTexture": {"index": 0, "scale": 0.5}}, "scale of normalTexture"),
+            ({"alphaMode": "MASK", "alphaCutoff": 0.2}, "alphaCutoff"), ({"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.3]}}, "alpha of the color"),
+            ({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}}, "texCoord"),
+            ({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "extensions": {"KHR_texture_transform": {"scale": [2, 2]}}}}}, "KHR_texture_transform"),
+            ({"extensions": {"KHR_materials_sheen": {}}}, "KHR_materials_sheen"),
+        ):
+            with self.subTest(what):
+                self.assertEqual(self.told(material, spot, **images), f"a car, {self.folder / 'model.gltf'}: left out: {what} of 1 material\n")
+        self.assertIn("left out: targets of 1 mesh, COLOR_0 of 1 mesh; 1 mesh without TEXCOORD_0", self.told({"normalTexture": {"index": 0}}, {"attributes": {"POSITION": 0, "COLOR_0": 0}, "targets": [{}]}, **images))
+        self.assertIn("left out: skin of 1 node, 2 animations\n", self.told({}, nodes=[{"name": "hull", "mesh": 0, "skin": 0}], animations=[{}, {}]))
+
     def model(self, parts, **more):
         self.patch(props, "fetch", return_value=[None])
         self.patch(props, "read_model", side_effect=lambda *_: [props.Part(p.look, p.pos, p.nor, p.uv, p.tris, p.node) for p in parts])

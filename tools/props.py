@@ -138,10 +138,56 @@ def known(names, have, what, of):
         raise SystemExit(f"{of}: there is no {what} {', '.join(missing)}. The file has {', '.join(dict.fromkeys(have))}")
 
 
+def left_out(g, drawn):
+    """What a file says about the look or the shape of a model that `read_model` does not take, and how many have it. `drawn` has its
+    nodes with a mesh, each with one of the primitives there."""
+    who = {}
+
+    def tell(what, kind, number):
+        who.setdefault((what, kind), set()).add(number)
+
+    pictures = {}
+    for i in sorted({p["material"] for _, p in drawn}):
+        m = g["materials"][i]
+        more = dict(m.get("extensions", {}))
+        color = more.pop("KHR_materials_pbrSpecularGlossiness", m.get("pbrMetallicRoughness", {}))
+        pictures[i] = [x for x in (*color.values(), m.get("normalTexture")) if isinstance(x, dict)]
+        for name in more:
+            tell(name, "material", i)
+        if any(m.get("emissiveFactor", ())):
+            tell("emissiveTexture" if "emissiveTexture" in m else "emissiveFactor", "material", i)
+        if "occlusionTexture" in m:
+            tell("occlusionTexture", "material", i)
+        if m.get("normalTexture", {}).get("scale", 1) != 1:
+            tell("scale of normalTexture", "material", i)
+        if m.get("alphaMode") == "MASK" and m.get("alphaCutoff", 0.5) != 0.5:
+            tell("alphaCutoff", "material", i)
+        if m.get("alphaMode") in ("MASK", "BLEND") and color.get("diffuseFactor", color.get("baseColorFactor", [1] * 4))[3] != 1:
+            tell("alpha of the color", "material", i)
+        for x in pictures[i]:
+            if x.get("texCoord", 0) != 0:
+                tell("texCoord", "material", i)
+            for name in x.get("extensions", {}):
+                tell(name, "material", i)
+    flat = 0
+    for number, (i, p) in enumerate(drawn):
+        if "skin" in g["nodes"][i]:
+            tell("skin", "node", i)
+        for name in g["nodes"][i].get("extensions", {}):
+            tell(name, "node", i)
+        for name in (*(k for k in ("targets",) if k in p), *(k for k in ("COLOR_0",) if k in p["attributes"]), *p.get("extensions", {})):
+            tell(name, "mesh", number)
+        flat += "TEXCOORD_0" not in p["attributes"] and len(pictures[p["material"]]) > 0
+    many = lambda n, one, more: f"{n} {one if n == 1 else more}"
+    lost = [f"{what} of {many(len(x), kind, 'meshes' if kind == 'mesh' else kind + 's')}" for (what, kind), x in who.items()]
+    lost += [many(len(g["animations"]), "animation", "animations")] if g.get("animations") else []
+    return "; ".join([f"left out: {', '.join(lost)}"] * bool(lost) + [f"{many(flat, 'mesh', 'meshes')} without TEXCOORD_0, so one spot of their pictures is all over them"] * bool(flat))
+
+
 def read_model(path, of, metal={}, down=()):
-    """The parts of a model. `metal` says for each material that has only the color of its shine whether it is metal: 1, 0, or
-    "picture" where that differs from place to place. `down` names those whose normal map has its green pointing down, against
-    the rule of glTF. `of` is the name of the model, for messages."""
+    """The parts of a model, with a message about what else the file has. `metal` says for each material that has only the color of its
+    shine whether it is metal: 1, 0, or "picture" where that differs from place to place. `down` names those whose normal map has its
+    green pointing down, against the rule of glTF. `of` is the name of the model, for messages."""
     raw = path.read_bytes()
     if raw[:4] == b"glTF":
         size = struct.unpack("<I", raw[12:16])[0]
@@ -208,7 +254,7 @@ def read_model(path, of, metal={}, down=()):
         rough = 1.0 - np.asarray(both)[..., 3] / 255.0 * gloss
         looks.append(Look(name, (1, 1, 1), 1.0, 1.0, kind, out, picture(np.dstack([np.zeros_like(rough), rough, share])), normal, two))
 
-    parts = []
+    parts, drawn = [], []
 
     def walk(i, outer):
         n = g["nodes"][i]
@@ -224,11 +270,14 @@ def read_model(path, of, metal={}, down=()):
             nor = unit(values(a["NORMAL"]).astype(np.float64) @ np.linalg.inv(m[:3, :3])) if "NORMAL" in a else normals(pos, tris)
             uv = values(a["TEXCOORD_0"]).astype(np.float64) if "TEXCOORD_0" in a else np.zeros((len(pos), 2))
             parts.append(Part(looks[p["material"]], pos, nor, uv, tris, n.get("name", "")))
+            drawn.append((i, p))
         for c in n.get("children", []):
             walk(c, m)
 
     for i in g["scenes"][g["scene"]]["nodes"]:
         walk(i, np.eye(4))
+    if lost := left_out(g, drawn):
+        print(f"{of}, {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}: {lost}", flush=True)
     return parts
 
 
