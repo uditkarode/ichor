@@ -123,6 +123,21 @@ test "words and values that nobody can follow are refused with those that there 
     assert told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"is\":\"road\",\"gray\":0.25}}")?.materials[0].dye.keeps == 0.75
 } }
 
+test "what is finished gets no weather, wear or gloss, and stays what it is" { provide { std.sys.MemFs } {
+    let looks = MATERIAL_WALL | MATERIAL_GROUND | MATERIAL_ROAD | MATERIAL_PAINT
+    for is in ["wall", "paint", "road", "sidewalk", "curb", "ground"] {
+        let (worn, done) = (told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"is\":\"$is\"}}")?.materials[0], told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"is\":\"$is\",\"finished\":true}}")?.materials[0])
+        assert worn.flags & looks != 0 && done.flags == worn.flags & ~looks && done.matter == worn.matter
+    }
+    for (extras, says) in [
+        ("\"is\":\"plain\"", "wall, paint, road"), ("\"like\":\"stone\"", "wall, paint, road")
+        ("\"is\":\"road\",\"gray\":0.45", "it has gray"), ("\"is\":\"wall\",\"stones\":{\"index\":0}", "it has stones")
+    ] {
+        let why = refused("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{$extras,\"finished\":true}}")?
+        assert why.contains("material \"m\" is finished") && why.contains(says)
+    }
+} }
+
 test "a car needs a part of its own for each of its wheels" {
     let hub = Hub { at: math.Vec3.ZERO, radius: 0.3 }
     let m = Model { name: "car", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: 0, pieces: [], wheels: [.None, .Some(0), .Some(1)] }
