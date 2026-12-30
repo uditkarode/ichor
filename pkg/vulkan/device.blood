@@ -127,7 +127,7 @@ test "pass state is separate from compute bindings and submission data" {
         let _ = order.recording.dispatches.next(false)
         let at = record(order)
         defer Sys.free(at)
-        separate_group(at)
+        separate_group(at, false)
         let steps: Steps = load(steps_at(at))
         assert steps.queries == 41
         steps.timer = 53
@@ -477,7 +477,7 @@ test "consecutive compute passes use one timestamp at each boundary" {
         if !shares_time(o, dispatches) { assert o.take_query(i, false) == 2 }
         o.timer = i
         let _ = dispatches.next(false)
-        dispatches.separate()
+        dispatches.separate(false)
         assert o.take_query(i, true) == i + 3
     }
     assert o.next_query == 123 && o.timed == 120

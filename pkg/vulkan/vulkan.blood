@@ -484,11 +484,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c3(o.dispatch_indirect, o.commands, h.buffer, h.offset + args_at)
     }
 
-    fn barrier(pass: ichor.gpu.Pass) { separate_group(pass.raw) }
-
-    // Vulkan already narrows each dependency to the dispatches on
-    // either side. Empty groups and a trailing barrier can share it.
-    fn shader_barrier(pass: ichor.gpu.Pass) { separate_group(pass.raw) }
+    fn barrier(pass: ichor.gpu.Pass) { separate_group(pass.raw, false) }
+    fn shader_barrier(pass: ichor.gpu.Pass) { separate_group(pass.raw, true) }
 
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let s: State = load(dev.raw)
@@ -553,7 +550,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     }
 
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
-        separate_group(pass.raw)
+        separate_group(pass.raw, false)
         let at = steps_at(pass.raw)
         let steps: Steps = load(at)
         let timer = steps.timer

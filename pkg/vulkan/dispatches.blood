@@ -36,21 +36,30 @@ fn State.recording(s: State) -> Recording {
 /// barrier starts a new group, but the first consumer determines the
 /// stages we need to wait for. Empty groups leave no work behind.
 @repr(C) @derive(Copy, Eq) struct Dispatches {
-    earlier: u64 = 0
-    current: u64 = 0
+    /// Only the compute and draw-indirect stage bits occur here.
+    earlier: u16 = 0
+    current: u16 = 0
+    /// A full barrier makes writes visible to frame block reads too.
+    frame_access: u32 = 0
 }
 
-fn Dispatches.separate(mut c: Dispatches) {
-    if c.current == 0 { return }
+fn Dispatches.separate(mut c: Dispatches, storage_only: bool) {
+    // Empty groups can widen a pending dependency, never narrow it.
+    let frame = if storage_only { 0u32 } else { UNIFORM_READ }
+    if c.current == 0 {
+        c.frame_access |= frame
+        return
+    }
+    c.frame_access = frame
     c.earlier = c.current
     c.current = 0
 }
 
 /// Dispatches is the first member of Recording, itself the first
 /// member of Order. Neither the pipeline nor its bindings change.
-fn separate_group(at: u64) needs { std.Unsafe } {
+fn separate_group(at: u64, storage_only: bool) needs { std.Unsafe } {
     let g: Dispatches = load(at)
-    g.separate()
+    g.separate(storage_only)
     store(at, g)
 }
 
@@ -60,8 +69,8 @@ fn Dispatches.any(c: Dispatches) -> bool { (c.earlier | c.current) != 0 }
 fn Dispatches.next(mut c: Dispatches, indirect: bool) -> (u64, u64) {
     let to = if indirect { STAGE_COMPUTE | STAGE_INDIRECT } else { STAGE_COMPUTE }
     let first = c.current == 0
-    c.current |= to
-    let from_ = c.earlier
+    c.current |= to.to_u16()
+    let from_ = c.earlier.to_u64()
     if from_ == 0 { return (0, 0) }
     // Indirect argument fetches can come later in the group. In
     // that case only the argument reads still need a dependency.
@@ -71,13 +80,13 @@ fn Dispatches.next(mut c: Dispatches, indirect: bool) -> (u64, u64) {
     else { (0, 0) }
 }
 
-priv fn dispatch_access(stages: u64) -> u32 {
-    let mask = if stages & STAGE_COMPUTE != 0 { UNIFORM_READ | SHADER_READ | SHADER_WRITE } else { 0u32 }
+priv fn Dispatches.access(c: Dispatches, stages: u64) -> u32 {
+    let mask = if stages & STAGE_COMPUTE != 0 { c.frame_access | SHADER_READ | SHADER_WRITE } else { 0u32 }
     if stages & STAGE_INDIRECT != 0 { mask | INDIRECT_READ } else { mask }
 }
 
 fn Recording.between_dispatches(s: Recording, mut d: Desk, from_: u64, to: u64) needs { Call, std.Unsafe } {
-    let memory = d.put(MemoryBarrier { before: SHADER_WRITE, after: dispatch_access(to) })
+    let memory = d.put(MemoryBarrier { before: SHADER_WRITE, after: s.dispatches.access(to) })
     let _ = Call.c10(s.barrier, s.commands, from_, to, 0, 1, memory, 0, 0, 0, 0)
 }
 
@@ -94,7 +103,8 @@ test "120 dependent compute groups use 119 compute barriers even with empty pass
             let (from_, to) = group.next(false)
             if i == 0 { assert from_ == 0 && to == 0 } else {
                 assert from_ == STAGE_COMPUTE && to == STAGE_COMPUTE
-                assert dispatch_access(to) == (SHADER_READ | SHADER_WRITE | UNIFORM_READ)
+                let frame = if (i - 1) % 3 == 0 { UNIFORM_READ } else { 0u32 }
+                assert group.access(to) == (SHADER_READ | SHADER_WRITE | frame)
                 barriers += 1
             }
             if i % 2 == 0 { assert group.next(false) == (0u64, 0u64) }
@@ -113,16 +123,28 @@ test "indirect arguments wait once, even after a direct dispatch in the same gro
     let both = STAGE_COMPUTE | STAGE_INDIRECT
     assert !chain.any()
     assert chain.next(false) == (0u64, 0u64)
-    chain.separate()
+    chain.separate(false)
     assert chain.next(true) == (STAGE_COMPUTE, both)
-    assert dispatch_access(both) == (INDIRECT_READ | SHADER_READ | SHADER_WRITE | UNIFORM_READ)
+    assert chain.access(both) == (INDIRECT_READ | SHADER_READ | SHADER_WRITE | UNIFORM_READ)
     assert chain.next(true) == (0u64, 0u64)
-    chain.separate()
+    chain.separate(false)
     assert chain.next(false) == (both, STAGE_COMPUTE)
     assert chain.next(false) == (0u64, 0u64)
     assert chain.next(true) == (both, STAGE_INDIRECT)
-    assert dispatch_access(STAGE_INDIRECT) == INDIRECT_READ
+    assert chain.access(STAGE_INDIRECT) == INDIRECT_READ
     assert chain.next(true) == (0u64, 0u64)
+}
+
+test "a pass boundary after a storage barrier covers frame data again" {
+    let chain = Dispatches {}
+    let _ = chain.next(false)
+    chain.separate(true)
+    let both = STAGE_COMPUTE | STAGE_INDIRECT
+    assert chain.access(both) == (INDIRECT_READ | SHADER_READ | SHADER_WRITE)
+    chain.separate(false)
+    chain.separate(true)
+    assert chain.next(false) == (STAGE_COMPUTE, STAGE_COMPUTE)
+    assert chain.access(STAGE_COMPUTE) == (UNIFORM_READ | SHADER_READ | SHADER_WRITE)
 }
 
 test "a mixed group can wait for its arguments with the first dispatch" {
@@ -130,9 +152,9 @@ test "a mixed group can wait for its arguments with the first dispatch" {
     let pass = ichor.gpu.Pass { raw: 0, indirect: true }
     let both = STAGE_COMPUTE | STAGE_INDIRECT
     assert chain.next(false) == (0u64, 0u64)
-    chain.separate()
+    chain.separate(false)
     assert chain.next(pass.indirect) == (STAGE_COMPUTE, both)
     assert chain.next(true) == (0u64, 0u64)
-    chain.separate()
+    chain.separate(false)
     assert chain.next(false) == (both, STAGE_COMPUTE)
 }
