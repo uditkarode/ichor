@@ -147,3 +147,20 @@ test "the T-shirt keeps to the number of triangles of each level" {
         }
     }
 }
+
+test "stitches sink deeper into a knit than into denim" {
+    let w = Sewing { rows: 2, thick: 0.0003 }
+    let (knit, denim) = (w.groove("jersey", 2.0 * thickness("jersey")), w.groove("denim", 2.0 * thickness("denim")))
+    if knit < 1.4 * denim || knit > 0.5 * thickness("jersey") || denim < 0.42 * w.thick { std.test.fail_msg("$knit m into jersey and $denim m into denim") }
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let r = Relief.new(g)
+        let i = g.find("front") ?? 0
+        let s = g.hems.find(|h| h.edge.piece == i) ?? return std.test.fail_msg("no hem")
+        // The hem is straight in the middle of the front.
+        let at: fn(Relief, u32, f32) -> f32 = { r, i, y => r.height(i, math.Vec2.new(0.0, y)).layers + r.height(i, math.Vec2.new(0.0, y)).dents }
+        let row = s.sewing.inset
+        let deep = at(r, i, row * 0.6) - at(r, i, row)
+        if deep < 0.0002 || deep > 0.0008 { std.test.fail_msg("the row of the hem lies $deep m deep") }
+    }
+}

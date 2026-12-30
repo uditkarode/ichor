@@ -108,6 +108,8 @@ struct Finish {
     waves: f32 = 0.0
     every: f32 = 0.01
     twist: f32 = 0.0
+    /// How deep its rows of stitches lie in the cloth.
+    groove: f32 = 0.0
     /// The edge of another piece that it is sewn to all along.
     other: Option<Side> = .None
     turned: bool = false
@@ -331,7 +333,20 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
             } else { Finish {} }
         }
     }
+    for i in 0..out.len() { for e in 0..out[i].len() { if out[i][e].sewing.rows > 0 { out[i][e].groove = out[i][e].sewing.groove(g.piece(i.to_u32()).fabric, out[i][e].stack) } } }
     out
+}
+
+/// Kilograms in a cubic meter of cotton yarn, after Peirce 1937, "The geometry of cloth structure": 1.1 cubic centimeters weigh a gram.
+priv const YARN: f32 = 909.0
+/// The share of the air between the yarns that a row of stitches presses out, from one side.
+priv const DRAWN: f32 = 0.3
+
+/// How deep a row of stitches lies in so much cloth. Its thread presses the air out from between the yarns, so it sinks deep into what is knitted
+/// loosely, and hardly into what is woven tightly.
+fn Sewing.groove(w: Sewing, fabric: str, layers: f32) -> f32 {
+    let air = if ichor.scene.measured(ichor.scene.fabric_number(fabric)) is .Some(m) { std.f32.max(1.0 - m.weight / (m.thick * YARN), 0.0) } else { 0.0 }
+    std.f32.max(w.thick * 0.42, layers * air * DRAWN)
 }
 
 /// Whether two edges that follow each other are sewn as one.
@@ -565,10 +580,10 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
         let f = b.finish
         if f.rise > 0.0 && d >= -0.001 { h.layers += f.rise * smooth_step(f.wide + 0.0009, f.wide - 0.0009, d) }
         if f.waves > 0.0 { h.waves += b.pucker(s, d) }
-        // The thread draws a shallow groove.
+        // The thread draws a groove.
         for k in 0..f.sewing.rows {
             let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0009
-            if off.abs() < 3.0 { h.dents -= f.sewing.thick * 0.42 * std.f32.exp(-off * off) }
+            if off.abs() < 3.0 { h.dents -= f.groove * std.f32.exp(-off * off) }
         }
     }
     for x in g.holes[cell] {
