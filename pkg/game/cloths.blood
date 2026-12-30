@@ -1,0 +1,341 @@
+/// Cloth in a game: what its kind says of it, where it was put, what holds it, and where it is now. The scripts have the other side of it in
+/// script/runtime/cloth.ts, and app/cloths.blood hands it to the graphics card.
+namespace ichor.game
+
+/// What the model of a cloth says: its name, meters across it and along its warp, whether it begins upright, what it is made of, and the lines on
+/// it that each fastening closes, by the ends of the first one and of the second one. For `settled` seconds it falls before the place shows, and `hem` meters
+/// of its edge are folded under.
+pub struct Weave { pub name: str, pub size: math.Vec2, pub upright: bool, pub fabric: str, pub color: math.Vec3, pub fastens: Vec<Vec<math.Vec2>> = [], pub fabrics: Vec<str> = [], pub settled: f32 = 0.0, pub hem: f32 = 0.0 }
+
+/// Meters between the points of a cloth that the graphics card moves, which small folds need, and the most points of one. A larger cloth has them
+/// farther apart.
+priv const APART: f32 = 0.01
+priv const MOST_POINTS: f32 = 40000.0
+/// Each triangle between them is drawn as so many times so many.
+priv const SPLIT: u32 = 2
+/// Meters between two pairs of places that a fastening closes, and the most pairs of one.
+priv const TEETH: f32 = 0.02
+priv const MOST_PAIRS: f32 = 200.0
+/// Meters around the middle of a grip within which it holds a cloth, as between two fingers.
+priv const PINCHED: f32 = 0.012
+/// What tells of cloth that has flown apart.
+priv const TORN: f32 = 1.0e6
+/// Meters above a cloth from where one sees whether it is in a room.
+priv const OVER: f32 = 0.2
+
+/// A piece of cloth in the place. Its points go from 0 to 1 across it and up along its warp.
+pub struct Cloth {
+    /// Its number among the things.
+    pub thing: u64
+    pub weave: Weave
+    /// Its number in `Scene.cloth`, and its material.
+    pub sheet: u32
+    pub material: u32
+    pub fabric: str
+    pub color: math.Vec3
+    /// How far each fastening is closed, from 0 to 1.
+    pub closed: Vec<f32>
+    /// Where it was laid down last, and how often it was.
+    pub at: math.Vec3
+    pub turn: math.Quat
+    pub laid: u64 = 1
+    /// Where the place put it.
+    priv home: (math.Vec3, math.Quat)
+    /// Where its points are now, or none while there is no picture that moves it.
+    pub now: Vec<math.Vec3> = []
+    pub rests: bool = false
+    /// Where each of them is on the cloth, and three for each triangle.
+    pub spots: Vec<math.Vec2> = []
+    pub triangles: Vec<u32> = []
+}
+
+/// Something that holds a cloth, as the scripts tell it. It takes hold of `part`, which is the two ends of a line on the cloth, of what is nearest to
+/// `near`, or of what the line from `eye` along `way` meets first. What holds it is that line, a thing, someone as in `host.hold` with a part of their
+/// body, or the point `at`. Without any of these it stays where it is.
+@derive(std.Json) pub struct ClothGrip {
+    pub id: u64, pub cloth: u64, pub part: Vec<f64> = [], pub near: Vec<f64> = [], pub strength: Option<f64> = .None, pub nearer: f64 = 0.0
+    pub eye: Vec<f64> = [], pub way: Vec<f64> = [], pub thing: Option<u64> = .None, pub person: Option<u64> = .None, pub bone: str = "", pub shift: Vec<f64> = [], pub at: Vec<f64> = []
+}
+@derive(std.Json) priv struct Clutch { grips: Vec<ClothGrip> }
+
+/// The cloths among the models that the scripts hand over.
+fn weaves_in(text: str) -> Vec<Weave> {
+    let out: Vec<Weave> = []
+    let .Some(v) = (try std.json.Value.parse(text)).ok() else { return out }
+    let .Some(all) = v.get_view("models") else { return out }
+    for i in 0..all.len() {
+        let .Some(m) = all.at_view(i) else { continue }
+        let .Some(c) = m.get_view("cloth") else { continue }
+        let size: Vec<f32> = if c.get_view("size") is .Some(x) { numbers_in(x) } else { [1.0, 1.0] }
+        let fastens: Vec<Vec<math.Vec2>> = []
+        if c.get_view("fastens") is .Some(list) { for k in 0..list.len() { if list.at_view(k) is .Some(x) {
+            let n = numbers_in(x)
+            fastens.push([math.Vec2.new(n[j * 2], n[j * 2 + 1]) for j in 0..n.len() / 2])
+        } } }
+        let fabrics: Vec<str> = []
+        if c.get_view("fabrics") is .Some(list) { for k in 0..list.len() { if list.at_view(k) is .Some(x) { fabrics.push(x.as_str() ?? "") } } }
+        out.push(Weave {
+            name: word_in(m, "name") ?? "", size: math.Vec2.new(size[0], size[1]), upright: if c.get_view("upright") is .Some(x) { x.as_bool() ?? false } else { false }
+            fabric: word_in(c, "fabric") ?? "", color: ichor.scene.read_color(word_in(c, "color") ?? "") ?? math.Vec3.splat(0.5), fastens, fabrics
+            settled: if c.get_view("settled") is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
+            hem: if c.get_view("hem") is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
+        })
+    }
+    out
+}
+
+fn weave_of(all: [Weave], model: str) -> Option<Weave> {
+    for w in all { if w.name == model { return .Some(w.clone()) } }
+    .None
+}
+
+/// Puts the cloth of a thing into the scene.
+fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement, w: Weave) {
+    let number = ichor.scene.fabric_number(w.fabric)
+    let material = s.add_material_like(t.kind, ichor.scene.cloth_material(number, w.color), "fabric")
+    let apart = std.f32.max(APART, std.f32.sqrt(w.size.x * w.size.y / MOST_POINTS))
+    let sheet = ichor.cloth.grid(w.size.x, w.size.y, apart, s.cloth_fabric(number))
+    for f in w.fabrics {
+        let _ = s.cloth_fabric(ichor.scene.fabric_number(f))
+        if !s.fabrics_ready.contains(f) { s.fabrics_ready.push(f.clone()) }
+    }
+    let (at, turn) = (vec(t.at, 0), turn_in(t.turn, 0))
+    let c = Cloth {
+        thing, weave: w.clone(), sheet: 0, material, fabric: w.fabric.clone(), color: w.color, closed: std.Vec.filled(w.fastens.len(), 0.0f32), at, turn, home: (at, turn)
+        spots: [math.Vec2.new(p.x / w.size.x + 0.5, 0.5 - p.z / w.size.y) for p in sheet.points]
+    }
+    for x in sheet.triangles { for p in x.points { c.triangles.push(p) } }
+    for f in w.fastens {
+        let long = std.f32.max(f[0].sub(f[1]).mul(w.size).length(), f[2].sub(f[3]).mul(w.size).length())
+        let count = std.f32.clamp(std.f32.round(long / TEETH), 0.0, MOST_PAIRS).to_u64()
+        let pairs: Vec<(ichor.cloth.Spot, ichor.cloth.Spot)> = []
+        for k in 0..count + 1 {
+            let share = if count == 0 { 0.0 } else { k.to_f32() / count.to_f32() }
+            pairs.push((c.spot_at(f[0].lerp(f[1], share)), c.spot_at(f[2].lerp(f[3], share))))
+        }
+        sheet.fastenings.push(ichor.cloth.Fastening { name: t.name.clone(), pairs: move pairs, closed: 0.0 })
+    }
+    sheet.name = t.name.clone()
+    sheet.points = c.begins()
+    c.sheet = s.add_sheet(move sheet, SPLIT, material, w.hem)
+    st.cloths.push(move c)
+}
+
+/// The triangle at a point of the cloth, with the shares of its corners there.
+priv fn Cloth.spot_at(c: Cloth, p: math.Vec2) -> ichor.cloth.Spot {
+    let best = ichor.cloth.Spot { triangle: 0 }
+    let most: f32 = -1.0e9
+    for t in 0..c.triangles.len() / 3 {
+        let (a, b, d) = (c.spots[c.triangles[t * 3].to_u64()], c.spots[c.triangles[t * 3 + 1].to_u64()], c.spots[c.triangles[t * 3 + 2].to_u64()])
+        let (u, v, off) = (b.sub(a), d.sub(a), p.sub(a))
+        let whole = u.x * v.y - u.y * v.x
+        let (second, third) = ((off.x * v.y - off.y * v.x) / whole, (u.x * off.y - u.y * off.x) / whole)
+        // On an edge rounding can put it a little outside of both triangles.
+        let inside = std.f32.min(std.f32.min(second, third), 1.0 - second - third)
+        if inside > most {
+            most = inside
+            best = ichor.cloth.Spot { triangle: t.to_u32(), second: std.f32.clamp(second, 0.0, 1.0), third: std.f32.clamp(third, 0.0, 1.0) }
+        }
+    }
+    best
+}
+
+/// The points that a grip holds which takes hold of the line between two points of the cloth, or of one when both are the same.
+pub fn Cloth.held_at(c: Cloth, from_: math.Vec2, to: math.Vec2) -> Vec<u32> {
+    let (a, b) = (from_.mul(c.weave.size), to.mul(c.weave.size))
+    let along = b.sub(a)
+    let long = along.length_sq()
+    let out: Vec<u32> = []
+    let (nearest, least): (u32, f32) = (0, 1.0e9)
+    for i in 0..c.spots.len() {
+        let p = c.spots[i].mul(c.weave.size)
+        let share = if long > 0.0 { std.f32.clamp(p.sub(a).dot(along) / long, 0.0, 1.0) } else { 0.0 }
+        let far_ = p.distance(a.add(along.scale(share)))
+        if far_ <= PINCHED { out.push(i.to_u32()) }
+        if far_ < least {
+            least = far_
+            nearest = i.to_u32()
+        }
+    }
+    if out.len() == 0 { [nearest] } else { out }
+}
+
+/// The point of the cloth that is nearest to a place as it lies now.
+pub fn Cloth.nearest(c: Cloth, to: math.Vec3) -> math.Vec2 {
+    let best = math.Vec2.new(0.5, 0.5)
+    let least: f32 = 1.0e9
+    for i in 0..c.spots.len() {
+        let far_ = c.point(i).distance(to)
+        if far_ < least {
+            least = far_
+            best = c.spots[i]
+        }
+    }
+    best
+}
+
+/// Where one of its points is now.
+pub fn Cloth.point(c: Cloth, i: u64) -> math.Vec3 { if c.now.len() > 0 { c.now[i] } else { c.begins_at(c.spots[i]) } }
+
+/// Where all of its points are when it was just laid down.
+pub fn Cloth.begins(c: Cloth) -> Vec<math.Vec3> { [c.begins_at(p) for p in c.spots] }
+
+/// The cloth of a thing, by its number in `Stage.cloths`.
+fn Stage.cloth_of(st: Stage, thing: u64) -> Option<u64> {
+    for i in 0..st.cloths.len() { if st.cloths[i].thing == thing { return .Some(i) } }
+    .None
+}
+
+/// Where a point of it is when it was just laid down: flat with its upper edge to its front, or upright with its right side there.
+pub fn Cloth.begins_at(c: Cloth, spot: math.Vec2) -> math.Vec3 {
+    let (x, y) = ((spot.x - 0.5) * c.weave.size.x, spot.y * c.weave.size.y)
+    c.at.add(c.turn.mul_vec3(if c.weave.upright { math.Vec3.new(-x, y, 0.0) } else { math.Vec3.new(x, 0.0, c.weave.size.y * 0.5 - y) }))
+}
+
+/// Where its vertices are, or its corners while nothing moves it, and three of them for each triangle, with the points of the cloth that they are.
+priv fn Cloth.shape(c: Cloth) -> (Vec<math.Vec3>, Vec<u32>, Vec<math.Vec2>) {
+    if c.now.len() > 0 { return (c.now.clone(), c.triangles.clone(), c.spots.clone()) }
+    let corners: Vec<math.Vec2> = [math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(1.0, 1.0), math.Vec2.new(0.0, 1.0)]
+    ([c.begins_at(p) for p in corners], [0, 1, 2, 0, 2, 3], corners)
+}
+
+/// Its middle as it is now.
+pub fn Cloth.middle(c: Cloth) -> math.Vec3 {
+    if c.now.len() == 0 { return c.begins_at(math.Vec2.new(0.5, 0.5)) }
+    let sum = math.Vec3.ZERO
+    for p in c.now { sum = sum.add(p) }
+    sum.scale(1.0 / c.now.len().to_f32())
+}
+
+/// A point at a side of a triangle that has been drawn out: where on the cloth and in the world it is, and how long the side is as a share of its
+/// length on the cloth, which is at most `TORN`.
+@derive(Copy) pub struct Rip { pub spot: math.Vec2, pub at: math.Vec3, pub share: f32 }
+
+/// The side that has been drawn out most, among those of each `every`th triangle from number `from_` on. Cloth that is whole has about 1, and nothing is told
+/// of one that no picture has moved yet.
+pub fn Cloth.drawn_out(c: Cloth, from_: u64, every: u64) -> Option<Rip> {
+    if c.now.len() == 0 { return .None }
+    let (most, ends) = (0.0f32, (0u64, 0u64))
+    let t = from_
+    while t < c.triangles.len() / 3 {
+        for k in 0u64..3 {
+            let (a, b) = (c.triangles[t * 3 + k].to_u64(), c.triangles[t * 3 + (k + 1) % 3].to_u64())
+            let share = c.now[a].distance(c.now[b]) / c.spots[a].sub(c.spots[b]).mul(c.weave.size).length()
+            // A place that is no number is farther than any other.
+            if !(share <= most) {
+                most = if share < TORN { share } else { TORN }
+                ends = (a, b)
+            }
+        }
+        t += every
+    }
+    // Of its two ends, the one that has left the others is meant.
+    let middle = c.middle()
+    let point = if c.now[ends.1].distance(middle) > c.now[ends.0].distance(middle) { ends.1 } else { ends.0 }
+    .Some(Rip { spot: c.spots[point], at: c.now[point], share: most })
+}
+
+/// What is wrong with a cloth that has flown apart, for the log and whoever measures it.
+pub fn Cloth.fault(c: Cloth, r: Rip, frame: u64) -> str {
+    "the ${c.fabric} of ${c.weave.name} flies apart: in frame $frame its point [${hundredths(r.spot.x)}, ${hundredths(r.spot.y)}] is at [${hundredths(r.at.x)}, ${hundredths(r.at.y)}, ${hundredths(r.at.z)}], and a side of a triangle there is ${hundredths(r.share)} times as long as it is on the cloth"
+}
+priv fn hundredths(v: f32) -> f32 { (v * 100.0).round() / 100.0 }
+
+/// The share of the wind outside that gets to it: none of it in a room. Its middle can be in what it lies on, so this looks around from above it.
+pub fn Cloth.windy(c: Cloth, m: ichor.motion.Motion) -> f32 {
+    let at = c.middle()
+    for p in c.now { at.y = std.f32.max(at.y, p.y) }
+    1.0 - room_around(m, at.add(math.Vec3.new(0.0, OVER, 0.0)))
+}
+
+/// Lays it down flat where it was put.
+priv fn Cloth.lay(mut c: Cloth, at: math.Vec3, turn: math.Quat) {
+    c.at = at
+    c.turn = turn
+    c.laid += 1
+    c.now = []
+    c.rests = false
+}
+
+/// Where a line meets it first, as a share of the line, with the way out of it toward where the line comes from, and the point of the cloth there.
+fn Cloth.meet(c: Cloth, from_: math.Vec3, to: math.Vec3) -> Option<(f32, math.Vec3, math.Vec2)> {
+    let (points, triangles, spots) = c.shape()
+    let way = to.sub(from_)
+    let best: Option<(f32, math.Vec3, math.Vec2)> = .None
+    let least: f32 = 1.0
+    for t in 0..triangles.len() / 3 {
+        let (i, j, k) = (triangles[t * 3].to_u64(), triangles[t * 3 + 1].to_u64(), triangles[t * 3 + 2].to_u64())
+        let (a, b) = (points[j].sub(points[i]), points[k].sub(points[i]))
+        let p = way.cross(b)
+        let whole = a.dot(p)
+        if whole.abs() < 1.0e-12 { continue }
+        let off = from_.sub(points[i])
+        let u = off.dot(p) / whole
+        if u < 0.0 || u > 1.0 { continue }
+        let q = off.cross(a)
+        let v = way.dot(q) / whole
+        let share = b.dot(q) / whole
+        if v < 0.0 || u + v > 1.0 || share < 0.0 || share >= least { continue }
+        least = share
+        let n = a.cross(b).normalize_or_zero()
+        best = .Some((share, if n.dot(way) > 0.0 { n.scale(-1.0) } else { n }, spots[i].scale(1.0 - u - v).add(spots[j].scale(u)).add(spots[k].scale(v))))
+    }
+    best
+}
+
+/// Answers the questions of cloth.ts, or nothing for those that are none of these.
+fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: str, n: [f64]) -> Option<Vec<f64>> {
+    match what {
+        "dress" => {
+            let .Some(i) = st.cloth_of(n[0].to_u64()) else { return .Some([]) }
+            let words = text.split(" ")
+            let .Some(color) = ichor.scene.read_color(words[1]) else { return .Some([]) }
+            if ichor.scene.fabric_number(words[0]) == 0 { return .Some([]) }
+            st.cloths[i].fabric = words[0].clone()
+            st.cloths[i].color = color
+            st.cloths[i].closed = [n[k].to_f32() for k in 1..n.len()]
+            .Some([1.0])
+        }
+        "grips" => {
+            if (try decode<Clutch>(text, "grips")).ok() is .Some(x) { st.cloth_grips = x.grips }
+            .Some([])
+        }
+        "slips" => .Some([id.to_f64() for id in std.mem.replace(mut st.cloth_slips, [])])
+        "cloths" => {
+            let out: Vec<f64> = []
+            for c in st.cloths {
+                if m.mode(c.thing) == .Gone { continue }
+                let p = c.middle()
+                for x in [c.thing.to_f64(), p.x.to_f64(), p.y.to_f64(), p.z.to_f64(), if c.rests { 1.0 } else { 0.0 }] { out.push(x) }
+            }
+            .Some(out)
+        }
+        "cloth_ray" => {
+            let best: Vec<f64> = []
+            for c in st.cloths {
+                if m.mode(c.thing) == .Gone { continue }
+                if c.meet(vec(n, 0), vec(n, 3)) is .Some(h) { if best.len() == 0 || h.0.to_f64() < best[0] {
+                    best = [h.0.to_f64(), c.thing.to_f64(), h.1.x.to_f64(), h.1.y.to_f64(), h.1.z.to_f64(), h.2.x.to_f64(), h.2.y.to_f64()]
+                } }
+            }
+            .Some(best)
+        }
+        _ => .None
+    }
+}
+
+/// Lays the cloth of a thing down where that was put.
+fn Stage.lay(mut st: Stage, thing: u64, at: math.Vec3, turn: math.Quat) { if st.cloth_of(thing) is .Some(i) { st.cloths[i].lay(at, turn) } }
+
+/// All cloth is as the place put it, and nothing holds it.
+fn Stage.lay_all(mut st: Stage) {
+    st.cloth_grips = []
+    st.cloth_slips = []
+    for c in mut st.cloths {
+        let (at, turn) = c.home
+        c.fabric = c.weave.fabric.clone()
+        c.color = c.weave.color
+        c.closed = std.Vec.filled(c.weave.fastens.len(), 0.0f32)
+        c.lay(at, turn)
+    }
+}

@@ -125,7 +125,9 @@ priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
     if e.wind is .Some(w) { if wrong_wind(w) is .Some(why) { return .Some(why) } }
     if e.alive is .Some(b) { if !is_point(b.hips) || !is_point(b.neck) { return .Some("alive needs hips and neck, each a point [x, y, z]") } }
     if e.seat is .Some(x) { if wrong_seat(g, x) is .Some(why) { return .Some(why) } }
-    if e.solid != "" && Solidity.read(e.solid) is .None { return .Some("it has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}") }
+    if e.solid == "cloth" {
+        if g.nodes[i].mesh is .None || g.nodes[i].skin is .None { return .Some("it has solid \"cloth\", which is the body of a figure for its clothes and needs a mesh with a skin") }
+    } else if e.solid != "" && Solidity.read(e.solid) is .None { return .Some("it has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}") }
     if e.lit != "" && !LITS.any(|x| x == e.lit) { return .Some("it has lit \"${e.lit}\", which can be ${quoted(LITS)}") }
     if e.kg < 0.0 { return .Some("it has kg ${e.kg}, which has to be above 0") }
     if e.loose && !(e.kg > 0.0) { return .Some("it is loose, and needs its weight as kg") }
@@ -138,6 +140,12 @@ priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
     if e.chair != "" {
         let chairs: Vec<str> = [x.name.clone() for x in g.nodes if tells_seat(x)]
         if wrong_name("someone sits on the chair \"${e.chair}\"", e.chair, "seat", chairs) is .Some(why) { return .Some(why) }
+    }
+    if e.on != "" {
+        let count: u64 = 0
+        for n in g.nodes { if n.name == e.on { count += 1 } }
+        if count == 0 { return .Some("it is on \"${e.on}\", and no node has that name") }
+        if count > 1 { return .Some("it is on \"${e.on}\", and $count nodes have that name. Give each a name of its own") }
     }
     .None
 }
@@ -172,6 +180,8 @@ fn check_told(g: GFile, path: str) fails { BadFile } {
         if e.solid != "" && Solidity.read(e.solid) is .None { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}" } }
         let ground = match Matter.read(e.is) { .Ground | .Road | .Sidewalk | .Curb => true, _ => false }
         if e.gray != 0.0 && (!ground || e.gray < 0.0 || e.gray > 1.0) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has gray ${e.gray}, which is a share from 0 to 1 for what says is: road, sidewalk, curb or ground" } }
+        if e.finished && !ground && !(match Matter.read(e.is) { .Wall | .Paint => true, _ => false }) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" is finished, which only means something for what says is: wall, paint, road, sidewalk, curb or ground. Nothing else gets weather, wear or gloss" } }
+        if e.finished && (e.gray != 0.0 || e.stones is .Some(_)) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" is finished, so it keeps the look of its pictures, and it has ${if e.gray != 0.0 { "gray" } else { "stones" }}, which changes that. Leave one of the two out" } }
     }
     for m in g.meshes { for p in m.primitives { if wrong_held(g, p) is .Some(why) { fail BadFile { path: path.clone(), why: "mesh \"${m.name}\": $why" } } } }
     for s in g.scenes { if s.extras is .Some(e) { if e.start.len() > 0 && !is_point(e.start) { fail BadFile { path: path.clone(), why: "its scene has a start that is no point [x, y, z] on the ground" } } } }

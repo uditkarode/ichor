@@ -3,6 +3,7 @@
  * and ways that the player walks by themselves. Each tick becomes an input as it is in first person, which world.ts carries out.
  */
 import { hasPointer, isBodiless, looksOn, pointed } from "./camera.js"
+import { wheel } from "./cloth.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -12,8 +13,8 @@ import type { Input, PersonState, ThingState, World } from "./world.js"
 
 /** A way that the player walks by themselves, and what they use at its end. */
 export interface Going { to: V3; near: number; use: string | null; run: boolean; way: V3[] | null; planned: number; held: number }
-/** What the mouse is at: a point of the picture, the place in the world behind it, and the name of the thing or the person there. */
-export interface PointerState { x: number; y: number; at: V3 | null; over: string | null }
+/** What the mouse is at: a point of the picture, how far it went since the last tick, the place in the world behind it, and the name of the thing or the person there. */
+export interface PointerState { x: number; y: number; moved: [number, number]; at: V3 | null; over: string | null }
 
 /** Radians a second that the player turns to where they go. */
 const TURNS = 13
@@ -185,10 +186,10 @@ export function aimAround(w: World): string | null {
 export function point(w: World, i: Input): void {
   const { s } = w
   if (!hasPointer(w)) { s.pointer = null; return }
-  if (i.pointer) s.pointer = { x: i.pointer[0], y: i.pointer[1], at: null, over: null }
-  else s.pointer ??= { x: w.size[0] / 2, y: w.size[1] / 2, at: null, over: null }
+  const [x, y] = i.pointer ?? (s.pointer ? [s.pointer.x, s.pointer.y] : [w.size[0] / 2, w.size[1] / 2]), was = s.pointer ?? { x, y }
+  s.pointer = { x, y, moved: [(x - was.x) / w.size[0], (y - was.y) / w.size[1]], at: null, over: null }
   Object.assign(s.pointer, pointed(w, s.pointer.x, s.pointer.y))
-  if (i.wheel) s.camera.wheel = clamp(s.camera.wheel * Math.exp(clamp(i.wheel * 0.01, -0.5, 0.5)), 0.45, 1.8)
+  if (i.wheel && !wheel(w, i.wheel)) s.camera.wheel = clamp(s.camera.wheel * Math.exp(clamp(i.wheel * 0.01, -0.5, 0.5)), 0.45, 1.8)
   if (i.click && !s.talk) click(w, s.pointer)
 }
 function click(w: World, { at, over }: PointerState): void {

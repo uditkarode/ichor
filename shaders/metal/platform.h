@@ -65,6 +65,7 @@ constexpr sampler s_clamp(filter::linear, mip_filter::linear, address::clamp_to_
 #define atomic_take(p, v) atomic_exchange_explicit((device atomic_uint*)&(p), (v), memory_order_relaxed)
 #define atomic_and(p, v) atomic_fetch_and_explicit((device atomic_uint*)&(p), (v), memory_order_relaxed)
 #define atomic_most(p, v) atomic_fetch_max_explicit((device atomic_uint*)&(p), (v), memory_order_relaxed)
+#define atomic_least(p, v) atomic_fetch_min_explicit((device atomic_uint*)&(p), (v), memory_order_relaxed)
 #define atomic_get(p) atomic_load_explicit((device atomic_uint*)&(p), memory_order_relaxed)
 static inline uint atomic_claim_at(device uint* p, uint expected, uint desired) {
     uint found = expected;

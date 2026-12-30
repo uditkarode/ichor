@@ -1,18 +1,18 @@
 /// Water in the physics alone.
 namespace ichor.motion
 
-priv fn pond() -> ichor.scene.Scene needs { std.sys.Fs } {
+priv fn pond() -> ichor.scene.Scene needs { std.sys.Fs } fails { ichor.scene.BadFile } {
     let s = ichor.scene.Scene.new()
-    s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { size: 60.0, ground: "grass", rough: 0.0, seed: 1.0, beyond: "flat", shapes: [], pools: [0.0, 0.0, 6.0, 4.0, 0.0, 3.0] }))
+    s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { size: 60.0, ground: "grass", rough: 0.0, seed: 1.0, beyond: "flat", shapes: [], pools: [0.0, 0.0, 6.0, 4.0, 0.0, 3.0] })?)?
     s
 }
 
 priv fn box(mut m: Motion, x: f32, y: f32, weight: f32) -> u64 fails { MotionError } {
-    m.add_thing(Thing { name: "box", forms: [Form { size: math.Vec3.splat(0.5), middle: math.Vec3.new(0.0, 0.25, 0.0) }], mode: .Loose, weight: .Some(weight), at: math.Vec3.new(x, y, 0.0) })?
+    m.add_thing(Thing { name: "box", forms: [Form { size: math.Vec3.splat(0.5), middle: math.Vec3.new(0.0, 0.25, 0.0), weight: .Some(weight) }], mode: .Loose, at: math.Vec3.new(x, y, 0.0) })?
 }
 
 test "things float by their weight, and go on the same way after a load" { provide { std.sys.MemFs } {
-    let s = pond()
+    let s = pond()?
     let m = Motion.new(s, [], std.Vec.filled(s.materials.len(), 0u8), [])?
     let light = box(mut m, -2.0, 4.0, 25.0)?
     let half = box(mut m, 0.0, 4.0, 62.5)?
@@ -37,7 +37,7 @@ test "things float by their weight, and go on the same way after a load" { provi
 } }
 
 test "a pawn swims where it is deep, dives, comes up again and stands where it is shallow" { provide { std.sys.MemFs } {
-    let s = pond()
+    let s = pond()?
     let m = Motion.new(s, [], std.Vec.filled(s.materials.len(), 0u8), [])?
     let p = Pawn.new(math.Vec3.new(0.0, 5.0, 0.0))
     for _ in 0..300 { m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)? }

@@ -1,5 +1,6 @@
 #include "metal/platform.h"
 #include "core/types.h"
+#include "core/sheets.h"
 #include "frame"
 #include "passes/cutouts.h"
 #include "passes/pictures.h"

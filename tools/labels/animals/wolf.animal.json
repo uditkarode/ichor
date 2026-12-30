@@ -1,0 +1,59 @@
+{
+ "about": "gray wolf with a dark back",
+ "front": "+z",
+ "stands": "bind",
+ "shoulder": 0.8,
+ "hips": "Becken_Wolf_Skeleton",
+ "spine": ["Bauch_Wolf_Skeleton", "Bauch.001_Wolf_Skeleton"],
+ "chest": "Brust_Wolf_Skeleton",
+ "neck": ["Hals_Wolf_Skeleton"],
+ "head": "Kopf_Wolf_Skeleton",
+ "jaw": "Unterkiefer_Wolf_Skeleton",
+ "tail": ["Schwanz_Wolf_Skeleton", "Schwanz.001_Wolf_Skeleton", "Schwanz.002_Wolf_Skeleton", "Schwanz.003_Wolf_Skeleton"],
+ "wings": null,
+ "eyes": ["aug_lied_O_L_Wolf_Skeleton", "aug_lied_O_R_Wolf_Skeleton", "aug_lied_U_L_Wolf_Skeleton", "aug_lied_U_R_Wolf_Skeleton"],
+ "mouth": [0, 0.445, 0.425],
+ "legs": [
+  {
+   "end": "front",
+   "side": "left",
+   "bones": ["Schalterplatte_L_Wolf_Skeleton", "Oberarm_L_Wolf_Skeleton", "Unterarm_L_Wolf_Skeleton", "Vorderpfote_L_Wolf_Skeleton"],
+   "joints": ["Oberarm_L_Wolf_Skeleton", "Unterarm_L_Wolf_Skeleton", "Vorderpfote_L_Wolf_Skeleton"],
+   "bend": "back"
+  },
+  {
+   "end": "front",
+   "side": "right",
+   "bones": ["Schalterplatte_R_Wolf_Skeleton", "Oberarm_R_Wolf_Skeleton", "Unterarm_R_Wolf_Skeleton", "Vorderpfote_R_Wolf_Skeleton"],
+   "joints": ["Oberarm_R_Wolf_Skeleton", "Unterarm_R_Wolf_Skeleton", "Vorderpfote_R_Wolf_Skeleton"],
+   "bend": "back"
+  },
+  {
+   "end": "hind",
+   "side": "left",
+   "bones": ["Oberschenkel_L_Wolf_Skeleton", "Unterschenkel_L_Wolf_Skeleton", "Pfote1_L_Wolf_Skeleton", "Pfote2_L_Wolf_Skeleton"],
+   "joints": ["Oberschenkel_L_Wolf_Skeleton", "Unterschenkel_L_Wolf_Skeleton", "Pfote1_L_Wolf_Skeleton"],
+   "bend": "ahead"
+  },
+  {
+   "end": "hind",
+   "side": "right",
+   "bones": ["Oberschenkel_R_Wolf_Skeleton", "Unterschenkel_R_Wolf_Skeleton", "Pfote1_R_Wolf_Skeleton", "Pfote2_R_Wolf_Skeleton"],
+   "joints": ["Oberschenkel_R_Wolf_Skeleton", "Unterschenkel_R_Wolf_Skeleton", "Pfote1_R_Wolf_Skeleton"],
+   "bend": "ahead"
+  }
+ ],
+ "materials": {"Wolf_Body": {"is": "hide"}, "Wolf_Eyes": {"is": "eyes"}, "Wolf_Claws": {"is": "hide"}, "Wolf_Teeth": {"is": "mouth"}, "Wolf_Fur": {"is": "nothing"}},
+ "clips": {
+  "Wolf_seat_": {"does": "sit", "loops": false},
+  "Wolf_creep_cycle": {"does": "creep", "loops": true, "speed": 0.702},
+  "Wolf_Run_Cycle_": {"does": "run", "loops": true, "speed": 4.63},
+  "Wolf_Idle_": {"does": "idle", "loops": true},
+  "Wolf_Walk_cycle_": {"does": "walk", "loops": true, "speed": 0.69}
+ },
+ "borrow": null,
+ "gaits": ["walk", "trot"],
+ "speeds": {"walk": 0.99, "trot": 2.66, "run": 6.16, "creep": 0.63},
+ "source": "https://sketchfab.com/3d-models/5d55506494e5460eaadf04370e07cd5c",
+ "license": "CC BY 4.0"
+}

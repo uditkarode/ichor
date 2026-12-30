@@ -43,9 +43,23 @@ def put(path, data):
     part.replace(path)
 
 
-def to_dds(img, path, kind, srgb):
-    """`kind` is bc7 for solid colors, bc3 for colors with alpha, or bc5 for two channels."""
+def every(a, step):
+    """Each `step`th pixel of a picture that repeats on all sides, without what is too fine for so few: means over squares keep some of it, and threads
+    then beat with the pixels, which shows as stripes from afar."""
+    f = np.fft.fft2(a, axes=(0, 1))
+    for axis in (0, 1):
+        x = np.fft.fftfreq(a.shape[axis])
+        t = np.clip((np.abs(x) * step - 0.3) / 0.25, 0, 1)
+        # The middle of a new pixel is that of the ones that it stands for.
+        keep = (1 - t * t * (3 - 2 * t)) * np.exp(1j * np.pi * x * (step - 1))
+        f = f * keep.reshape((-1, 1, 1) if axis == 0 else (1, -1, 1))
+    return np.fft.ifft2(f, axes=(0, 1)).real[::step, ::step].astype(np.float32)
+
+
+def to_dds(img, path, kind, srgb, repeats=False):
+    """`kind` is bc7 for solid colors, bc3 for colors with alpha, or bc5 for two channels. `repeats` is for pictures of threads, whose opposite sides fit."""
     levels, a = [], np.asarray(img.convert("RGBA")).astype(np.float32) / 255.0
+    whole = a
     w0, h0 = img.size
     while True:
         h, w = a.shape[:2]
@@ -55,6 +69,10 @@ def to_dds(img, path, kind, srgb):
         levels.append({"bc3": etcpak.compress_bc3, "bc5": etcpak.compress_bc5}[kind](*size) if kind != "bc7" else etcpak.compress_bc7(*size, None))
         if w == 1 and h == 1:
             break
+        step = 2 ** len(levels)
+        if repeats and w0 % step == 0 and h0 % step == 0:
+            a = every(whole, step)
+            continue
         c = a.copy()
         if srgb:
             c[..., :3] = c[..., :3] ** 2.2
@@ -89,6 +107,34 @@ def tangents(pos, nor, uv, tris):
     st = np.where(length > 1e-9, st / np.maximum(length, 1e-9), np.cross(nor, [0.0, 0.0, 1.0]))
     side = np.where(np.sum(np.cross(nor, st) * sb, 1) > 0, -1.0, 1.0)
     return np.concatenate([st, side[:, None]], 1)
+
+
+def smoothen(v, tris):
+    """One step of Boubekeur and Alexa 2008, "Phong Tessellation": four triangles for each, bent towards the normals. `v` has
+    positions, normals, texture coordinates and the weights of bones."""
+    pos, nor, uv, w = v
+    # Copies of a vertex along a seam have to move together.
+    _, same = np.unique(np.round(pos, 6), axis=0, return_inverse=True)
+    same = same.ravel()
+    smooth = np.zeros((same.max() + 1, 3))
+    np.add.at(smooth, same, nor)
+    smooth /= np.maximum(np.linalg.norm(smooth, axis=1, keepdims=True), 1e-9)
+    ns = smooth[same]
+    edges, back = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0, return_inverse=True)
+    a, b = edges[:, 0], edges[:, 1]
+    mid = (pos[a] + pos[b]) / 2
+    pa = mid - ns[a] * np.sum((mid - pos[a]) * ns[a], 1, keepdims=True)
+    pb = mid - ns[b] * np.sum((mid - pos[b]) * ns[b], 1, keepdims=True)
+    # Sharp corners, as at the edge of a sleeve, stay as they are.
+    bend = 0.75 * np.clip((np.sum(ns[a] * ns[b], 1, keepdims=True) - 0.2) / 0.3, 0, 1)
+    mid = mid * (1 - bend) + (pa + pb) / 2 * bend
+    n = nor[a] + nor[b]
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    first = len(pos)
+    ab, bc, ca = (back.ravel().reshape(3, -1) + first)
+    i, j, k = tris.T
+    out = np.concatenate([np.stack([i, ab, ca], 1), np.stack([ab, j, bc], 1), np.stack([ca, bc, k], 1), np.stack([ab, bc, ca], 1)])
+    return (np.concatenate([pos, mid]), np.concatenate([nor, n]), np.concatenate([uv, (uv[a] + uv[b]) / 2]), np.concatenate([w, (w[a] + w[b]) / 2])), out
 
 
 class Gltf:

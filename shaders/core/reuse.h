@@ -53,6 +53,8 @@ void write_path_surface(FRAME, uint at, Pixel x) {
 }
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
+// The side of thin cloth that is seen, as `cloth_face` has it.
+uint pixel_face(Pixel x) { return (pixel_flags(x) & MATERIAL_CLOTH) == 0u ? 0u : (pixel_flags(x) & PIXEL_BACK) != 0u ? 2u : 1u; }
 float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb; }
 // What a pixel keeps of cloth, or the fabric alone for leather: from the lowest bit, the fabric in 4 bits, the warp's share in 8, the way of the warp around the normal in 12, which
 // goes once around for half a turn since both ends of a thread are alike, and what the threads mirror, as `Cloth` has it, in 8, up to 4. Other thin cloth has
@@ -302,7 +304,7 @@ float cloth_lost(FRAME, uint at, uint before, Pixel x) {
 #define LOST_REACH 1.2f
 float cells_lost(FRAME, Pixel x, uint at) {
     float3 p = x.p, n = unpack_direction(x.ng);
-    uint layer = (pixel_flags(x) & MATERIAL_CLOTH) != 0u ? cloth_layer(F.path_points[at].instance) : 0u;
+    uint layer = (pixel_flags(x) & MATERIAL_CLOTH) != 0u ? cloth_layer(F.path_points[at].instance, pixel_face(x) == 2u) : 0u;
     uint rng = random_seed(uint2(at, 0u), F.frame, 64u);
     float3 t, b;
     basis(n, t, b);

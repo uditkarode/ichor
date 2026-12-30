@@ -1,0 +1,129 @@
+/// Things to try cloth on.
+namespace ichor.trials
+
+/// The top of a round table, whose triangles all meet in the middle, with its upper side at the origin.
+pub fn round_top(radius: f32, thick: f32, parts: u64) -> ichor.cloth.SolidMesh {
+    let rings: [(f32, f32); 3] = [(radius, 0.0), (radius, -thick), (0.0, -thick)]
+    let points: Vec<math.Vec3> = [at(0.0, 0.0, 0.0)]
+    for (r, y) in rings { for i in 0..parts {
+        let a = i.to_f32() / parts.to_f32() * 2.0 * std.f32.PI
+        points.push(at(r * a.cos(), y, r * a.sin()))
+    } }
+    let triangles: Vec<[u32; 3]> = []
+    let n = parts.to_u32()
+    for i in 0u32..n {
+        let next = (i + 1) % n
+        triangles.push([0, 1 + next, 1 + i])
+        for k in 0u32..2 {
+            let (a, b, c, d) = (1 + k * n + i, 1 + k * n + next, 1 + (k + 1) * n + i, 1 + (k + 1) * n + next)
+            triangles.push([a, b, c])
+            triangles.push([b, d, c])
+        }
+    }
+    ichor.cloth.SolidMesh { name: "round top", points, triangles }
+}
+
+/// A pipe with a round end on both sides around a line from point to point, as a finger, an arm or a hook is. Its corners are about `spacing` apart.
+pub fn pipe(line: [math.Vec3], radius: f32, spacing: f32) -> ichor.cloth.SolidMesh {
+    let around = std.num.max((2.0 * std.f32.PI * radius / spacing).round().to_u64(), 6)
+    let steps = std.num.max((0.5 * std.f32.PI * radius / spacing).round().to_u64(), 2)
+    // Where the rings are, how wide each is and which way it looks.
+    let rings: Vec<(math.Vec3, f32, math.Vec3)> = []
+    let n = line.len()
+    let first = line[1].sub(line[0]).normalize_or_zero()
+    let last = line[n - 1].sub(line[n - 2]).normalize_or_zero()
+    for k in 1..steps {
+        let a = k.to_f32() / steps.to_f32() * std.f32.PI * 0.5
+        rings.push((line[0].sub(first.scale(radius * a.cos())), radius * a.sin(), first))
+    }
+    for i in 0..n - 1 {
+        let long = line[i].distance(line[i + 1])
+        let parts = std.num.max((long / spacing).round().to_u64(), 1)
+        let before = if i == 0 { first } else { line[i].sub(line[i - 1]).normalize_or_zero() }
+        let own = line[i + 1].sub(line[i]).normalize_or_zero()
+        for k in 0..parts {
+            // At a corner a ring looks half way to both sides.
+            let way = if k == 0 { before.add(own).normalize_or_zero() } else { own }
+            rings.push((line[i].lerp(line[i + 1], k.to_f32() / parts.to_f32()), radius, way))
+        }
+    }
+    rings.push((line[n - 1], radius, last))
+    for k in 1..steps {
+        let a = k.to_f32() / steps.to_f32() * std.f32.PI * 0.5
+        rings.push((line[n - 1].add(last.scale(radius * a.sin())), radius * a.cos(), last))
+    }
+    let m = ichor.cloth.SolidMesh {}
+    m.points.push(line[0].sub(first.scale(radius)))
+    // Carried along the line, so that it does not twist.
+    let side = first.cross(if first.y.abs() < 0.9 { math.Vec3.new(0.0, 1.0, 0.0) } else { math.Vec3.new(1.0, 0.0, 0.0) }).normalize_or_zero()
+    for (at, wide, way) in rings {
+        side = side.sub(way.scale(side.dot(way))).normalize_or_zero()
+        let up = way.cross(side)
+        for k in 0..around {
+            let a = k.to_f32() / around.to_f32() * 2.0 * std.f32.PI
+            m.points.push(at.add(side.scale(wide * a.cos())).add(up.scale(wide * a.sin())))
+        }
+    }
+    let end = m.points.len().to_u32()
+    m.points.push(line[n - 1].add(last.scale(radius)))
+    let count = around.to_u32()
+    for k in 0..count { m.triangles.push([0, 1 + (k + 1) % count, 1 + k]) }
+    for r in 0..rings.len().to_u32() - 1 {
+        for k in 0..count {
+            let (a, b, c, d) = (1 + r * count + k, 1 + r * count + (k + 1) % count, 1 + (r + 1) * count + k, 1 + (r + 1) * count + (k + 1) % count)
+            m.triangles.push([a, b, c])
+            m.triangles.push([b, d, c])
+        }
+    }
+    for k in 0..count { m.triangles.push([end, end - count + k, end - count + (k + 1) % count]) }
+    m
+}
+
+/// A sleeve: cloth that is sewn to a tube around y, with its outside outside.
+pub fn sleeve(radius: f32, length: f32, spacing: f32, fabric: u32) -> ichor.cloth.Sheet {
+    let around = 2.0 * std.f32.PI * radius
+    let flat = ichor.cloth.grid(around, length, spacing, fabric)
+    let places = [round_y(p, radius) for p in flat.points]
+    let (vertices, bolt, indices): (Vec<math.Vec3>, Vec<math.Vec2>, Vec<u32>) = ([], [], [])
+    for t in flat.triangles {
+        for k in 0..3 {
+            indices.push(vertices.len().to_u32())
+            vertices.push(places[t.points[k].to_u64()])
+            bolt.push(t.bolt[k])
+        }
+    }
+    ichor.cloth.from_mesh(vertices, bolt, indices, fabric)
+}
+
+/// Rolls the plane y = 0 up to a tube around y.
+priv fn round_y(p: math.Vec3, radius: f32) -> math.Vec3 {
+    let a = p.x / radius
+    math.Vec3.new(radius * a.sin(), -p.z, radius * a.cos())
+}
+
+/// How much room a closed mesh takes, below zero when its triangles look inside.
+priv fn room_in(m: ichor.cloth.SolidMesh) -> f32 {
+    let sum: f32 = 0.0
+    for t in m.triangles { sum += m.points[t[0].to_u64()].dot(m.points[t[1].to_u64()].cross(m.points[t[2].to_u64()])) / 6.0 }
+    sum
+}
+
+test "a pipe is closed and looks outside, also around corners" {
+    let straight = pipe([math.Vec3.ZERO, math.Vec3.new(0.0, 0.3, 0.0)], 0.05, 0.005)
+    let want = std.f32.PI * 0.0025 * (0.3 + 4.0 / 3.0 * 0.05)
+    assert (room_in(straight) / want - 1.0).abs() < 0.01
+    let hook = pipe([math.Vec3.ZERO, math.Vec3.new(0.1, 0.0, 0.0), math.Vec3.new(0.1, 0.05, 0.0)], 0.005, 0.002)
+    assert room_in(hook) > std.f32.PI * 0.000025 * 0.15
+}
+
+test "a sleeve is sewn together and has its outside outside" {
+    let s = sleeve(0.06, 0.3, 0.01, 0)
+    assert s.points.len() == 38 * 31 && s.triangles.len() == 38 * 30 * 2 && s.fault(1) is .None
+    // Every edge but those of the two hems has a fold.
+    assert s.folds.len() == 38 * 30 * 3 - 38
+    for t in s.triangles {
+        let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
+        let n = b.sub(a).cross(c.sub(a))
+        assert n.dot(math.Vec3.new(a.x, 0.0, a.z)) > 0.0
+    }
+}

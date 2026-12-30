@@ -34,6 +34,7 @@ void turn_over(INOUT(Bounce) s) {
     s.white = s.diffuse = s.through;
     s.f0 = float3(0.0f);
     s.matte = false;
+    s.layer = layer_behind(s.layer);
 }
 // Picks one of the sides, which counts twice, and says whether it is the other one.
 bool turns_over(INOUT(Bounce) s, INOUT(uint) rng) {
@@ -53,7 +54,7 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     Bounce b;
     b.p = p;
     Facet f;
-    if (h.instance >= F.first_figure) {
+    if (h.instance >= F.first_sheet) {
         f = F.facets[at];
         b.ng = hit_normal(F, h);
     } else {
@@ -63,14 +64,15 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
         if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
     }
     float4 f0 = unpack_color(f.f0);
-    if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
+    bool back = dot(b.ng, dir) > 0.0f;
+    if (back) b.ng = -b.ng;
     b.n = b.ng;
     float4 diffuse = unpack_color(f.diffuse);
     uint flags = f.diffuse >> 24;
     bool thin = (flags & MATERIAL_CLOTH) != 0u;
     set_layers(b, diffuse.rgb, thin ? float3(0.0f) : f0.rgb, f0.a);
     b.through = light_through(b.diffuse, thin ? f0.rgb : float3(0.0f), flags);
-    b.layer = thin ? cloth_layer(h.instance) : 0u;
+    b.layer = thin ? cloth_layer(h.instance, back) : 0u;
     b.matte = (flags & PIXEL_MATTE) != 0u;
     b.glow = float3(0.0f);
     // Only emitters need their instance's first light.
@@ -81,10 +83,14 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
 
 // Layers of thin cloth that are closer to each other than this give almost all light that leaves one of them to the next.
 #define LAYERS_TOGETHER 0.03f
+// How alike such layers look, as the cosine between them.
+#define LAYERS_ALONG 0.5f
 
 // Several layers together are as one, with all light that goes to and fro between them: Kubelka 1954, "New Contributions to the Optics of Intensely
 // Light-Scattering Materials. Part II". `behind` is what they give back of light from the other side.
 struct Layers { float3 back, through, behind; };
+// How much something counts as such a layer that is so far away from the last one. What it does not, rays between the two bring.
+float layer_touches(float gap) { return 1.0f - smoothstep(0.3f, 1.0f, gap * (1.0f / LAYERS_TOGETHER)); }
 Layers no_layers() {
     Layers a;
     a.back = a.behind = float3(0.0f);
@@ -114,7 +120,8 @@ float3 lamp_left_behind(FRAME, float3 origin, float3 dir, float far_, uint lamp,
     Hit h;
     for (int i = 0; i < LAYERS_MOST && max3(a.through) > LAYERS_LEAST; i++) {
         bool found = trace_first(F, r, h), thin = found && is_thin_cloth(F, h);
-        if (!found || (h.t > solid_to && !thin) || is_lamp(F, h, lamp)) return a.through;
+        if (found && is_lamp(F, h, lamp)) return a.through / max(1.0f - a.behind * rough_bounce(F, origin + dir * h.t, dir, h).white * layer_touches(h.t - last), float3(0.05f));
+        if (!found || (h.t > solid_to && !thin)) return a.through;
         if (!thin) break;
         float3 open = straight_through(F, h, dir);
         if (h.t - last < LAYERS_TOGETHER) {
@@ -147,7 +154,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.matte = (s.flags & SURFACE_MATTE) != 0u && !is_cloth(s.fabric);
     b.glow = s.emissive;
     b.light = s.light;
-    b.layer = (s.flags & MATERIAL_CLOTH) != 0u ? cloth_layer(h.instance) : 0u;
+    b.layer = (s.flags & MATERIAL_CLOTH) != 0u ? cloth_layer(h.instance, (s.flags & SURFACE_BACK) != 0u) : 0u;
     return b;
 }
 

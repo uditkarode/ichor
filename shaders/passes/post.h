@@ -79,8 +79,6 @@ KERNEL(add_input) {
     tex_write(F.accumulated, px, before + float4(now + tex_read(F.glare, at).rgb, 1.0f));
 }
 
-KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
-
 KERNEL(exposure_count) {
     // Every fourth pixel in both directions, with more weight in the middle of the picture and on what the lens is
     // focused on, so that a face in the sun is not lost before a dark wall.
@@ -97,34 +95,21 @@ KERNEL(exposure_count) {
 
 // The color of the light on what the camera looks at, with a luminance of one: what comes from the surfaces over their own color.
 // Where there is little but sky, that says less, and white is that of daylight.
-float3 light_color(FRAME) {
-    float3 sum = float3(0.0f);
-    float places = 0.0f;
-    // One thread does all of this, so it asks for all pixels of a row before it waits for the first.
-    float4 guides[16], seen[16];
-    for (int i = 0; i < 16 * 9; i++) {
-        int x = i % 16;
-        if (x == 0) UNROLL for (int k = 0; k < 16; k++) {
-            float2 uv = (float2(float(k), float(i / 16)) + 0.5f) / float2(16.0f, 9.0f);
-            guides[k] = tex_clamp(F.diffuse, uv);
-            seen[k] = tex_clamp(F.bloom_levels[2].t, uv);
-        }
-        // `shade` has made the guide darker by its fourth number.
-        float4 guide = guides[x];
-        float3 own = guide.rgb / max(guide.a, 1e-3f);
-        if (max3(own) > 0.0f) places += 1.0f / (16.0f * 9.0f);
-        float least = min(own.x, min(own.y, own.z));
-        if (least < 0.01f) continue;
-        float4 c = seen[x];
-        float3 l = c.rgb * (c.a / max(luminance(c.rgb), 1e-9f)) / own;
-        float bright = luminance(l);
-        // Strong light counts more, after Finlayson and Trezzi 2004, "Shades of Gray". So the sun decides where it shines on
-        // more than a few things, and else the shade. What would be far brighter than white is a lamp. A surface that gives back
-        // hardly any of one color, as red cloth does of blue, says little about how much of that is in the light.
-        if (bright > 0.0f) sum += l / bright * sq(min(bright * F.state[0].exposure, 4.0f)) * smoothstep(0.01f, 0.08f, least);
-    }
-    float bright = luminance(sum);
-    return bright > 0.0f ? mix(float3(1.0f), sum / bright, smoothstep(0.05f, 0.4f, places)) : float3(1.0f);
+float4 white_sample(FRAME, uint i) {
+    float2 uv = (float2(float(i % 16u), float(i / 16u)) + 0.5f) / float2(16.0f, 9.0f);
+    float4 guide = tex_clamp(F.diffuse, uv), c = tex_clamp(F.bloom_levels[2].t, uv);
+    // shade has made the guide darker by its fourth number.
+    float3 own = guide.rgb / max(guide.a, 1e-3f);
+    float least = min(own.x, min(own.y, own.z));
+    float4 sample_ = float4(0.0f, 0.0f, 0.0f, max3(own) > 0.0f ? 1.0f / (16.0f * 9.0f) : 0.0f);
+    if (least < 0.01f) return sample_;
+    float3 l = c.rgb * (c.a / max(luminance(c.rgb), 1e-9f)) / own;
+    float bright = luminance(l);
+    // Strong light counts more, after Finlayson and Trezzi 2004, "Shades of Gray". So the sun decides where it shines on
+    // more than a few things, and else the shade. What would be far brighter than white is a lamp. A surface that gives back
+    // hardly any of one color, as red cloth does of blue, says little about how much of that is in the light.
+    if (bright > 0.0f) sample_.rgb = l / bright * sq(min(bright * F.state[0].exposure, 4.0f)) * smoothstep(0.01f, 0.08f, least);
+    return sample_;
 }
 
 // What a camera takes for white, where `day` is one in bright places and zero at night. Shade and sunlight become neutral. Of
@@ -145,24 +130,51 @@ float3 camera_white(float3 light, float balance, float day) {
     return exp(float3(taken, green * balance + mix(0.08f, 0.04f, day), -taken));
 }
 
+struct Meter {
+    float4 colors[16 * 9];
+    uint bins[EXPOSURE_BINS];
+};
+#ifndef __METAL_VERSION__
+groupshared Meter meter;
+#endif
+
 // Exposes in part for the average of the picture and in part for its light parts, which in photographs of streets are about
 // equally bright, by day, in shade and in rain. By day the average counts more, so that a sunlit wall leaves the shade light.
 KERNEL_LINE(exposure_resolve) {
+#ifdef __METAL_VERSION__
+    threadgroup Meter meter;
+#endif
+    // One group gathers the grid and drains the histogram for next frame.
+    for (uint i = px.x; i < 16u * 9u; i += 64u) meter.colors[i] = white_sample(F, i);
+    for (uint i = px.x; i < EXPOSURE_BINS; i += 64u) {
+        meter.bins[i] = F.histogram[i];
+        F.histogram[i] = 0u;
+    }
+#ifdef __METAL_VERSION__
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+#else
+    GroupMemoryBarrierWithGroupSync();
+#endif
+    // Keep the same order of addition, including for very bright lights.
+    if (px.x != 0u) return;
+    float4 gathered = float4(0.0f);
+    for (int i = 0; i < 16 * 9; i++) gathered += meter.colors[i];
+    float level = luminance(gathered.rgb);
     float day = smoothstep(5.0f, 2.0f, log2(max(F.state[0].exposure, 1e-9f)));
-    float3 light = light_color(F);
+    float3 light = level > 0.0f ? mix(float3(1.0f), gathered.rgb / level, smoothstep(0.05f, 0.4f, gathered.a)) : float3(1.0f);
     float3 white = camera_white(clamp(light, float3(0.1f), float3(8.0f)), F.balance, day);
     white /= luminance(white);
     if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
     F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 4.0f)));
     float total = 0.0f, ev = 0.0f, bright = EXPOSURE_MIN;
-    for (int i = 0; i < EXPOSURE_BINS; i++) total += float(F.histogram[i]);
+    for (int i = 0; i < EXPOSURE_BINS; i++) total += float(meter.bins[i]);
     // In a room, what is behind the windows is far brighter than all else, and so are lamps. They may be white, so a second
     // round takes them for no more than twice as bright as the rest.
     for (int round = 0; round < (F.indoors > 0.0f ? 2 : 1); round++) {
         float low = total * 0.1f, high = total * 0.95f, seen = 0.0f, sum = 0.0f, weight = 0.0f;
         float most = round == 0 ? EXPOSURE_MAX : ev + mix(8.0f, 1.5f, F.indoors * day);
         for (int i = 0; i < EXPOSURE_BINS; i++) {
-            float n = float(F.histogram[i]), take = max(0.0f, min(seen + n, high) - max(seen, low));
+            float n = float(meter.bins[i]), take = max(0.0f, min(seen + n, high) - max(seen, low));
             float stop = min(EXPOSURE_MIN + (float(i) + 0.5f) / float(EXPOSURE_BINS) * (EXPOSURE_MAX - EXPOSURE_MIN), most);
             seen += n;
             sum += take * stop;
@@ -238,9 +250,9 @@ KERNEL(tonemap) {
     if (F.rain > 0.0f) c = lay_rain(F, px, c);
     if (F.spark_count > 0u) {
         c += light_of_sparks(F, px, F.state[0].exposure_before);
-        F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u;
+        if (F.denoiser == DENOISER_OWN) F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u;
     }
-    c = mix(c, tex_clamp(F.bloom_levels[0].t, uv).rgb, F.bloom);
+    c = mix(c, tex_clamp(F.bloom_levels[0].t, first_bloom_uv(F, uv)).rgb, F.bloom);
     // The fourth power of the cosine to the axis.
     float3 along = F.camera_right * from_middle.x - F.camera_up * from_middle.y;
     c *= pow(1.0f + dot(along, along), -2.0f * F.vignette);

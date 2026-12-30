@@ -65,6 +65,7 @@ export function newEffect(name: string, look: EffectLook, more: Pick<EffectState
   const p = Object.hasOwn(EFFECTS, name) ? EFFECTS[name] : undefined
   if (!p) throw unknown("effect", name, Object.keys(EFFECTS), { example: 'self.effect("sparks")' })
   if (look.color !== undefined && !p.colored) throw new Refusal(`${name} can't have another color`, { valid: Object.keys(EFFECTS).filter(n => EFFECTS[n]!.colored), example: 'self.effect("dust", { color: "#8a7a63" })' })
+  if (look.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(look.color)) throw new Refusal(`"${look.color}" is no color, which is written as #rrggbb`, { example: `self.effect("${name}", { color: "#8a7a63" })` })
   const size = look.size ?? (p.fits && wide ? Math.max(wide * 0.8, 0.02) : p.size)
   if (!(size > 0 && size <= 20)) throw new Refusal(`the size of an effect is in meters, from 0.01 to 20, and not ${size}`, { example: `self.effect("${name}", { size: ${p.size} })` })
   const toward = look.toward && Math.hypot(...look.toward) > 0 ? unit(look.toward) : [0, 1, 0] as V3

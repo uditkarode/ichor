@@ -2,47 +2,31 @@
  "wolf": {
   "title": "Animated Wolf Scene",
   "author": "roo3d",
-  "page": "https://sketchfab.com/3d-models/5d55506494e5460eaadf04370e07cd5c",
   "file": "glbs/000-063/5d55506494e5460eaadf04370e07cd5c.glb",
-  "bald": [
-   "Wolf_Fur"
-  ],
-  "shoulder": 0.8,
-  "legs": 4
+  "sha256": "ca246b922b4f3ffed0a67b8a9e44126e37859c5ab5e3f85d31d5ea8aca10b232"
  },
  "dog": {
   "title": "Dog rigged",
   "author": "Nyilonelycompany",
-  "page": "https://sketchfab.com/3d-models/c421cc55801544d1b40d30478fb9d88f",
   "file": "glbs/000-057/c421cc55801544d1b40d30478fb9d88f.glb",
-  "but": [
-   "idle"
-  ],
-  "shoulder": 0.55,
-  "legs": 4
+  "sha256": "226204e86f37e3f7c17591323b426f424faebb72e18177e6b2b3527b37229405"
  },
  "cat": {
   "title": "cat Walk",
   "author": "erinaekasyaharani",
-  "page": "https://sketchfab.com/3d-models/fc6e597a81ce4dc291dcca6a9e6888ba",
   "file": "glbs/000-024/fc6e597a81ce4dc291dcca6a9e6888ba.glb",
-  "shoulder": 0.25,
-  "legs": 4
+  "sha256": "3a18609010b339914c3461744c6fd9766725603d6ebedee567c053d7a59370bc"
  },
  "cow": {
   "title": "Cow+motions",
   "author": "Kapi777",
-  "page": "https://sketchfab.com/3d-models/cfacf56db7934b6cb7382fd1c3e428f1",
   "file": "glbs/000-005/cfacf56db7934b6cb7382fd1c3e428f1.glb",
-  "shoulder": 1.4,
-  "legs": 4
+  "sha256": "aafde6b4cf41bebd5471c99f8cf472afcd1d478438e67ffe4807d1ab5bc28398"
  },
  "chicken": {
   "title": "Chicken- Free",
   "author": "animated3d.us",
-  "page": "https://sketchfab.com/3d-models/f0acb761248b489689ef87c726d43959",
   "file": "glbs/000-080/f0acb761248b489689ef87c726d43959.glb",
-  "shoulder": 0.3,
-  "legs": 2
+  "sha256": "6493a4aa450e701889eb4236f8c769d0af99f0c10d3c5646b3611dd46a31a85e"
  }
 }

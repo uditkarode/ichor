@@ -39,7 +39,8 @@ struct Material {
     float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
-    // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
+    // Which way hair runs: the cosine and sine of twice the angle, with a length of 1 for hair that lies, half that for cropped hair that
+    // stands up, and 0 for none.
     uint strand_texture;
     // The map of the single stones of a wall or of paving: see `pkg/render/stones.blood`.
     uint stones;
@@ -61,7 +62,17 @@ struct Material {
     // zero where it is that of the cloth.
     float passes;
     uint passes_color;
+    // How many meters above it shadows on a person begin whose surface has pits and steps that people do not have, as that of a scan.
+    float pits;
+    // Where its three `PLACED_*` pictures begin in `placings`, counted from 1, or 0 where all lie on the texture coordinates as they are.
+    uint placed;
 };
+
+// Where a picture lies: see `Placing` in `pkg/scene/scene.blood`.
+struct Placing { packed_float2 across, down, shift; };
+#define PLACED_SPECULAR 0u
+#define PLACED_NORMAL 1u
+#define PLACED_EMISSIVE 2u
 
 struct Light {
     packed_float3 p;
@@ -163,10 +174,14 @@ struct LampChanges {
     uint cloth_moves, shaded;
 };
 
-// Some triangles of thin cloth that lie together, and the box around them. `moved` is how many meters their corners went at most since the last frame. In
-// `cloth_moving` the box also holds where they were then.
-struct ClothPart { uint instance, first, count; };
-struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; };
+// Some triangles of thin cloth that lie together. `placed` is where `placements` has them, or NO_HIT for what stands still.
+struct ClothPart { uint placed; };
+// Parts are made of pieces, which are small enough for one thread each.
+struct ClothPiece { uint instance, first, count, part; };
+// The box around the corners that the pieces of a part have met so far, and how far those went at most, all as `ordered` writes numbers.
+struct ClothSum { uint low_x, low_y, low_z, high_x, high_y, high_z, moved, pad; };
+// The box around a part, and how many meters its corners went at most since the last frame. In `cloth_moving` the box also holds where they were then.
+struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows; };
 
 // See camera_omits in render/world.blood. Pipelines shared between
 // scenes use zero so they can handle all materials.
@@ -200,7 +215,7 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; 
 #define MATERIAL_CUTOUT 1u
 #define MATERIAL_BLEND 2u
 #define MATERIAL_METAL_ROUGH 4u
-// Thin cloth, which light shines through.
+// Thin cloth, which light shines through. On a surface and in a facet it stands for all that is thin and passes light, apart from leaves.
 #define MATERIAL_CLOTH 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u
@@ -229,12 +244,17 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; 
 #define MATERIAL_CARVED 134217728u
 #define MATERIAL_ROAD 268435456u
 #define MATERIAL_CURTAIN 536870912u
+// Clothes. With `MATERIAL_PERSON` that is what is not skin.
+#define MATERIAL_WORN 1073741824u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u
 #define MATERIAL_BEAM (15u << BEAM_SHIFT)
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
+// Set for surfaces that are seen from behind, by the order of the corners of their triangle. A surface may use a bit that means something else for materials,
+// since `load_surface` clears it first.
+#define SURFACE_BACK 0x40000000u
 
 // Light that arrives on one side of these also leaves from the other.
 #define MATERIAL_PASSES (MATERIAL_FOLIAGE | MATERIAL_CLOTH)
@@ -303,6 +323,8 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define PIXEL_MATTE 4u
 // Its own relief keeps the sun away.
 #define PIXEL_IN_JOINT 16u
+// The same bit says of thin cloth that it is seen from behind.
+#define PIXEL_BACK 16u
 // Meters.
 #define MOVED_LEAST 2e-5f
 
@@ -400,17 +422,18 @@ struct PatchApart { packed_float3 p, share, rest; };
 
 // A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
 // on its other side. `size2` is the square of its radius.
-// Several layers of thin cloth on each other are one spot, whose front is `deep` meters before `p`.
-struct Spot { packed_float3 p; float size2; packed_float3 n; float deep; packed_float3 front; float pad_front; packed_float3 back; float pad_back; };
+// Several layers of thin cloth on each other are one spot. `inner` is where the lamp shines on the first of them, and `p` lies on the last.
+struct Spot { packed_float3 p, inner, n, front, back; float size2; };
 // A spot as its lamp alone makes it, and for thin cloth what the light of the other spots adds to that. `area` is over pi. `passes` is what the threads pass
-// on, or zero where there is no thin cloth, and `gives_back` what they send back. `arrives` is the share of the light of the others that is not hidden, by
+// on, or zero where there is no thin cloth, and `gives_back` what is sent back. `touches` tells how closely cloth lies on its lamp, whose light then goes to and
+// fro between the two before all else. `arrives` is the share of the light of the others that is not hidden, by
 // color, and `from_others` what they bring to a white surface over pi: that of this frame and of the last one, which take turns.
 struct SpotLit {
     Spot s;
     packed_float3 passes;
     float area;
     packed_float3 gives_back;
-    float pad_a;
+    float touches;
     packed_float3 arrives;
     float pad_b;
     packed_float3 from_others_a;
@@ -418,6 +441,9 @@ struct SpotLit {
     packed_float3 from_others_b;
     float pad_d;
 };
+
+// So many places on the lamps themselves follow in that table, for the light that they give back.
+#define LAMP_PLACES 32u
 
 #define PATH_NONE 0u
 #define PATH_EXISTS 1u

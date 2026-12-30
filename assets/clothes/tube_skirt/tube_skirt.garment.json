@@ -1,0 +1,119 @@
+{
+  "ichor": "garment 1",
+  "title": "Tube skirt",
+  "source": "drafted for Ichor",
+  "license": "MIT",
+  "order": 10,
+  "fabric": "jersey",
+  "dye": "#2f3640",
+  "made_for": {"height": 1.72, "waist": 0.76, "waist_height": 1.07, "hips": 1.0, "hip_height": 0.86},
+  "ease": {"waist": 0.0, "hips": 0.02},
+  "pattern": {
+    "units_in_meter": 100,
+    "panels": {
+      "front": {
+        "vertices": [
+          [-24.0, 0.0],
+          [24.0, 0.0],
+          [25.5, 39.0],
+          [19.0, 60.0],
+          [-19.0, 60.0],
+          [-25.5, 39.0]
+        ],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {
+            "endpoints": [2, 3],
+            "curvature": {
+              "type": "quadratic",
+              "params": [
+                [0.539, -0.1049]
+              ]
+            }
+          },
+          {"endpoints": [3, 4]},
+          {
+            "endpoints": [4, 5],
+            "curvature": {
+              "type": "quadratic",
+              "params": [
+                [0.461, -0.1049]
+              ]
+            }
+          },
+          {"endpoints": [5, 0]}
+        ],
+        "around": "hips",
+        "side": "front"
+      },
+      "back": {
+        "vertices": [
+          [-24.0, 0.0],
+          [24.0, 0.0],
+          [25.5, 39.0],
+          [19.0, 60.0],
+          [-19.0, 60.0],
+          [-25.5, 39.0]
+        ],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {
+            "endpoints": [2, 3],
+            "curvature": {
+              "type": "quadratic",
+              "params": [
+                [0.539, -0.1049]
+              ]
+            }
+          },
+          {"endpoints": [3, 4]},
+          {
+            "endpoints": [4, 5],
+            "curvature": {
+              "type": "quadratic",
+              "params": [
+                [0.461, -0.1049]
+              ]
+            }
+          },
+          {"endpoints": [5, 0]}
+        ],
+        "around": "hips",
+        "side": "back"
+      }
+    },
+    "stitches": [
+      [
+        {"panel": "front", "edge": 1},
+        {"panel": "back", "edge": 5}
+      ],
+      [
+        {"panel": "front", "edge": 2},
+        {"panel": "back", "edge": 4}
+      ],
+      [
+        {"panel": "front", "edge": 4},
+        {"panel": "back", "edge": 2}
+      ],
+      [
+        {"panel": "front", "edge": 5},
+        {"panel": "back", "edge": 1}
+      ]
+    ]
+  },
+  "sits": [
+    {"panel": "front", "edge": 3, "at": "waist"},
+    {"panel": "back", "edge": 3, "at": "waist"}
+  ],
+  "sewing": [
+    {"seam": [ 0, 1, 2, 3 ], "kind": "overlock", "on": "back", "allowance": 0.007}
+  ],
+  "hems": [
+    {"panel": "front", "edge": 0, "fold": 0.02, "turns": 1, "rows": 2, "thread": "#2f3640", "from_edge": 0.016, "gap": 0.003, "stitch": 0.003},
+    {"panel": "front", "edge": 3, "fold": 0.03, "turns": 1, "rows": 2, "thread": "#2f3640", "from_edge": 0.026, "gap": 0.003, "stitch": 0.003},
+    {"panel": "back", "edge": 0, "fold": 0.02, "turns": 1, "rows": 2, "thread": "#2f3640", "from_edge": 0.016, "gap": 0.003, "stitch": 0.003},
+    {"panel": "back", "edge": 3, "fold": 0.03, "turns": 1, "rows": 2, "thread": "#2f3640", "from_edge": 0.026, "gap": 0.003, "stitch": 0.003}
+  ]
+}

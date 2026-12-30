@@ -192,6 +192,11 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
             if std.mem.replace(mut s.plays[0].marking, .None) is .Some(key) { s.keep_mark(key)? }
             for line in std.mem.replace(mut s.plays[0].tells, []) { std.sys.Stdio.write_out("$line\n")? }
         }
+        let torn = s.torn_cloth() ?? ""
+        if torn != s.told_cloth {
+            if torn != "" { std.sys.Stdio.eprintln(torn) }
+            s.told_cloth = torn
+        }
         if std.mem.replace(mut s.asks_stats, false) { s.keep_stats()? }
         if std.mem.replace(mut s.turns_tuning, false) { s.turn_tuning()? }
         s.show_tuning()?

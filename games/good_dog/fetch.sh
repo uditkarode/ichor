@@ -1,6 +1,5 @@
 #!/bin/sh
-# Makes the people of the café and the animals, who are in this game.
+# Makes the dog of this game. Run it after the downloads under "How to run it" in TECHNICAL.md.
 set -e
 cd "$(dirname "$0")/../.."
-sh games/cafe_night/fetch.sh
-uv run tools/animals.py
+uv run tools/animals.py dog

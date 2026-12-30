@@ -1,0 +1,209 @@
+/// What `main` can try.
+namespace ichor.trials
+
+/// Numbers from the command line.
+struct Given { args: Vec<str> }
+fn Given.word(g: Given, name: str, or_: str) -> str {
+    for a in g.args { if a.starts_with("$name=") { return a[name.len() + 1..].clone() } }
+    or_.clone()
+}
+fn Given.num(g: Given, name: str, or_: f32) -> f32 { std.num.parse_f32(g.word(name, "")) ?? or_ }
+
+fn at(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn put(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(at(x, y, z)) }
+/// Turned about x, then moved.
+fn leant(angle: f32, x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_rotation_translation(math.Quat.from_rotation_x(angle), at(x, y, z)) }
+
+/// Pins the points of a sheet that are within a hair of its highest one.
+fn pin_top(mut s: ichor.cloth.Sheet) {
+    let top = s.points[0].y
+    for p in s.points { top = std.f32.max(top, p.y) }
+    for i in 0..s.points.len() { if s.points[i].y > top - 1.0e-4 { s.pins.push(ichor.cloth.Pin { point: i.to_u32(), at: s.points[i] }) } }
+}
+
+fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
+    let bend = g.num("bend", 1.0e-5)
+    let fabric = ichor.cloth.Fabric {
+        weight: g.num("weight", 0.2), warp: g.num("warp", 1000.0), weft: g.num("weft", 1000.0), both: g.num("both", 50.0), shear: g.num("shear", 50.0)
+        bend_warp: bend, bend_bias: bend, bend_weft: bend, thickness: g.num("thick", 0.0005), damp_stretch: g.num("loss", 0.004), damp_bend: g.num("bend_loss", 0.026)
+        grips: g.num("grips", 0.5), slides: g.num("slides", 0.17), air: g.num("air", 1.0)
+    }
+    if ichor.scene.fabric_number(g.word("fabric", "")) != 0 {
+        if ichor.scene.measured(ichor.scene.fabric_number(g.word("fabric", ""))) is .Some(m) { fabric = m.cloth() }
+    }
+    let (wide, long, spacing) = (g.num("wide", 0.5), g.num("long", 1.0), g.num("spacing", 0.01))
+    let (height, rough) = (g.num("height", 0.05), g.num("rough", 0.5))
+    let s = ichor.cloth.grid(wide, long, spacing, 0)
+    let cloth = ichor.cloth.Cloth { fabrics: [fabric] }
+    // Further sheets, after `s`.
+    let others: Vec<ichor.cloth.Sheet> = []
+    match name {
+        // Pinned along its upper edge.
+        "hang" => {
+            s.moved(leant(std.f32.PI / 2.0, 0.0, 1.0, 0.0))
+            pin_top(mut s)
+        }
+        // Held along one edge, level at first.
+        "flag" => {
+            s.moved(put(0.0, 1.0, 0.0))
+            for i in 0..s.points.len() { if s.points[i].z > long * 0.5 - 1.0e-4 { s.pins.push(ichor.cloth.Pin { point: i.to_u32(), at: s.points[i] }) } }
+        }
+        // Lying in the air and falling.
+        "fall" => s.moved(put(0.0, 1.0, 0.0))
+        "ball" => {
+            s.moved(put(0.0, 0.66 + height, 0.0))
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ball { radius: 0.2 }, place: put(0.0, 0.45, 0.0), rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // The same ball as a mesh.
+        "globe" => {
+            s.moved(put(0.0, 0.66 + height, 0.0))
+            cloth.meshes.push(pipe([at(0.0, -1.0e-4, 0.0), at(0.0, 1.0e-4, 0.0)], 0.2, g.num("fine", 0.012)))
+            cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: put(0.0, 0.45, 0.0), rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // A globe lamp on a round table, as in games/cloth. `from=table` leaves the lamp out, and `from=globe` the table.
+        "lamp" => {
+            let only = g.word("from", "")
+            s.moved(put(0.0, 1.05 + height, 0.0))
+            if only != "globe" {
+                cloth.meshes.push(round_top(g.num("radius", 0.45), 0.03, 64))
+                cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: put(0.0, 0.72, 0.0), rough })
+            }
+            if only != "table" {
+                cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: cloth.meshes.len().to_u32() }, place: put(0.0, 0.93, 0.0), rough })
+                cloth.meshes.push(pipe([at(0.0, -1.0e-4, 0.0), at(0.0, 1.0e-4, 0.0)], 0.15, g.num("fine", 0.012)))
+            }
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // Standing on an edge and folding up onto the ground.
+        "fold" => {
+            s.moved(leant(std.f32.PI / 2.0 + 0.02, 0.0, long * 0.5 + height, 0.0))
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // Lying on a plane that leans by so many degrees.
+        "tilt" => {
+            let lean = leant(g.num("degrees", 20.0) * std.f32.PI / 180.0, 0.0, 0.0, 0.0)
+            s.moved(put(0.0, 0.0012, 0.0))
+            s.moved(lean)
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, place: lean, rough })
+        }
+        "table" => {
+            s.moved(put(0.0, 0.502 + height, 0.0))
+            cloth.solids.push(ichor.cloth.Solid { shape: .Box { half: at(g.num("half", 0.2), 0.02, g.num("half", 0.2)), round: 0.003 }, place: put(0.0, 0.48, 0.0), rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // An arm that goes into a sleeve and out again.
+        "arm" | "limb" => {
+            s = sleeve(g.num("radius", 0.07), long * 0.5, spacing, 0)
+            pin_top(mut s)
+            let start = put(0.0, long * 0.25 + 0.45, 0.0)
+            if name == "arm" {
+                cloth.meshes.push(pipe([at(0.0, -0.3, 0.0), at(0.0, 0.3, 0.0)], g.num("thin", 0.045), g.num("fine", 0.012)))
+                cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: start, rough })
+            } else { cloth.solids.push(ichor.cloth.Solid { shape: .Capsule { radius: g.num("thin", 0.045), half: 0.3 }, place: start, rough }) }
+        }
+        // A sheet that falls onto the tip of a hook and is pulled over it.
+        "hook" => {
+            s.moved(put(0.0, 0.65, 0.02))
+            cloth.meshes.push(hook())
+            cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: put(0.0, 0.6, 0.0), rough })
+        }
+        // A loop of cloth that hangs on a hook, as those of belts do.
+        "loop" => {
+            s = sleeve(0.05, 0.04, spacing, 0)
+            s.moved(leant(std.f32.PI / 2.0, 0.0, 0.557, -0.05))
+            cloth.meshes.push(hook())
+            cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: put(0.0, 0.6, 0.0), rough })
+        }
+        // A sheet with another one buttoned to its lower edge.
+        "buttons" => {
+            let size = g.num("size", 0.3)
+            s = ichor.cloth.grid(size, size, spacing, 0)
+            s.moved(leant(std.f32.PI / 2.0, 0.0, 1.0, 0.0))
+            pin_top(mut s)
+            let lower = ichor.cloth.grid(size, size, spacing, 0)
+            lower.moved(leant(std.f32.PI / 2.0, 0.0, 1.0 - size + 0.005, 0.0012))
+            let pairs: Vec<(ichor.cloth.Spot, ichor.cloth.Spot)> = []
+            for k in 0..5 {
+                let x = (k.to_f32() - 2.0) * 0.23 * size
+                if spot_near(s, at(x, 1.0 - 0.5 * size + 0.005, 0.0)) is .Some(a) { if spot_near(lower, at(x, 1.0 - 0.5 * size + 0.005, 0.0)) is .Some(b) { pairs.push((a, b)) } }
+            }
+            s.fastenings.push(ichor.cloth.Fastening { name: "row", pairs: move pairs, other: .Some(1), strength: g.num("strength", 90.0), closed: g.num("closed", 1.0) })
+            others.push(move lower)
+        }
+        // A sleeve in a sleeve with an arm that goes through both.
+        "layers" => {
+            s = sleeve(0.06, long * 0.5, spacing, 0)
+            s.wearer = 1
+            pin_top(mut s)
+            let outer = sleeve(0.066, long * 0.5, spacing, 0)
+            outer.wearer = 1
+            outer.order = 1
+            pin_top(mut outer)
+            others.push(move outer)
+            cloth.solids.push(ichor.cloth.Solid { shape: .Capsule { radius: g.num("thin", 0.05), half: 0.3 }, place: put(0.0, long * 0.25 + 0.45, 0.0), rough })
+        }
+        "lie" => {
+            s.moved(put(0.0, 0.0012, 0.0))
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        _ => return .None
+    }
+    cloth.sheets.push(move s)
+    cloth.sheets.append_move(move others)
+    .Some(cloth)
+}
+
+/// What moves in the room by itself before the frame that ends at `r.time` plus a frame.
+fn act(mut r: Room, name: str, g: Given, mut held: Vec<u32>) needs { ichor.gpu.Gpu } {
+    let time = r.time + 1.0 / r.pace
+    if name == "arm" || name == "limb" || name == "layers" {
+        // In and out, with this many meters a second at its fastest.
+        let (far_, fast) = (0.45f32, g.num("fast", 3.0))
+        let deep = far_ * (0.5 - 0.5 * (std.f32.max(time - 0.5, 0.0) * 2.0 * fast / far_).cos())
+        r.sheets.move_solid(0, put(0.02 * (time * 7.0).sin(), g.num("long", 1.0) * 0.25 + 0.45 - deep, 0.0))
+    }
+    if name == "lie" {
+        // A pinch in the middle that lifts it and lets go.
+        let up = put(0.0, 0.002 + std.f32.clamp(time - 0.3, 0.0, 1.0) * g.num("lift", 0.5), 0.0)
+        if held.len() == 0 && time > 0.2 { if r.sheets.grip(ichor.cloth.Grip { hold: .Near { at: at(0.0, 0.002, 0.0) }, place: put(0.0, 0.002, 0.0), strength: g.num("strength", 30.0) }) is .Some(id) { held.push(id) } }
+        if held.len() == 1 {
+            r.sheets.move_grip(held[0], up)
+            if time > 2.0 {
+                r.sheets.let_go(held[0])
+                held.push(0)
+            }
+        }
+    }
+    if name == "hook" || name == "loop" {
+        // Pulled down first, and from the second second on along the hook and over its tip.
+        let down = std.f32.clamp(time - 0.5, 0.0, 1.0) * 0.1
+        let along = std.f32.max(time - 2.0, 0.0) * 0.2
+        if held.len() == 0 && time > 0.5 {
+            let points: Vec<u32> = []
+            let now = r.points(0)
+            let edge = now[0]
+            for p in now { edge = if name == "loop" { edge.min(p) } else { edge.max(p) } }
+            for i in 0..now.len() { if (name == "loop" && now[i].y < edge.y + 0.012) || (name == "hook" && r.cloth.sheets[0].points[i].z > g.num("long", 1.0) * 0.5 + 0.019) { points.push(i.to_u32()) } }
+            if r.sheets.grip(ichor.cloth.Grip { hold: .Points { sheet: 0, points: move points }, strength: g.num("strength", 30.0) }) is .Some(id) { held.push(id) }
+        }
+        if held.len() == 1 { r.sheets.move_grip(held[0], put(0.0, -down, along)) }
+    }
+}
+
+/// The place of a sheet that is nearest to this one in the plane across z.
+fn spot_near(s: ichor.cloth.Sheet, p: math.Vec3) -> Option<ichor.cloth.Spot> {
+    for i in 0..s.triangles.len() {
+        let t = s.triangles[i]
+        let a = s.points[t.points[0].to_u64()]
+        let (u, v, w) = (s.points[t.points[1].to_u64()].sub(a), s.points[t.points[2].to_u64()].sub(a), p.sub(a))
+        let k = 1.0 / (u.x * v.y - u.y * v.x)
+        let (second, third) = ((w.x * v.y - w.y * v.x) * k, (u.x * w.y - u.y * w.x) * k)
+        if second >= -1.0e-3 && third >= -1.0e-3 && second + third <= 1.001 { return .Some(ichor.cloth.Spot { triangle: i.to_u32(), second, third }) }
+    }
+    .None
+}
+
+/// A hook that comes out of a wall along z and has its tip turned up.
+fn hook() -> ichor.cloth.SolidMesh { pipe([at(0.0, 0.0, -0.15), at(0.0, 0.0, 0.0), at(0.0, 0.035, 0.02)], 0.004, 0.003) }

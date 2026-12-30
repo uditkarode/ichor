@@ -49,7 +49,7 @@ Rules and tests can ask how bright a place is (`world.light`, `player.lit`), als
 - `runtime/shots.ts`: a line first asks the engine what it meets (`host.strike`), and then goes through the people, each of whom is a capsule for the body and a ball for the head. So a test without a picture gives the same as the game.
 - What flies (`body: "flying"`) goes along one such line in each tick, so nothing is too fast to meet a wall. In the engine it is thin.
 - `heldAim` in `shots.ts` works out where something is that someone aims with: its barrel goes through the point where a shot goes. It hands that to the engine with the places for both hands. `pkg/people/aims.blood` moves the body as in the recorded clips `stance_aim_*`, `act_shoot_*` and `act_reload_*`, keeps the thing at its place, and puts both hands on it.
-- `runtime/worn.ts` tells which things are worn and which one is in the right hand. `pkg/people/worn.blood` has the places on the body, which go with a bone. Lamps that shine one way are held with their beam ahead: `pkg/scene/beams.blood` finds it in the model.
+- `runtime/worn.ts` tells which things are worn and which one is in the right hand. `pkg/people/worn.blood` has the places on the body, which go with a bone. How a hand has a thing comes from `hold` of its model or its kind, which `runtime/facts.ts` reads.
 - `pkg/people/eyes.blood` moves the player's figure so that its eyes are at the camera, and holds things where the picture shows them. `pkg/scene/crown.blood` splits the head off that figure. The camera's own rays go past the head, and light and mirrors meet all of the figure.
 - `pkg/game/range` is a small game that `pkg/game/spawn_tests.blood` plays, with all of this in its tests.
 
@@ -92,23 +92,25 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 
 ## Figures from other models
 
-`ichor add character from=FILE game=GAME` makes a figure out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, a folder or a zip. `tools/add_character.py` does the work, which takes a few seconds, and `uv` has to be there for it.
+`ichor add character FILE game=GAME name=NAME` makes a figure out of a model of a person: glTF, GLB or VRM. `tools/add_character.py` does the work, which takes a few seconds, and `uv` has to be there for it. `ichor check body FILE` only says what it would find wrong.
 
-- With bones it finds out which is which, by their names or by where they are. The skin keeps its weights, and bones that people of the library lack go with their nearest one. Without bones it finds the joints from the shape, which has to stand upright, best in a T-pose or an A-pose.
+- The file says what is what, or `FILE.body.json` beside it does: which node is which bone, by the names of VRM 1.0, who it is, and what each material is. `tools/figure_told.py` reads that, checks it and refuses what is missing or wrong, all at once. `ichor help bodies` and `script/new/BODIES.md` tell what a body needs. Nothing is found out from names, colors or shapes.
+- The skin keeps its weights. A bone that people of the library lack goes with the one that it hangs on, or with the one that `follows` names.
 - The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
-- It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
-- Its materials have names such as `NAME_body_0`. `ichor do material` says which one is in the middle of the picture, and with `fabric=wool` behind the name it gets the threads of wool where it is no skin.
+- `skins[0].extras` also says who it is, how high it and its eyes are, and which bone is which, and each material says its `layer`: skin, clothes, hair, eyes and so on. `pkg/scene/figure.blood` reads that, for people of the library too, and refuses a figure that lacks something with the name of the file and the field. Shaders know skin, clothes, hair and eyes by flags of the material and by its pictures.
+- It is in `GAME/assets/figures/NAME`. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
+- Its materials have names such as `NAME_cloth_0`. `ichor do material` says which one is in the middle of the picture, and with `fabric=wool` behind the name it gets the threads of wool.
 
-A model with bones that are not those of a person becomes an animal or another creature. `tools/creature.py` finds its legs, neck, head and tail, takes its clips by their names or their movement, and cuts those that walk to one round of the feet. `creature_borrow.py` gives it the clips of the wolf in `assets/animals` that it lacks, and `creature_gait.py` makes a trot out of its walk. `creature.json` beside the figure tells `pkg/people/creature.blood` and `runtime/animals.ts` how it is built. `uv run tools/animals.py` makes the animals of the library.
+A model with bones that are not those of a person becomes an animal or another creature. `NAME.animal.json` beside the model says which bone is which, what each material and each clip is, and how fast the animal goes. `tools/creature_file.py` reads it, and has a text for each field. Where the file is missing, `ichor add character` writes it with empty fields, and `creature_plan.py` draws the bones and clips that there are to choose from. `tools/creature.py` measures the body and puts it on the ground in its size, `creature_borrow.py` gives it the clips that it borrows from another animal, and `creature_gait.py` makes the gaits that the file asks for out of its walk. `creature.json` beside the figure tells `pkg/people/creature.blood` and `runtime/animals.ts` how it is built. `uv run tools/animals.py` makes the animals of the library, whose files are in `tools/labels/animals`. `uv run tools/check_animal.py` checks all of that on an animal of boxes.
 
 ## Movements from other files
 
-`ichor add clip from=FILE game=GAME` makes a movement out of the animation of a person in an FBX, glTF, GLB, VRM or BVH file. `tools/add_clip.py` does the work, with the bones that `add character` finds.
+`ichor add clip FILE game=GAME name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no` makes a movement out of the animation of a person in a glTF, GLB or VRM file. `tools/add_clip.py` does the work. The file says which bones it has as a body does, and the animation can have `does`, `speed`, `loops` and `way` in its `extras`.
 
-- Each bone turns as in the file, beginning from the pose at rest, or from the straightest moment where a recording has no such pose. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
-- It is in `GAME/assets/clips/NAME.gltf`, once for women as `f_NAME` and once for men as `m_NAME`. `extras` in it has `speed`, in meters a second, and `loops`.
-- `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance that is about the arms has only those, and one with a speed goes on as fast as they get on.
-- `tools/moves.py` made the movements for action games that way, for the library.
+- Each bone turns as in the file, beginning from the pose at rest, or from the second that `rest=` names. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
+- It is in `GAME/assets/clips/NAME.gltf`, once for women and once for men. `tools/clip_says.py` writes what a clip says about itself into its `extras`: `for`, `does`, `speed`, `loops`, `way`, and when feet are on the ground.
+- `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance whose `way` is `"arms"` has only those, and one with `"walks"`, `"along"` or `"up"` goes on as fast as they get on.
+- `tools/moves.py` made the movements for action games that way, for the library. `tools/labels/moves` has what the bones of its files are.
 
 ## Rules for the runtime
 

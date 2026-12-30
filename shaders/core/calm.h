@@ -12,7 +12,15 @@ float3 near_lamp_on(FRAME, uint lamp, float3 p, float3 n) {
         LightSample s = light_from(F, a, near_point(a, i) - p, a.share * (l.closed != 0u ? 2.0f : 1.0f));
         if (s.pdf > 0.0f) sum += s.radiance * (saturate(dot(n, s.dir)) * INV_PI / max(s.pdf, 1e-6f));
     }
-    return sum * (1.0f / float(NEAR_POINTS));
+    sum *= 1.0f / float(NEAR_POINTS);
+    // Cloth that lies on a lamp is too close to it for a few points.
+    float ball = cloth_here(F) != 0u ? lamp_is_ball(l, F.lamp_shapes[lamp]) : 0.0f;
+    if (ball <= 0.0f) return sum;
+    LampSpot whole = F.lamp_spots[lamp];
+    Light first = F.lights[l.light];
+    float3 color = float3(first.radiance) * lamp_power(F, first.flags), to = float3(whole.at) - p;
+    float area = first.area / max(first.share, 1e-9f), d = max(length(to), 1e-6f);
+    return mix(sum, color * (whole.strength / (area * max(luminance(color), 1e-9f)) * light_of_ball(d / sqrt(area * 0.25f * INV_PI), dot(n, to) / d)), ball);
 }
 
 // What lamps bring to a white surface over pi. A ray tells whether the light of the strongest one arrives, and for each of the others
@@ -53,7 +61,7 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng, float3 back) {
         } else all += color * seen;
     }
     if (top == NO_HIT || !shows(F, top_light)) return all;
-    float3 from_ = offset_origin(p, ng), to = near_side(F, from_, top, float3(F.lamp_spots[top].at) - from_);
+    float3 from_ = offset_origin(p, ng), to = near_middle(F, from_, top);
     float far_ = max(length(to), 1e-6f);
     bool behind = max3(back) > 0.0f && F.lamps_watched[top].apart != 0u;
     return all + top_light * (behind ? lamp_left_behind(F, from_, to / far_, far_, top, back) : lamp_left(F, from_, to / far_, far_, top));
@@ -89,17 +97,17 @@ float3 calm_side(FRAME, Bounce s, float3 dir, Bounced b, float3 back) {
     return sent_back(F, s, dir, sunless, calm_sun_on(F, s.p, s.n, s.ng));
 }
 float3 calm_light(FRAME, Bounce s, float3 dir, bool moves) {
-    float3 light = s.glow + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves), float3(0.0f)), back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
+    float3 light = s.glow + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, cloth_face(s.layer), s.n, s.n, 1.0f, moves), float3(0.0f)), back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
     if (!is_thin(s)) return light;
     turn_over(s);
-    return light + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves), back);
+    return light + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, cloth_face(s.layer), s.n, s.n, 1.0f, moves), back);
 }
 // The same with some chance, for reflections that are the mean of many rays.
 float3 dull_light(FRAME, Bounce s, float3 dir, bool moves, INOUT(uint) rng) {
     float3 front = s.ng, back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
     pick_side(s, rng);
     float3 u = float3(random2(rng), random(rng));
-    return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, s.n, moves, u, random(rng)), dot(front, s.ng) < 0.0f ? back : float3(0.0f));
+    return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, cloth_face(s.layer), s.n, moves, u, random(rng)), dot(front, s.ng) < 0.0f ? back : float3(0.0f));
 }
 
 // What shows between the threads of thin cloth. `r` met a layer at `t` that lets the share `left` pass, and goes on behind it.

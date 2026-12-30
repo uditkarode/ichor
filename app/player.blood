@@ -11,6 +11,11 @@ pub struct Player {
     /// Whether the camera is somewhere else, where the rules of a game have it, and shows the body.
     pub filmed: bool = false
     pub pawn: ichor.motion.Pawn = ichor.motion.Pawn.new(math.Vec3.ZERO)
+    /// Whether they were put where they are and no picture showed it yet, and whether the last picture was the first one of that place.
+    placed: bool = false
+    was_placed: bool = false
+    /// Whether they sneak.
+    low: bool = false
     /// Milliseconds of the processor that the last frame took.
     pub ms: f64 = 0.0
     /// Whether they jump in the next frame.
@@ -63,8 +68,6 @@ const STEP_ROUND: f32 = 4.0
 const ROUND_UP: f32 = 30.0
 /// Faster than this, in meters a second, a body faces where it goes. A slower one looks ahead and steps to the side.
 const FACES: f32 = 2.4
-/// Someone whose eyes are lower than this sneaks.
-const SNEAKS: f32 = 1.35
 /// Meters that the head goes up and down, and from side to side, when someone walks.
 const BOB: f32 = 0.013
 const SWAY: f32 = 0.008
@@ -120,6 +123,7 @@ priv fn Session.set_down(mut s: Session) {
     let e = s.r.camera.eye
     let ground = s.motion.ground(e) ?? (e.y - s.player.tall)
     s.player.pawn = ichor.motion.Pawn.new(math.Vec3.new(e.x, ground, e.z))
+    s.player.placed = true
     s.player.sway = 0.0
     s.player.dip = 0.0
     s.player.dip_speed = 0.0
@@ -195,6 +199,9 @@ fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
 
 /// Puts the camera where the player's eyes are, or behind them, and the body where the feet are.
 fn Session.look_out(mut s: Session, seconds: f32) {
+    let placed = std.mem.replace(mut s.player.placed, false)
+    s.player.was_placed = placed
+    if placed { s.hearing.mixer.put_ear() }
     let f = s.r.camera.forward
     let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
     let eyes = s.player.eyes()
@@ -210,7 +217,7 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     if s.player.body is .None { return }
     let p = s.player.pawn
     let now = ichor.people.State {
-        at: p.at, heading: s.player.heading, aloft: !p.on_ground && !p.swims, low: s.plays.len() > 0 && s.player.tall < SNEAKS
+        at: p.at, heading: s.player.heading, aloft: !p.on_ground && !p.swims, low: s.player.low, placed
         speed: p.velocity.dot(way_of(s.player.heading)), side: p.velocity.dot(way_of(s.player.heading + std.f32.PI * 0.5))
         act: if s.plays.len() > 0 { s.plays[0].act } else { .None }, load: if s.plays.len() > 0 { s.plays[0].load } else { .None }, aim: if s.plays.len() > 0 { s.aim_of(1) } else { .None }
         stance: if s.plays.len() > 0 { s.plays[0].stance } else { .None }, left: if s.plays.len() > 0 { s.left_of(1) } else { .None }
@@ -248,6 +255,7 @@ fn Session.walk_on(mut s: Session, seconds: f32) fails { ichor.motion.MotionErro
     let jump = if s.player.jumps { ichor.motion.JUMP } else { 0.0 }
     if s.player.pawn.on_ground || s.player.pawn.velocity.y < -3.0 { s.player.jumps = false }
     s.motion.walk(mut s.player.pawn, goal, jump, seconds)?
+    if s.player.pawn.lost { s.player.placed = true }
     if !s.player.behind { s.player.face(y, seconds) }
     s.player.nod(seconds)
     if s.hearing.on {

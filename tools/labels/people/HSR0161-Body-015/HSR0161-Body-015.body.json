@@ -1,0 +1,33 @@
+{
+  "person": "man",
+  "bones": {
+    "hips": {"at": [0.0745, 0.878, 0.0832], "up": [0.0536, 0.9976, 0.0438], "front": [-0.055, 0.0467, -0.9974]},
+    "spine": {"at": [0.0811, 1.0019, 0.0886], "up": [0.0536, 0.9976, 0.0438], "front": [-0.0902, 0.0485, -0.9947]},
+    "chest": {"at": [0.0896, 1.1597, 0.0955], "up": [0.0536, 0.9976, 0.0438], "front": [-0.1253, 0.0502, -0.9908]},
+    "upperChest": {"at": [0.0981, 1.3176, 0.1024], "up": [0.0536, 0.9976, 0.0438], "front": [-0.1553, 0.0516, -0.9865]},
+    "neck": {"at": [0.1057, 1.4978, 0.097], "up": [0.0012, 0.9983, 0.0587], "front": [-0.1137, 0.0585, -0.9918]},
+    "head": {"at": [0.1026, 1.538, 0.1026], "up": [-0.0636, 0.9952, 0.0738], "front": [-0.0631, 0.0698, -0.9956]},
+    "leftUpperArm": {"at": [-0.0726, 1.4366, 0.1355]},
+    "leftLowerArm": {"at": [-0.2097, 1.2371, 0.1319]},
+    "leftHand": {"at": [-0.0723, 1.245, -0.072], "fingers": [0.7412, -0.2272, -0.6317], "palm": [0.5104, -0.4206, 0.7501]},
+    "leftUpperLeg": {"at": [-0.0289, 0.8748, 0.0887]},
+    "leftLowerLeg": {"at": [-0.0377, 0.4826, 0.1047]},
+    "leftFoot": {"at": [-0.0626, 0.0904, 0.1287], "sole": [0.0, -0.0908, 0.0]},
+    "leftToes": {"at": [-0.1674, 0.0264, -0.0564]},
+    "rightUpperArm": {"at": [0.2806, 1.4193, 0.079]},
+    "rightLowerArm": {"at": [0.3268, 1.1591, 0.0062]},
+    "rightHand": {"at": [0.0808, 1.1868, -0.1057], "fingers": [-0.9138, -0.4061, 0.0], "palm": [0.0, 0.0, 1.0]},
+    "rightUpperLeg": {"at": [0.1779, 0.8813, 0.0776]},
+    "rightLowerLeg": {"at": [0.1839, 0.4939, 0.0844]},
+    "rightFoot": {"at": [0.2078, 0.0866, 0.096], "sole": [-0.0001, -0.0866, 0.0001]},
+    "rightToes": {"at": [0.2765, 0.0329, -0.0994]},
+    "leftEye": {"at": [0.0629, 1.6624, 0.0353]},
+    "rightEye": {"at": [0.1173, 1.6648, 0.0317]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0161-Body-015.png", "bones": "HSR0161-Body-015_bones.png"}},
+  "figures": {
+    "HSR0161-Body-015": {"about": "large man, gray hat, light gray knitted sweater, black trousers, brown shoes, a black jacket over his arm"}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0161-Body-015, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

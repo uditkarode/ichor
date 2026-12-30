@@ -14,13 +14,14 @@ const TOPICS: { words: RegExp; answer: object }[] = [
   {
     words: /^(vehicles?|cars?|vans?|drives?|driv(ing|ers?)|mopeds?|scooters?|motor(bike|cycle)s?|wheels?|tires?|headlights?)$/,
     answer: {
-      about: "A kind with `drives: true` is a car: `use` gets in, W and S are gas and brake, A and D steer, space is the hand brake, and `use` gets out where there is room. The camera goes along behind it, or is in the driver's eyes with the view \"eyes\". Its wheels turn and steer, its lamps go on in the dark, and its motor and tires are heard.",
+      about: "A kind with `drives` is a car: `use` gets in, W and S are gas and brake, A and D steer, space is the hand brake, and `use` gets out where there is room. The camera goes along behind it, or is in the driver's eyes with the view \"eyes\". Its wheels turn and steer, its lamps go on in the dark, and its motor and tires are heard.",
       a_car: "// kinds/car.ts\nexport default kind({ model: \"car_red\", drives: true })\n// Models of the library that drive: car_red, car_dark, van_white, moped, scooter.",
-      an_own_one: "export default kind({\n  model: \"tractor\",\n  drives: { speed: 12, speeds_up: 2, grip: 1.3, seats: [[0, 1.2, 0.3]], wheels: [{ at: [-0.8, 0.4, -1.1], radius: 0.4 }, { at: [0.8, 0.4, -1.1], radius: 0.4 }, { at: [-0.8, 0.7, 0.9], radius: 0.7 }, { at: [0.8, 0.7, 0.9], radius: 0.7 }] },\n})\n// Parts of the model that are where a wheel is turn with it. Without `wheels` and `seats` both come from the size.",
+      an_own_one: "export default kind({\n  model: \"tractor\", weight: 1800,\n  drives: {\n    wheels: [{ at: [-0.8, 0.4, -1.1], radius: 0.4, steers: true }, { at: [0.8, 0.4, -1.1], radius: 0.4, steers: true }, { at: [-0.8, 0.7, 0.9], radius: 0.7, wide: 0.4 }, { at: [0.8, 0.7, 0.9], radius: 0.7, wide: 0.4 }],\n    seats: [[0, 1.2, 0.3]], lamps: { front: [[-0.3, 1, -1.5], [0.3, 1, -1.5]] }, speed: 12, speeds_up: 2, grip: 1.3,\n  },\n})\n// In assets/tractor.ts the parts of the first wheel say that they turn with it: { cylinder: [0.4, 0.2], at: [-0.7, 0.4, -1.1], turn: [0, 0, 90], wheel: 0, material: \"rubber\" }",
       a_key: "// With a rule `use` the rule decides who gets in:\non: { use({ self, by }) { if (by.has(\"car_key\")) by.getIn(self); else by.hint(\"It is locked.\") } }",
       rules: "on: {\n  get_in({ self, by }) { if (by.is_player) self.lit = true },\n  get_out({ self, by }) { },\n  hit({ self, other, speed }) { if (speed > 8) self.wrecked = true },\n}\n// self.driver, self.riders, self.speed, and player.vehicle tell who is in what. Whoever is hit at more than 2.5 m/s falls, and gets `hit` too.",
       characters: "// kinds/courier.ts\non: { start({ self }) { self.drive(\"van\", [\"street.east\", [12, 0, 4], \"street.west\"], { speed: 9, round: true }) } }\n// They get in first, brake for whoever is in the way, and `done` tells the end. self.getIn(\"van\") takes a free seat beside the driver, self.getOut() leaves.",
       a_test: "bot.use(\"car\")\nbot.drive([\"road.middle\", \"road.end\"], { speed: 14 })\nbot.leave()",
+      two_wheels: "drives: { wheels: [{ at: [0, 0.28, -0.57], radius: 0.28, wide: 0.1, steers: true }, { at: [0, 0.28, 0.57], radius: 0.28, wide: 0.1 }], seats: [[0, 0.93, 0.28]], astride: true, leans: true, speed: 14 }",
       ground: "Tires hold best on what is firm, less on trodden soil, half as well on gravel, sand and grass, and hardly on snow. The features `road` and `path` of a land are gravel. A street of asphalt is a model that lies on the ground: parts: [{ box: [7, 0.04, 120], material: { color: \"#3b3c3e\", rough: 0.9 } }].",
       more: "ichor help Drives",
     },
@@ -28,9 +29,9 @@ const TOPICS: { words: RegExp; answer: object }[] = [
   {
     words: /^(climb(s|ing|ers?)?|ladders?|vines?|ropes?|ledges?|edges?|pull(s|_up|s_up)?)$/,
     answer: {
-      about: "A kind with `climb: true` is a ladder, a vine or a rope. Whoever walks against it or uses it gets on: W goes up, S goes down, shift is faster and space jumps off. At the upper end they step onto the floor there, and whoever walks off the edge above it catches hold of it.",
+      about: "A kind with `climb` is a ladder, a vine or a rope: \"ladder\" goes up and down it from its front and its back, and \"rope\" from all around it. `climb: true` takes that from the model, as the ladder of the library does. Whoever walks against it or uses it gets on: W goes up, S goes down, shift is faster and space jumps off. At the upper end they step onto the floor there, and whoever walks off the edge above it catches hold of it.",
       a_ladder: "// kinds/ladder.ts\nexport default kind({ model: \"ladder\", climb: true })\n// Its foot stands on the lower ground, before a wall that is about as high as it is.\nladder: put(\"ladder\", { at: [0, 0, 1.6], facing: 0 })",
-      a_rope: "export default kind({ model: { box: [0.05, 4, 0.05], color: \"#a58a5a\" }, body: \"thin\", climb: true })",
+      a_rope: "export default kind({ model: { box: [0.05, 4, 0.05], color: \"#a58a5a\" }, body: \"thin\", climb: \"rope\" })",
       ledges: "// game.ts\nplayer: { pulls_up: 2 }\n// Before an edge that is up to 2 meters high, space pulls the player up on it.",
       characters: "`goTo`, `follow` and `patrol` go up and down ladders where nobody can walk, between places on the ground of the level, such as below and above a cliff.",
       a_test: "bot.climb(\"ladder\")\n// bot.goTo takes ladders by itself, too: bot.goTo([0, 2.5, 0])",

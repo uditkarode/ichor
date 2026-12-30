@@ -33,8 +33,12 @@ pub enum Shape {
     Text(str, f32)
 }
 
-/// A part of a model. `at` is the middle of its bottom, and `turn` has degrees around y, clockwise from above, x and z.
-pub struct ModelPart { pub shape: Shape, pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub turn: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub finish: Finish = Finish {} }
+/// A part of a model. `at` is the middle of its bottom, and `turn` has degrees around y, clockwise from above, x and z. `grain` is the way that the grain of its
+/// material runs, and `lens` the side that its light leaves through, for a material with a beam, both before it is turned.
+pub struct ModelPart { pub shape: Shape, pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub turn: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub finish: Finish = Finish {}, pub wheel: Option<u64> = .None, pub grain: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, pub lens: Option<math.Vec3> = .None }
+
+/// What is solid of something: its box, the corners of its hull, and its parts, as in `Model`.
+pub struct Bulk { pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub solids: Vec<Solid> = [] }
 
 /// What a thing looks like. It stands on y = 0 around the origin, and its front looks to -z. All models are made before people
 /// come into the scene, whose vertices are the last ones. `Scene.place_model` puts them there as often as they are needed.
@@ -49,16 +53,21 @@ pub struct Model {
     pub round: bool = false
     /// What of it is solid, where that is not the whole of the box, the hull or the ball: see `Solid`.
     pub solids: Vec<Solid> = []
-    /// The material that most of it is made of.
-    pub material: u32
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
-    /// For each of these the wheel that it is a part of, as its file says, or empty when it has none.
+    /// For each of these the wheel that it is a part of, as its part or its file says, or empty when it has none.
     pub wheels: Vec<Option<u64>> = []
+    /// What of it is solid without its wheels, for what has some.
+    pub rides: Option<Bulk> = .None
     /// How these move in the clips of its file, when it has any.
     pub reel: Option<Reel> = .None
+    /// What is said of it: how many kilograms it weighs, and what most of it is made of, by the words of `ichor.sound.Stuff.read`.
+    pub weight: Option<f32> = .None
+    pub made_of: str = ""
     /// See `Object.vessel`.
     pub vessel: bool = false
+    /// Where the middle of its bottom is in its file, turned and as large as it stands here.
+    pub from_origin: math.Vec3 = math.Vec3.ZERO
 }
 
 fn turned(degrees: math.Vec3) -> math.Quat {
@@ -160,20 +169,20 @@ fn Faces.add_ball(mut f: Faces, radius: f32, rows: u64, place: math.Transform) {
 }
 
 /// Adds the faces of parts to the lists for their materials.
-priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option<Letters>, parts: [ModelPart], outer: math.Transform) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option<Letters>, parts: [ModelPart], outer: math.Transform, wheel: Option<u64>) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     for p in parts {
         let place = outer.mul(math.Transform.from_rotation_translation(turned(p.turn), p.at))
         if p.shape is .Group(own) {
-            s.add_parts(mut lists, mut letters, own, place)?
+            s.add_parts(mut lists, mut letters, own, place, if p.wheel is .Some(_) { p.wheel } else { wheel })?
             continue
         }
-        let coating = s.add_finish(p.finish, false)
-        let f = faces_with(mut lists, coating)
-        // Which way the grain goes on something of this size.
-        let along: fn(Coating, math.Vec3) -> math.Vec3 = { c, size => if !c.grained || size.y >= std.f32.max(size.x, size.z) { math.Vec3.Y } else if size.x >= size.z { math.Vec3.X } else { math.Vec3.Z } }
+        let coating = s.add_finish(p.finish, false)?
+        let f = faces_of(mut lists, coating, if p.wheel is .Some(_) { p.wheel } else { wheel })
+        let grain = if coating.grained { p.grain } else { math.Vec3.Y }
+        let (points, corners_) = (lists[f].points.len(), lists[f].corners.len())
         match p.shape {
-            .Box(size, round) => lists[f].add_rounded_box(size, round ?? USUAL_ROUND, 0.0, along(coating, size), place.mul(math.Transform.from_translation(math.Vec3.new(0.0, size.y * 0.5, 0.0))))
-            .Cushion(size, round, swell) => lists[f].add_rounded_box(size, round, swell, along(coating, size), place.mul(math.Transform.from_translation(math.Vec3.new(0.0, size.y * 0.5, 0.0))))
+            .Box(size, round) => lists[f].add_rounded_box(size, round ?? USUAL_ROUND, 0.0, grain, place.mul(math.Transform.from_translation(math.Vec3.new(0.0, size.y * 0.5, 0.0))))
+            .Cushion(size, round, swell) => lists[f].add_rounded_box(size, round, swell, grain, place.mul(math.Transform.from_translation(math.Vec3.new(0.0, size.y * 0.5, 0.0))))
             .Ball(radius) => lists[f].add_ball(radius, rows_of(radius), place)
             .Egg(size) => lists[f].add_egg(size, place)
             .Cylinder(radius, height) => lists[f].add_cylinder(radius, height, place)
@@ -181,12 +190,7 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
             .Tube(points, radii, bend, flat) => lists[f].add_tube(points, radii, bend, flat, place)
             .Sheet(loops, depth, round, corners) => {
                 if loops.len() == 0 { continue }
-                let (low, high) = (math.Vec2.splat(1.0e9), math.Vec2.splat(-1.0e9))
-                for q in loops[0] {
-                    low = low.min(q)
-                    high = high.max(q)
-                }
-                lists[f].add_sheet(loops, depth, round, corners, along(coating, math.Vec3.new(high.x - low.x, high.y - low.y, 0.0)), place)
+                lists[f].add_sheet(loops, depth, round, corners, grain, place)
             }
             .Text(text, height) => {
                 if letters is .None { letters = .Some(Letters.read(FONT)?) }
@@ -194,7 +198,48 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
             }
             .Group(_) => {}
         }
+        if has_beam(s.materials[coating.material.to_u64()].flags) {
+            let .Some(lens) = p.lens else { fail BadFile { path: "", why: "a part of it shines one way, with a beam, and does not say out of which of its sides: with `lens`, which is front, back, left, right, top or bottom of the part before it is turned" } }
+            let dark = faces_of(mut lists, s.unlit(coating), lists[f].wheel)
+            if !part_lens(mut lists, f, dark, points, corners_, place.transform_vector3(lens)) { fail BadFile { path: "", why: "a part of it shines out of a side where it has nothing flat: `lens` is the side of the part before it is turned" } }
+        }
     }
+}
+
+/// The cosine of the angle up to which a face looks to a side.
+priv const ON_SIDE: f32 = 0.9
+
+/// Leaves only those triangles in the list `lit` that look the way `way`, of what was added to it behind so many points and corners. The others go to
+/// the list `dark`. Returns whether there are any.
+priv fn part_lens(mut lists: Vec<Faces>, lit: u64, dark: u64, points: u64, corners: u64, way: math.Vec3) -> bool {
+    let all = lists[lit].points[points..].to_vec()
+    let list: Vec<u64> = [c.to_u64() - points for c in lists[lit].corners[corners..]]
+    lists[lit].points.truncate(points)
+    lists[lit].corners.truncate(corners)
+    for to in [lit, dark] {
+        let there: Vec<Option<u32>> = std.Vec.filled(all.len(), .None)
+        for t in 0..list.len() / 3 {
+            let (a, b, c) = (list[t * 3], list[t * 3 + 1], list[t * 3 + 2])
+            let n = all[b].p.sub(all[a].p).cross(all[c].p.sub(all[a].p)).normalize_or_zero()
+            if (n.dot(way) >= ON_SIDE) != (to == lit) { continue }
+            for k in [a, b, c] {
+                let at = there[k] ?? lists[to].points.len().to_u32()
+                if there[k] is .None { lists[to].points.push(all[k]) }
+                there[k] = .Some(at)
+                lists[to].corners.push(at)
+            }
+        }
+    }
+    lists[lit].corners.len() > corners
+}
+
+/// The same material without its light.
+priv fn Scene.unlit(mut s: Scene, c: Coating) -> Coating {
+    let at = c.material.to_u64()
+    let name = "${s.material_names[at]} unlit"
+    for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), ..c } } }
+    let m = Material { emissive: math.Vec3.ZERO, flags: s.materials[at].flags & ~(15u32 << BEAM_SHIFT), ..s.materials[at].clone() }
+    Coating { material: s.add_material_like(name, m, s.material_likes[at].clone()), ..c }
 }
 
 /// Makes a model out of parts. `size` is the room that it takes for others: what sticks out of that, such as a handle, can be
@@ -202,9 +247,15 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
 pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPart]) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let lists: Vec<Faces> = []
     let letters: Option<Letters> = .None
-    s.add_parts(mut lists, mut letters, parts, math.Transform.IDENTITY)?
+    s.add_parts(mut lists, mut letters, parts, math.Transform.IDENTITY, .None)?
+    let wheels = [f.wheel for f in lists if f.corners.len() > 0]
     let pieces: Vec<(u32, math.Transform)> = [(s.add_faces(f), math.Transform.IDENTITY) for f in lists if f.corners.len() > 0]
-    s.model_of(name, move pieces, .Some(size), parts)
+    let m = s.model_of(name, move pieces, .Some(size), parts)
+    if wheels.any(|w| w is .Some(_)) {
+        m.wheels = move wheels
+        m.rides = .Some(s.without_wheels(m, but_wheels(parts)))
+    }
+    m
 }
 
 /// The largest size in meters that a file can have by itself.
@@ -214,6 +265,7 @@ priv const LARGEST: f32 = 100000.0
 pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_file(m.file, m.said)?
     o.leave_out(m.file, m.hidden)?
+    s.files.insert(m.file.clone())
     s.add_opened_model(name, m, o)?
 }
 
@@ -221,7 +273,7 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model need
 fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> Model fails { BadFile } {
     let (path, size) = (m.file.clone(), m.size)
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
-    if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
+    if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip FILE game=FOLDER name=NAME" } }
     let outside = s.outside.clone()
     s.add_opened(o)
     s.view = view_
@@ -252,7 +304,11 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
     let made = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
     made.vessel = vessel
-    if wheels.any(|w| w is .Some(_)) { made.wheels = wheels }
+    made.from_origin = bottom.mul(scale)
+    if wheels.any(|w| w is .Some(_)) {
+        made.wheels = wheels
+        made.rides = .Some(s.without_wheels(made, []))
+    }
     if reel_of(o, path, m.clips)? is .Some(r) { made.reel = .Some(r.put(fit.mul(around), [made.pieces[i].1 for i in moving..made.pieces.len()])) }
     made
 }
@@ -264,23 +320,11 @@ pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Optio
     .Some(s.add_model_file(name, FileModel { file: path, size })?)
 }
 
-/// Finds out what most of the pieces is made of, and what of them is solid within `size`, or the size that they have. `parts`
+/// Finds out what of the pieces is solid within `size`, or the size that they have. `parts`
 /// are what they were made from, or none for those from a file.
 priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transform)>, size: Option<math.Vec3>, parts: [ModelPart]) -> Model {
     let points: Vec<math.Vec3> = []
-    let areas: Map<u32, f32> = Map.new()
-    let (material, most) = (0u32, -1.0f32)
-    for p in pieces {
-        let i = Instance { mesh: p.0, object: 0, to_world: p.1 }
-        for v in s.points(i) { points.push(v) }
-        let of = s.meshes[p.0.to_u64()].material
-        let area = (areas.lookup(of) ?? 0.0) + s.area(i)
-        areas.insert(of, area)
-        if area > most {
-            material = of
-            most = area
-        }
-    }
+    for p in pieces { for v in s.points(Instance { mesh: p.0, object: 0, to_world: p.1 }) { points.push(v) } }
     let low = if points.len() == 0 { math.Vec3.ZERO } else { points[0] }
     let high = low
     for p in points {
@@ -294,9 +338,25 @@ priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transfor
     }
     let from_parts: Option<Vec<Solid>> = if parts.len() > 0 { solids_of_parts(parts, points, low, high) } else { .None }
     let solids = from_parts ?? s.solids_of_file(pieces, points, low, high)
-    let m = Model { name: name.clone(), size: high.sub(low), middle: low.add(high).scale(0.5), round: parts.len() == 1 && parts[0].shape is .Ball(_), solids: move solids, material, pieces: move pieces }
+    let m = Model { name: name.clone(), size: high.sub(low), middle: low.add(high).scale(0.5), round: parts.len() == 1 && parts[0].shape is .Ball(_), solids: move solids, pieces: move pieces }
     m.corners = hull_corners(points, m.size)
     m
+}
+
+/// The parts of a model that are not of its wheels.
+priv fn but_wheels(parts: [ModelPart]) -> Vec<ModelPart> {
+    let out: Vec<ModelPart> = []
+    for p in parts {
+        if p.wheel is .Some(_) { continue }
+        out.push(if p.shape is .Group(own) { ModelPart { shape: .Group(but_wheels(own)), ..p.clone() } } else { p.clone() })
+    }
+    out
+}
+
+/// What of a model with wheels is solid without them. `parts` are the others that it was made from, or none for one from a file.
+pub fn Scene.without_wheels(s: Scene, m: Model, parts: [ModelPart]) -> Bulk {
+    let b = s.model_of(m.name, [m.pieces[k] for k in 0..m.pieces.len() if m.wheels[k] is .None], .None, parts)
+    Bulk { size: b.size, middle: b.middle, corners: b.corners.clone(), solids: b.solids.clone() }
 }
 
 /// The outermost points as seen from many sides, or nothing where a box is as good. `size` is that of the box around them.
@@ -325,6 +385,16 @@ fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     out
 }
 
+/// What the materials of a model sound like, each word once. One that does not say it counts as an empty word.
+pub fn Scene.likes_of(s: Scene, m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in m.pieces {
+        let like = s.material_likes[s.meshes[p.0.to_u64()].material.to_u64()]
+        if !out.contains(like) { out.push(like.clone()) }
+    }
+    out
+}
+
 /// The same model with all of its lamps off.
 pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
     let pieces: Vec<(u32, math.Transform)> = []
@@ -341,7 +411,7 @@ pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
         s.meshes.push(mesh)
         pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
     }
-    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, wheels: m.wheels.clone(), reel: m.reel.clone(), vessel: m.vessel }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), pieces, wheels: m.wheels.clone(), rides: m.rides.clone(), reel: m.reel.clone(), weight: m.weight, made_of: m.made_of.clone(), vessel: m.vessel }
 }
 
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places
@@ -369,7 +439,7 @@ test "parts stand where they are put, with the size that they say" { provide { s
         ModelPart { shape: .Box(math.Vec3.new(0.9, 2.05, 0.045), .None), finish: Finish.read("oak") }
         ModelPart { shape: .Ball(0.03), at: math.Vec3.new(0.38, 1.0, 0.05), finish: Finish.read("brass") }
     ])?
-    assert door.pieces.len() == 2 && door.corners.len() == 0 && s.material_names[door.material.to_u64()].contains("oak")
+    assert door.pieces.len() == 2 && door.corners.len() == 0 && s.likes_of(door) == ["wood", "metal"]
     let b = box_around(s, door)
     assert b.min.distance(math.Vec3.new(-0.45, 0.0, -0.0225)) < 1.0e-5 && b.max.distance(math.Vec3.new(0.45, 2.05, 0.08)) < 1.0e-3
     let ball = s.add_model("ball", math.Vec3.splat(0.22), [ModelPart { shape: .Ball(0.11) }])?
@@ -422,9 +492,79 @@ test "a game says what the materials of a model from a file are made of" { provi
     assert [s.materials[i].fabric for i in 0..s.materials.len() if s.material_names[i] == "Coat"] == [fabric_number("wool")]
     let told = try { let _ = s.add_model_file("b", FileModel { file: "a.gltf", said: [Said { name: "Cloak", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert told == "it has no material \"Cloak\". It has \"Coat\""
+    s.add_model_file("e", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "none" }] })?
     let wrong = try { let _ = s.add_model_file("c", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "tin" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert wrong.starts_with("there is no fabric tin. The fabrics are cotton, ")
     std.sys.Fs.write("b.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"tin\"}")))?
     let odd = try { s.add_gltf("b.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert odd == wrong
+    std.sys.Fs.write("d.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"none\"}")))?
+    let plain = Scene.new()
+    plain.add_gltf("d.gltf")?
+    assert [plain.materials[i].fabric for i in 0..plain.materials.len() if plain.material_names[i] == "Coat"] == [0]
+} }
+
+priv fn refused_part(p: ModelPart) -> str needs { std.sys.Fs } {
+    let s = Scene.new()
+    try {
+        let _ = s.add_model("lamp", math.Vec3.splat(0.1), [p.clone()])?
+        ""
+    } catch {
+        BadFile { why } => why
+        _ => ""
+    }
+}
+
+test "a lamp with a beam shines out of the side that it says" { provide { std.sys.MemFs } {
+    let lens = Finish { color: .Some(math.Vec3.splat(0.9)), glow: 200000.0, beam: 25.0 }
+    let disk = ModelPart { shape: .Cylinder(0.02, 0.01), at: math.Vec3.new(0.0, 0.0, -0.1), turn: math.Vec3.new(0.0, -90.0, 0.0), finish: lens }
+    for side in [math.Vec3.Y, math.Vec3.NEG_Y] {
+        let s = Scene.new()
+        // A disk that lies on its side, whose top looks to the front then.
+        let m = s.add_model("lamp", math.Vec3.new(0.05, 0.05, 0.2), [ModelPart { lens: .Some(side), ..disk.clone() }])?
+        let (much, wrong) = (0.0f32, 0.0f32)
+        for p in m.pieces {
+            let mesh = s.meshes[p.0.to_u64()]
+            if !s.materials[mesh.material.to_u64()].glows() { continue }
+            let at = s.points(Instance { mesh: p.0, object: 0, to_world: p.1 })
+            for t in 0..mesh.triangles.to_u64() {
+                let k = [at[s.indices[mesh.first_index.to_u64() + t * 3 + n].to_u64()] for n in 0..3u64]
+                let area = k[1].sub(k[0]).cross(k[2].sub(k[0])).scale(0.5)
+                if area.normalize_or_zero().dot(math.Vec3.NEG_Z.scale(side.y)) >= ON_SIDE { much += area.length() } else { wrong += area.length() }
+            }
+        }
+        // A little less than the whole circle, because its edge is round.
+        assert (much / (std.f32.PI * 0.02 * 0.02) - 1.0).abs() < 0.1 && wrong == 0.0
+        // The rest of it is there too, and dark.
+        assert m.pieces.len() == 2
+    }
+    assert refused_part(disk).contains("does not say out of which of its sides")
+    // A cone ends in a point, so nothing of it looks up.
+    let cone = ModelPart { shape: .Lathe([math.Vec2.new(0.0, 0.0), math.Vec2.new(0.02, 0.0), math.Vec2.new(0.0, 0.1)], 0.0, 1.0, 0), finish: disk.finish.clone(), lens: .Some(math.Vec3.Y) }
+    assert refused_part(cone).contains("nothing flat") && refused_part(ModelPart { lens: .Some(math.Vec3.NEG_Y), ..cone.clone() }) == ""
+} }
+
+/// How far to the right of its picture a vertex of a mesh is.
+priv fn right_of(s: Scene, m: Mesh, v: u64) -> f32 { f32.from_bits(s.attributes[(m.first_vertex.to_u64() + v) * ATTRIBUTE_WORDS + 2]) }
+
+/// Which way the picture of the largest face that looks up runs from its bottom to its top.
+fn boards_of(s: Scene, i: Instance) -> math.Vec3 {
+    let (m, at) = (s.meshes[i.mesh.to_u64()], s.points(i))
+    for t in 0..m.triangles.to_u64() {
+        let k: Vec<u64> = [s.indices[m.first_index.to_u64() + t * 3 + n].to_u64() for n in 0..3u64]
+        if at[k[1]].sub(at[k[0]]).cross(at[k[2]].sub(at[k[0]])).normalize_or_zero().y < 0.99 { continue }
+        for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])] {
+            let d = at[b].sub(at[a])
+            if d.length() > 0.5 && (right_of(s, m, a) - right_of(s, m, b)).abs() < 1.0e-4 { return d.normalize_or_zero().abs() }
+        }
+    }
+    math.Vec3.ZERO
+}
+
+test "the grain of wood runs as the part says" { provide { std.sys.MemFs } {
+    for grain in [math.Vec3.X, math.Vec3.Z] {
+        let s = Scene.new()
+        let m = s.add_model("board", math.Vec3.new(1.0, 0.02, 0.6), [ModelPart { shape: .Box(math.Vec3.new(1.0, 0.02, 0.6), .None), finish: Finish.read("oak"), grain }])?
+        assert boards_of(s, Instance { mesh: m.pieces[0].0, object: 0, to_world: math.Transform.IDENTITY }).dot(grain) > 0.999
+    }
 } }

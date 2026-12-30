@@ -22,7 +22,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             o.state = raw
             store(s.order(i), o)
         }
-        ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers }
+        ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers, inactive_hidden: true }
     }
 
     /// The driver goes on improving shaders on threads of its own, which end with the device.
@@ -76,15 +76,15 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let d = s.desk()
         let h = match memory {
-            .Shared | .Upload => s.buffer(mut d, size, [FOR_HOST | IN_CARD, FOR_HOST], BUFFER_USES)?
-            .Host => s.buffer(mut d, size, [FOR_HOST | CACHED, FOR_HOST], BUFFER_USES)?
-            _ => s.buffer(mut d, size, [IN_CARD, 0], BUFFER_USES)?
+            .Shared | .Upload => s.user_buffer(mut d, size, [FOR_HOST | IN_CARD, FOR_HOST])?
+            .Host => s.user_buffer(mut d, size, [FOR_HOST | CACHED, FOR_HOST])?
+            _ => s.user_buffer(mut d, size, [IN_CARD, 0])?
         }
         h.state = dev.raw
         if h.mapped != 0 {
             if memory != .Upload { let _ = Sys.fill(h.mapped, 0, h.size) }
         } else if memory != .Scratch {
-            let _ = Call.c5(s.calls.fill, s.uploads(mut d), h.buffer, 0, FOREVER, 0)
+            let _ = Call.c5(s.calls.fill, s.writes(mut d), h.buffer, h.offset, if h.page == 0 { FOREVER } else { (h.size + 3) / 4 * 4 }, 0)
             h.batch = load<Moving>(s.moving).batch
         }
         ichor.gpu.Buffer { raw: s.life.keep(.Buffer, h), address: h.address, size }
@@ -93,18 +93,16 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn new_filled_buffer(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
         let d = s.desk()
-        let h = s.buffer(mut d, words.len() * 4, [IN_CARD, 0], BUFFER_USES)?
+        let h = s.user_buffer(mut d, words.len() * 4, [IN_CARD, 0])?
         h.state = dev.raw
         let at: u64 = 0
         while at < words.len() {
             let (buffer, mapped, from_, n) = s.stage(mut d, words.len() - at, 4)
             let _ = Sys.put_words(mapped, words[at..at + n], n * 4)
-            let _ = Call.c5(s.calls.copy, s.uploads(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: at * 4, size: n * 4 }))
+            let _ = Call.c5(s.calls.copy, s.writes(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: h.offset + at * 4, size: n * 4 }))
             at += n
         }
-        let commands = s.uploads(mut d)
-        s.barrier(mut d, commands)
-        h.batch = load<Moving>(s.moving).batch
+        if at > 0 { h.batch = load<Moving>(s.moving).batch }
         ichor.gpu.Buffer { raw: s.life.keep(.Buffer, h), address: h.address, size: words.len() * 4 }
     }
 
@@ -161,13 +159,11 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let view_: u64 = load(out)
 
-        let commands = s.uploads(mut d)
+        let clear = desc.storage && !desc.scratch
+        let commands = if clear { s.writes(mut d) } else { s.uploads(mut d) }
         let ready = d.put(ImageBarrier { after: ACCESS_READ | ACCESS_WRITE, old_layout: 0, new_layout: 1, image, range })
         let _ = Call.c10(s.calls.barrier, commands, STAGE_TOP, STAGE_ALL, 0, 0, 0, 0, 0, 1, ready)
-        if desc.storage && !desc.scratch {
-            let _ = Call.c6(s.calls.clear, commands, image, LAYOUT_GENERAL, d.blank(0, 16, 0), 1, d.put(range))
-            s.barrier(mut d, commands)
-        }
+        if clear { let _ = Call.c6(s.calls.clear, commands, image, LAYOUT_GENERAL, d.blank(0, 16, 0), 1, d.put(range)) }
 
         let m: Moving = load(s.moving)
         let index = m.next_texture
@@ -293,40 +289,36 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if parts.len() == 0 { return [] }
         let s: State = load(dev.raw)
         let plans: Vec<Plan> = []
-        let trees: Vec<Tree> = []
-        let done = false
-        defer { if !done { for i in 0..trees.len() { s.drop_tree(trees[i]) } } }
+        let kept: Vec<u64> = []
+        let attached = false
+        defer { if !attached { for i in 0..kept.len() { Sys.free(kept[i]) } } }
         let largest: u64 = 0
         let first: u64 = 0
         for n in parts {
             // What says how it is built stays, for `bend_meshes`.
             let bytes = n.to_u64() * PLAN_BYTES + PLAN_BYTES
-            let kept = Desk { at: Sys.allocate(1, bytes), size: bytes }
-            let plan = kept.at
-            let held = false
-            defer { if !held { Sys.free(plan) } }
-            let p = s.plan_mesh(mut kept, MAY_CHANGE | FAST_TRACE, geometries[first..first + n.to_u64()], 0)
-            let d = s.desk()
-            let t = s.new_tree(mut d, MESH, p.sizes.structure)?
-            defer { if !held { s.drop_tree(t) } }
-            t.count = n
-            t.geometries = load<AccelBuild>(p.build).geometries
-            t.ranges = p.ranges
-            t.plan = plan
+            let plan = Desk { at: Sys.allocate(1, bytes), size: bytes }
+            kept.push(plan.at)
+            let p = s.plan_mesh(mut plan, MAY_CHANGE | FAST_TRACE, geometries[first..first + n.to_u64()], 0)
             largest = std.num.max(largest, p.sizes.scratch)
             plans.push(p)
-            trees.push(t)
-            held = true
             first += n.to_u64()
         }
+        let trees: Vec<Tree> = Vec.with_capacity(parts.len())
+        let done = false
+        defer { if !done { for i in 0..trees.len() { s.drop_tree(trees[i]) } } }
+        s.mesh_trees([p.sizes.structure for p in plans], mut trees)?
+        for i in 0..trees.len() {
+            trees[i].count = parts[i]
+            trees[i].geometries = load<AccelBuild>(plans[i].build).geometries
+            trees[i].ranges = plans[i].ranges
+            trees[i].plan = kept[i]
+        }
+        attached = true
         let d = s.desk()
         let room = s.buffer(mut d, largest + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        for i in 0..trees.len() {
-            d = s.desk()
-            let commands = s.uploads(mut d)
-            s.build(mut d, commands, plans[i], trees[i], aligned(room.address))
-        }
-        d = s.desk()
+        let commands = s.uploads(mut d)
+        s.build_together(mut d, commands, plans, trees, room)
         s.flush(mut d)
         s.drop_buffer(room)
         check(load<Moving>(s.moving).trouble, "the bending meshes")?
@@ -341,24 +333,27 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if meshes.len() == 0 { return }
         let s: State = load(dev.raw)
         let d = s.desk()
-        let o: Order = load(cmd.raw)
         s.stamp(cmd.raw, timer, false)
+        let o = s.ordered(cmd.raw)
         let builds = d.room(meshes.len() * std.mem.size_of<AccelBuild>(), 8)
         let ranges = d.room(meshes.len() * 8, 8)
         // All builds in the call can run together. Give each its own slice.
-        let at = room.address
+        let at = room.address + room.size
         for i in 0..meshes.len() {
             let t: Tree = load(meshes[i].raw)
             let anew = i == fresh
+            at = mesh_scratch(at, if anew { meshes[i].room } else { meshes[i].refit })
             store(builds + i * std.mem.size_of<AccelBuild>(), AccelBuild {
                 level: MESH, flags: MAY_CHANGE | FAST_TRACE, mode: if anew { 0 } else { 1 }, from_: if anew { 0 } else { t.structure }, to: t.structure
-                count: t.count, geometries: t.geometries, scratch: aligned(at)
+                count: t.count, geometries: t.geometries, scratch: at
             })
-            at += if anew { meshes[i].room } else { meshes[i].refit }
             store(ranges + i * 8, t.ranges)
         }
+        assert at >= room.address
         let _ = Call.c4(s.calls.build_accels, o.commands, meshes.len(), builds, ranges)
-        s.barrier(mut d, o.commands)
+        o.mesh_room = room.raw
+        o.mesh_at = at
+        store(cmd.raw, o)
         s.stamp(cmd.raw, timer, true)
     }
 
@@ -373,25 +368,22 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let d = s.desk()
         let ready = false
-        let rows = s.buffer(mut d, most.to_u64() * 64, [IN_CARD, 0], BUFFER_USES)?
-        defer { if !ready { s.drop_buffer(rows) } }
         let addresses = s.buffer(mut d, meshes.len() * 8, [FOR_HOST | IN_CARD, FOR_HOST], BUFFER_USES)?
         defer { if !ready { s.drop_buffer(addresses) } }
         for i in 0..meshes.len() { store(addresses.mapped + i * 8, meshes[i].handle) }
-        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: rows.address } })
-        let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [most])
-        let t = s.new_tree(mut d, SCENE, p.sizes.structure)?
-        defer { if !ready { s.drop_tree(t) } }
-        let scratch = s.buffer(mut d, p.sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        t.scratch = aligned(scratch.address)
+        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: 0 } })
+        let fixed = s.plan(mut d, SCENE, FAST_TRACE, geometry, [most])
+        let moving = s.plan(mut d, SCENE, MAY_CHANGE | FAST_TRACE, geometry, [most])
+        let (flags, bytes, room) = scene_sizes(fixed.sizes, moving.sizes)
+        let t = s.new_tree(mut d, SCENE, bytes)?
+        t.flags = flags
         t.placements = instances.address
         t.groups = groups.address
-        t.rows = rows.address
         t.meshes = addresses.address
         t.pipeline = m.placer
-        t.holds = [record(rows), record(addresses), record(scratch)]
+        t.addresses = record(addresses)
         ready = true
-        ichor.gpu.Accel { raw: s.life.keep(.Accel, t), handle: t.address }
+        ichor.gpu.Accel { raw: s.life.keep(.Accel, t), handle: t.address, room: most.to_u64() * INSTANCE_BYTES + room + SCRATCH_ALIGN }
     }
 
     fn free_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) {
@@ -407,21 +399,35 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         load<State>(dev.raw).drop_completed(scene, buffers)
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, room: ichor.gpu.Buffer, timer: u64) {
         let s: State = load(dev.raw)
         s.stamp(cmd.raw, timer, false)
         let d = s.desk()
         let t: Tree = load(scene.raw)
         let o: Order = load(cmd.raw)
+        let (rows, scratch) = scene_space(room.address, count)
+        // Placement reads instance data and addresses, never the mesh
+        // structures. If its rows fit ahead of the refits, the barrier
+        // before the scene build can wait for both jobs together.
+        if o.mesh_room != 0 && !rows_fit(o, room, rows, count) { s.barrier(mut d, o.commands) }
+        o.mesh_room = 0
+        // Placement changes the pipeline and push constants but
+        // uses the same layout and leaves the frame descriptor alone.
+        o.pipeline = 0
+        store(cmd.raw, o)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, t.pipeline)
-        let data = d.put(PlaceData { placements: t.placements, rows: t.rows, meshes: t.meshes, groups: t.groups, count })
+        let data = d.put(PlaceData { placements: t.placements, rows, meshes: t.meshes, groups: t.groups, count })
         let _ = Call.c6(s.calls.push, o.commands, s.layout, 32, 0, std.mem.size_of<PlaceData>(), data)
         let _ = Call.c4(s.calls.dispatch, o.commands, (count.to_u64() + 63) / 64, 1, 1)
         s.barrier(mut d, o.commands)
-        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: t.rows } })
-        // new_scene_accel already sized both buffers for the largest
-        // instance count. Only the build range changes from frame to frame.
-        let build = d.put(AccelBuild { level: SCENE, flags: FAST_TRACE, to: t.structure, count: 1, geometries: geometry, scratch: t.scratch })
+        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: rows } })
+        // The renderer requests a refit only for small motions with
+        // the same active instances. Periodically rebuild for tracing.
+        let update = fit && t.flags & MAY_CHANGE != 0
+        let build = d.put(AccelBuild {
+            level: SCENE, flags: t.flags, mode: if update { 1 } else { 0 }
+            from_: if update { t.structure } else { 0 }, to: t.structure, count: 1, geometries: geometry, scratch
+        })
         let range = d.put(BuildRange { triangles: count })
         let _ = Call.c4(s.calls.build_accels, o.commands, 1, build, d.put(range))
         s.barrier(mut d, o.commands)
@@ -450,11 +456,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
         let s: State = load(dev.raw)
-        let o: Order = load(cmd.raw)
+        let o = s.ordered(cmd.raw)
         o.timer = timer
-        // Another pass can run a third-party denoiser or start a
-        // new command buffer. Only reuse bindings within this pass.
-        o.frame = 0
         store(cmd.raw, o)
         s.mark(o.commands, label, timer)
         s.stamp(cmd.raw, timer, false)
@@ -465,8 +468,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(pass.raw)
         let s: State = load(o.state)
         let d = s.desk()
-        let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
-        s.write_push(mut d, pass.raw, o, frame, frame_at, push, width, height)
+        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, width, height)
         let (w, h) = workgroups(pipeline.row_width, width, height)
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
     }
@@ -476,9 +478,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(o.state)
         let d = s.desk()
         let h: Held = load(args.raw)
-        let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
-        s.write_push(mut d, pass.raw, o, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff)
-        let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, args_at)
+        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff)
+        let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, h.offset + args_at)
     }
 
     fn barrier(pass: ichor.gpu.Pass) {
@@ -488,37 +489,57 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.barrier(mut d, o.commands)
     }
 
+    fn shader_barrier(pass: ichor.gpu.Pass) {
+        let o: Order = load(pass.raw)
+        let s: State = load(o.state)
+        let d = s.desk()
+        s.shader_barrier(mut d, o.commands)
+    }
+
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let s: State = load(dev.raw)
         let d = s.desk()
-        let o: Order = load(cmd.raw)
+        let o = s.ordered(cmd.raw)
         let p: Picture = load(t.raw)
         let h: Held = load(b.raw)
-        let part = d.put(BufferImageCopy { at: 0, layers: Layers { mip: 0 }, width: t.width, height: t.height })
+        let part = d.put(BufferImageCopy { at: h.offset, layers: Layers { mip: 0 }, width: t.width, height: t.height })
         let _ = Call.c6(s.calls.copy_to_buffer, o.commands, p.image, LAYOUT_GENERAL, h.buffer, 1, part)
         s.barrier(mut d, o.commands)
     }
 
-    fn copy_buffer_to_texture(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b: ichor.gpu.Buffer, at: u64, t: ichor.gpu.Texture, mip: u32) {
+    fn copy_buffer_to_texture(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b: ichor.gpu.Buffer, offsets: [u64], t: ichor.gpu.Texture) {
+        if offsets.len() == 0 { return }
         let s: State = load(dev.raw)
         let d = s.desk()
-        let o: Order = load(cmd.raw)
+        let o = s.ordered(cmd.raw)
         let p: Picture = load(t.raw)
         let h: Held = load(b.raw)
-        let part = d.put(BufferImageCopy { at, layers: Layers { mip }, width: ichor.gpu.mip_size(t.width, mip), height: ichor.gpu.mip_size(t.height, mip) })
-        let _ = Call.c6(s.calls.copy_to_image, o.commands, h.buffer, p.image, LAYOUT_GENERAL, 1, part)
+        // The levels are disjoint. One copy and one barrier finish them all.
+        let parts = d.room(0, std.mem.align_of<BufferImageCopy>())
+        for i in 0..offsets.len() {
+            let mip = i.to_u32()
+            let _ = d.put(BufferImageCopy { at: h.offset + offsets[i], layers: Layers { mip }, width: ichor.gpu.mip_size(t.width, mip), height: ichor.gpu.mip_size(t.height, mip) })
+        }
+        let _ = Call.c6(s.calls.copy_to_image, o.commands, h.buffer, p.image, LAYOUT_GENERAL, offsets.len(), parts)
         s.barrier(mut d, o.commands)
     }
 
     fn copy_buffers(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, copies: [ichor.gpu.BufferCopy]) {
+        let i = 0u64
+        while i < copies.len() && copies[i].size == 0 { i += 1 }
+        if i == copies.len() { return }
         let s: State = load(dev.raw)
         let d = s.desk()
-        let o: Order = load(cmd.raw)
-        for c in copies {
-            if c.size == 0 { continue }
+        let o = s.ordered(cmd.raw)
+        while i < copies.len() {
+            let c = copies[i]
+            let (end, bytes) = ichor.gpu.copy_run(copies, i)
+            i = end
+            if bytes == 0 { continue }
             let from_: Held = load(c.from_.raw)
             let to: Held = load(c.to.raw)
-            let _ = Call.c5(s.calls.copy, o.commands, from_.buffer, to.buffer, 1, d.put(BufferPart { from_: c.from_at, to: c.to_at, size: c.size }))
+            let _ = Call.c5(s.calls.copy, o.commands, from_.buffer, to.buffer, 1, d.put(BufferPart { from_: from_.offset + c.from_at, to: to.offset + c.to_at, size: bytes }))
+            d.used = 0
         }
         s.barrier(mut d, o.commands)
     }
@@ -576,10 +597,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame, timer: u64) {
         let s: State = load(dev.raw)
-        let o: Order = load(cmd.raw)
+        let o = s.ordered(cmd.raw)
         s.mark(o.commands, "denoise", timer)
         s.stamp(cmd.raw, timer, false)
-        s.reconstruct(o.commands, load(d.raw), frame)
+        s.reconstruct(cmd.raw, load(d.raw), frame)
         s.stamp(cmd.raw, timer, true)
     }
 
@@ -587,7 +608,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if d.raw == 0 { return }
         let r: Reconstruction = load(d.raw)
         let s: State = load(r.state)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.release(d.raw)
     }
 
@@ -595,7 +616,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, c: ichor.gpu.Cleaner, timer: u64) {
         let s: State = load(dev.raw)
-        s.mark(load<Order>(cmd.raw).commands, "clean", timer)
+        s.mark(s.ordered(cmd.raw).commands, "clean", timer)
         s.stamp(cmd.raw, timer, false)
         s.clean(cmd.raw, c.raw)
         s.stamp(cmd.raw, timer, true)
@@ -604,7 +625,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn free_cleaner(dev: ichor.gpu.Device, c: ichor.gpu.Cleaner) {
         if c.raw == 0 { return }
         let s: State = load(dev.raw)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.release(c.raw)
     }
 
@@ -612,10 +633,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn interpolate(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, i: ichor.gpu.Interpolator, frame: ichor.gpu.InterpolateFrame, timer: u64) {
         let s: State = load(dev.raw)
-        let o: Order = load(cmd.raw)
+        let o = s.ordered(cmd.raw)
         s.mark(o.commands, "interpolate", timer)
         s.stamp(cmd.raw, timer, false)
-        s.generate(o.commands, load(i.raw), frame)
+        s.generate(cmd.raw, load(i.raw), frame)
         s.stamp(cmd.raw, timer, true)
     }
 
@@ -623,7 +644,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if i.raw == 0 { return }
         let g: Reconstruction = load(i.raw)
         let s: State = load(g.state)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.release(i.raw)
     }
 
@@ -633,7 +654,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn repaint(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, p: ichor.gpu.Painter, frame: ichor.gpu.PaintFrame, timer: u64) {
         let s: State = load(dev.raw)
-        s.mark(load<Order>(cmd.raw).commands, "repaint", timer)
+        s.mark(s.ordered(cmd.raw).commands, "repaint", timer)
         s.stamp(cmd.raw, timer, false)
         s.repaint(cmd.raw, p.raw, frame)
         s.stamp(cmd.raw, timer, true)
@@ -642,7 +663,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn free_painter(dev: ichor.gpu.Device, p: ichor.gpu.Painter) {
         if p.raw == 0 { return }
         let s: State = load(dev.raw)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.drop_brush(p.raw)
     }
 }

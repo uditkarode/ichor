@@ -4,10 +4,10 @@ namespace ichor.vulkan
 priv const MAX_TEXTURES: u32 = 16384
 /// Command buffers that can be on their way at once.
 priv const ORDERS: u64 = 8
-/// Most frames upload little or nothing. While loading a world, keep the
-/// ability to send 128 MiB at once without reserving it for the entire game.
-priv const STAGING_BYTES: u64 = 4 * 1048576
-priv const STAGING_EXTRA: u64 = 124 * 1048576
+/// Extra upload blocks grow in 4 MiB steps and go back before
+/// the next frame. Only the first block stays on the device.
+priv const STAGING_STEP: u64 = 4 * 1048576
+priv const STAGING_LIMIT: u64 = 128 * 1048576
 priv const DESK_BYTES: u64 = 67108864
 priv const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 /// Every use that a buffer can have, apart from holding an acceleration structure.
@@ -18,6 +18,9 @@ priv const STAGE_TOP: u64 = 0x1
 priv const STAGE_BOTTOM: u64 = 0x2000
 priv const STAGE_HOST: u64 = 0x4000
 priv const STAGE_ALL: u64 = 0x1_0000
+priv const STAGE_COMPUTE: u64 = 0x800
+priv const ACCESS_SHADER_READ: u32 = 0x20
+priv const ACCESS_SHADER_WRITE: u32 = 0x40
 priv const ACCESS_HOST_READ: u32 = 0x2000
 priv const ACCESS_READ: u32 = 0x8000
 priv const ACCESS_WRITE: u32 = 0x1_0000
@@ -86,9 +89,18 @@ priv const CACHED: u32 = 8
     /// Handed to the graphics card, and not yet waited for.
     sent: u32 = 0
     trouble: i32 = 0
+    /// Clear the pool once. After that only the slots written since
+    /// the previous reset need clearing before they can be used again.
+    reset: u32 = QUERIES
     timer: u64 = 0
-    /// Descriptor set 2 stays bound between dispatches of a pass.
-    frame: u64 = 0, frame_at: u64 = 0
+    /// A batch of bending meshes can still be running. Its scratch
+    /// occupies the end of this buffer, from `mesh_at` onwards.
+    mesh_room: u64 = 0, mesh_at: u64 = 0
+    /// Compute bindings survive pass boundaries within a command buffer.
+    /// A zero frame invalidates all three. A zero pipeline by
+    /// itself only invalidates the pipeline and its push constants.
+    frame: u64 = 0, frame_at: u64 = 0, pipeline: u64 = 0
+    push: PushData = PushData { a: 0, b: 0, c: 0, d: 0, width: 0, height: 0 }
     /// How many timers this order sets, from the first one on.
     timed: u64 = 0
     /// When it ran, in seconds.
@@ -288,7 +300,9 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         labels: Sys.allocate(ichor.gpu.TIMER_SLOTS / 2 + 1, LABEL_BYTES)
     }
     defer { if !ready { s.free_orders() } }
-    s.staging = record(UploadBlock { held: s.buffer(mut d, STAGING_BYTES, [FOR_HOST], BUFFER_USES)? })
+    // VkPhysicalDeviceProperties2.properties.limits.maxImageDimension2D.
+    let first = first_upload_block(load(about + 316))
+    s.staging = record(UploadBlock { held: s.buffer(mut d, first, [FOR_HOST], BUFFER_USES)?, room: STAGING_LIMIT - first })
     ready = true
     s
 }
@@ -371,22 +385,38 @@ priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32, life: Lifeti
     let orders = Sys.allocate(ORDERS + 1, std.mem.size_of<Order>())
     defer { if !made { Sys.free(orders) } }
     for i in 0..ORDERS + 1 {
-        check(Call.c3(allocate, device, d.put(CommandsInfo { pool, count: PARTS.to_u32() }), all), "no command buffer")?
-        let parts: [u64; 3] = load(all)
+        // The last order only uploads and builds. It has no
+        // denoiser handover and nobody reads its timestamps.
+        let upload = i == ORDERS
+        let count = if upload { 1u32 } else { PARTS.to_u32() }
+        check(Call.c3(allocate, device, d.put(CommandsInfo { pool, count }), all), "no command buffer")?
+        let parts: [u64; 3] = if upload { [load<u64>(all), 0, 0] } else { load(all) }
         check(Call.c4(new_fence, device, d.put(FenceInfo {}), 0, out), "no fence")?
         let fence: u64 = load(out)
         life.keep_handle(drop_fence, fence)
-        check(Call.c4(new_queries, device, d.put(QueryPoolInfo { queries: 2, count: QUERIES }), 0, out), "no timers")?
-        life.keep_handle(drop_queries, load(out))
-        store(orders + i * std.mem.size_of<Order>(), Order { state: 0, commands: parts[0], parts, fence, queries: load(out) })
+        let queries = 0u64
+        if !upload {
+            check(Call.c4(new_queries, device, d.put(QueryPoolInfo { queries: 2, count: QUERIES }), 0, out), "no timers")?
+            queries = load(out)
+            life.keep_handle(drop_queries, queries)
+        }
+        store(orders + i * std.mem.size_of<Order>(), Order { state: 0, commands: parts[0], parts, fence, queries })
     }
     made = true
     orders
 }
 
-/// Two for each timer, and two for all of the order.
-priv const QUERIES: u32 = QUERY_START.to_u32() + 2
-priv const QUERY_START: u64 = ichor.gpu.TIMER_SLOTS
+/// The whole order uses the first two slots, followed by two per
+/// timer. This keeps the results in one range even for untimed work.
+priv const QUERIES: u32 = 2 + ichor.gpu.TIMER_SLOTS.to_u32()
+
+priv fn query_count(timers: u64) -> u64 { 2 + timers * 2 }
+
+test "query pairs for the order and its steps fit in the pool" {
+    assert query_count(0) == 2
+    assert query_count(1) == 4
+    assert query_count(ichor.gpu.TIMER_SLOTS / 2) == QUERIES.to_u64()
+}
 
 /// Lets all work before it end before any work after it begins.
 fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe } {
@@ -394,20 +424,47 @@ fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe 
     let _ = Call.c10(s.calls.barrier, commands, STAGE_ALL, STAGE_ALL, 0, 1, memory, 0, 0, 0, 0)
 }
 
-/// Gives commands the tables of textures and samplers.
-fn State.bind_tables(s: State, commands: u64) needs { Call } { let _ = Call.c8(s.calls.bind_sets, commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0) }
+/// The same between compute shaders alone.
+fn State.shader_barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe } {
+    let memory = d.put(MemoryBarrier { before: ACCESS_SHADER_WRITE, after: ACCESS_SHADER_READ | ACCESS_SHADER_WRITE })
+    let _ = Call.c10(s.calls.barrier, commands, STAGE_COMPUTE, STAGE_COMPUTE, 0, 1, memory, 0, 0, 0, 0)
+}
+
+/// The only command that can overlap a batch of mesh builds is
+/// instance placement, handled separately by build_scene.
+fn State.ordered(s: State, at: u64) -> Order needs { Call, std.Unsafe } {
+    let o: Order = load(at)
+    if o.mesh_room != 0 {
+        let d = s.desk()
+        s.barrier(mut d, o.commands)
+        o.mesh_room = 0
+        store(at, o)
+    }
+    o
+}
+
+/// An external pass may have changed the tables and pipeline.
+fn forget_tables(at: u64) needs { std.Unsafe } {
+    let o: Order = load(at)
+    o.frame = 0
+    store(at, o)
+}
 
 fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let o: Order = load(at)
     o.commands = o.parts[0]
     o.part = 0
+    o.mesh_room = 0
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
-    let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, QUERIES.to_u64())
-    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_TOP, o.queries, QUERY_START)
-    s.bind_tables(o.commands)
+    if o.queries != 0 {
+        let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, o.reset.to_u64())
+        o.reset = QUERIES
+        let _ = Call.c4(s.calls.stamp, o.commands, STAGE_TOP, o.queries, 0)
+    }
     o.taken = 1
     o.timed = 0
     o.trouble = 0
+    o.frame = 0
     store(at, o)
 }
 
@@ -415,16 +472,18 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
 fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
     if timer >= ichor.gpu.TIMER_SLOTS / 2 { return }
     let o: Order = load(order)
-    o.timed = std.num.max(o.timed, timer + 1)
-    store(order, o)
-    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, timer * 2 + (if ends { 1u64 } else { 0 }))
+    if timer >= o.timed {
+        o.timed = timer + 1
+        store(order, o)
+    }
+    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, query_count(timer) + (if ends { 1u64 } else { 0 }))
 }
 
 fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
-    let o: Order = load(at)
+    let o = s.ordered(at)
     let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after: ACCESS_HOST_READ })
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, STAGE_HOST, 0, 1, memory, 0, 0, 0, 0)
-    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, QUERY_START + 1)
+    if o.queries != 0 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, 1) }
     let ended = Call.c1(s.calls.end, o.commands)
     if o.trouble == 0 { o.trouble = ended }
     let _ = Call.c3(s.calls.reset_fences, s.device, 1, d.put(o.fence))
@@ -442,13 +501,22 @@ fn State.finish(s: State, mut d: Desk, at: u64) needs { Sys, Call, std.Unsafe } 
     if o.sent == 0 { return }
     o.sent = 0
     o.trouble = Call.c5(s.calls.wait_fences, s.device, 1, d.put(o.fence), 1, FOREVER)
-    if o.trouble == 0 {
-        // For each query its time, and whether it was set.
-        let times = d.blank(0, QUERIES.to_u64() * 16, 0)
-        let _ = Call.c8(s.calls.query_results, s.device, o.queries, 0, QUERIES.to_u64(), QUERIES.to_u64() * 16, times, 16, 5)
-        o.began = s.seconds(times, QUERY_START)
-        o.ended = s.seconds(times, QUERY_START + 1)
-        if o.timed != 0 { for i in 0..QUERY_START / 2 { store(s.timers + i * 8, if i < o.timed { (s.seconds(times, i * 2 + 1) - s.seconds(times, i * 2)) * 1000.0 } else { 0.0 }) } }
+    if o.trouble == 0 && o.queries != 0 {
+        let count = query_count(o.timed)
+        o.reset = count.to_u32()
+        // A time and an availability word per query. A skipped timer
+        // keeps its zero even if later ones were used.
+        let times = d.blank(0, count * 16, 0)
+        let _ = Call.c8(s.calls.query_results, s.device, o.queries, 0, count, count * 16, times, 16, 5)
+        o.began = s.seconds(times, 0)
+        o.ended = s.seconds(times, 1)
+        if o.timed != 0 {
+            for i in 0..o.timed {
+                let start = query_count(i)
+                store(s.timers + i * 8, (s.seconds(times, start + 1) - s.seconds(times, start)) * 1000.0)
+            }
+            let _ = Sys.fill(s.timers + o.timed * 8, 0, (ichor.gpu.TIMER_SLOTS / 2 - o.timed) * 8)
+        }
     }
     store(at, o)
 }

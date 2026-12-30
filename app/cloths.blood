@@ -1,0 +1,227 @@
+/// Cloth of a game on the graphics card. It hears what the scripts say of it, what holds it and where that is, and tells them where it lies.
+/// pkg/game/cloths.blood has what the scripts said.
+namespace ichor
+
+/// Seconds in which a grip brings what it took hold of to whoever holds it, and the most meters a second on the way.
+priv const TAKES: f32 = 0.25
+priv const TAKES_AT_MOST: f32 = 4.0
+/// Frames after a cloth was laid down until the graphics card tells where it is since then.
+priv const TELLS_AFTER: u32 = 4
+/// Cloth with a side of a triangle that is more than so many times as long as it is on the cloth has flown apart. No light on it is worth a look then.
+priv const WHOLE: f32 = 4.0
+/// Each frame looks for that in one of so many triangles, and in all of them while `cloths` looks on.
+priv const LOOKED_IN: u64 = 8
+
+/// What the graphics card heard last of a cloth.
+struct HeardCloth { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, waits: u32 = 0, looked: u64 = 0, fault: str = "" }
+
+/// A grip that is at work: its number in the scripts and on the graphics card, where it took hold of a part of the cloth, and for how many seconds.
+@derive(Copy) struct Clasped { id: u64, grip: u32, from_: Option<math.Vec3>, since: f32 = 0.0 }
+
+priv fn vec_of(n: [f64]) -> math.Vec3 { math.Vec3.new(n[0].to_f32(), n[1].to_f32(), n[2].to_f32()) }
+
+/// Hands the cloth of the game that runs to the graphics card for the next frame, which comes `seconds` after the last one. People and things are where
+/// they are in that frame.
+fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { return }
+    let count = s.plays[0].stage.cloths.len()
+    if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: std.Vec.filled(c.closed.len(), 0.0f32) } for c in s.plays[0].stage.cloths] }
+    for i in 0..count {
+        s.dress_cloth(i)?
+        s.r.world.sheets[0].shelter(s.plays[0].stage.cloths[i].sheet, s.plays[0].stage.cloths[i].windy(s.motion))
+    }
+    s.clasp(seconds)?
+    for i in 0..count {
+        let sheet = s.plays[0].stage.cloths[i].sheet
+        s.plays[0].stage.cloths[i].rests = !s.r.world.sheets[0].awake(sheet)
+        if s.plays[0].draped[i].waits > 0 {
+            if seconds > 0.0 { s.plays[0].draped[i].waits -= 1 }
+        } else if s.r.world.sheets[0].points(sheet) is .Some(now) {
+            s.plays[0].stage.cloths[i].now = now
+            s.look_over(i, if s.looks_on { 1 } else { LOOKED_IN })
+        }
+    }
+}
+
+/// Looks whether a cloth is whole, in each `every`th triangle and in others the next time.
+priv fn Session.look_over(mut s: Session, i: u64, every: u64) {
+    if s.plays[0].draped[i].fault != "" { return }
+    let from_ = s.plays[0].draped[i].looked % every
+    s.plays[0].draped[i].looked += 1
+    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let fault = if c.drawn_out(from_, every) is .Some(r) { if r.share > WHOLE { c.fault(r, s.frames) } else { "" } } else { "" }
+    s.plays[0].draped[i].fault = fault
+}
+
+/// What is wrong with the first cloth that has flown apart, until it is laid down anew.
+fn Session.torn_cloth(s: Session) -> Option<str> {
+    if s.plays.len() == 0 { return .None }
+    for d in s.plays[0].draped { if d.fault != "" { return .Some(d.fault.clone()) } }
+    .None
+}
+
+/// Whether cloth waits that has to fall before the place shows. The first picture brings it and all that it falls on to the graphics card.
+fn Session.cloth_waits(s: Session) -> bool { s.plays.len() > 0 && s.r.world.sheets.len() > 0 && s.plays[0].draped.len() == 0 && s.plays[0].stage.cloths.any(|c| c.weave.settled > 0.0) }
+
+/// Lets the cloth fall that waits for it, and draws the picture anew. Cloth without `settled` falls along with it.
+fn Session.settle_cloth(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let longest: f32 = 0.0
+    for c in s.plays[0].stage.cloths { longest = std.f32.max(longest, c.weave.settled) }
+    s.r.settle_cloth(longest)?
+    for i in 0..s.plays[0].stage.cloths.len() {
+        s.plays[0].stage.cloths[i].now = s.r.world.sheets[0].newest_points(s.plays[0].stage.cloths[i].sheet)
+        s.look_over(i, 1)
+    }
+    s.gpu_ms = s.r.draw(seconds)?
+}
+
+/// Lays a cloth down where it was put, and shows it as its pose says.
+priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let d: view HeardCloth = s.plays[0].draped[i]
+    let (sheet, material, laid, away) = (c.sheet, c.material.to_u64(), c.laid, s.motion.mode(c.thing) == .Gone)
+    let anew: Option<Vec<math.Vec3>> = if d.laid != laid { .Some(c.begins()) } else { .None }
+    let looks: Option<ichor.scene.Material> = if d.fabric != c.fabric || d.color != c.color { .Some(ichor.scene.cloth_material(ichor.scene.fabric_number(c.fabric), c.color)) } else { .None }
+    let (fabric, color) = (c.fabric.clone(), c.color)
+    let closes: Vec<(u32, f32)> = [(k.to_u32(), c.closed[k]) for k in 0..c.closed.len() if c.closed[k] != d.closed[k]]
+    let (shows, hides) = (d.away && !away, away && !d.away)
+
+    if anew is .Some(points) {
+        s.r.world.lay_sheet(sheet, points)
+        s.plays[0].draped[i].laid = laid
+        s.plays[0].draped[i].waits = TELLS_AFTER
+        s.plays[0].draped[i].fault = ""
+    }
+    if shows || hides {
+        s.r.world.show_sheet(sheet, !away)
+        s.plays[0].draped[i].away = away
+    }
+    if looks is .Some(m) {
+        s.r.wear(material, m)?
+        s.plays[0].draped[i].fabric = fabric
+        s.plays[0].draped[i].color = color
+    }
+    for (k, share) in closes {
+        s.r.world.sheets[0].fasten(sheet, k, share)
+        s.plays[0].draped[i].closed[k.to_u64()] = share
+    }
+}
+
+/// Begins the grips that are new, moves the others with what holds them, and ends those that let go or that the cloth was pulled out of.
+priv fn Session.clasp(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.motion.MotionError } {
+    for x in s.plays[0].clasped { if !s.r.world.sheets[0].holds(x.grip) { s.plays[0].stage.cloth_slips.push(x.id) } }
+    let slipped = s.plays[0].stage.cloth_slips.clone()
+    s.plays[0].stage.cloth_grips.retain({ g => !slipped.contains(g.id) })
+    let grips = s.plays[0].stage.cloth_grips.clone()
+    let before = std.mem.replace(mut s.plays[0].clasped, [])
+    for x in before { if grips.any(|g| g.id == x.id) { s.plays[0].clasped.push(x) } else { s.r.world.sheets[0].let_go(x.grip) } }
+    for g in grips {
+        let to = s.holder_of(g)?
+        let known: Option<u64> = .None
+        for k in 0..s.plays[0].clasped.len() { if s.plays[0].clasped[k].id == g.id { known = .Some(k) } }
+        if known is .Some(k) {
+            s.plays[0].clasped[k].since += seconds
+            let x = s.plays[0].clasped[k]
+            if x.place(to) is .Some(place) { s.r.world.sheets[0].move_grip(x.grip, place) }
+        } else if s.begin_grip(g, to) is .Some(x) { s.plays[0].clasped.push(x) }
+    }
+}
+
+/// Where what holds the cloth has it. It takes a moment to get to a hand or a nail that is elsewhere.
+priv fn Clasped.place(x: Clasped, to: Option<math.Transform>) -> Option<math.Transform> {
+    let .Some(there) = to else { return .None }
+    let .Some(from_) = x.from_ else { return .Some(there) }
+    let share = std.f32.min(x.since / std.f32.max(TAKES, from_.distance(there.translation) * 1.5 / TAKES_AT_MOST), 1.0)
+    .Some(math.Transform { translation: from_.lerp(there.translation, share * share * (3.0 - 2.0 * share)), ..there })
+}
+
+priv fn Session.begin_grip(mut s: Session, g: ichor.game.ClothGrip, to: Option<math.Transform>) -> Option<Clasped> needs { ichor.gpu.Gpu } {
+    let strength = if g.strength is .Some(n) { n.to_f32() } else { std.f32.INFINITY }
+    if g.part.len() == 0 && g.near.len() == 0 {
+        let .Some(place) = to else { return .None }
+        let .Some(grip) = s.r.world.sheets[0].grip(ichor.cloth.Grip { hold: .Ray { from_: vec_of(g.eye), way: vec_of(g.way) }, place, strength }) else { return .None }
+        return .Some(Clasped { id: g.id, grip, from_: .None })
+    }
+    for c in s.plays[0].stage.cloths {
+        if c.thing != g.cloth { continue }
+        let near = if g.near.len() == 3 { c.nearest(vec_of(g.near)) } else { math.Vec2.ZERO }
+        let line = if g.near.len() == 3 { (near, near) } else { (math.Vec2.new(g.part[0].to_f32(), g.part[1].to_f32()), math.Vec2.new(g.part[2].to_f32(), g.part[3].to_f32())) }
+        let points = c.held_at(line.0, line.1)
+        let middle = math.Vec3.ZERO
+        for p in points { middle = middle.add(c.point(p.to_u64()).scale(1.0 / points.len().to_f32())) }
+        // What is on a line stays as far from its beginning as it is.
+        let from_: Option<math.Vec3> = if g.eye.len() == 3 { .None } else { .Some(middle) }
+        let place = Clasped { id: g.id, grip: 0, from_ }.place(to) ?? math.Transform.from_translation(middle)
+        let .Some(grip) = s.r.world.sheets[0].grip(ichor.cloth.Grip { hold: .Points { sheet: c.sheet, points }, place, strength }) else { return .None }
+        return .Some(Clasped { id: g.id, grip, from_ })
+    }
+    .None
+}
+
+/// Where whoever or whatever holds a cloth is now and how it is turned, or nothing for a grip that stays where it is.
+priv fn Session.holder_of(s: Session, g: ichor.game.ClothGrip) -> Option<math.Transform> fails { ichor.motion.MotionError } {
+    if g.eye.len() == 3 {
+        let way = vec_of(g.way)
+        let turn = math.Quat.from_rotation_y(-heading_to(way)).mul(math.Quat.from_rotation_x(std.f32.asin(std.f32.clamp(way.y, -1.0, 1.0))))
+        return .Some(math.Transform.from_rotation_translation(turn, vec_of(g.eye).add(way.scale(-g.nearer.to_f32()))))
+    }
+    if g.at.len() == 3 { return .Some(math.Transform.from_translation(vec_of(g.at))) }
+    let shift = if g.shift.len() == 3 { vec_of(g.shift) } else { math.Vec3.ZERO }
+    if g.thing is .Some(thing) {
+        let middle = s.plays[0].stage.shape_of(s.motion, thing).middle
+        let off = math.Vec3.new(shift.x, shift.y, -shift.z)
+        for x in s.plays[0].grasps { if x.thing == thing { return .Some(math.Transform.from_rotation_translation(x.at.turn, x.at.at.add(x.at.turn.mul_vec3(off)))) } }
+        let w = s.motion.where_is(thing)?
+        return .Some(math.Transform.from_rotation_translation(w.turn, w.at.add(w.turn.mul_vec3(middle.add(off)))))
+    }
+    let .Some(who) = g.person else { return .None }
+    let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else { s.player.body }
+    let (place, heading) = if body is .Some(b) {
+        let .Some(p) = s.people.all[b].part(s.people.cast, g.bone) else { return .None }
+        (p, s.people.all[b].now.heading)
+    } else { (s.before_eyes(math.Vec3.ZERO, if g.bone == "left_hand" { -1.0 } else { 1.0 }), heading_to(s.r.camera.forward)) }
+    let (sin, cos) = (std.f32.sin(heading), std.f32.cos(heading))
+    .Some(math.Transform.from_rotation_translation(place.turn, place.at.add(math.Vec3.new(cos * shift.x + sin * shift.z, shift.y, sin * shift.x - cos * shift.z))))
+}
+
+/// Lets the world run on for some seconds and tells how each cloth lies then, with the mean milliseconds of each step of the graphics card meanwhile.
+fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.plays.len() == 0 || s.plays[0].stage.cloths.len() == 0 { fail Refused { why: "no cloth is in this place", example: "model: { cloth: [1.4, 1.4], fabric: \"silk\" } in kinds/NAME.ts" } }
+    let frames = std.num.max(s.frames_in(w.number("seconds", 1.0)?)?, 1)
+    let times = FrameTimes {}
+    for _ in 0..frames { s.timed_frame(mut times)? }
+    times.tell(mut j)
+    let all: Vec<StepCost> = []
+    s.looks_on = true
+    defer s.looks_on = false
+    s.r.apart = true
+    defer s.r.apart = false
+    for _ in 0..frames {
+        s.advance(1.0 / 60.0)?
+        let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
+        for i in 0..t.len() { add_step(mut all, s.r.steps[i], t[i] / frames.to_f64(), []) }
+    }
+    j.key("cloths")
+    j.begin_array()
+    for c in s.plays[0].stage.cloths {
+        let corners: Vec<[u32; 3]> = [[c.triangles[i * 3], c.triangles[i * 3 + 1], c.triangles[i * 3 + 2]] for i in 0..c.triangles.len() / 3]
+        j.begin_object()
+        j.field_str("name", c.weave.name)
+        j.field_str("fabric", c.fabric)
+        j.field_u64("points", c.spots.len())
+        j.field_bool("rests", c.rests)
+        let drawn_out: f32 = if c.drawn_out(0, 1) is .Some(r) { r.share } else { 1.0 }
+        j.field_f64("drawn_out", round_to(drawn_out.to_f64(), 100.0))
+        // Cloth that has flown apart crosses everything, and counting that takes minutes.
+        if c.now.len() > 0 && drawn_out < WHOLE { j.field_u64("crossings", ichor.cloth.cuts(c.now, corners, c.now, corners, true).to_u64()) }
+        j.end_object()
+    }
+    j.end_array()
+    j.key("card_ms")
+    j.begin_object()
+    let sum: f64 = 0.0
+    for a in all { sum += a.ms }
+    j.field_f64("all", round_to(sum, 100.0))
+    for a in all { if a.ms >= 0.01 { j.field_f64(a.name, round_to(a.ms, 100.0)) } }
+    j.end_object()
+}

@@ -38,6 +38,9 @@ const USAGE: str = """
         library, and among those that Poly Haven gives away, which it fetches with curl. Where nothing fits it writes a box
         with a label. picture= saves how it looks from all sides. Several names with commas between show models side by side.
         ichor help models and ichor help materials list what is there without that.
+    ichor check clothes FILE
+        Tells everything that is wrong with the pattern of a garment, NAME.garment.json, each with its line and with what would be
+        right, or how many pieces, seams and grams it has.
     ichor bots game=FOLDER [place=NAME] [runs=N] [seconds=60] [seed=1]
         Lets players play a game by themselves, each with a seed of its own, and tells what they ran into: rules that fail,
         spots that nobody gets out of, falls out of the world, moments after which the goal can't be reached any more, and
@@ -48,13 +51,18 @@ const USAGE: str = """
         refuses a game with mistakes, unless anyway=1 is there. Only what the game uses goes inside, and the answer tells what
         takes up the room. TECHNICAL.md tells what for=windows and for=linux need. DLSS and DLSS 5 go inside when they have been
         fetched, and NVIDIA has rules for that, which the answer tells. dlss=0 leaves them out.
-    ichor add character from=FILE_OR_FOLDER_OR_ZIP game=FOLDER moves=man|woman|animal [name=NAME] [height=METERS] [legs=NUMBER]
-        Makes a figure for a game out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, with or without bones. All
-        clips of the library then fit it. The answer tells what was guessed, and has a picture of the figure in poses.
-    ichor add clip from=FILE game=FOLDER [name=NAME] [clip=CLIP] [begin=SECONDS] [end=SECONDS] [loop=yes|no]
-        Makes a movement for all figures of a game out of the animation of any person in an FBX, glTF, GLB, VRM or BVH file.
-        The game plays it with self.act("NAME") or self.stance("NAME"). The answer tells how long it is, when feet are on the
-        ground and whether it can go on without a jump, and has a picture of it in steps.
+    ichor add character FILE name=NAME [game=.] [height=METERS] [moves=animal]
+        Makes a figure for a game out of a model of a person in a glTF, GLB or VRM file, which all clips of the library then
+        fit. What the file does not say itself, such as which node is the left hand and which material is skin, is in
+        MODEL.body.json beside it. When that is missing, this writes it with empty fields and tells what goes into each. The
+        answer has a picture of the figure in poses. With moves=animal it is an animal. ichor help bodies tells more.
+    ichor check body FILE [height=METERS]
+        Tells whether add character would take a model of a person, and all that is missing or wrong. It changes nothing.
+    ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [clip=CLIP]
+            [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
+        Makes a movement for all people of a game out of the animation of a person in a glTF, GLB or VRM file. Its bones are
+        told as those of a body are. The game plays it with self.act("NAME"), and with way= also with self.stance("NAME").
+        The answer tells when its feet are on the ground and how much they slide, and has a picture of it in steps.
     ichor add model FILE [game=.] [name=NAME]
         Writes the script of a glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
         material is and how it sounds, which clips play and which nodes nobody shall see. The answer lists all materials,
@@ -121,8 +129,10 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env,
 }
 
 priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
-    if packed_game() is .Some(folder) { return start_packed(folder, args) }
-    try { start(args)? } catch {
+    // A game that runs asks for this, also a packed one.
+    let drapes = args.len() == 2 && args[0] == "drape"
+    if !drapes { if packed_game() is .Some(folder) { return start_packed(folder, args) } }
+    try { if drapes { drape_as_told(args[1])?; 0u8 } else { start(args)? } } catch {
         ichor.gpu.GpuError { what, found, .. } => wrong(if found == "" { what } else { "$what. This computer has: $found" })
         ichor.motion.MotionError { what } => wrong(what)
         ichor.sound.SoundError { what } => wrong(what)
@@ -341,7 +351,7 @@ priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose
     let props = add_props(mut s)
     people.enter(mut s, false)
     let motion = ichor.motion.Motion.new(s, props, ichor.game.kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in s.seats])?
-    motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
+    motion.host(people.heights([]), ichor.sound.Stuff.Cloth.index())?
     people.sit_down(mut motion)?
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
