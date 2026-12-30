@@ -59,6 +59,8 @@ test "words and types in extras are checked by their names" { provide { std.sys.
         assert why.contains(x.1) && why.contains(x.2) && why.contains("\"it\"")
     }
     assert why_not_node("\"extras\":{\"person\":true}")?.contains("node \"chair\" have \"person\": true, and that has to be a text")
+    assert why_not_node("\"extras\":{\"seat\":0.46}")?.contains("have \"seat\": 0.46, and that has to be an object with fields of its own")
+    assert why_not_node("\"extras\":{\"seat\":{\"at\":[0,0,0],\"height\":\"low\"}}")?.contains("have \"seat\" with \"height\": \"low\", and that has to be a number")
     // What other programs write there is theirs.
     assert why_of("\"extras\":{\"author\":[1,2],\"id\":7,\"is\":\"plain\"}", [])? == ""
 } }
