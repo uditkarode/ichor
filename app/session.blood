@@ -1110,13 +1110,14 @@ priv fn Session.drag(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
     let from_ = math.Vec2.new(w.number("x", s.plays[0].pointer.x)?, w.number("y", s.plays[0].pointer.y)?)
     let to = math.Vec2.new(w.number("to_x", from_.x)?, w.number("to_y", from_.y)?)
     let wheel = w.number("wheel", 0.0)? / frames.to_f32()
+    let times = FrameTimes {}
     s.plays[0].put_pointer(from_)
     s.run_on(1, 1.0 / 60.0)?
     if button != "none" && !s.is_down(button) { s.hold(button, LONG_AGO)? }
     for n in 0..frames {
         s.plays[0].put_pointer(from_.lerp(to, (n + 1).to_f32() / frames.to_f32()))
         s.plays[0].wheel += wheel
-        s.run_on(1, 1.0 / 60.0)?
+        s.timed_frame(mut times)?
     }
     if button != "none" && w.number("keep", 0.0)? == 0.0 {
         s.let_go(button)
@@ -1125,6 +1126,7 @@ priv fn Session.drag(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
     }
     j.field_f64("x", to.x.to_f64())
     j.field_f64("y", to.y.to_f64())
+    times.tell(mut j)
 }
 
 fn Session.frames_in(s: Session, seconds: f32) -> u64 fails { Refused } {

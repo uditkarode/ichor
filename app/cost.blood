@@ -4,6 +4,43 @@ namespace ichor
 /// How many steps of the graphics card are told by name.
 const STEPS_TOLD: u64 = 6
 
+/// The milliseconds of some frames one by one: those of the graphics card, and those from the beginning of a frame until its picture is there.
+struct FrameTimes { card: Vec<f64> = [], whole: Vec<f64> = [] }
+
+/// Draws the next frame of a sixtieth of a second and notes what it took.
+fn Session.timed_frame(mut s: Session, mut t: FrameTimes) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let began = std.perf.now_ns()
+    s.advance(1.0 / 60.0)?
+    t.card.push(s.gpu_ms)
+    t.whole.push((std.perf.now_ns() - began).to_f64() / 1000000.0)
+}
+
+/// The mean of some numbers, what 95 of 100 of them do not go above, and the largest.
+fn spread_of(numbers: [f64]) -> (f64, f64, f64) {
+    if numbers.len() == 0 { return (0.0, 0.0, 0.0) }
+    let sorted: Vec<f64> = [x for x in numbers]
+    sorted.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    let sum: f64 = 0.0
+    for x in sorted { sum += x }
+    (sum / sorted.len().to_f64(), sorted[(sorted.len() * 95 + 99) / 100 - 1], sorted[sorted.len() - 1])
+}
+
+test "the 95th of a hundred numbers is told beside their mean and the largest" {
+    let numbers: Vec<f64> = [(100 - i).to_f64() for i in 0..100]
+    assert spread_of(numbers) == (50.5f64, 95.0f64, 100.0f64)
+    assert spread_of([3.0]) == (3.0f64, 3.0f64, 3.0f64) && spread_of([]) == (0.0f64, 0.0f64, 0.0f64)
+}
+
+fn FrameTimes.tell(t: FrameTimes, mut j: std.json.Writer) {
+    for (name, list) in [("frame_ms", t.whole.view_of()), ("frame_card_ms", t.card.view_of())] {
+        let (mean, high, most) = spread_of(list)
+        j.key(name)
+        j.begin_object()
+        for (word, x) in [("mean", mean), ("95_of_100_below", high), ("most", most)] { j.field_f64(word, round_to(x, 100.0)) }
+        j.end_object()
+    }
+}
+
 /// Lets the world run on for some seconds and tells the mean milliseconds of a frame.
 fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let n = std.num.clamp(s.frames_in(w.number("seconds", 2.0)?)?, 1, MOST_FRAMES)

@@ -23,7 +23,7 @@ export default place({
   },
   start: { at: [0, 0, 1], facing: "lamp" },
   on: {
-    start({ world }) { world.camera.show("angle", { at: "lamp", far: 3, turn: -18, down: 10, fov: 40, seconds: 0 }) },
+    start({ world }) { world.camera.show("angle", { at: "lamp", far: 2.8, turn: -18, down: 17, fov: 40, seconds: 0 }) },
     press({ world, key }) {
       const s = world.state
       if (key === "pinch") world.grip("fingers", { by: "pointer" })
