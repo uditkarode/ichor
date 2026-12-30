@@ -841,7 +841,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("cloud_shadow_out", s.cloud_shadow)
     b.texture("clouds_old", s.clouds[m.sky.old])
     b.texture("clouds_new", s.clouds[m.sky.new])
-    b.image("clouds_out", s.clouds[m.sky.out])
+    let clouds_out = s.clouds[m.sky.out]
+    b.image("clouds_out", if clouds_out.raw == 0 { s.clouds[0] } else { clouds_out })
     // Shade is done with base before the upscaler writes fresh. All
     // access to base is by traced pixel, even on a coarser frame.
     let base = if s.base.raw == 0 { s.fresh } else { s.base }
@@ -1127,7 +1128,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cloud_shape: cloud_noise(dev, 1)?
         cloud_detail: cloud_noise(dev, 1)?
         cloud_shadow: storage(dev, 1, 1, .R16F)?
-        clouds: [storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?]
+        clouds: [storage(dev, 1, 1, .RGBA16F)?, ichor.gpu.Texture {}, ichor.gpu.Texture {}]
         base: if share { ichor.gpu.Texture {} } else { target(dev, width, height, .RGBA16F)? }
         glare: [target(dev, width, height, .RGBA16F)?, target(dev, width, height, .RGBA16F)?]
         calm: [calm_picture(dev, set, width, height)?, calm_picture(dev, set, width, height)?]
@@ -1609,9 +1610,8 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     if clouds {
         // Grow weather last so a failed allocation can be retried.
         grow_noise(r.dev, mut r.store.cloud_detail, 64)?
-        for i in 0..3 {
-            if r.store.clouds[i].width == 1 { r.store.clouds[i] = again(r.dev, r.store.clouds[i], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
-        }
+        // A reference photo only ever draws the first map.
+        if r.store.clouds[0].width == 1 { r.store.clouds[0] = again(r.dev, r.store.clouds[0], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
         if r.store.cloud_shadow.width == 1 { r.store.cloud_shadow = again(r.dev, r.store.cloud_shadow, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)? }
         r.store.weather = again(r.dev, r.store.weather, 512, 512)?
         r.sky_of = .None
@@ -1832,6 +1832,30 @@ test "lamp tables grow with the number of nearby lamps" {
     assert hidden_bytes(33) == 524288 && hidden_bytes(2048) == 16777216
 }
 
+test "a photo needs one cloud map and a fade adds the third on its first draw" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        r.look.clouds = 0.4
+        r.look.wind = 5.0
+        let _ = r.reference_frame()?
+        let _ = r.reference_frame()?
+        assert r.store.clouds[0].width == CLOUD_MAP_SIDE
+        assert r.store.clouds[1].raw == 0 && r.store.clouds[2].raw == 0
+        r.forget()
+        let _ = r.draw(0.016)?
+        for _ in 0..CLOUD_MAP_PARTS / 4 { let _ = r.draw(0.016)? }
+        assert r.clouds.old != r.clouds.new && r.clouds.out == 2
+        assert r.store.clouds[1].width == CLOUD_MAP_SIDE && r.store.clouds[2].raw == 0
+        let _ = r.draw(0.016)?
+        assert r.store.clouds[2].width == CLOUD_MAP_SIDE
+    }
+}
+
 test "calm clouds keep their shadows until the map center, sun, cover or drift changes" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
@@ -1855,6 +1879,7 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("copy_clouds")
         for _ in 1..CLOUD_MAP_PARTS / 4 { let _ = r.draw(0.016)? }
         assert r.clouds.part == 0 && r.clouds.old == r.clouds.new && r.clouds.new != r.clouds.out
+        assert r.store.clouds[1].width == CLOUD_MAP_SIDE && r.store.clouds[2].raw == 0
         let _ = r.draw(0.016)?
         assert r.clouds.part == 4 && !r.steps.contains("copy_clouds") && !r.steps.contains("draw_clouds")
         r.forget()
@@ -2245,8 +2270,14 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.stirred > 0 { r.store.need_lit_motion(r.dev)? }
     if r.averaging { r.need_kernels(["add_input"])? }
     r.make_due(r.averaging)?
-    r.look_before = r.look
     let fresh = r.clouds_are_old()
+    // Every other map is first read after all its parts have been
+    // drawn. The third is needed only during a fade between two maps.
+    let out = r.clouds.out
+    if !fresh && r.look.clouds > 0.0 && r.store.clouds[out].raw == 0 {
+        r.store.clouds[out] = target(r.dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?
+    }
+    r.look_before = r.look
     r.aim_clouds(seconds, fresh)
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
