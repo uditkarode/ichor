@@ -261,6 +261,7 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, solid: bool) -> V
     if m is .Some(m) { if leading(m) is .Some(r) {
         shift = shift_of(r)
         let set = set_of(r)
+        if set == 0 && a.uv is .None { o.leave_open(path, "${called(m, p.material ?? 0)} has pictures, and a mesh with it does not say where they lie on it: it has no TEXCOORD_0. Export the file again with its UV map")? }
         if set > 0 && set < SETS {
             let own = [a.uv, a.second_uv, a.third_uv, a.fourth_uv][set]
             if own is .None { o.leave_open(path, "${called(m, p.material ?? 0)} has its pictures on TEXCOORD_$set, which a mesh with it does not have. Export the file again with all its UV maps")? }
@@ -278,13 +279,11 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, solid: bool) -> V
         // Shorts and bytes are fractions of one, unless the file says that it packs its numbers in other ways.
         if o.g.accessors[i].sparse is .Some(_) || o.g.accessors[i].view is .None || (kind != COMPONENT_F32 && (o.g.accessors[i].normalized || kind == COMPONENT_I8 || kind == COMPONENT_I16 || o.g.required.contains("KHR_mesh_quantization"))) { o.settle(i, 2, false) }
     }
+    if (a.joints is .Some(_)) != (a.weights is .Some(_)) { fail BadFile { path: path.clone(), why: "it has a mesh with ${if a.joints is .Some(_) { "JOINTS_0 and no WEIGHTS_0" } else { "WEIGHTS_0 and no JOINTS_0" }}, and only both together say how its bones move it" } }
     if a.joints is .Some(j) && a.weights is .Some(w) {
         for x in [j, w] { if !o.has(x, 4) || o.g.accessors[x].count != count { fail BadFile { path: path.clone(), why: "its bones are not all there" } } }
         o.settle(j, 4, true)
         o.settle(w, 4, false)
-    } else {
-        a.joints = .None
-        a.weights = .None
     }
 
     let corners: Vec<u32> = []
@@ -294,7 +293,9 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, solid: bool) -> V
         corners = [x.to_u32() for x in o.read(i, 1)]
         if corners.any(|c| c.to_u64() >= count) { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
     }
+    if p.mode == 4 && (if p.indices is .Some(_) { corners.len() } else { count }) % 3 != 0 { fail BadFile { path: path.clone(), why: "its triangles are not all there" } }
     let hidden = if m is .Some(m) { !shows_colors(m) } else { false }
+    if a.color is .Some(i) { if !solid && !hidden { if i >= o.g.accessors.len() || o.g.accessors[i].count != count || !all_there(o.g, o.files, i, if o.g.accessors[i].kind == "VEC3" { 3 } else { 4 }) { fail BadFile { path: path.clone(), why: "the colors of its corners are not all there" } } } }
     let tints = if solid || hidden { [] } else { o.tints_of(a.color, count, if m is .Some(m) { m.alpha_mode != "OPAQUE" } else { false }) }
     if p.mode == 4 && !faces && shift == still && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
 
@@ -343,7 +344,8 @@ fn Opened.check_nodes(o: Opened, path: str) fails { BadFile } {
     if reached < g.nodes.len() || g.scenes.any(|s| s.nodes.any(|n| n >= g.nodes.len())) { fail BadFile { path: path.clone(), why: "its nodes are no tree" } }
 }
 
-/// Checks the bones and the clips, and has them in floats. A clip without length moves nothing and is left out.
+/// Checks the bones and the clips, and has them in floats. A clip without length moves nothing and is left out, and so are tracks for what is no
+/// node: `unread_parts` tells of both.
 fn Opened.plain_clips(mut o: Opened, path: str) fails { BadFile } {
     for i in 0..o.g.skins.len() {
         let joints = o.g.skins[i].joints
@@ -415,8 +417,13 @@ fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.
     for m in 0..o.g.meshes.len() {
         let parts: Vec<GPrimitive> = []
         let solid = o.g.nodes.any(|n| is_for_cloth(n) && n.mesh == .Some(m))
-        // Lines and points come before triangles in the list of modes.
+        for p in o.g.meshes[m].primitives { if p.mode > 6 { fail BadFile { path: path.clone(), why: "it has a mesh of mode ${p.mode}, which glTF does not have" } } }
+        // Lines and points come before triangles in the list of modes. `unread_parts` tells of them.
         for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, solid)?) } }
         o.g.meshes[m].primitives = parts
+    }
+    for n in o.g.nodes {
+        let (.Some(m), .Some(_)) = (n.mesh, n.skin) else { continue }
+        if o.g.meshes[m].primitives.any(|p| p.attributes.joints is .None) { fail BadFile { path: path.clone(), why: "node \"${n.name}\" has a skin, and a part of its mesh does not say which bones move it. Give each of its corners a weight, or make that part a mesh of its own" } }
     }
 }
