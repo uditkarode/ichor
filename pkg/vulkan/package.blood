@@ -5,7 +5,7 @@ Package {
     caps: [.Fs, .Process]
     test_caps: [.Scheduler]
     ffi: Ffi {
-        symbols: ["dlopen", "dlsym", "calloc", "free", "memcpy", "memset", "poll", "close", "open", "access", "read", "write", "ioctl", "ichor_wayland_event", "@indirect",
+        symbols: ["dlopen", "dlsym", "calloc", "free", "memcpy", "memset", "poll", "close", "open", "access", "read", "write", "ioctl", "ichor_wayland_event", "ichor_test_*", "@indirect",
             "ichor_window_open", "ichor_window_next", "ichor_window_about", "ichor_window_grab", "ichor_window_close", "ichor_screen_size", "ichor_window_fill", "ichor_pad_read", "ichor_pad_rumble"]
         linux: Link { libs: ["dl"] }
     }

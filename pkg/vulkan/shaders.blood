@@ -75,9 +75,6 @@ fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, st
     Parts.new(move words).keep(s.life, code)
 }
 
-/// The file for `keep_pipelines`.
-priv fn State.pipelines_file(s: State) -> str needs { std.Unsafe } { std.path.join(c_text(s.keeps, 4096), "pipelines.bin") }
-
 /// The bytes at the end of a kept file: how many come before them, and the sum of those.
 priv const SEAL: u64 = 16
 
@@ -101,7 +98,7 @@ priv fn write_sealed(file: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails 
     let count = bytes.len() - SEAL
     let seal = [count, sum_of(bytes, count)]
     for i in 0..SEAL { bytes[count + i] = ((seal[i / 8] >> (i % 8 * 8).to_u32()) & 255).to_u8() }
-    std.sys.Fs.write(file, bytes)?
+    std.sys.Fs.write_atomic(file, bytes)?
 }
 
 /// What `write_sealed` wrote. A file that is not as it was written is thrown away, and nothing comes back.
@@ -121,43 +118,69 @@ priv fn read_sealed(file: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.I
     []
 }
 
-/// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
-fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
-    let bytes: Vec<u8> = try { read_sealed(s.pipelines_file())? } catch { _ => [] }
-    let data = Sys.allocate(1, bytes.len() + 1)
-    let _ = Sys.put_bytes(data, bytes, bytes.len())
-    let d = s.desk()
-    let out = d.result()
-    let result = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
-    Sys.free(data)
-    if result < 0 { return 0 }
-    s.life.keep_handle(s.calls.delete_pipeline_cache, load(out))
-    let m: Moving = load(s.moving)
-    m.kept = bytes.len()
-    store(s.moving, m)
-    load(out)
+/// How many versions of a shader keep their files. Counting rays needs a second one beside the usual.
+priv const VERSIONS: u64 = 2
+
+/// Writes what the driver made of a `version` of a shader to a file in `folder`, and drops all but the newest `VERSIONS` of that shader.
+///
+/// With a file for each, a new state of the shaders costs only those that changed, and engines that run at the same time can add to
+/// one folder.
+priv fn keep_version(folder: str, shader: str, version: u64, move bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let name = "$shader.$version"
+    write_sealed(std.path.join(folder, name), move bytes)?
+    let others: Vec<(i64, str)> = []
+    for f in std.sys.Fs.list(folder)? {
+        // `primary.333.5` is a version of `primary.333`, and none of `primary`.
+        if f.name == name || !f.name.starts_with("$shader.") || f.name[shader.len() + 1..].contains(".") { continue }
+        let path = std.path.join(folder, f.name)
+        others.push((std.sys.Fs.stat(path)?.modified.ns, path))
+    }
+    others.sort_by(|a, b| b.0.cmp(a.0))
+    for i in VERSIONS - 1..others.len() { std.sys.Fs.remove(others[i].1)? }
 }
 
-/// Writes the file, unless it holds as much already.
-fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
-    let d = s.desk()
+/// A shader on its way to a pipeline, with a `VkPipelineCache` that began with `had` bytes from its file.
+priv struct Making { shader: str, version: u64, cache: u64, had: u64 }
+
+priv fn State.versions_folder(s: State) -> str needs { std.Unsafe } { std.path.join(c_text(s.keeps, 4096), "pipelines") }
+
+/// The driver looks into the cache first, and checks by itself whether what is there still fits.
+priv fn State.begin_making(s: State, mut d: Desk, shader: str, version: u64) -> Making needs { Sys, Call, std.Unsafe, std.sys.Fs } {
+    let kept: Vec<u8> = try { read_sealed(std.path.join(s.versions_folder(), "$shader.$version"))? } catch { _ => [] }
+    let had = kept.len()
+    let cache = s.new_cache(mut d, kept)
+    if cache == 0 && had > 0 {
+        had = 0
+        cache = s.new_cache(mut d, [])
+    }
+    Making { shader: shader.clone(), version, cache, had }
+}
+
+/// 0 if the driver refuses the bytes.
+priv fn State.new_cache(s: State, mut d: Desk, bytes: [u8]) -> u64 needs { Sys, Call, std.Unsafe } {
+    let data = Sys.allocate(1, bytes.len() + 1)
+    defer { Sys.free(data) }
+    let _ = Sys.put_bytes(data, bytes, bytes.len())
+    let out = d.result()
+    if Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out) < 0 { 0 } else { load(out) }
+}
+
+/// Keeps what the driver had to make itself, which is when its cache holds more than the file had.
+priv fn State.end_making(s: State, mut d: Desk, m: Making) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     let size = d.result()
-    if s.pipelines == 0 || Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, 0) != 0 { return }
+    if m.cache == 0 || Call.c4(s.calls.pipeline_cache_data, s.device, m.cache, size, 0) != 0 { return }
     let count: u64 = load(size)
-    let m: Moving = load(s.moving)
-    if count == m.kept { return }
-    // Let the driver write the file bytes directly. Pipeline caches
-    // are opaque and need neither word conversion nor padding.
+    if count == m.had { return }
     let bytes: Vec<u8> = std.Vec.filled(count + SEAL, 0u8)
-    if Call.pipeline_bytes(s.calls.pipeline_cache_data, s.device, s.pipelines, size, mut bytes) != 0 || load<u64>(size) != count { return }
-    try { write_sealed(s.pipelines_file(), move bytes)? } catch { _ => { return } }
-    m.kept = count
-    store(s.moving, m)
+    if Call.pipeline_bytes(s.calls.pipeline_cache_data, s.device, m.cache, size, mut bytes) != 0 || load<u64>(size) != count { return }
+    // Without the file the next start only takes longer.
+    try { keep_version(s.versions_folder(), m.shader, m.version, move bytes)? } catch { _ => {} }
 }
 
 /// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
 /// share the work.
-fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
     if entries.len() == 0 { return [] }
     let specialized = compiled.specialization is .Some
     let codes: Vec<Module> = Vec.with_capacity(entries.len())
@@ -174,6 +197,8 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
     for i in 0..entries.len() { if codes[i].width == 0 { fail ichor.gpu.GpuError { what: "the shader ${entries[i]} does not say how many threads a group of it has" } } }
     let modules: Vec<u64> = []
     defer { for i in 0..modules.len() { let _ = Call.c3(s.calls.free_module, s.device, modules[i], 0) } }
+    let makings: Vec<Making> = []
+    defer { for i in 0..makings.len() { let _ = Call.c3(s.calls.delete_pipeline_cache, s.device, makings[i].cache, 0) } }
     for i in 0..entries.len() {
         let size = codes[i].size
         write_module(codes[i], code, specialized)
@@ -181,6 +206,10 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
         let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size, code }), 0, made)
         check(answer, "the shader ${entries[i]}")?
         modules.push(load(made))
+        let shader = if compiled.specialization is .Some(word) { "${entries[i]}.$word" } else { entries[i].clone() }
+        let bytes: Vec<u8> = std.Vec.filled(size, 0)
+        let _ = Sys.get_bytes(mut bytes, code, size)
+        makings.push(s.begin_making(mut d, shader, s.driver ^ sum_of(bytes, size)))
     }
     // The entries of one module use the same settings. Keep them on
     // the submitting thread's desk until all the workers have joined.
@@ -191,17 +220,17 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
         constants = d.put(SpecializationInfo { count: 1, entries: entry, size: 4, data: value })
     }
     let out = d.room(entries.len() * 8, 8)
-    // Where the driver finds what one pipeline is made of, and where it leaves the pipeline.
-    let orders = [(d.put(PipelineInfo { stage: StageInfo { module: modules[i], name: d.text(entries[i]), constants }, layout: s.layout }), out + i * 8) for i in 0..entries.len()]
-    let answers = std.tasks.par_map_dynamic(orders, 1, |o| Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, o.0, 0, o.1))
+    // Where the driver finds what one pipeline is made of, where it leaves the pipeline, and its cache.
+    let orders = [(d.put(PipelineInfo { stage: StageInfo { module: modules[i], name: d.text(entries[i]), constants }, layout: s.layout }), out + i * 8, makings[i].cache) for i in 0..entries.len()]
+    let answers = std.tasks.par_map_dynamic(orders, 1, |o| Call.c6(s.calls.new_pipelines, s.device, o.2, 1, o.0, 0, o.1))
     // Collect on the submitting thread, including successful siblings of a failed pipeline.
     for i in 0..entries.len() {
-        if answers[i] >= 0 { s.life.keep_handle(s.calls.delete_pipeline, load(orders[i].1)) }
+        if answers[i] >= 0 {
+            s.life.keep_handle(s.calls.delete_pipeline, load(orders[i].1))
+            s.end_making(mut d, makings[i])
+        }
     }
     for i in 0..entries.len() { check(answers[i], "the shader ${entries[i]}")? }
-    let m: Moving = load(s.moving)
-    m.made += entries.len().to_u32()
-    store(s.moving, m)
     [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: codes[i].width } for i in 0..orders.len()]
 }
 
