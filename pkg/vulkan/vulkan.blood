@@ -9,7 +9,7 @@ priv fn State.drop_completed(s: State, scene: ichor.gpu.Accel, buffers: [ichor.g
     for b in buffers { s.release(b.raw) }
 }
 
-pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } {
     fn open(without: Set<str>, keeps: str) -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
         let raw = record(open_device(without)?)
         let s: State = load(raw)

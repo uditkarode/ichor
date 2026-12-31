@@ -77,9 +77,7 @@ Pick the settings that fit your screen:
 - **60 Hz without DLSS 5:** use `dlss5=0 upscale=1.5 budget=15`. Ichor draws 60 frames per second and changes the quality to keep that speed.
 - **120 Hz or more:** use `upscale=2 between=1`. One drawn frame and one extra frame take 22 ms together. RTX 50 cards can add up to 5 extra frames.
 
-The driver compiles the shaders when they first run, which can take a minute. Ichor keeps the result in `build/spirv/pipelines`, with a file for each shader, so that later starts are quick.
-
-In rare cases the driver compiles a shader that traces rays wrongly. A surface such as water is then white or grey, or light is much too bright, and it stays that way at every start. Delete `build/spirv/pipelines`, and the next start compiles them all again. The cause is not known: of 360 such results that could be compared with a second one, 7 were different.
+Ichor creates Vulkan pipelines one at a time because concurrent compilation on NVIDIA can produce incorrect ray tracing results. The first start can take a few minutes. Ichor keeps each compiled pipeline in `build/spirv/pipelines` for later starts.
 
 ### On Windows
 

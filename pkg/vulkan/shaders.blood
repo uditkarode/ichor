@@ -182,60 +182,57 @@ priv fn State.end_making(s: State, mut d: Desk, m: Making) needs { Sys, Call, st
     try { keep_version(s.versions_folder(), m.shader, m.version, move bytes)? } catch { _ => {} }
 }
 
-/// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
-/// share the work.
-fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+/// Exclude pipeline binaries produced by concurrent driver compilation.
+priv const PIPELINE_VERSION: u64 = 1
+
+/// Create one pipeline at a time. Overlapping vkCreateComputePipelines calls on NVIDIA can compile
+/// the same SPIR-V into different programs, some of which miss ray intersections.
+fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.sys.Fs } fails { ichor.gpu.GpuError } {
     if entries.len() == 0 { return [] }
-    let specialized = compiled.specialization is .Some
     let codes: Vec<Module> = Vec.with_capacity(entries.len())
     let largest = 0u64
     for name in entries {
         let .Some(m) = module_of(compiled.raw, name) else { fail ichor.gpu.GpuError { what: "no shader named $name" } }
+        if m.width == 0 { fail ichor.gpu.GpuError { what: "the shader $name does not say how many threads a group of it has" } }
         codes.push(m)
         largest = std.num.max(largest, m.size)
     }
-    // vkCreateShaderModule consumes the code before returning.
     let code = Sys.allocate(1, largest)
     defer { Sys.free(code) }
     let d = s.desk()
-    for i in 0..entries.len() { if codes[i].width == 0 { fail ichor.gpu.GpuError { what: "the shader ${entries[i]} does not say how many threads a group of it has" } } }
-    let modules: Vec<u64> = []
-    defer { for i in 0..modules.len() { let _ = Call.c3(s.calls.free_module, s.device, modules[i], 0) } }
-    let makings: Vec<Making> = []
-    defer { for i in 0..makings.len() { let _ = Call.c3(s.calls.delete_pipeline_cache, s.device, makings[i].cache, 0) } }
-    for i in 0..entries.len() {
-        let size = codes[i].size
-        write_module(codes[i], code, specialized)
-        let made = d.result()
-        let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size, code }), 0, made)
-        check(answer, "the shader ${entries[i]}")?
-        modules.push(load(made))
-        let shader = if compiled.specialization is .Some(word) { "${entries[i]}.$word" } else { entries[i].clone() }
-        let bytes: Vec<u8> = std.Vec.filled(size, 0)
-        let _ = Sys.get_bytes(mut bytes, code, size)
-        makings.push(s.begin_making(mut d, shader, s.driver ^ sum_of(bytes, size)))
-    }
-    // The entries of one module use the same settings. Keep them on
-    // the submitting thread's desk until all the workers have joined.
     let constants: u64 = 0
     if compiled.specialization is .Some(word) {
         let entry = d.put(SpecializationEntry { id: 0, offset: 0, size: 4 })
         let value = d.put(word)
         constants = d.put(SpecializationInfo { count: 1, entries: entry, size: 4, data: value })
     }
-    let out = d.room(entries.len() * 8, 8)
-    // Where the driver finds what one pipeline is made of, where it leaves the pipeline, and its cache.
-    let orders = [(d.put(PipelineInfo { stage: StageInfo { module: modules[i], name: d.text(entries[i]), constants }, layout: s.layout }), out + i * 8, makings[i].cache) for i in 0..entries.len()]
-    let answers = std.tasks.par_map_dynamic(orders, 1, |o| Call.c6(s.calls.new_pipelines, s.device, o.2, 1, o.0, 0, o.1))
-    // Collect on the submitting thread, including successful siblings of a failed pipeline.
+    let pipelines: Vec<ichor.gpu.Pipeline> = Vec.with_capacity(entries.len())
     for i in 0..entries.len() {
-        if answers[i] >= 0 {
-            s.life.keep_handle(s.calls.delete_pipeline, load(orders[i].1))
-            s.end_making(mut d, makings[i])
-        }
+        let name = entries[i]
+        let size = codes[i].size
+        write_module(codes[i], code, constants != 0)
+        let made = d.result()
+        check(Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size, code }), 0, made), "the shader $name")?
+        let module: u64 = load(made)
+        defer { let _ = Call.c3(s.calls.free_module, s.device, module, 0) }
+
+        let shader = if compiled.specialization is .Some(word) { "$name.$word" } else { name.clone() }
+        let bytes: Vec<u8> = std.Vec.filled(size, 0)
+        let _ = Sys.get_bytes(mut bytes, code, size)
+        let version = PIPELINE_VERSION ^ s.driver ^ sum_of(bytes, size)
+        let making = s.begin_making(mut d, shader, version)
+        defer { let _ = Call.c3(s.calls.delete_pipeline_cache, s.device, making.cache, 0) }
+
+        let stage = StageInfo { module, name: d.text(name), constants }
+        let info = d.put(PipelineInfo { stage, layout: s.layout })
+        let out = d.result()
+        check(Call.c6(s.calls.new_pipelines, s.device, making.cache, 1, info, 0, out), "the shader $name")?
+        let raw: u64 = load(out)
+        s.life.keep_handle(s.calls.delete_pipeline, raw)
+        pipelines.push(ichor.gpu.Pipeline { raw, row_width: codes[i].width })
+        s.end_making(mut d, making)
     }
-    for i in 0..entries.len() { check(answers[i], "the shader ${entries[i]}")? }
-    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: codes[i].width } for i in 0..orders.len()]
+    pipelines
 }
 
 /// The most that shaders can read of the frame block.

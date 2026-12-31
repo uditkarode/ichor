@@ -177,7 +177,7 @@ priv fn pretended(driver: u64) -> State needs { Sys, Pretended, std.Unsafe } {
 
 /// Makes the pipelines `a` and `b` and returns how many of them the driver did not find in a file. `first` and `second` are numbers
 /// in the code of the two.
-priv fn State.makes(s: State, first: u32, second: u32, word: Option<u32>) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+priv fn State.makes(s: State, first: u32, second: u32, word: Option<u32>) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } fails { ichor.gpu.GpuError } {
     let op: fn(u32, u32) -> u32 = { code, length => (length << 16) | code }
     let words: Vec<u32> = [
         0x07230203, 0x10600, 0, 20, 0
@@ -202,7 +202,7 @@ priv fn State.end(s: State) needs { Sys, Call, std.Unsafe } {
 }
 
 /// As `makes`, in a start of the engine by itself.
-priv fn start(driver: u64, first: u32, second: u32, word: Option<u32>) -> u64 needs { Sys, Call, Pretended, std.Unsafe, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+priv fn start(driver: u64, first: u32, second: u32, word: Option<u32>) -> u64 needs { Sys, Call, Pretended, std.Unsafe, std.sys.Fs } fails { ichor.gpu.GpuError } {
     let s = pretended(driver)
     defer { s.end() }
     s.makes(first, second, word)?
@@ -216,7 +216,7 @@ priv fn files_of_one() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "a start makes only the pipelines that no file has for these shaders and this driver" {
-    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+    provide { std.Unsafe } { provide { std.sys.MemFs, Sys, Call, Pretended } {
         assert start(1, 7, 7, .None)? == 2
         assert start(1, 7, 7, .None)? == 0
         // A change of one shader leaves the other alone, and the way back costs nothing.
@@ -237,7 +237,7 @@ test "a start makes only the pipelines that no file has for these shaders and th
 }
 
 test "engines that run at the same time keep what both of them made" {
-    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+    provide { std.Unsafe } { provide { std.sys.MemFs, Sys, Call, Pretended } {
         let (one, other) = (pretended(1), pretended(1))
         defer { one.end(); other.end() }
         assert one.makes(7, 7, .Some(1))? == 2
@@ -250,7 +250,7 @@ test "engines that run at the same time keep what both of them made" {
 }
 
 test "a file that is cut, that the driver refuses or that no longer fits is replaced" {
-    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+    provide { std.Unsafe } { provide { std.sys.MemFs, Sys, Call, Pretended } {
         assert start(1, 7, 7, .None)? == 2
         for f in std.sys.Fs.list("keeps/pipelines")? {
             let file = std.path.join("keeps/pipelines", f.name)
@@ -278,7 +278,7 @@ priv fn note_time(ns: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "changing between versions of a shader drops the one that was not used for longest" {
-    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+    provide { std.Unsafe } { provide { std.sys.MemFs, Sys, Call, Pretended } {
         assert start(1, 7, 7, .None)? == 2
         note_time(-2)?
         assert start(1, 8, 7, .None)? == 1
