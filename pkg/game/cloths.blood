@@ -16,6 +16,13 @@ pub struct GarmentPiece { pub name: str, pub points: Vec<(u32, math.Vec2)> }
 /// A place that the file of a garment names for grips, with the points of the cloth that whoever takes it there has in hand.
 pub struct GarmentPlace { pub name: str, pub points: Vec<u32> }
 
+/// A wearer's pose at the time of a cloth readback. Patterns use landmarks,
+/// fitted surfaces use the same bone matrices as the drawn figure.
+pub struct GarmentPose {
+    pub pattern: Option<ichor.cloth.Posture> = .None
+    pub skin: Option<(Vec<u32>, math.Transform)> = .None
+}
+
 /// The most points of a cloth that the graphics card moves. A larger one has them farther apart than it says.
 priv const MOST_POINTS: f32 = 40000.0
 /// Meters between the points that a cloth is drawn with, which lie on the curve through those that move.
@@ -64,6 +71,7 @@ pub struct Cloth {
     pub laid_out: Vec<math.Vec3> = []
     /// What tells whether a garment is on someone.
     pub fit: ichor.cloth.Fit = ichor.cloth.Fit {}
+    pub binding: Option<ichor.scene.RigSolid> = .None
     /// Whether someone wears it or is getting into it, so that it moves with their clothes.
     pub worn: bool = false
 }
@@ -499,11 +507,28 @@ fn Stage.pieces_off(st: Stage, thing: u64, who: u64) -> str {
     let (.Some(i), .Some(p)) = (st.cloth_of(thing), st.postures.find_index(|x| x.0 == who)) else { return "null" }
     st.cloths[i].pieces_off(st.postures[p].1)
 }
-priv fn Cloth.pieces_off(c: Cloth, p: ichor.cloth.Posture) -> str {
+priv fn Cloth.pieces_off(c: Cloth, p: GarmentPose) -> str {
     if c.now.len() == 0 { return "null" }
+    let away: Vec<(str, f32)> = []
+    if c.binding is .Some(b) {
+        let .Some((bones, world)) = p.skin else { return "null" }
+        // A center alone would count a garment turned inside out or held
+        // backwards as seated. Measure the whole fit, allowing local folds.
+        let expected = b.posed(bones, world)
+        let sum = 0.0f32
+        for i in 0..expected.len() {
+            let d = expected[i].sub(c.now[i])
+            sum += d.dot(d)
+        }
+        let off = std.f32.sqrt(sum / expected.len().to_f32())
+        if off > ichor.cloth.SEATED { away.push((c.weave.garment.clone(), off)) }
+    } else {
+        let .Some(on) = p.pattern else { return "null" }
+        away = c.fit.off(c.now, on)
+    }
     let j = std.json.Writer.new()
     j.begin_array()
-    for (piece, off) in c.fit.off(c.now, p) {
+    for (piece, off) in away {
         j.begin_object()
         j.field_str("piece", piece)
         j.field_f64("cm", std.f64.round(off.to_f64() * 1000.0) / 10.0)
@@ -537,10 +562,27 @@ test "a garment tells what of it is not at its place, once it is known where it 
     let weave = Weave { name: "coat", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "jacket", figure: "Bea" }
     let c = Cloth.new(7, weave, math.Vec3.ZERO, math.Quat.IDENTITY)
     c.fit = ichor.cloth.Fit { seats: [ichor.cloth.Seat { piece: "collar", bone: 0, points: [0, 1], at: math.Vec3.Y }] }
-    let stands = ichor.cloth.Posture { bones: [math.Transform.from_translation(math.Vec3.X)], limbs: [] }
+    let stands = GarmentPose { pattern: .Some(ichor.cloth.Posture { bones: [math.Transform.from_translation(math.Vec3.X)], limbs: [] }) }
     assert c.pieces_off(stands) == "null"
     c.now = [math.Vec3.new(0.9, 1.0, 0.0), math.Vec3.new(1.1, 1.0, 0.0)]
     assert c.pieces_off(stands) == "[]"
     c.now = [math.Vec3.new(0.9, 0.8, 0.0), math.Vec3.new(1.1, 0.8, 0.0)]
     assert c.pieces_off(stands).contains("\"piece\":\"collar\",\"cm\":20")
+}
+
+test "a fitted garment follows its bones and has to face the right way to go on" {
+    let weave = Weave { name: "cap", size: math.Vec2.ONE, upright: false, fabric: "twill", color: math.Vec3.ONE, garment: "hat", figure: "Bea" }
+    let c = Cloth.new(7, weave, math.Vec3.ZERO, math.Quat.IDENTITY)
+    c.binding = .Some(ichor.scene.RigSolid {
+        points: [math.Vec3.X.scale(-0.1), math.Vec3.X.scale(0.1)], joints: [1, 1], weights: [255, 255], triangles: []
+    })
+    let skeleton = ichor.scene.Skeleton { inverse_bind: [math.Transform.IDENTITY, math.Transform.IDENTITY] }
+    let bones: Vec<u32> = []
+    skeleton.matrices([math.Transform.IDENTITY, math.Transform.from_translation(math.Vec3.Y)], mut bones)
+    let pose = GarmentPose { skin: .Some((bones, math.Transform.from_translation(math.Vec3.Z))) }
+    c.now = [math.Vec3.new(-0.1, 1.01, 1.0), math.Vec3.new(0.1, 0.99, 1.0)]
+    assert c.pieces_off(GarmentPose {}) == "null"
+    assert c.pieces_off(pose) == "[]"
+    c.now = [math.Vec3.new(0.1, 1.0, 1.0), math.Vec3.new(-0.1, 1.0, 1.0)]
+    assert c.pieces_off(pose).contains("\"piece\":\"hat\",\"cm\":20")
 }

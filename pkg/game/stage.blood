@@ -178,7 +178,7 @@ pub struct Stage {
     pub cloth_measured: bool = false
     pub cloth_grasps: Vec<Grasp> = []
     /// How those stand who can put on a garment that is a thing, when the cloth was where `Cloth.now` has it. They have the numbers of `host.hold`.
-    pub postures: Vec<(u64, ichor.cloth.Posture)> = []
+    pub postures: Vec<(u64, GarmentPose)> = []
     /// The parts of the scene that each lamp of an effect is made of, with their places in it.
     pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// The seconds that the clips of each thing's model played, and the parts of the scene that move in one.

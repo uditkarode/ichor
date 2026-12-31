@@ -47,11 +47,16 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
 /// Takes note of how those stand who can put on a garment that is a thing. The graphics card tells where cloth was a few frames ago, so the rules hear of how
 /// they stood then.
 priv fn Session.note_postures(mut s: Session) fails { ichor.motion.MotionError } {
-    let now: Vec<(u64, ichor.cloth.Posture)> = []
+    let now: Vec<(u64, ichor.game.GarmentPose)> = []
     for w in s.plays[0].closet.wearers {
-        if !w.things.any(|t| t is .Some(_)) || !s.people.all[w.who].has_pose() { continue }
-        let bones = s.people.all[w.who].bones(s.people.cast).0
-        if (try ichor.clothes.posture_of(w.dummy.skeleton, bones)).ok() is .Some(p) { now.push((w.told, p)) }
+        if !(w.pattern_pose || w.mesh_pose) || !s.people.all[w.who].has_pose() { continue }
+        let pose = ichor.game.GarmentPose {}
+        if w.pattern_pose {
+            let bones = s.people.all[w.who].bones(s.people.cast).0
+            pose.pattern = (try ichor.clothes.posture_of(w.dummy.skeleton, bones)).ok()
+        }
+        if w.mesh_pose && s.people.bones[w.who].len() > 0 { pose.skin = .Some((s.people.bones[w.who].clone(), s.people.all[w.who].to_world())) }
+        now.push((w.told, move pose))
     }
     s.plays[0].stood.push(move now)
     while s.plays[0].stood.len() > s.r.world.sheets[0].frames_late() + 1 { let _ = s.plays[0].stood.remove(0) ?? break }

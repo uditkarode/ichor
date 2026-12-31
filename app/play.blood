@@ -62,7 +62,7 @@ pub struct Play {
     draped: Vec<HeardCloth> = []
     clasped: Vec<Clasped> = []
     /// How those stood in the last frames who can put on a garment that is a thing, with the oldest first.
-    stood: Vec<Vec<(u64, ichor.cloth.Posture)>> = []
+    stood: Vec<Vec<(u64, ichor.game.GarmentPose)>> = []
     /// Those who aim with something.
     aims: Vec<ichor.game.Aimer> = []
     /// The screens to draw, when they changed.

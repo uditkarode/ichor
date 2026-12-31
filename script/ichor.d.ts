@@ -847,6 +847,8 @@ declare module "ichor" {
 
   /** A cloth action in seconds from the start of a gesture. Give the cues in time order.
    * Use a garment that is a thing of the place for `take_off`. It stays where it was on the body.
+   * `put_on` wears that same cloth in place and lets go of it. If it is still too far away, the grips
+   * stay on and the outfit stays as it was. Check `pieces_off` or `wears` after the cue.
    * A grip takes hold when the hand reaches the fabric. Omit `at` to catch the part touching the hand.
    * A grip continues until released or pulled loose. Replacing the gesture cancels its remaining cues.
    *
@@ -856,9 +858,10 @@ declare module "ichor" {
    *     ] })
    */
   export type ClothCue = { readonly time: number; readonly thing: ThingName } & (
-    | { readonly take_off: true; readonly grip?: never; readonly release?: never }
-    | ({ readonly take_off?: true; readonly grip: string; readonly release?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength">)
-    | { readonly release: string; readonly grip?: never; readonly take_off?: never }
+    | { readonly put_on: true; readonly take_off?: never; readonly grip?: never; readonly release?: never }
+    | { readonly take_off: true; readonly put_on?: never; readonly grip?: never; readonly release?: never }
+    | ({ readonly take_off?: true; readonly grip: string; readonly put_on?: never; readonly release?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength">)
+    | { readonly release: string; readonly grip?: never; readonly take_off?: never; readonly put_on?: never }
   )
 
   /** The player or a character. */

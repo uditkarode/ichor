@@ -30,6 +30,9 @@ struct Wearer {
     garments: Vec<ichor.clothes.Garment>
     /// For those of the wardrobe that are things, their numbers in `Closet.loose`. They come after all others.
     things: Vec<Option<u64>>
+    /// Which poses are needed to check the fit of these things.
+    pattern_pose: bool = false
+    mesh_pose: bool = false
     /// All that they come to have on together in this place.
     outfits: Vec<Vec<On>>
     racks: Vec<Rack> = []
@@ -351,7 +354,9 @@ fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene, mut cloths: Vec<ichor.ga
         let sheet = made[k].sewn[of].sheet.clone()
         let corners: Vec<u32> = []
         for x in sheet.triangles { for p in x.points { corners.push(p) } }
-        if garment.mesh is .None {
+        if made[k].sewn[of].binding is .Some(b) {
+            cloths[at].binding = .Some(c.bindings[b].clone())
+        } else {
             let lies = c.drapes.now(dummy, c.loose[n].file, garment)?
             let on = try { lies.posture(dummy.skeleton)? } catch { ichor.clothes.Fault { at: place, why, right } => fail Refused { why: "${c.loose[n].name} can't have $place: $why", valid: if right == "" { [] } else { [right.clone()] }, example: "ichor help clothes" } }
             cloths[at].fit = made[k].sewn[of].fit.settled(lies.points[0], on)
@@ -387,6 +392,8 @@ fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene, mut cloths: Vec<ichor.ga
                 inside[cabin].push(w.files[i].clone())
             }
             if w.things[i] is .Some(n) {
+                if w.garments[i].mesh is .Some(_) { c.wearers[k].mesh_pose = true }
+                else { c.wearers[k].pattern_pose = true }
                 if c.loose[n].rack.clone() is .Some(rack) { c.wearers[k].racks.push(Rack { here: here.to_u32(), ..rack }) }
                 continue
             }
