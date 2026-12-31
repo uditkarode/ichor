@@ -381,7 +381,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
             a.hang.now[1] = c.hanging(clip, a.time)[1]
         }
     }
-    a.overlay(c, mut poses, going, dt)
+    let posed = a.overlay(c, mut poses, going, dt)
     a.aim(k, mut poses, dt)
     going *= 1.0 - a.carriage.loose
     a.breathe(k, mut poses, going, dt)
@@ -400,7 +400,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     shift.y += a.stand(c, f, mut poses, shift, going, steps && a.carriage.loose < 0.5, dt, ground) * (1.0 - a.carriage.loose)
     if a.carriage.loose > 0.0 { for leg in k.body.legs { for i in leg { poses[i] = poses[i].mix(own[i], a.carriage.loose) } } }
     poses[k.body.root].at = poses[k.body.root].at.add(shift)
-    a.look(c, f, shift, mut poses, eye, dt)
+    a.look(c, f, shift, mut poses, eye, posed, dt)
     a.hold(c, mut poses, dt)
     a.use_hands(c, mut poses, dt)
     if a.gets_up() {
@@ -627,7 +627,7 @@ priv fn Actor.stand(mut a: Actor, c: Cast, f: Frames, mut poses: Vec<ichor.scene
 priv fn nod(t: f32) -> f32 { if t > 0.9 { 0.0 } else { std.f32.sin(std.f32.PI * t / 0.45) * std.f32.sin(std.f32.PI * t / 0.45) * (1.0 - t / 1.2) } }
 
 /// Turns head and eyes to what there is to look at, and moves the face.
-priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses: Vec<ichor.scene.Pose>, eye: math.Vec3, dt: f32) {
+priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses: Vec<ichor.scene.Pose>, eye: math.Vec3, posed: f32, dt: f32) {
     let k = c.kinds[a.kind]
     let b = k.body
     let turn = a.turn()
@@ -641,8 +641,8 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     let listens = a.now.doing == .Listen
     // A clip that they were told to play has its own place to look at.
     let sights = Sights { talks, walks: a.pace.abs() > 0.3, own: a.now.doing == .Own && a.now.friend is .None }
-    let looks = a.now.looks
-    if a.act_sight() is .Some(p) { looks = .Some(p) }
+    let target = a.act_sight()
+    let looks = if target is .Some(_) { target } else { a.now.looks }
     if a.now.friend is .Some(p) { sights.friend = .Some(back.mul_vec3(p.sub(origin))) }
     if looks is .Some(p) {
         sights.friend = .Some(back.mul_vec3(p.sub(origin)))
@@ -673,6 +673,13 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     a.speech.step(mut a.dice, made_up, dt)
     more_pitch -= 0.11 * nod(a.nod) + 0.05 * a.speech.stress + nods
     more_yaw += shakes
+    // A glance must not turn the head away from a hand in the same clip.
+    // The eyes still move and a target of the action takes priority.
+    if target is .None {
+        more_pitch *= 1.0 - posed
+        more_yaw *= 1.0 - posed
+        roll *= 1.0 - posed
+    }
 
     let neck_turn = turn_between(clip_yaw, clip_pitch, clip_yaw + more_yaw * NECK_PART, clip_pitch + more_pitch * NECK_PART).mul(f.turns[b.neck])
     let to_yaw = clip_yaw + more_yaw

@@ -132,11 +132,13 @@ fn Actor.mien(a: Actor) -> Mien {
 priv fn Deed.is_seat(d: Deed) -> bool { d == .Sit || d == .Rise }
 
 /// Lays the clip of what they do over the pose. Whoever walks or sits does it above the waist. It comes before the feet are put
-/// on the ground, so that they stay there.
-fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going: f32, dt: f32) {
+/// on the ground, so that they stay there. Returns the share of the head pose
+/// supplied by an authored gesture.
+fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going: f32, dt: f32) -> f32 {
     let k = c.kinds[a.kind]
     a.left_since += dt
     let act = a.now.act
+    let head = 0.0f32
     // What breaks off, and what follows on it, begins from the pose of the last moment.
     let same = match (a.acted, act) { (.Some(x), .Some(y)) => x.deed == y.deed && x.clip == y.clip && y.since >= x.since, (.None, .None) => true, _ => false }
     let unfinished = if a.acted is .Some(x) { x.since < x.seconds - 0.1 || x.deed.is_seat() } else { false }
@@ -151,6 +153,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
     a.carriage.arms = a.carriage.much
     if act is .Some(x) { if x.deed == .Play {
         let (t, much) = x.of_clip(c.moves[x.clip].clip)
+        if k.tracks[x.clip][k.body.head] != ichor.scene.NO_BONE || k.tracks[x.clip][k.body.neck] != ichor.scene.NO_BONE { head = much }
         let below = if x.loose { much } else if seated { 0.0 } else { much * (1.0 - going) }
         lay_over(k, mut poses, c.pose(a.kind, x.clip, t), much, below)
         a.hang.goes_to(c.hanging(x.clip, t), much)
@@ -199,6 +202,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
     }
     a.before = [p for p in poses]
     a.hang.before = a.hang.now
+    head
 }
 
 /// Takes the pose of the last moment along when the figure is put somewhere else in one step, so that it goes on from there.

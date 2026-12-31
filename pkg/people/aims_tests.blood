@@ -374,3 +374,19 @@ test "an arm goes out of a wide body in clips that say that it hangs, and stays 
     }
     assert most > 0.05 && least < 0.001
 }
+
+test "an authored gesture keeps the hand and head together when the camera looks aside" {
+    let c = cast_moving(1.0, 0.15, 0.12, [("reach_up", [[], []])])?
+    let k = c.kinds[0]
+    let action = Act { deed: .Play, clip: c.find(0, "reach_up") ?? 0, since: 0.5, seconds: 1.0 }
+    let target = math.Vec3.new(3.0, 2.5, -1.0)
+    let state = State { at: math.Vec3.ZERO, heading: 0.0, act: .Some(action), looks: .Some(target) }
+    let left = after_a_second(c, state).bones(c).0
+    let right = after_a_second(c, State { looks: .Some(math.Vec3.new(-3.0, 1.0, -1.0)), ..state }).bones(c).0
+    let hat: fn([ichor.scene.Place], u64) -> math.Vec3 = { places, head => places[head].at.add(places[head].turn.mul_vec3(math.Vec3.new(0.0, 0.15, 0.1))) }
+    let a = hat(left, k.body.head).sub(left[k.body.hand].at)
+    let b = hat(right, k.body.head).sub(right[k.body.hand].at)
+    assert a.distance(b) < 0.001
+    let told = after_a_second(c, State { act: .Some(Act { to: .Some(target), ..action }), ..state }).bones(c).0
+    assert hat(told, k.body.head).distance(hat(left, k.body.head)) > 0.01
+}
