@@ -37,7 +37,9 @@ Name a grip on the mesh when an action must catch a particular patch, for exampl
       "grips": { "left_cuff": [0.65, 1.43, -0.08] }
     }
 
-Use `at: "left_cuff"` in a grip or a cloth cue. The hand must still reach the patch. `ichor do cloths seconds=0` reports the world positions of named grips under `handles`. Compare those with `hands` from `ichor do wears 0` to time the contact for person 0.
+Use `at: "left_cuff"` in a grip or a cloth cue. Add `reach: 0.1` to let the arm adjust when the animated hand comes within 10 cm of the patch. The elbow bends first. Near full extension the wrist can turn to bring the fingertips to the fabric. The grip still requires contact within 3 cm. Once the fingers close, the hand returns smoothly to the motion in the clip and carries the patch with it.
+
+`ichor do cloths seconds=0` reports the world positions of named grips under `handles`. Compare those with `hands` from `ichor do wears 0` to time the contact for person 0.
 
 ### Moving clothes with an animation
 
@@ -65,12 +67,22 @@ Place a thing called `coat` in the scene. For a character starting in `wear: ["t
 A hand can straighten a collar or tug on a sleeve while the garment is worn. Grip the fabric as the hand reaches it and release it after the adjustment. To remove the garment, open any fastenings in its pose and use `take_off` when the hand starts pulling. The hand keeps its grip.
 
     self.act("remove_coat", { cloth: [
-      { time: 0.4, thing: "coat", grip: "cuff", bone: "left_hand" },
+      { time: 0.4, thing: "coat", grip: "cuff", bone: "right_hand", at: "left_cuff", reach: 0.1 },
       { time: 0.6, thing: "coat", take_off: true },
       { time: 1.6, thing: "coat", release: "cuff" }
     ] })
 
-Times are seconds from the start of the action. The first cue detaches the coat in place and reaches for fabric within 3 cm of the hand. You can use `shift` for the fingers or `at` for a named grip in a sewing pattern. The hand pulls the fabric as the clip plays. The second cue lets go. The clip supplies the body motion, so an arm still in a closed sleeve has to slide out of it.
+At 0.4 seconds the right hand starts reaching for the left cuff while the coat is still worn. At 0.6 seconds the coat stops following the pose and moves as loose cloth. At 1.6 seconds the hand lets go. The clip supplies the body motion, so an arm still in a sleeve has to slide out of it.
+
+To put a held garment on, move it into place with the hands and use a `put_on` cue when it fits. For example, a clip that lifts a cap and sets it back on the head can use
+
+    self.act("lift_cap", { cloth: [
+      { time: 1.93, thing: "cap", take_off: true, grip: "right", bone: "right_hand" },
+      { time: 1.93, thing: "cap", grip: "left", bone: "left_hand" },
+      { time: 4.38, thing: "cap", put_on: true }
+    ] })
+
+A successful fit adds the cap to the outfit and releases both grips. If the cap is still too far away, the hands keep it. Check `self.wears` after the cue to decide whether to try again or release it.
 
 ### Writing figure.json
 
