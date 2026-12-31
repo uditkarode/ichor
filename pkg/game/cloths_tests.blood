@@ -202,6 +202,23 @@ test "cloth that has flown apart tells of it" {
     assert c.drawn_out(0, 1) is .Some(lost) && lost.share == 1.0e6
 }
 
+test "a hand catches adjacent fabric and leaves another fold free" {
+    let weave = Weave { name: "wrap", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "wrap" }
+    let c = Cloth.new(0, weave, math.Vec3.ZERO, math.Quat.IDENTITY)
+    assert c.held_near(math.Vec3.ZERO) == []
+    // Two patches one millimeter apart. The cloth points are farther
+    // apart than the width of a fingertip on each of them.
+    let face = [math.Vec3.ZERO, math.Vec3.X.scale(0.022), math.Vec3.Y.scale(0.023)]
+    let points = face.to_vec()
+    for p in face { points.push(p.add(math.Vec3.Z.scale(0.001))) }
+    c.sew(0, math.Vec3.ONE, points, [0, 1, 2, 3, 4, 5], [], [], [])
+    c.now = points.clone()
+    assert c.held_near(math.Vec3.ZERO) == [0u32, 1, 2]
+    assert c.held_near(math.Vec3.Z.scale(0.012)) == [3u32, 4, 5]
+    c.now[1] = math.Vec3.X
+    assert c.held_near(math.Vec3.ZERO) == [0u32, 2]
+}
+
 test "a garment lies on its back with its neck to the front of the thing, or hangs with its own front there" {
     let weave = Weave { name: "coat", size: math.Vec2.new(0.6, 0.8), upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "jacket", figure: "Bea", own: true }
     let c = Cloth.new(0, weave, math.Vec3.X, math.Quat.IDENTITY)
