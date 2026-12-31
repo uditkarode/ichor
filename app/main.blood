@@ -59,6 +59,10 @@ const USAGE: str = """
         answer has a picture of the figure in poses. With moves=animal it is an animal. ichor help bodies tells more.
     ichor check body FILE [height=METERS]
         Tells whether add character would take a model of a person, and all that is missing or wrong. It changes nothing.
+    ichor add clip FILE.fbx [game=.] [figure=NAME] [name=NAME] [clip=TAKE] [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
+        Lists takes without name=. With name=, imports an in-place action for self.act("NAME"). Give figure= for the
+        rest pose and bone mapping of an installed FBX. Otherwise put figure.json beside the animated file.
+        The default is speed=0 loops=no height=file hangs=none. See ichor help ClothCue for timed grips and releases.
     ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [height=ground|seat|water|file] [stands=FROM,TO] [hangs=HANDS] [clip=CLIP]
             [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
         Makes a movement for all people of a game out of the animation of a person in a glTF, GLB or VRM file. Its bones are

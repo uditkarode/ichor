@@ -42,9 +42,9 @@ Use `cloth` on an existing gesture or a clip you import. Each cue names a cloth 
 
 Cues run in the order listed, including those at the same time. Each hand can have its own grip. The fabric can slip out if the hand moves too fast or pulls too hard.
 
-For a new movement, import a glTF, GLB or VRM file with a mapped skeleton. For example
+For a new movement, export an action with the same bones as the figure. A separate FBX can carry just the animated armature.
 
-    ichor add clip remove_coat.glb game=games/example name=remove_coat does="removes a coat" speed=0 loops=no
+    ichor add clip remove_coat.fbx game=games/example figure=visitor name=remove_coat does="removes a coat"
 
 A garment that stays on follows the actor automatically. To pull one off, make it a thing so that the cloth continues moving after it leaves the wardrobe. For example, define `kinds/coat.ts` with
 
@@ -190,6 +190,15 @@ A model whose bones, shapes or materials have other names says here which is whi
 The answer names a picture of the figure in poses. Look at it: elbows and knees bend where the bones have them, and nothing is left behind.
 
 ## Movements
+
+For an FBX, export the armature with **Bake Animation** in Blender. Include every joint named in the figure profile, including any mapped controls. List the takes before picking one.
+
+    ichor add clip gestures.fbx
+    ichor add clip gestures.fbx game=games/example figure=visitor name=greet clip="Armature|Greeting"
+
+`figure=visitor` uses the installed FBX and its `figure.json` for the rest pose and joint roles. Keep this reference in its bind pose. Without `figure=`, the importer reads the profile next to the motion file and uses the default transforms in that file. If the reference is a frame of the take, give its time in `rest=` seconds. The mesh is optional in the motion file.
+
+FBX actions play in place at the authored height. The defaults are `speed=0 loops=no height=file hangs=none`. Use `begin=` and `end=` in seconds to cut a clip. Time cloth cues from the start of the cut. For hands that swing freely, use `hangs=left`, `right` or `both`. Leave a hand that has to make contact out of this list.
 
 `ichor add clip` takes the animation of a person in a `.glb`, `.gltf` or `.vrm` file, with the bones named as above or in the same kind of file beside it. Turn *Animation* on for that export. A custom property `does`, `speed`, `loops`, `way`, `height`, `stands` or `hangs` of an action says that about the clip, and otherwise the command does:
 

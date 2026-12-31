@@ -250,32 +250,11 @@ priv fn PlainBone.turn(b: PlainBone) -> math.Quat {
     math.Quat.from_axis_angle(x, std.f32.atan2(now.cross(z).dot(x), now.dot(z))).mul(along)
 }
 
-/// A glTF file while it is written.
-priv struct PlainFile { bytes: std.bytes.Bytes, views: Vec<str>, accessors: Vec<str> }
-
-/// Adds numbers of 32 bits, `width` for each item, and returns the number of their accessor. `more` are further fields of it.
-priv fn PlainFile.add(mut f: PlainFile, words: [u32], component: u64, kind: str, count: u64, more: str) -> u64 {
-    let at = f.bytes.len()
-    for w in words { f.bytes.push_u32_le(w) }
-    f.views.push("{\"buffer\":0,\"byteOffset\":$at,\"byteLength\":${words.len() * 4}}")
-    f.accessors.push("{\"bufferView\":${f.views.len() - 1},\"componentType\":$component,\"type\":\"$kind\",\"count\":$count$more}")
-    f.accessors.len() - 1
-}
-priv fn PlainFile.add_places(mut f: PlainFile, list: [math.Vec3]) -> u64 {
-    let (words, low, high): (Vec<u32>, math.Vec3, math.Vec3) = ([], math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
-    for v in list {
-        for x in [v.x, v.y, v.z] { words.push(x.to_bits()) }
-        low = low.min(v)
-        high = high.max(v)
-    }
-    f.add(words, 5126, "VEC3", list.len(), ",\"min\":[${low.x},${low.y},${low.z}],\"max\":[${high.x},${high.y},${high.z}]")
-}
-
 /// Writes the body to `folder` as NAME.gltf and NAME.bin.
 pub fn write_plain_body(folder: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let (bones, limbs) = (plain_bones(), plain_limbs())
     let of = bones_of(limbs, bones)
-    let f = PlainFile { bytes: std.bytes.Bytes.new(), views: [], accessors: [] }
+    let f = GltfBuffer { bytes: std.bytes.Bytes.new(), views: [], accessors: [] }
     let meshes: Vec<str> = []
     for (step, is_solid) in [(PLAIN_STEPS[0], false), (PLAIN_STEPS[1], false), (PLAIN_SOLID, true)] {
         let (points, triangles) = plain_surface(limbs, step)

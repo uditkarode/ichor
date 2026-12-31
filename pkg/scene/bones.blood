@@ -7,7 +7,7 @@ pub const BONE_WORDS: u64 = 12
 /// Each entry in `Scene.bent` holds the source vertex, four joints and their weights.
 pub const BENT_WORDS: u64 = 3
 /// Clips are kept as this many poses a second.
-priv const CLIP_RATE: f32 = 30.0
+pub const CLIP_RATE: f32 = 30.0
 
 /// Where a bone is beside its parent.
 @derive(Copy) pub struct Pose {

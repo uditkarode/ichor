@@ -14,7 +14,7 @@ priv fn jobs() -> Vec<Job> {
         }
         Job {
             command: "add", what: "clip", tool: "tools/add_clip.py", example: "ichor add clip downloads/salute.glb game=games/heist name=salute does=\"salutes with the right hand\" speed=0 loops=no", needs: []
-            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest")]
+            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest"), ("figure", "--figure")]
         }
         Job { command: "check", what: "body", tool: "tools/check_body.py", example: "ichor check body downloads/thief.glb", options: [("height", "--height")], needs: [] }
     ]
@@ -81,7 +81,7 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
         there.push(o.0.clone())
     }
     let .Some(path) = file else {
-        let formats = if what == "clip" { ".glb, .gltf, .vrm or .vrma" } else { ".fbx, .glb, .gltf or .vrm" }
+        let formats = if what == "clip" { ".fbx, .glb, .gltf, .vrm or .vrma" } else { ".fbx, .glb, .gltf or .vrm" }
         return .Err { error: not_added("$command $what needs a file ending in $formats", [], k.example) }
     }
     if k.options.any(|o| o.0 == "game") && !there.any(|t| t == "game") { out.push("--game=.") }
@@ -96,13 +96,16 @@ fn run_tool(engine: str, command: str, args: [str]) -> str needs { ichor.scene.F
     if command == "add" && words.len() > 0 && words[0] == "model" { return add_model(args)? }
     let given = match arguments_of(command, args) { .Ok { value } => value, .Err { error } => { return error } }
     let file = option(given, "--from") ?? ""
-    if words[0] != "clip" && ichor.scene.is_fbx(file) {
-        return try { fbx_character(engine, file, given)? } catch {
+    if ichor.scene.is_fbx(file) {
+        return try {
+            if words[0] == "clip" { fbx_clip(engine, file, given)? } else { fbx_character(engine, file, given)? }
+        } catch {
             Refused { why, valid, example } => not_added(why, valid, example)
             ichor.scene.BadFile { path, why } => not_added("$path: $why", [], "ichor help bodies")
             std.sys.IoError { path, kind } => not_added("$path: $kind", [], "")
         }
     }
+    if option(given, "--figure") is .Some(_) { return not_added("figure= maps the bones of an FBX take", [], "ichor help clips") }
     let c = std.sys.command("uv")
     c.args = ["run", "--quiet"]
     c.args.push(std.path.join(engine, given[0]))

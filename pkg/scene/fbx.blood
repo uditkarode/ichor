@@ -43,6 +43,35 @@ pub shareable extern service Fbx {
 
 pub fn is_fbx(path: str) -> bool { has_ending(path, ".fbx") }
 
+/// A take can move ancestors that have no skin weights, and an animation
+/// export may contain no mesh at all. Keep its complete transform hierarchy.
+pub struct FbxMotion {
+    pub rig: Skeleton
+    pub clips: Vec<Clip>
+    /// Track of each node in each take, or NO_BONE when it stays at rest.
+    pub tracks: Vec<Vec<u32>>
+}
+
+pub fn fbx_motion(path: str) -> FbxMotion needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = read_fbx(path)?
+    o.check_nodes(path)?
+    o.plain_clips(path)?
+    let all = GSkin { joints: [i for i in 0..o.g.nodes.len()], inverse_bind: .None, extras: .None }
+    let (rig, slot) = skeleton(o.g, o.files, all)
+    let clips = clips_of(o, path)?
+    let tracks: Vec<Vec<u32>> = []
+    for i in 0..clips.len() {
+        // Bone names need only be unique for the nodes the author maps.
+        let indices = nodes_in(o.g.animations[i])
+        let row = std.Vec.filled(slot.len(), NO_BONE)
+        for k in 0..indices.len() { row[slot[indices[k]].to_u64()] = k.to_u32() }
+        tracks.push(move row)
+        // An import includes the last key, even for a take to be looped later.
+        clips[i].loops = false
+    }
+    FbxMotion { rig: move rig, clips: move clips, tracks: move tracks }
+}
+
 /// Only the model readers need the native parser. Engine-authored glTF scenes and motion libraries still use open_file.
 fn read_model(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     if !is_fbx(path) { return read_file(path)? }

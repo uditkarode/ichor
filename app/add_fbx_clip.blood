@@ -1,0 +1,121 @@
+/// Import Blender actions with the bone mapping of an FBX figure.
+namespace ichor
+
+priv fn list_takes(file: str, source: ichor.scene.FbxMotion) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    j.field_str("file", file)
+    j.key("clips")
+    j.begin_array()
+    for c in source.clips {
+        j.begin_object()
+        j.field_str("name", c.name)
+        j.field_f64("seconds", round_to(c.seconds.to_f64(), 10000.0))
+        j.field_u64("tracks", c.names.len())
+        j.end_object()
+    }
+    j.end_array()
+    j.field_str("next", "ichor add clip ${quote(file)} figure=FIGURE game=FOLDER name=NAME clip=TAKE does=\"WHAT IT DOES\"")
+    j.end_object()
+    j.finish()
+}
+
+/// Use the same list as the glTF importer. A built-in gesture would hide
+/// an imported clip of the same name when the game calls act or stance.
+priv fn clip_taken(engine: str, library: str, name: str) -> bool needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let path = std.path.join(engine, "tools/labels/moves/taken.json")
+    let .Some(groups) = (try std.json.decode_bytes<Map<str, Vec<str>>>(std.sys.Fs.read(path)?)).ok() else {
+        fail Refused { why: "$path needs lists of built-in movements" }
+    }
+    for (_, group) in groups.entries() { if group.any(|n| n == name) { return true } }
+    for prefix in ["", "m_", "f_"] {
+        for n in [name.clone(), "act_$name"] {
+            if std.sys.Fs.exists(std.path.join(library, "clips/$prefix$n.gltf"))? { return true }
+        }
+    }
+    false
+}
+
+fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
+    let source = ichor.scene.fbx_motion(file)?
+    let .Some(name) = option(args, "--name") else { return list_takes(file, source) }
+    if name.len() > 40 || name.lower() != name || name.contains("-") || !figure_name(name) {
+        fail Refused { why: "name= needs a lowercase letter followed by lowercase letters, digits or _, with at most 40 characters" }
+    }
+    let game = option(args, "--game") ?? "."
+    let library = std.path.join(engine, FIGURES[0])
+    let folder = std.path.join(game, OWN_CLIPS)
+    let out = std.path.join(folder, "$name.gltf")
+    let data = std.path.join(folder, "$name.bin")
+    if !std.sys.Fs.exists(std.path.join(game, "game.ts"))? { fail Refused { why: "there is no game in $game" } }
+    if std.sys.Fs.exists(out)? || std.sys.Fs.exists(data)? { fail Refused { why: "$folder already has $name. Give name= another name" } }
+    if clip_taken(engine, library, name)? { fail Refused { why: "the library has $name already. Give name= another name" } }
+    let figure = file.clone()
+    if option(args, "--figure") is .Some(n) {
+        if !figure_name(n) { fail Refused { why: "figure= needs the name of an FBX figure of this game" } }
+        let .Some(path) = figure_in(std.path.join(game, OWN_FIGURES), n)? else { fail Refused { why: "$game has no figure $n" } }
+        if !ichor.scene.is_fbx(path) { fail Refused { why: "$n is no FBX figure" } }
+        figure = path.clone()
+    }
+    let names = [c.name.clone() for c in source.clips]
+    if names.len() == 0 { fail Refused { why: "$file has no animation" } }
+    let clip = 0u64
+    if option(args, "--clip") is .Some(which) {
+        let found = [i for i in 0..names.len() if names[i] == which]
+        if found.len() != 1 { fail Refused { why: "expected one take named $which in $file, found ${found.len()}", valid: names } }
+        clip = found[0]
+    } else if names.len() > 1 { fail Refused { why: "$file has several takes. Choose one with clip=", valid: names } }
+    let loops = option(args, "--loops") ?? "no"
+    if loops != "yes" && loops != "no" { fail Refused { why: "loops= needs yes or no", valid: ["yes", "no"] } }
+    let does = option(args, "--does") ?? name.replace("_", " ")
+    if does.trim() == "" { fail Refused { why: "does= needs a description of the action" } }
+    let way = option(args, "--way") ?? ""
+    if way != "" && !ichor.scene.WAYS_ON.any(|w| w.0 == way) { fail Refused { why: "unknown way $way", valid: [w.0.clone() for w in ichor.scene.WAYS_ON] } }
+    let hangs = option(args, "--hangs") ?? "none"
+    if !["left", "right", "both", "none"].any(|v| v == hangs) { fail Refused { why: "unknown hangs $hangs", valid: ["left", "right", "both", "none"] } }
+    if (clip_number(args, "speed")? ?? 0.0) != 0.0 { fail Refused { why: "FBX actions play in place. Use speed=0" } }
+    if (option(args, "--height") ?? "file") != "file" || option(args, "--stands") is .Some(_) {
+        fail Refused { why: "FBX actions keep their authored height. Use height=file and omit stands=" }
+    }
+    let begin = clip_number(args, "begin")? ?? 0.0
+    let end = clip_number(args, "end")? ?? source.clips[clip].seconds
+    if !(begin >= 0.0 && end <= source.clips[clip].seconds && end - begin >= 0.1) { fail Refused { why: "begin= and end= need at least 0.1 seconds within the ${source.clips[clip].seconds} second take" } }
+    if end - begin > 120.0 { fail Refused { why: "use begin= and end= to select up to 120 seconds" } }
+    let take = ichor.people.Take { clip, name: name.clone(), loops: loops == "yes", begin, end, rest: clip_number(args, "rest")?, does, way, hangs }
+    let made = ichor.people.fbx_take(source, file, figure, library, take)?
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_atomic(data, made.data)?
+    errdefer { let _ = try std.sys.Fs.remove(data) }
+    std.sys.Fs.write_atomic(out, std.bytes.of_str(made.text))?
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    j.field_str("name", name)
+    j.field_str("file", out)
+    j.field_str("clip", source.clips[clip].name)
+    j.field_f64("seconds", round_to((end - begin).to_f64(), 10000.0))
+    j.field_str("use", "self.act(\"$name\")")
+    j.end_object()
+    j.finish()
+}
+
+priv fn clip_number(args: [str], name: str) -> Option<f32> fails { Refused } {
+    let .Some(value) = option(args, "--$name") else { return .None }
+    if (try std.num.parse_f64(value)).ok() is .Some(n) {
+        if std.f32.is_finite(n.to_f32()) { return .Some(n.to_f32()) }
+    }
+    fail Refused { why: "$name= needs a finite number" }
+}
+
+test "an FBX action uses the named figure and cannot shadow a built-in movement" { provide { std.sys.MemFs } {
+    let .Ok { value } = arguments_of("add", ["clip", "move.FBX", "figure=pilot", "name=wave_low", "clip=Armature|Salute", "begin=0.2"]) else { assert false }
+    assert option(value, "--figure") == .Some("pilot") && option(value, "--clip") == .Some("Armature|Salute")
+    assert clip_number(value, "begin")? == .Some(0.2) && clip_number(value, "end")? is .None
+    std.sys.Fs.make_dir_all("/tools/labels/moves")?
+    std.sys.Fs.write("/tools/labels/moves/taken.json", std.bytes.of_str("{\"act\":[\"wave\"]}"))?
+    std.sys.Fs.make_dir_all("/library/clips")?
+    std.sys.Fs.write("/library/clips/f_act_salute.gltf", [])?
+    assert clip_taken("/", "/library", "wave")? && clip_taken("/", "/library", "salute")?
+    assert !clip_taken("/", "/library", "wave_low")?
+} }

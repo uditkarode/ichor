@@ -1,0 +1,23 @@
+/// glTF accessors shared by the body and motion writers.
+namespace ichor.people
+
+/// A glTF file while it is written.
+struct GltfBuffer { bytes: std.bytes.Bytes, views: Vec<str>, accessors: Vec<str> }
+
+/// Adds numbers in 32-bit words, and returns the number of their accessor. `more` are further fields of it.
+fn GltfBuffer.add(mut f: GltfBuffer, words: [u32], component: u64, kind: str, count: u64, more: str) -> u64 {
+    let at = f.bytes.len()
+    for w in words { f.bytes.push_u32_le(w) }
+    f.views.push("{\"buffer\":0,\"byteOffset\":$at,\"byteLength\":${words.len() * 4}}")
+    f.accessors.push("{\"bufferView\":${f.views.len() - 1},\"componentType\":$component,\"type\":\"$kind\",\"count\":$count$more}")
+    f.accessors.len() - 1
+}
+fn GltfBuffer.add_places(mut f: GltfBuffer, list: [math.Vec3]) -> u64 {
+    let (words, low, high): (Vec<u32>, math.Vec3, math.Vec3) = ([], math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for v in list {
+        for x in [v.x, v.y, v.z] { words.push(x.to_bits()) }
+        low = low.min(v)
+        high = high.max(v)
+    }
+    f.add(words, 5126, "VEC3", list.len(), ",\"min\":[${low.x},${low.y},${low.z}],\"max\":[${high.x},${high.y},${high.z}]")
+}

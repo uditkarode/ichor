@@ -1,0 +1,202 @@
+/// Retarget an FBX take through the same explicit joint roles as the figure.
+namespace ichor.people
+
+/// Seconds of a take to keep. A separate reference pose is useful when a
+/// motion export starts with the armature already posed.
+pub struct Take {
+    pub clip: u64
+    pub begin: f32
+    pub end: f32
+    pub rest: Option<f32> = .None
+    pub name: str
+    pub loops: bool
+    pub does: str
+    pub way: str = ""
+    pub hangs: str = "none"
+}
+
+priv fn node_number(rig: ichor.scene.Skeleton, name: str, path: str) -> u64 fails { ichor.scene.BadFile } {
+    let index = rig.names.len()
+    for i in 0..rig.names.len() {
+        if rig.names[i] != name { continue }
+        if index < rig.names.len() { fail ichor.scene.BadFile { path: path.clone(), why: "more than one FBX node is named $name" } }
+        index = i
+    }
+    if index == rig.names.len() { fail ichor.scene.BadFile { path: path.clone(), why: "the FBX has no node $name named by figure.json" } }
+    index
+}
+
+/// World rotations include every parent, even a control that has no skin
+/// weights. Positions must include the scene's unit conversion as well.
+priv fn world_of(rig: ichor.scene.Skeleton, pose: [ichor.scene.Pose]) -> Vec<ichor.scene.Place> {
+    let result = rig.bones(pose)
+    let placed = rig.places(pose)
+    for i in 0..result.len() { result[i].at = placed[i].translation }
+    result
+}
+
+priv fn at_time(motion: ichor.scene.FbxMotion, clip: u64, t: f32) -> Vec<ichor.scene.Place> {
+    world_of(motion.rig, motion.clips[clip].at(motion.rig, motion.tracks[clip], t))
+}
+
+/// A source joint and the change of axes from the target's rest frame to
+/// this joint. No assumption about bone rolls or the names of the axes.
+@derive(Copy) priv struct Retarget { node: u64, offset: math.Quat }
+
+priv struct Destination {
+    rig: ichor.scene.Skeleton
+    links: Vec<Option<Retarget>>
+    indices: Vec<u64>
+    poses: Vec<ichor.scene.Pose>
+    root: u64
+    scale: f32
+}
+
+priv fn transfer_pose(mut d: Destination, frame: [ichor.scene.Place], travel: math.Vec3) {
+    let turns: Vec<math.Quat> = Vec.with_capacity(d.links.len())
+    for i in 0..d.links.len() {
+        let up = d.rig.parents[i]
+        let parent = if up == ichor.scene.NO_BONE { math.Quat.IDENTITY } else { turns[up.to_u64()] }
+        let pose = d.rig.rest[i]
+        if d.links[i] is .Some(link) {
+            let world = frame[link.node].turn.mul(link.offset).normalize_or_identity()
+            pose.turn = parent.conjugate().mul(world).normalize_or_identity()
+            if i == d.root { pose.at = pose.at.add(travel.scale(d.scale)) }
+            d.poses.push(pose)
+            turns.push(world)
+        } else { turns.push(parent.mul(pose.turn)) }
+    }
+}
+
+priv fn destination(rig: ichor.scene.Skeleton, casting: Casting, indices: [u64], rest: [ichor.scene.Place], height: f32, path: str) -> Destination fails { ichor.scene.BadFile } {
+    let .Some(person) = rig.person else { fail ichor.scene.BadFile { path: path.clone(), why: "the reference rig has no joint roles" } }
+    let base = rig.bones(rig.rest)
+    let links: Vec<Option<Retarget>> = std.Vec.filled(base.len(), .None)
+    for k in 0..casting.bones.len() {
+        let b = casting.bones[k]
+        let i = person.joint(b.role)
+        let q = b.turn
+        let bind = math.Quat.from_xyzw(q[0].to_f32(), q[1].to_f32(), q[2].to_f32(), q[3].to_f32()).normalize_or_identity()
+        links[i] = .Some(Retarget { node: indices[k], offset: rest[k].turn.conjugate().mul(bind).mul(base[i].turn) })
+    }
+    let root = person.joint("root")
+    let rise = base[person.joint("hips")].at.y - 0.5 * (base[person.joint("leftToes")].at.y + base[person.joint("rightToes")].at.y)
+    let mapped = [i for i in 0..links.len() if links[i] is .Some(_)]
+    Destination { rig: rig.clone(), links: move links, root, scale: rise / height, indices: move mapped, poses: [] }
+}
+
+priv fn role_index(c: Casting, role: str, path: str) -> u64 fails { ichor.scene.BadFile } {
+    if c.bones.find_index(|b| b.role == role) is .Some(i) { return i }
+    fail ichor.scene.BadFile { path: path.clone(), why: "missing role $role in bones" }
+}
+
+/// Transfers the take to each library skeleton. Each destination keeps its
+/// own lengths. Only displacement of the hips moves the root.
+pub fn fbx_take(motion: ichor.scene.FbxMotion, file: str, figure: str, library: str, take: Take) -> MotionFile needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    if take.clip >= motion.clips.len() || !(take.begin >= 0.0 && take.begin < take.end && take.end <= motion.clips[take.clip].seconds) {
+        fail ichor.scene.BadFile { path: file.clone(), why: "the requested interval is outside the take" }
+    }
+    let c = casting_of(figure)?
+    let indices: Vec<u64> = []
+    for b in c.bones { indices.push(node_number(motion.rig, b.node, file)?) }
+    let rest: Vec<ichor.scene.Place> = []
+    if take.rest is .Some(t) {
+        if !(t >= 0.0 && t <= motion.clips[take.clip].seconds) { fail ichor.scene.BadFile { path: file.clone(), why: "rest is outside the take" } }
+        let frame = at_time(motion, take.clip, t)
+        rest = [frame[i] for i in indices]
+    } else if file == figure {
+        let frame = world_of(motion.rig, motion.rig.rest)
+        rest = [frame[i] for i in indices]
+    } else {
+        let body = ichor.scene.fbx_motion(figure)?
+        let frame = world_of(body.rig, body.rig.rest)
+        for b in c.bones { rest.push(frame[node_number(body.rig, b.node, figure)?]) }
+    }
+    let hips = role_index(c, "hips", figure)?
+    let left = role_index(c, "leftToes", figure)?
+    let right = role_index(c, "rightToes", figure)?
+    let height = rest[hips].at.y - 0.5 * (rest[left].at.y + rest[right].at.y)
+    if !(height > 0.0) { fail ichor.scene.BadFile { path: figure.clone(), why: "the reference pose needs the hips above the toes" } }
+    let bodies: Vec<Destination> = []
+    for whose in [ichor.scene.Whose.Man, ichor.scene.Whose.Woman] {
+        let path = fbx_standard(library, whose)
+        bodies.push(destination(ichor.scene.figure_skeleton(path)?, c, indices, rest, height, path)?)
+    }
+    let last = std.num.max(1u64, std.f32.ceil((take.end - take.begin) * ichor.scene.CLIP_RATE - 0.01).to_u64())
+    for k in 0..=last {
+        let t = take.begin + (take.end - take.begin) * (k.to_f32() / last.to_f32())
+        let frame = at_time(motion, take.clip, t)
+        let travel = frame[indices[hips]].at.sub(rest[hips].at)
+        for b in mut bodies { transfer_pose(mut b, frame, travel) }
+    }
+    write_takes(bodies, take, last + 1)
+}
+
+/// A game clip is a glTF file and its binary buffer.
+pub struct MotionFile { pub text: str, pub data: Vec<u8> }
+
+priv fn write_takes(bodies: [Destination], take: Take, count: u64) -> MotionFile {
+    let f = GltfBuffer { bytes: std.bytes.Bytes.new(), views: [], accessors: [] }
+    let length = take.end - take.begin
+    let time = f.add([(length * (k.to_f32() / (count - 1).to_f32())).to_bits() for k in 0..count], 5126, "SCALAR", count, ",\"min\":[0],\"max\":[$length]")
+    let (nodes, animations, roots): (Vec<str>, Vec<str>, Vec<u64>) = ([], [], [])
+    for d in bodies {
+        let indices = d.indices
+        let first = nodes.len()
+        let (samplers, channels): (Vec<str>, Vec<str>) = ([], [])
+        for j in 0..indices.len() {
+            let i = indices[j]
+            let node = nodes.len()
+            let name = std.json.encode(d.rig.names[i])
+            let p = d.rig.rest[i].at
+            let children = [first + k for k in 0..indices.len() if d.rig.parents[indices[k]] == i.to_u32()]
+            let below = if children.len() == 0 { "" } else { ",\"children\":${std.json.encode(children)}" }
+            nodes.push("{\"name\":$name,\"translation\":[${p.x},${p.y},${p.z}]$below}")
+            let turns: Vec<u32> = Vec.with_capacity(4 * count)
+            for k in 0..count {
+                let q = d.poses[k * indices.len() + j].turn
+                for x in [q.x, q.y, q.z, q.w] { turns.push(x.to_bits()) }
+            }
+            let out = f.add(turns, 5126, "VEC4", count, "")
+            channels.push("{\"sampler\":${samplers.len()},\"target\":{\"node\":$node,\"path\":\"rotation\"}}")
+            samplers.push("{\"input\":$time,\"output\":$out}")
+            if i == d.root {
+                roots.push(node)
+                let places = f.add_places([d.poses[k * indices.len() + j].at for k in 0..count])
+                channels.push("{\"sampler\":${samplers.len()},\"target\":{\"node\":$node,\"path\":\"translation\"}}")
+                samplers.push("{\"input\":$time,\"output\":$places}")
+            }
+        }
+        let extra = std.json.Writer.new()
+        extra.begin_object()
+        if d.rig.person is .Some(p) { extra.field_str("for", if p.moves == .Man { "man" } else { "woman" }) }
+        extra.field_str("does", take.does)
+        extra.field_bool("loops", take.loops)
+        extra.field_f64("speed", 0.0)
+        if take.way != "" { extra.field_str("way", take.way) }
+        extra.key("contacts")
+        extra.begin_object()
+        for side in ["left", "right"] { extra.key(side); extra.begin_array(); extra.end_array() }
+        extra.end_object()
+        if take.hangs != "none" {
+            extra.key("hangs")
+            extra.begin_object()
+            for side in ["left", "right"] { if take.hangs == side || take.hangs == "both" { extra.field_bool(side, true) } }
+            extra.end_object()
+        }
+        extra.end_object()
+        animations.push("{\"name\":${std.json.encode(take.name)},\"samplers\":[${std.text.join(samplers, ",")}],\"channels\":[${std.text.join(channels, ",")}],\"extras\":${extra.finish()}}")
+    }
+    let text = """
+        {
+          "asset":{"version":"2.0","generator":"ichor"},
+          "scene":0,"scenes":[{"nodes":${std.json.encode(roots)}}],
+          "nodes":[${std.text.join(nodes, ",")}],
+          "animations":[${std.text.join(animations, ",")}],
+          "buffers":[{"uri":${std.json.encode("${take.name}.bin")},"byteLength":${f.bytes.len()}}],
+          "bufferViews":[${std.text.join(f.views, ",")}],
+          "accessors":[${std.text.join(f.accessors, ",")}]
+        }
+        """
+    MotionFile { text, data: f.bytes.into_vec() }
+}
