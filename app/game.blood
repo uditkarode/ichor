@@ -66,6 +66,14 @@ fn garment_file(folders: ichor.game.Folders, name: str) -> Option<str> needs { s
     .None
 }
 
+priv fn put_fastening(mut j: std.json.Writer, name: str, kind: str, closed: f32) {
+    j.key(name)
+    j.begin_object()
+    j.field_str("kind", kind)
+    j.field_f64("closed", closed.to_f64())
+    j.end_object()
+}
+
 /// The garments in some folders, by name. One of the game goes before one of the engine with the same name.
 fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
     let all: Map<str, str> = Map.new()
@@ -103,15 +111,9 @@ fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fai
             j.end_array()
             j.key("fastenings")
             j.begin_object()
-            for f in g.fastenings {
-                // What is only sewn on, such as a spare button, closes nothing.
-                if f.to is .None { continue }
-                j.key(f.name)
-                j.begin_object()
-                j.field_str("kind", f.kind)
-                j.field_f64("closed", f.closed.to_f64())
-                j.end_object()
-            }
+            // What is only sewn on, such as a spare button, closes nothing.
+            for f in g.fastenings { if f.to is .Some { put_fastening(mut j, f.name, f.kind, f.closed) } }
+            if g.mesh is .Some(m) { for f in m.fastenings { put_fastening(mut j, f.name, f.kind, f.closed) } }
             j.end_object()
         } catch { ichor.scene.BadFile { why, .. } => j.field_str("why", why), _ => ? }
         j.end_object()

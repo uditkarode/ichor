@@ -26,6 +26,28 @@ test "a fitted garment specifies named grips in bind coordinates" {
     }
 }
 
+test "a fitted zip closes its pairs in order and a snap joins two points" {
+    let read = check_garment(mesh_file("""
+        {"material":"shell","fastenings":[
+          {"kind":"zip","name":"front","closed":0.5,"pairs":[[[0,0,0],[0.01,0,0]],[[0,1,0],[0.01,1,0]]]},
+          {"kind":"snap","name":"neck","closed":false,"pairs":[[[0,1,0],[0.02,1,0]]]}
+        ]}
+        """))
+    let .Some(m) = read.garment.mesh else { assert false }
+    assert read.faults == [] && m.fastenings.len() == 2
+    assert m.fastenings[0].name == "front" && m.fastenings[0].closed == 0.5
+    assert m.fastenings[0].pairs[1][1] == math.Vec3.new(0.01, 1.0, 0.0)
+    assert m.fastenings[1].kind == "snap" && m.fastenings[1].closed == 0.0
+    for bad in [
+        "{\"name\":\"front\",\"kind\":\"zip\",\"pairs\":[]}"
+        "{\"name\":\"chest\",\"kind\":\"button\",\"closed\":0.5,\"pairs\":[[[0,0,0],[1,0,0]]]}"
+        "{\"name\":\"chest\",\"kind\":\"hook\",\"pairs\":[[[0,0,0]]]}"
+        "{\"name\":\"chest\",\"kind\":\"snap\",\"pairs\":[[[0,0,0],[1,0]]]}"
+    ] {
+        assert check_garment(mesh_file("{\"material\":\"shell\",\"fastenings\":[$bad]}")).faults.len() > 0
+    }
+}
+
 test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let s = ichor.scene.Scene.new()
     let original = ichor.scene.Material { base_texture: 7, normal_texture: 4, base: math.Vec3.splat(0.65), flags: ichor.scene.MATERIAL_METAL_ROUGH | ichor.scene.MATERIAL_WORN }
@@ -65,6 +87,20 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let missed = MeshSource { grips: [MeshGrip { name: "far", at: math.Vec3.Y }], ..source.clone() }
     let why = try { let _ = missed.fit(pieces, "jersey", "shirt")?; "" } catch { Fault { at, .. } => at }
     assert why == "mesh.grips.far"
+    // Each end stays on its own spot even after the original vertices are reduced.
+    let zip = MeshFastening { name: "front", kind: "zip", closed: 0.5, pairs: [
+        [math.Vec3.ZERO, math.Vec3.new(0.02, 0.0, 0.0)]
+        [math.Vec3.new(0.0, 0.03, 0.0), math.Vec3.new(0.07, 0.03, 0.0)]
+    ] }
+    let closing = MeshSource { fastenings: [zip], ..source.clone() }
+    let with_zip = closing.fit(pieces, "jersey", "shirt")?.sheet
+    let rows = with_zip.rows()
+    assert rows.len() == 1 && rows[0].closed == 0.5 && rows[0].name == "front"
+    assert rows[0].reaches(with_zip.points, 1.0) == 0.5
+    closing.fastenings[0].pairs[0][1] = math.Vec3.ZERO
+    assert (try closing.fit(pieces, "jersey", "shirt")).ok() is .None
+    closing.fastenings[0].pairs[0][1] = math.Vec3.Z
+    assert (try closing.fit(pieces, "jersey", "shirt")).ok() is .None
     let front = fitted.details.parts[0]
     assert front.indices.len() == 108 && front.uv[3].x == 1.0 && front.uv[16].x == 0.0
     let .Figure { look } = front.stuff else { assert false }

@@ -139,6 +139,13 @@ priv fn on_surface(sheet: ichor.cloth.Sheet, map: ichor.cloth.WrapMap, mesh: ich
     part
 }
 
+priv fn mesh_spot(sheet: ichor.cloth.Sheet, map: ichor.cloth.WrapMap, at: math.Vec3, path: str) -> ichor.cloth.Spot fails { Fault } {
+    let .Some(spot) = map.find(sheet, at, 3.0 * SIZE) else {
+        fail Fault { at: path.clone(), why: "the point is too far from the cloth", right: "a point in meters on the chosen fabric in the bind pose" }
+    }
+    spot
+}
+
 /// Convert an explicitly selected, already fitted garment into a sheet and its drawn pieces.
 pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric: str, name: str) -> FittedMesh fails { Fault } {
     let which = [i for i in 0..clothing.len() if clothing[i].material == m.material]
@@ -167,10 +174,22 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
     }
     let grips: Vec<[u32; 3]> = []
     for grip in m.grips {
-        let .Some(patch) = map.find(sheet, grip.at, 3.0 * SIZE) else {
-            fail Fault { at: "mesh.grips.${grip.name}", why: "the point is too far from the cloth", right: "a point in meters on the chosen fabric in the bind pose" }
-        }
+        let patch = mesh_spot(sheet, map, grip.at, "mesh.grips.${grip.name}")?
         grips.push(sheet.triangles[patch.triangle.to_u64()].points)
+    }
+    for i in 0..m.fastenings.len() {
+        let f = m.fastenings[i]
+        let pairs: Vec<(ichor.cloth.Spot, ichor.cloth.Spot)> = []
+        for j in 0..f.pairs.len() {
+            let at = "mesh.fastenings[$i].pairs[$j]"
+            let a = mesh_spot(sheet, map, f.pairs[j][0], "$at[0]")?
+            let b = mesh_spot(sheet, map, f.pairs[j][1], "$at[1]")?
+            if a.triangle == b.triangle && a.second == b.second && a.third == b.third {
+                fail Fault { at, why: "both ends are at the same spot", right: "spots on opposite sides of an opening" }
+            }
+            pairs.push((a, b))
+        }
+        sheet.fastenings.push(ichor.cloth.Fastening { name: f.name.clone(), pairs, strength: strength_of(f.kind), closed: f.closed })
     }
     FittedMesh { binding: move binding, sheet: move sheet, details: move details, grips: move grips }
 }

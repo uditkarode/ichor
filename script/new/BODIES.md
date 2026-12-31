@@ -41,6 +41,24 @@ Use `at: "left_cuff"` in a grip or a cloth cue. Add `reach: 0.1` to let the arm 
 
 `ichor do cloths seconds=0` reports the world positions of named grips under `handles`. Compare those with `hands` from `ichor do wears 0` to time the contact for person 0.
 
+If two edges can open, keep them separate in the mesh. To join them, give `mesh.fastenings` a list of pairs of points in the same bind coordinates as grips. A button, snap, hook or tie uses one pair. A zip uses a row of pairs in the order they close.
+
+    "mesh": {
+      "material": "Shell",
+      "fastenings": [
+        { "kind": "snap", "name": "neck", "pairs": [
+          [[-0.008, 1.41, 0.11], [0.008, 1.41, 0.11]]
+        ] },
+        { "kind": "zip", "name": "pocket", "closed": false, "pairs": [
+          [[0.07, 1.18, 0.13], [0.07, 1.19, 0.13]],
+          [[0.10, 1.18, 0.12], [0.10, 1.19, 0.12]],
+          [[0.13, 1.18, 0.11], [0.13, 1.19, 0.11]]
+        ] }
+      ]
+    }
+
+Fastenings start closed unless you set `closed`. For a zip you can also give a fraction from 0 to 1. The garment's pose can set `fastened: { neck: false, pocket: 0.5 }`. To close a pair, bring its two sides within 3 cm of each other. Read `thing.closed` to see how far each has closed.
+
 ### Moving clothes with an animation
 
 Use `cloth` on an existing gesture or a clip you import. Each cue names a cloth thing in the scene. For example, with a scarf hanging from a grip called `top` and the right hand touching it at the start of the wave
