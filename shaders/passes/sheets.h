@@ -1982,7 +1982,9 @@ KERNEL_LINE(sheet_ask) {
     SheetHold h = { a.grip + 1u, a.now, a.before, a.now };
     if (a.here != 0u) {
         SheetGrip g = F.grips[a.grip];
-        h.now = packed_float3(turned_back(g.now, from_place(F.sheets[F.points[a.point].owner], F.states[sheet_side(F, push.a) + a.point], float3(g.now.at))));
+        // The offset belongs to the pose at grab time. The grip may
+        // already have a different end pose for this step.
+        h.now = packed_float3(turned_back(g.before, from_place(F.sheets[F.points[a.point].owner], F.states[sheet_side(F, push.a) + a.point], float3(g.before.at))));
         h.before = h.now;
         h.from_ = h.now;
     }
