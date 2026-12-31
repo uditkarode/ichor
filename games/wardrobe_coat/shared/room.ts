@@ -1,0 +1,1 @@
+../../wardrobe/shared/room.ts

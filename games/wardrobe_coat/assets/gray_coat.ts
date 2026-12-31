@@ -1,0 +1,1 @@
+../../still/assets/gray_coat.ts

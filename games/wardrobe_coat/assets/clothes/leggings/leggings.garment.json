@@ -1,0 +1,250 @@
+{
+  "ichor": "garment 1",
+  "title": "Charcoal leggings",
+  "source": "Ichor",
+  "license": "MIT",
+  "order": 10,
+  "fabric": "jersey",
+  "dye": "#3d3b3c",
+  "wash": {"fade": 0.018, "uneven": 0.074, "creased": 0.59},
+  "made_for": {
+    "height": 1.695,
+    "waist_height": 1.064,
+    "hip_height": 0.933,
+    "inseam": 0.802,
+    "knee_height": 0.49,
+    "calf_height": 0.46,
+    "ankle_height": 0.103,
+    "waist": 0.745,
+    "hips": 0.929,
+    "thigh": 0.53,
+    "knee": 0.363,
+    "calf": 0.352,
+    "ankle": 0.198
+  },
+  "ease": {"waist": 0.012, "hips": -0.093, "thigh": -0.001, "knee": 0.012},
+  "pattern": {
+    "units_in_meter": 100,
+    "panels": {
+      "front_left": {
+        "vertices": [[-5.85, 12.0], [5.85, 12.0], [8.7, 48.7], [11.8, 82.5], [9.12, 105.3], [-9.1, 104.3], [-10.0, 85.6], [-13.25, 78.7], [-8.9, 48.7]],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {"endpoints": [2, 3]},
+          {"endpoints": [3, 4]},
+          {"endpoints": [4, 5]},
+          {"endpoints": [5, 6]},
+          {"endpoints": [6, 7]},
+          {"endpoints": [7, 8]},
+          {"endpoints": [8, 0]}
+        ],
+        "around": "leftUpperLeg",
+        "side": "front"
+      },
+      "back_left": {
+        "vertices": [[-6.35, 12.0], [6.35, 12.0], [10.4, 48.7], [16.35, 78.7], [9.6, 85.6], [10.0, 107.4], [-10.0, 105.3], [-13.0, 82.5], [-10.0, 48.7]],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {"endpoints": [2, 3]},
+          {"endpoints": [3, 4]},
+          {"endpoints": [4, 5]},
+          {"endpoints": [5, 6]},
+          {"endpoints": [6, 7]},
+          {"endpoints": [7, 8]},
+          {"endpoints": [8, 0]}
+        ],
+        "around": "leftUpperLeg",
+        "side": "back"
+      },
+      "front_right": {
+        "vertices": [[-5.85, 12.0], [5.85, 12.0], [8.9, 48.7], [13.25, 78.7], [10.0, 85.6], [9.1, 104.3], [-9.12, 105.3], [-11.8, 82.5], [-8.7, 48.7]],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {"endpoints": [2, 3]},
+          {"endpoints": [3, 4]},
+          {"endpoints": [4, 5]},
+          {"endpoints": [5, 6]},
+          {"endpoints": [6, 7]},
+          {"endpoints": [7, 8]},
+          {"endpoints": [8, 0]}
+        ],
+        "around": "rightUpperLeg",
+        "side": "front"
+      },
+      "back_right": {
+        "vertices": [[-6.35, 12.0], [6.35, 12.0], [10.0, 48.7], [13.0, 82.5], [10.0, 105.3], [-10.0, 107.4], [-9.6, 85.6], [-16.35, 78.7], [-10.4, 48.7]],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {"endpoints": [2, 3]},
+          {"endpoints": [3, 4]},
+          {"endpoints": [4, 5]},
+          {"endpoints": [5, 6]},
+          {"endpoints": [6, 7]},
+          {"endpoints": [7, 8]},
+          {"endpoints": [8, 0]}
+        ],
+        "around": "rightUpperLeg",
+        "side": "back"
+      }
+    },
+    "stitches": [
+      [{"panel": "front_left", "edge": 1}, {"panel": "back_left", "edge": 8}],
+      [{"panel": "front_left", "edge": 2}, {"panel": "back_left", "edge": 7}],
+      [{"panel": "front_left", "edge": 3}, {"panel": "back_left", "edge": 6}],
+      [{"panel": "front_left", "edge": 8}, {"panel": "back_left", "edge": 1}],
+      [{"panel": "front_left", "edge": 7}, {"panel": "back_left", "edge": 2}],
+      [{"panel": "front_right", "edge": 8}, {"panel": "back_right", "edge": 1}],
+      [{"panel": "front_right", "edge": 7}, {"panel": "back_right", "edge": 2}],
+      [{"panel": "front_right", "edge": 6}, {"panel": "back_right", "edge": 3}],
+      [{"panel": "front_right", "edge": 1}, {"panel": "back_right", "edge": 8}],
+      [{"panel": "front_right", "edge": 2}, {"panel": "back_right", "edge": 7}],
+      [{"panel": "front_left", "edge": 5}, {"panel": "front_right", "edge": 4}],
+      [{"panel": "front_left", "edge": 6}, {"panel": "front_right", "edge": 3}],
+      [{"panel": "back_left", "edge": 3}, {"panel": "back_right", "edge": 6}],
+      [{"panel": "back_left", "edge": 4}, {"panel": "back_right", "edge": 5}]
+    ]
+  },
+  "sits": [
+    {"panel": "front_left", "edge": 4, "at": "crotch", "above": 0.262},
+    {"panel": "back_left", "edge": 5, "at": "crotch", "above": 0.262},
+    {"panel": "front_right", "edge": 5, "at": "crotch", "above": 0.262},
+    {"panel": "back_right", "edge": 4, "at": "crotch", "above": 0.262}
+  ],
+  "hems": [
+    {
+      "panel": "front_left",
+      "edge": 0,
+      "fold": 0.018,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    },
+    {
+      "panel": "front_left",
+      "edge": 4,
+      "fold": 0.037,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    },
+    {
+      "panel": "back_left",
+      "edge": 0,
+      "fold": 0.018,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    },
+    {
+      "panel": "back_left",
+      "edge": 5,
+      "fold": 0.037,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    },
+    {
+      "panel": "front_right",
+      "edge": 0,
+      "fold": 0.018,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    },
+    {
+      "panel": "front_right",
+      "edge": 5,
+      "fold": 0.037,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    },
+    {
+      "panel": "back_right",
+      "edge": 0,
+      "fold": 0.018,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    },
+    {
+      "panel": "back_right",
+      "edge": 4,
+      "fold": 0.037,
+      "turns": 1,
+      "rows": 1,
+      "thread": "#302f34",
+      "stitch": 0.0032,
+      "thick": 0.0003,
+      "from_edge": 0.004,
+      "pucker": 0.25
+    }
+  ],
+  "wear": [
+    {"what": "fold", "panel": "front_left", "at": [2.0, 44.0], "size": [11.5, 1.38], "turn": 5, "amount": 0.22},
+    {"what": "fold", "panel": "front_left", "at": [-2.0, 47.5], "size": [11.5, 1.38], "turn": -8, "amount": 0.22},
+    {"what": "fold", "panel": "front_left", "at": [1.9, 51.0], "size": [11.5, 1.38], "turn": 14, "amount": 0.22},
+    {"what": "fold", "panel": "front_left", "at": [-1.0, 54.5], "size": [11.5, 1.38], "turn": -16, "amount": 0.22},
+    {"what": "fold", "panel": "back_left", "at": [2.0, 44.0], "size": [11.5, 1.38], "turn": 5, "amount": 0.55},
+    {"what": "fold", "panel": "back_left", "at": [-2.0, 47.5], "size": [11.5, 1.38], "turn": -8, "amount": 0.55},
+    {"what": "fold", "panel": "back_left", "at": [1.9, 51.0], "size": [11.5, 1.38], "turn": 14, "amount": 0.55},
+    {"what": "fold", "panel": "back_left", "at": [-1.0, 54.5], "size": [11.5, 1.38], "turn": -16, "amount": 0.55},
+    {"what": "fold", "panel": "front_right", "at": [-2.0, 44.0], "size": [11.5, 1.38], "turn": -5, "amount": 0.22},
+    {"what": "fold", "panel": "front_right", "at": [2.0, 47.5], "size": [11.5, 1.38], "turn": 8, "amount": 0.22},
+    {"what": "fold", "panel": "front_right", "at": [-1.9, 51.0], "size": [11.5, 1.38], "turn": -14, "amount": 0.22},
+    {"what": "fold", "panel": "front_right", "at": [1.0, 54.5], "size": [11.5, 1.38], "turn": 16, "amount": 0.22},
+    {"what": "fold", "panel": "back_right", "at": [-2.0, 44.0], "size": [11.5, 1.38], "turn": -5, "amount": 0.55},
+    {"what": "fold", "panel": "back_right", "at": [2.0, 47.5], "size": [11.5, 1.38], "turn": 8, "amount": 0.55},
+    {"what": "fold", "panel": "back_right", "at": [-1.9, 51.0], "size": [11.5, 1.38], "turn": -14, "amount": 0.55},
+    {"what": "fold", "panel": "back_right", "at": [1.0, 54.5], "size": [11.5, 1.38], "turn": 16, "amount": 0.55}
+  ],
+  "sewing": [
+    {"seam": [0], "kind": "overlock", "on": "front_left", "allowance": 0.006},
+    {"seam": [1], "kind": "overlock", "on": "front_left", "allowance": 0.006},
+    {"seam": [2], "kind": "overlock", "on": "front_left", "allowance": 0.006},
+    {"seam": [3], "kind": "overlock", "on": "front_left", "allowance": 0.006},
+    {"seam": [4], "kind": "overlock", "on": "front_left", "allowance": 0.006},
+    {"seam": [5], "kind": "overlock", "on": "front_right", "allowance": 0.006},
+    {"seam": [6], "kind": "overlock", "on": "front_right", "allowance": 0.006},
+    {"seam": [7], "kind": "overlock", "on": "front_right", "allowance": 0.006},
+    {"seam": [8], "kind": "overlock", "on": "front_right", "allowance": 0.006},
+    {"seam": [9], "kind": "overlock", "on": "front_right", "allowance": 0.006},
+    {"seam": [10], "kind": "overlock", "on": "front_left", "allowance": 0.006},
+    {"seam": [11], "kind": "overlock", "on": "front_left", "allowance": 0.006},
+    {"seam": [12], "kind": "overlock", "on": "back_left", "allowance": 0.006},
+    {"seam": [13], "kind": "overlock", "on": "back_left", "allowance": 0.006}
+  ],
+  "weave_scale": 0.7
+}

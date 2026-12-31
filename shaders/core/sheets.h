@@ -148,7 +148,9 @@ struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, ord
 // With the body solid above the low byte, for points bound in the fitted pose.
 #define SHEET_WORN 8u
 // A triangle and the distances along its tangent, bitangent and normal at fitting.
-struct SheetCling { uint a, b, c; float second, third, high; };
+// For a shared hem, a/b are the hips, c/d the knees, and the three distances
+// are the rest offset from the midpoint of the hips. hips is the fitting height.
+struct SheetCling { uint a, b, c; float second, third, high; uint d; float hips; };
 
 // How a vertex of the drawn mesh hangs on its triangle. `shares` has those of the second and the third corner, as 16 bits each from -1 to 1.
 // `normal` and `tangent` are directions as `pack_direction` makes them, with z out of the cloth, x along the weft and y square to both. The tangent has the side of

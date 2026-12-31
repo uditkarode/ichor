@@ -128,6 +128,7 @@ struct Lying {
     follows: Option<u32> = .None
     worn: bool = false
     tight: bool = false
+    skirt: f32 = 0.0
     begins: bool = false
     jump: Option<(math.Transform, math.Vec3)> = .None
     /// Meters a second that it gets with that.
@@ -435,7 +436,7 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
     for (name, words) in zeroed { buffers.insert(name.clone(), ichor.gpu.Gpu.new_buffer(dev, std.num.max(words, 1) * 4, .Zeroed)?) }
     let private: [(str, u64); 24] = [
         ("boxes", (all_bundles + all_bundles / ichor.cloth.BUNDLE) * BOX_WORDS), ("bale_pairs", cloth_bundles / ichor.cloth.BUNDLE * (all_bundles / ichor.cloth.BUNDLE) * 2), ("bundle_pairs", cloth_bundles * BUNDLES_MEET * 2)
-        ("marks", n * 3), ("awake", cloth_bundles), ("nears", n * NEARS_MOST * 2), ("picks", n * PICKS_MOST * 3 * 2), ("sides", n * PICKS_MOST * 3), ("finds", n * FINDS_MOST * 4), ("find_counts", n), ("skins", n), ("bases", n * BASE_WORDS), ("crosses", n * 2 * PAIR_WORDS), ("clings", n * 6), ("meets", n * PAIRS_MOST * MEET_WORDS), ("hears", n * HEARS_MOST), ("needs", n * PAIRS_MOST), ("stuck", STUCK_MOST + ZONED_MOST), ("at_turn", n * 20), ("states", n * 4 * STATE_WORDS), ("normals", n * 3), ("pairs", n * 2 * PAIRS_MOST * PAIR_WORDS), ("nodes", all_ * 9), ("catches", GRIPS * 7)
+        ("marks", n * 3), ("awake", cloth_bundles), ("nears", n * NEARS_MOST * 2), ("picks", n * PICKS_MOST * 3 * 2), ("sides", n * PICKS_MOST * 3), ("finds", n * FINDS_MOST * 4), ("find_counts", n), ("skins", n), ("bases", n * BASE_WORDS), ("crosses", n * 2 * PAIR_WORDS), ("clings", n * 8), ("meets", n * PAIRS_MOST * MEET_WORDS), ("hears", n * HEARS_MOST), ("needs", n * PAIRS_MOST), ("stuck", STUCK_MOST + ZONED_MOST), ("at_turn", n * 20), ("states", n * 4 * STATE_WORDS), ("normals", n * 3), ("pairs", n * 2 * PAIRS_MOST * PAIR_WORDS), ("nodes", all_ * 9), ("catches", GRIPS * 7)
     ]
     for (name, words) in private { buffers.insert(name.clone(), ichor.gpu.Gpu.new_buffer(dev, words * 4, .Private)?) }
 
@@ -1201,7 +1202,7 @@ priv fn Sheets.begin(mut s: Sheets, g: Going, asks: u32) needs { ichor.gpu.Gpu }
         let l: view Lying = s.sheets[i]
         if l.follows is .Some(b) {
             if l.begins {
-                s.go(g, "sheet_cling", [l.first, s.side, b, 0], l.count)
+                s.go(g, "sheet_cling", [l.first, s.side, b, l.skirt.to_bits()], l.count)
                 ichor.gpu.Gpu.shader_barrier(g.pass)
             }
             if !l.away { s.go(g, "sheet_follow", [l.first, s.side, if l.worn { 1u32 } else { 0 }, if l.tight { 1u32 } else { 0 }], l.count) }
@@ -1234,7 +1235,7 @@ priv fn Sheets.find(mut s: Sheets, mut g: Going, cmd: ichor.gpu.Cmd, dev: ichor.
     let quick = if s.pace.live { 1u32 } else { 0 }
     // The groups of threads of each are at these words of `SheetPlan`. Some decide how many the next one takes.
     for (name, push, word) in [
-        ("sheet_sort", [s.side, share.to_bits(), turn, 0], 24u64), ("sheet_bundle", [0u32, 0, 0, 0], 27), ("sheet_bale", [0, 0, 0, 0], 30), ("sheet_meet_bales", [0, 0, 0, 0], 33), ("sheet_meet_bundles", [0, 0, 0, 0], 36)
+        ("sheet_sort", [s.side, share.to_bits(), turn, 0], 24u64), ("sheet_bundle", [quick, 0, 0, 0], 27), ("sheet_bale", [0, 0, 0, 0], 30), ("sheet_meet_bales", [0, 0, 0, 0], 33), ("sheet_meet_bundles", [quick, 0, 0, 0], 36)
         ("sheet_meet_points", [quick, 0, 0, 0], 39), ("sheet_sift", [quick, 0, 0, 0], 42), ("sheet_cross", [0, 0, 0, 0], 45), ("sheet_corners", [quick, 0, 0, 0], 48), ("sheet_edges", [0, 0, 0, 0], 51), ("sheet_sides", [0, 0, 0, 0], 54)
         ("sheet_pick", [s.side, 0, 0, 0], EACH_GROUPS), ("sheet_near", [s.side, share.to_bits(), 0, 0], EACH_GROUPS)
     ] {

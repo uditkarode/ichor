@@ -27,7 +27,7 @@ export default place({
     start({ world }) { world.camera.show("angle", { at: "lamp", far: 2, turn: -24, down: 35, fov: 40, seconds: 0 }) },
     press({ world, key }) {
       const s = world.state
-      if (key === "pinch") world.grip("fingers", { by: "pointer" })
+      if (key === "pinch") world.grip("fingers", { by: "pointer", strength: 10 })
       if (key === "fabric") s.fabric = FABRICS[(FABRICS.indexOf(s.fabric) + 1) % FABRICS.length]!
       if (key === "color") s.color = (s.color + 1) % COLORS.length
       if (key === "drop") world.thing("cloth").put({ at: OVER_THE_LAMP })

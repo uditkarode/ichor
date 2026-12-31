@@ -2,7 +2,7 @@
 namespace ichor.people
 
 /// `Own` plays the clip that `Actor.play` set, again and again.
-@derive(Copy, Eq, Show) pub enum Doing { Walk, Stand, Talk, Listen, Phone, Drink, Own }
+@derive(Copy, Eq, Show) pub enum Doing { Walk, Stand, Talk, Listen, Phone, Drink, Own, Text }
 
 /// What someone is told about their place in the world.
 @derive(Copy) pub struct State {
@@ -207,6 +207,7 @@ fn clips_for(d: Doing) -> Vec<str> {
         .Talk => ["gestic_talk_neutral_01", "gestic_talk_neutral_02", "gestic_talk_relaxed_01"]
         .Listen => ["gestic_listen_neutral_01", "gestic_listen_relaxed_01", "gestic_listen_neutral_01", "gestic_laugh_low"]
         .Phone => ["cell_phone_textmessage", "cell_phone_textmessage", "cell_phone_talk_01"]
+        .Text => ["cell_phone_textmessage"]
         .Drink => ["drink_idle"]
         _ => ["idle_neutral_01", "idle_neutral_03", "idle_breathe_01", "idle_look_around_01", "idle_waiting_01"]
     }
@@ -272,7 +273,7 @@ priv fn Actor.has_cup(a: Actor) -> bool { a.carries && a.holds is .Some(_) && a.
 /// Which clips fit what someone does.
 priv fn Actor.choices(a: Actor, c: Cast, d: Doing) -> Vec<u64> {
     if a.seat is .Some(s) && a.stays_seated() { return if s.table is .Some(_) { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
-    c.some(a.kind, clips_for(if d == .Phone && a.has_cup() { .Drink } else { d }))
+    c.some(a.kind, clips_for(if (d == .Phone || d == .Text) && a.has_cup() { .Drink } else { d }))
 }
 
 /// Takes the next clip when someone does something else, or when the last one ends.

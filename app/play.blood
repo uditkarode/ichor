@@ -12,6 +12,7 @@ pub struct Play {
     closet: Closet = Closet {}
     /// What the player does with their hands, and what is in them.
     act: Option<ichor.people.Act> = .None
+    doing: ichor.people.Doing = .Stand
     stance: Option<ichor.people.Stance> = .None
     load: Option<ichor.people.Load> = .None
     /// Things that people have in their hands, as they were shown last.
@@ -476,6 +477,8 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     if news.told {
         s.plays[0].in_hands = s.held_now(news.acts)?
         s.plays[0].aims = news.aims.clone()
+        // The clip supplies the phone as well as the hand pose.
+        s.plays[0].doing = if news.acts.any(|a| a.who == 1 && a.name == "phone") { .Text } else { .Stand }
         s.plays[0].act = s.act_of(news.acts, 1)
         s.plays[0].load = s.load_of(1)
         s.plays[0].stance = s.stance_of(news.acts, 1).0

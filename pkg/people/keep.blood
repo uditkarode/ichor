@@ -1,7 +1,7 @@
 /// Writes down what people do right now, and puts it back.
 namespace ichor.people
 
-priv const DOINGS: [Doing; 7] = [.Walk, .Stand, .Talk, .Listen, .Phone, .Drink, .Own]
+priv const DOINGS: [Doing; 8] = [.Walk, .Stand, .Talk, .Listen, .Phone, .Drink, .Own, .Text]
 priv const GOALS: [Goal; 5] = [.Ahead, .Aside, .Friend, .Camera, .Thing]
 
 priv fn doing_on(mut t: ichor.scene.Tape, mut d: Doing) {

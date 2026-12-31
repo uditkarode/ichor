@@ -15,8 +15,15 @@ SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 def load_gltf(path):
     """A glTF file, the bytes of its first buffer, and a function that reads one of its accessors."""
-    g = json.loads(path.read_text())
-    data = path.with_suffix(".bin").read_bytes()
+    if path.suffix == ".glb":
+        # The JSON and BIN chunks that save_glb writes, each with an eight-byte header.
+        raw = path.read_bytes()
+        size = struct.unpack_from("<I", raw, 12)[0]
+        g = json.loads(raw[20:20 + size])
+        data = memoryview(raw)[28 + size:]
+    else:
+        g = json.loads(path.read_text())
+        data = path.with_suffix(".bin").read_bytes()
 
     def read(i):
         a = g["accessors"][i]

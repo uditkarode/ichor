@@ -34,6 +34,9 @@ pub struct World {
     pub first_facet: ichor.gpu.Buffer
     /// How many short forms to build for each instance.
     pub facet_counts: Vec<u32>
+    /// Materials from first_sheet up to first_figure, and the instances whose bounce colors changed.
+    priv sheet_materials: Vec<u32>
+    changed_sheets: Vec<u32> = []
     pub aliases: ichor.gpu.Buffer
     /// The lights again, as whole lamps: see `group_lamps`.
     pub lamps: ichor.gpu.Buffer
@@ -516,6 +519,11 @@ fn World.wear(mut w: World, dev: ichor.gpu.Device, material: u64, to: ichor.scen
     w.material_list[material] = ichor.scene.Material { tuned: w.material_list[material].tuned, ..to }
     let new = upload(dev, material_words(w.material_list))?
     ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.materials, new))
+    for k in 0..w.sheet_materials.len() {
+        if w.sheet_materials[k].to_u64() != material { continue }
+        let i = w.first_sheet + k.to_u32()
+        if w.facet_counts[i.to_u64()] > 0 && !w.changed_sheets.contains(i) { w.changed_sheets.push(i) }
+    }
 }
 
 fn World.change_materials(mut w: World, dev: ichor.gpu.Device, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -1741,6 +1749,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         facets: ichor.gpu.Gpu.new_buffer(dev, facet_bytes, .Scratch)?
         first_facet: upload(dev, first_facet)?
         facet_counts
+        sheet_materials: [s.meshes[with_facets[i].to_u64()].material for i in first_sheet..first_figure]
         // The number of whole lamps and contributing triangles is known
         // only after build_lights has measured the emissive textures.
         aliases: if light_count == 0 { ichor.gpu.Gpu.new_buffer(dev, 16, .Zeroed)? } else { ichor.gpu.Buffer {} }

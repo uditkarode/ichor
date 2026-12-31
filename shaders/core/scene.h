@@ -299,6 +299,15 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
     }
     s.warp_share = b.turned ? 1.0f - look.g : look.g;
     if (b.said) look.r *= spun_uneven(t, b.at, wide);
+    // Clumps of raised fleece lean together. Keep the pile in cloth coordinates
+    // and filter each scale before it becomes smaller than a pixel.
+    if (b.said && s.fabric == FABRIC_FLEECE && wide < 0.007f) {
+        float3 tuft = noise4_on(b.at * 263.0f, 17).xyz - 0.5f;
+        float3 curl = noise4_on(b.at * 531.0f + tuft.xy, 19).xyz - 0.5f;
+        float3 pile = tuft * shown(0.0055f, wide) + curl * shown(0.0028f, wide);
+        s.n = normalize(s.n + 0.34f * (b.across * pile.x + b.warp * pile.y));
+        look.r *= 1.0f + 0.39f * pile.z;
+    }
     float3 color = s.diffuse;
     if (t.weft > 0.0f) {
         // The color is that of the face. In a dark cloth nearly all light can come from the weft, and in a light one the weft is no darker than the rest.

@@ -213,6 +213,7 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     let now = ichor.people.State {
         at: p.at, heading: s.player.heading, aloft: !p.on_ground && !p.swims, low: s.player.low, placed
         speed: p.velocity.dot(way_of(s.player.heading)), side: p.velocity.dot(way_of(s.player.heading + std.f32.PI * 0.5))
+        doing: if s.plays.len() > 0 { s.plays[0].doing } else { .Stand }
         act: if s.plays.len() > 0 { s.plays[0].act } else { .None }, load: if s.plays.len() > 0 { s.plays[0].load } else { .None }, aim: if s.plays.len() > 0 { s.aim_of(1) } else { .None }
         stance: if s.plays.len() > 0 { s.plays[0].stance } else { .None }, left: if s.plays.len() > 0 { s.left_of(1) } else { .None }
         view: if s.plays.len() > 0 && s.player.in_eyes() { .Some(ichor.people.View { eye: s.r.camera.eye, way: f, room: s.room_before(f), low: std.f32.tan(s.r.camera.fov_y * 0.5) }) } else { .None }

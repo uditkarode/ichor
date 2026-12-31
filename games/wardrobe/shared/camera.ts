@@ -2,15 +2,15 @@ import type { Event } from "ichor"
 
 export const SIDE = 0.56
 const JACKET = { far: 2.32, height: 1.21, down: 4 }
-const FULL = { far: 3.78, height: 0.84, down: 5 }
+export const FULL = { far: 3.78, height: 0.84, down: 5 }
 export const OPENING = { ...JACKET, turn: 0 }
 export const closeUp = (far: number) => far < (JACKET.far + FULL.far) / 2
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
 
-export function reframe({ world, player }: Event, reset: boolean) {
+export function reframe({ world, player }: Event, reset: boolean, home = JACKET) {
   const aim = world.state.aim
-  Object.assign(aim, reset || !closeUp(aim.far) ? JACKET : FULL)
+  Object.assign(aim, reset ? home : closeUp(aim.far) ? FULL : JACKET)
   if (reset) {
     // Return to the wearer's front by the shorter route, even after several turns.
     const turn = world.camera.turn

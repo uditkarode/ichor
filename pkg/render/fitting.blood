@@ -64,10 +64,29 @@ priv fn bones_in(k: ichor.scene.Skeleton, poses: [ichor.scene.Pose]) -> Vec<u32>
 /// the pose `drape`. `now` is the pose that the body has in the world.
 pub fn Fitting.begin(mut f: Fitting, k: ichor.scene.Skeleton, move clothes: Vec<(u32, Vec<math.Vec3>)>, move drape: Vec<ichor.scene.Pose>, now: [ichor.scene.Pose]) {
     for i in 0..f.count { f.sheets.put_away(i, !clothes.any(|c| c.0 == i)) }
+    if k.joint("hips") is .Some(hips) {
+        let at = k.places(drape)[hips].translation
+        for (sheet, points) in clothes {
+            f.sheets.sheets[sheet.to_u64()].skirt = if spans_legs(points, at) { at.y } else { 0.0 }
+        }
+    }
     f.puts = move clothes
     f.before = bones_in(k, drape)
     f.way = Way.new(k, move drape, now)
     f.busy = true
+}
+
+// In the fitting pose, cloth across the front or back of both thighs spans the
+// gap below the seat. The two inside seams of trousers can touch in the middle.
+priv fn spans_legs(points: [math.Vec3], hips: math.Vec3) -> bool {
+    points.any(|p| p.y < hips.y * 0.75 && (p.x - hips.x).abs() < hips.y * 0.03 && (p.z - hips.z).abs() > hips.y * 0.065)
+}
+
+test "a long hem spans both legs, unlike a jacket or the inside seams of trousers" {
+    let hips = math.Vec3.Y
+    assert spans_legs([math.Vec3.new(0.01, 0.63, -0.12)], hips)
+    assert !spans_legs([math.Vec3.new(0.0, 0.85, 0.14)], hips)
+    assert !spans_legs([math.Vec3.new(0.01, 0.6, 0.01), math.Vec3.new(-0.1, 0.5, -0.08)], hips)
 }
 
 /// The next hidden steps, `rounds` at most, for a body that has the pose `now` in the world. Each needs the body bent as it says, and then `step`.

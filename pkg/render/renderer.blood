@@ -2536,7 +2536,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let height = r.input_height
     r.cut = std.mem.replace(mut r.jumps, false)
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
-    r.relight = light_jumps(r.look, r.look_before)
+    r.relight = light_jumps(r.look, r.look_before) || r.world.changed_sheets.len() > 0
     let pack_lamps = r.reset || lamp_power_differs(r.look, r.look_before)
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
@@ -2626,6 +2626,11 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if keep_fog { lights.push(task("keep_fog", FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
+    // The lamp rays read compact triangle colors even when the fabric is at rest.
+    if r.world.changed_sheets.len() > 0 {
+        groups.push([task_with("build_facets", i, r.world.facet_counts[i.to_u64()], 1) for i in r.world.changed_sheets])
+        r.world.changed_sheets.clear()
+    }
     let moved = if r.reset || r.relight { r.world.all_cloth() } else { r.world.cloth_moved.clone() }
     if moved.len() > 0 {
         groups.push([task_with("measure_cloth", x.first_piece, x.pieces, 1) for x in moved])
@@ -3706,6 +3711,26 @@ test "clothes have a place in the last frame while who wears them walks, and non
         world.take_clothes(Gives { cabin: 0, body: 0, clothes: [PutOn { there: 0, here: 0, points: [], order: 1, comes: true }, PutOn { there: 1, here: 1, points: [], order: 2, comes: false }], off: [], start: standing_at(9.0), way: math.Vec3.ZERO })
         let _ = settled(mut world, c, false)
         assert !has_past(world, 0) && has_past(world, 1)
+    }
+}
+
+test "a new dye refreshes the bounce colors of stationary sheets once" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let view_ = scene.view
+        let wool = scene.meshes[scene.instances[1].mesh.to_u64()].material.to_u64()
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        r.apart = true
+        let _ = r.draw(0.0)?
+        for color in [math.Vec3.X, math.Vec3.Z] { r.wear(wool, ichor.scene.Material { base: color })? }
+        assert r.world.changed_sheets == [1u32, 2]
+        let _ = r.draw(0.0)?
+        assert r.relight && r.steps.contains("build_facets") && !r.steps.contains("sheets")
+        let _ = r.draw(0.0)?
+        assert !r.relight && !r.steps.contains("build_facets")
     }
 }
 
