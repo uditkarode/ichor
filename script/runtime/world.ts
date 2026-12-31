@@ -3,7 +3,7 @@
  *
  * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
  */
-import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, setPace, turnFrom } from "./camera.js"
+import { beginCamera, cameraFace, direct, hasOrbitInput, isBodiless, looksOn, pace as paceOf, setPace, turnFrom } from "./camera.js"
 import type { CameraState, Pose as CameraPose } from "./camera.js"
 import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
 import type { Going, PointerState } from "./control.js"
@@ -332,6 +332,7 @@ export class World {
   readonly costs = new Costs()
   /** Pixels of the picture, for what the pointer is at. */
   size: readonly [number, number] = [1920, 1080]
+  orbitInput: { right: number; up: number; wheel: number } | null = null
   /** Where the camera of the cutscene or the dialogue is that runs. */
   filming: CameraPose | null = null
   /** What is wrong with the cameras of cutscenes, for `try`. */
@@ -1447,6 +1448,13 @@ export class World {
   rumble(much: number, seconds: number): void { if (this.s.pad.by !== "keys" && settings().face.rumble && much > 0) host.rumble(clamp(much, 0, 1), clamp(seconds, 0, 5)) }
   /** Turns the player's view to where the mouse has it. It comes before all rules, so that a shot goes where the picture shows. */
   look(i: Input): void {
+    this.orbitInput = null
+    if (hasOrbitInput(this)) {
+      // The host adds relative mouse movement to the last player heading it received.
+      // Read the difference before steering turns the wearer to walk.
+      const delta = (a: number): number => i.by_yaw || Math.abs(a) < 1e-6 ? 0 : a / RADIANS
+      this.orbitInput = { right: delta(wrapped(i.yaw - this.s.player.heading)), up: delta(i.pitch - this.s.player.pitch), wheel: i.wheel ?? 0 }
+    }
     // Nobody looks around while others direct the camera, and in a view from outside the player turns to where they go.
     if (this.s.cutscene || this.s.talk || (looksOn(this) && !i.by_yaw)) return
     this.s.player.heading = i.yaw

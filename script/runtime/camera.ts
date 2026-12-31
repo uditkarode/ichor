@@ -16,7 +16,7 @@ import type { World } from "./world.js"
 
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
 /** Angles are in degrees. `fov` is null for that of the scene, and `on` is what a view from outside looks at in place of the player. */
-export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null; on?: string | V3 }
+export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null; on?: string | V3; height?: number; right?: number }
 /** Where a camera is and what it takes in. Angles are in radians. One that films someone is sharp at `sharp` meters, and all else is `soft` where they are close. */
 export interface Pose { eye: V3; yaw: number; pitch: number; fov: number; sharp?: number; soft?: boolean }
 /** A number that goes from one value to another. */
@@ -121,6 +121,8 @@ export const hasPointer = (w: World): boolean => {
   const h = w.files.game.player ?? {}
   return !w.s.cutscene && looksOn(w) && (h.pointer ?? (h.click_to_walk === true || isBodiless(w) || w.s.camera.view.name === "above" || w.s.camera.view.name === "angle"))
 }
+/** An angle view can give the mouse and right stick to the game's orbit controls. */
+export const hasOrbitInput = (w: World): boolean => w.s.camera.view.name === "angle" && w.files.game.player?.pointer === false && !w.s.cutscene && !w.s.talk
 export const pace = (w: World): number => value(w.s.camera.pace, w.s.camera.time)
 
 // --- Poses
@@ -148,6 +150,11 @@ function posed(w: World): Pose {
     if (def) return framed(w, def).pose
   }
   const [yaw, pitch] = [c.turned * RADIANS, -v.down * RADIANS]
+  if (v.height !== undefined) {
+    // Use the same swept camera as the shoulder view so the lens stays inside the room.
+    const eye = host.camera(yaw, pitch, [v.far * c.wheel, v.right ?? 0, v.height - w.s.player.height])
+    return { eye, yaw, pitch, fov: (v.fov ?? 40) * RADIANS }
+  }
   const at = v.on === undefined ? add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : w.built(w.s.player).height / 2, 0]) : w.middle(v.on)
   return { eye: sub(at, scale(ahead(yaw, pitch), v.far * c.wheel)), yaw, pitch, fov: (v.fov ?? 40) * RADIANS }
 }
@@ -427,6 +434,7 @@ export function cameraFace(w: World): object {
     get down() { return c().view.down },
     get far() { return c().view.far },
     get at() { return [...c().pose.eye] },
+    get input() { return w.orbitInput && { ...w.orbitInput } },
     show(name: ViewName, how: { seconds?: number; far?: number; turn?: number; down?: number; fov?: number; at?: any } = {}) {
       const { seconds: _, at, ...more } = how
       const h = w.files.game.player ?? {}
@@ -441,10 +449,11 @@ export function cameraFace(w: World): object {
       Object.assign(c(), { view: next, turned: next.turn, at: [...w.s.player.at], wheel: 1, lane: null })
       if (name !== "eyes" && name !== "behind") w.s.player.pitch = 0
     },
-    orbit(turn: number, up = 0) {
+    orbit(turn: number, up = 0, frame?: { far: number; height: number; right?: number }) {
       if (!looksOn(w) || c().view.name === "fixed") throw new Refusal(`the view "${c().view.name}" does not go around anything`, { valid: ["above", "angle", "side"], example: 'world.camera.show("angle", { at: "lamp", far: 3 })' })
       const v = c().view
-      c().view = { ...v, turn: v.turn + turn, down: clamp(v.down + up, -STEEPEST, STEEPEST) }
+      if (frame && (v.name !== "angle" || isBodiless(w) || v.on !== undefined || !(frame.far > 0))) throw new Refusal("An orbit with a height needs an angle view of the player and a positive distance")
+      c().view = { ...v, ...(frame && { far: frame.far, height: frame.height, right: frame.right ?? 0 }), turn: v.turn + turn, down: clamp(v.down + up, -STEEPEST, STEEPEST) }
       c().turned += turn
     },
     zoom(times: number, how?: { seconds?: number }) { if (!(times > 0)) throw new Refusal("a zoom is above 0: 2 shows things twice as large, and 1 ends it", { example: "world.camera.zoom(2, { seconds: 0.5 })" }); c().zoom = glide(c().zoom, times, seconds(how, 0.5), c().time) },

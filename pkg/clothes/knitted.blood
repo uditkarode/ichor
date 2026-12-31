@@ -263,7 +263,7 @@ fn Maker.left_over(m: Maker, x: Strip, part: (f32, f32), grow: f32) -> Part {
         // Along the seam runs along the edge of the piece `on`, and the other edge runs against that unless it is turned.
         if x.turned { skin.corners.push([a, a + 1, a + row]); skin.corners.push([a + 1, a + row + 1, a + row]) } else { skin.corners.push([a, a + row, a + 1]); skin.corners.push([a + 1, a + row, a + row + 1]) }
     } }
-    m.dress(x.from_.piece, skin)
+    m.dress(x.from_.piece, move skin)
 }
 
 /// The threads around the cut edge of a part of a strip: at each stitch one goes straight to the edge and comes back aslant, and at both sides they are linked.

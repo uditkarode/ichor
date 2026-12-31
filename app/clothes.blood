@@ -238,7 +238,7 @@ priv fn Closet.cut(mut c: Closet, mut s: ichor.scene.Scene, mut made: Vec<Cut>, 
             pieces.push(ichor.game.GarmentPiece { name: d.garments[n].panels[i].name.clone(), points: [(d.cuts[n][i].points[k], d.cuts[n][i].flat[k].sub(low).div(size)) for k in 0..d.cuts[n][i].flat.len()] })
         }
         let places: Vec<ichor.game.GarmentPlace> = [ichor.game.GarmentPlace { name: h.name.clone(), points: d.held(n, h.name) ?? [] } for h in d.garments[n].grips]
-        made[k].sewn.push(Sewn { file: files[which[n]].clone(), sheet, details: d.garments[n].details(laid, ichor.clothes.DISTANCES[WORN_FINE]), worn, pieces, places, fit: d.fit(n) })
+        made[k].sewn.push(Sewn { file: files[which[n]].clone(), sheet, details: d.garments[n].details(laid, WORN_SURFACE), worn, pieces, places, fit: d.fit(n) })
     }
     k
 }

@@ -150,6 +150,8 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("slides") { c.slides()? }
     if c.wants("drifts") { c.drifts()? }
     if c.wants("ball") { c.ball()? }
+    if c.wants("steady") { c.steady()? }
+    if c.wants("snag") { c.snag()? }
     if c.wants("restore") { c.restore()? }
     if c.wants("rests") { c.rests()? }
     if c.wants("drawn") { c.drawn()? }
@@ -388,8 +390,10 @@ priv fn Checks.drawn(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.S
         let size = fine.points.len()
         let out = ichor.render.SheetOut {
             positions: ichor.gpu.Gpu.new_buffer(c.dev, size * 12, .Host)?, positions_before: ichor.gpu.Gpu.new_buffer(c.dev, size * 12, .Private)?
-            vertices: ichor.gpu.Gpu.new_buffer(c.dev, size * 8, .Private)?, first: [0], first_before: [0]
+            vertices: ichor.gpu.Gpu.new_buffer(c.dev, size * 16, .Host)?, coordinates: size.to_u32(), first: [0], first_before: [0]
         }
+        let uv = std.Vec.filled(size * 2, 0.5f32.to_bits())
+        ichor.gpu.Gpu.write(out.vertices, 0, uv)
         let r = Room { dev: c.dev, sheets: ichor.render.Sheets.load(c.dev, c.shaders, cloth, out, 1, ichor.render.SheetPace {})?, cloth: move cloth }
         r.sheets.watch(true)
         r.run(1.5)?
@@ -397,12 +401,19 @@ priv fn Checks.drawn(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.S
         let hung = r.cloth.sheets[0].hung()
         let words = std.Vec.filled(size * 3, 0u32)
         ichor.gpu.Gpu.read(out.positions, 0, mut words)
-        let (off, least): (f32, f32) = (0.0, 1.0)
+        let directions = std.Vec.filled(size * 2, 0u32)
+        ichor.gpu.Gpu.read(out.vertices, 0, mut directions)
+        c.within("drawn: texture coordinates overwritten on $what", if directions == uv { 0.0 } else { 1.0 }, 0.0, 0.0)?
+        ichor.gpu.Gpu.read(out.vertices, size * 8, mut directions)
+        let (off, least, error): (f32, f32, f32) = (0.0, 1.0, 0.0)
         for i in 0..size {
+            let normal = ichor.scene.unpack_direction(directions[2 * i])
+            error = std.f32.max(error, normal.distance(hung[i].normal))
             let p = at(f32.from_bits(words[i * 3]), f32.from_bits(words[i * 3 + 1]), f32.from_bits(words[i * 3 + 2]))
             off = std.f32.max(off, p.distance(hung[i].at))
             least = std.f32.min(least, p.distance(at(0.0, 0.45, 0.0)) - 0.2)
         }
+        c.within("drawn: largest difference between drawn and expected normals of $what", error, 0.0, 0.002)?
         c.within("drawn: millimeters between where the card and the processor draw $what", off * 1000.0, 0.0, 0.02)?
         if wearer > 0 { c.within("drawn: millimeters from the ball of the nearest place of $what", least * 1000.0, 0.0, 1.5)? }
         r.close()
@@ -1034,6 +1045,77 @@ priv fn Checks.walks(mut c: Checks, path: str) needs { ichor.gpu.Gpu, std.sys.Fs
 
 /// How many sides of the first mesh that bends go through the mesh itself.
 priv fn Shot.closes(s: Shot, body: [[u32; 3]]) -> u32 { cuts(s.bent[0], body, s.bent[0], body, true) }
+
+/// A settled garment keeps its drape when the frame rate changes.
+priv fn Checks.steady(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let body = ichor.cloth.grid(0.4, 0.4, 0.025, 0)
+    let cloth = ichor.cloth.grid(0.24, 0.24, 0.015, 0)
+    for p in mut cloth.points { p.y = 0.016 }
+    // Keep the first edge under tension to exercise the fastening as well as the fabric.
+    let a = ichor.cloth.Spot { triangle: 0 }
+    let b = ichor.cloth.Spot { triangle: 0, second: 1.0 }
+    cloth.fastenings.push(ichor.cloth.Fastening { name: "snap", pairs: [(a, b)], gap: 0.008 })
+    let room = ichor.cloth.Cloth { sheets: [cloth.clone()], fabrics: [ichor.cloth.Fabric {}] }
+    room.meshes.push(ichor.cloth.SolidMesh { points: body.points.clone(), triangles: [t.points for t in body.triangles], bends: true })
+    room.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
+    let r = Room.new(c.dev, move room, c.shaders, ichor.render.SheetPace.play())?
+    defer r.close()
+    r.gravity = math.Vec3.X.scale(9.81)
+    r.sheets.wear(0, 0, false)
+    r.sheets.move_solid(0, r.bend(0, body.points, body.points)?)
+    r.run(2.0)?
+    let settled = r.points(0)
+    let drift = 0.0f32
+    for pace in [120.0f32, 90.0, 60.0, 30.0, 120.0, 20.0, 90.0] {
+        r.pace = pace
+        r.sheets.move_solid(0, r.bend(0, body.points, body.points)?)
+        r.frame()?
+        let now = r.points(0)
+        for i in 0..now.len() { drift = std.f32.max(drift, now[i].distance(settled[i])) }
+    }
+    c.within("steady: millimeters of sag", (settled[0].x - cloth.points[0].x) * 1000.0, 1.0, 75.0)?
+    c.within("steady: millimeters of drift", drift * 1000.0, 0.0, 0.25)?
+}
+
+/// A loose hem goes past the rounded end of a peg at running speed. The peg clears the
+/// wearer. It must hold cloth back locally and let it go again without losing a frame.
+priv fn Checks.snag(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let body = ichor.cloth.grid(0.4, 0.4, 0.025, 0)
+    let cloth = ichor.cloth.grid(0.24, 0.24, 0.015, 0)
+    for p in mut cloth.points { p.y = 0.020 }
+    let room = ichor.cloth.Cloth { sheets: [cloth.clone()], fabrics: [ichor.cloth.Fabric {}] }
+    room.meshes.push(ichor.cloth.SolidMesh { points: body.points.clone(), triangles: [t.points for t in body.triangles], bends: true })
+    room.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
+    room.solids.push(ichor.cloth.Solid { shape: .Ball { radius: 0.022 }, place: math.Transform.from_translation(at(0.30, 0.032, 0.0)), rough: 1.0 })
+    let (caught, free) = (0.0f32, 0.0f32)
+    // Measure against the same movement without the peg to exclude the hem's own inertia.
+    let clear: Vec<f32> = []
+    for peg in [false, true] {
+        room.solids[1].there = peg
+        let r = Room.new(c.dev, room.clone(), c.shaders, ichor.render.SheetPace.play())?
+        defer r.close()
+        r.gravity = math.Vec3.ZERO
+        r.sheets.wear(0, 0, false)
+        let before = body.points.clone()
+        for k in 0..55 {
+            let x = std.f32.clamp((k.to_f32() - 4.0) * 0.04, 0.0, 0.6)
+            let now = [p.add(math.Vec3.X.scale(x)) for p in body.points]
+            r.sheets.move_solid(0, r.bend(0, now, before)?)
+            r.frame()?
+            let points = r.points(0)
+            for i in 0..points.len() {
+                let lag = cloth.points[i].x + x - points[i].x
+                if !peg { clear.push(lag) }
+                else if k < 20 && cloth.points[i].z.abs() < 0.015 { caught = std.f32.max(caught, lag - clear[k * points.len() + i]) }
+                if k == 54 { free = std.f32.max(free, lag.abs()) }
+            }
+            before = move now
+        }
+        c.within("snag: recoveries with peg $peg", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+    }
+    c.within("snag: millimeters held back", caught * 1000.0, 5.0, 100.0)?
+    c.within("snag: millimeters left after release", free * 1000.0, 0.0, 4.0)?
+}
 
 /// Where arms that come down close on cloth, their skin goes into that of the trunk. What is caught there is not torn, keeps still for as long as they stay, and comes out on its
 /// right side when they go up again.

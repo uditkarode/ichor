@@ -131,7 +131,11 @@ Both need the pictures of the threads: `uv run tools/fabrics.py`.
 
 `./build/ichor play game=games/cloth` is a cloth and a round lamp. The left mouse button pinches the cloth and drags it, the wheel takes the hand nearer or farther, and the right button turns the view. `F` changes the fabric, `C` the color, and `R` drops the cloth anew.
 
-`./build/ichor play game=games/wardrobe` has two people in jeans, a T-shirt and a jacket of real cloth. `1`, `2` and `3` are whole outfits, `J`, `T` and `K` take a single piece off or put it on, `C` changes the color of the shirt, and `X` says whose clothes the keys change. The bodies are not in git: the figures `bare_man` and `plain` go into `games/wardrobe/assets/figures`.
+`./build/ichor play game=games/wardrobe` opens with the player in a green wool varsity jacket and charcoal jeans on the left. Still's static `varsity_jacket` model stands on the right. The player's patterns are in `games/wardrobe/assets/clothes`. Install the figure `games/wardrobe/assets/figures/bare_man` separately. Wardrobe links to Still's model files. If `games/still/assets/varsity_jacket.glb` is missing, `games/still/fetch.sh` downloads the Still asset pack.
+
+Move the mouse or right stick to orbit. Scroll to zoom. `Q` and `E` lower and raise the view, as does holding the right mouse button and moving vertically. `V` switches between a close view and full length. `R` returns to the front. The camera follows as you walk. `1`, `2` and `3` select whole outfits, `J`, `T` and `K` toggle individual pieces, and `C` changes the shirt color.
+
+For visual checks, add `dlss5=0 without=dlss5` to `play` or `serve`. This disables DLSS 5 and skips loading its Proton helper on Linux. Ordinary DLSS upscaling remains available.
 
 ### Take a photo
 
@@ -210,21 +214,22 @@ For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idl
 
 `SheetPace.play()` gives loose cloth 60 small steps per frame at 60 Hz. It searches for contact four times, with one correction when points approach too fast. Points repel neighbours across a fold. Small crossings in a pile can remain. Fitting measurements and the usual solver trials still have the longer solve with repeated corrections and zones.
 
-Each worn point keeps its place relative to a triangle of the body in the fitting pose. Tight and covered places follow that triangle. Open edges and loose parts have inertia and fall under gravity. With only clothes in the world, the card relaxes the edges around the moving body in 16 passes. Grabbing, pinning or adding loose cloth uses the small steps again with the same targets.
+Each worn point keeps its place relative to a triangle of the body in the fitting pose. Tight and covered places follow that triangle. Open edges and loose parts have inertia and fall under gravity. With only clothes in the world, the card uses eight passes when movement is small and sixteen for faster motion. Contact starts during relaxation so a catch pulls on neighboring points. Layer spacing comes from the nearby garments above and below each point. The finer drawn mesh adds folds and raised seams without increasing the number of simulated points. Grabbing, pinning or adding loose cloth uses the small steps again with the same targets.
 
 Before drawing, the card checks speeds and pattern edges. A nonfinite speed or an edge longer than 2.5 times its length in the pattern (counting at least 5 mm) restores that whole sheet to its last good frame at rest. `recoveries` counts such restores. Like the contact counts, it reaches the processor a few frames later.
 
 ```sh
-# With a game running, ask about the player or the first other person.
-./build/ichor do wears 1
+# With Wardrobe running, ask about the player.
 ./build/ichor do wears 0
 # Time the sheets pass and measure loose cloth, including its distance from a point.
 ./build/ichor do cloths seconds=1 x=0 y=0.77 z=-1.85
 
-# Run separately from the game. Turn the body through 180 degrees in one second.
+# Run separately from the game. Turn the body in the library garments through 180 degrees in one second.
 ./build/trials worn figure=games/wardrobe/assets/figures/bare_man/bare_man.gltf \
     garments=jeans,tee,jacket keep=games/wardrobe/out/drapes live=1 distance=1 \
     around=180 seconds=2.25 out=out/turn.film
+./build/trials check only=drawn
+./build/trials check only=snag
 ./build/trials check only=restore
 ./build/trials check only=press
 ```

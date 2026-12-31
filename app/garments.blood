@@ -1,8 +1,11 @@
 /// Garments as the picture has them: their drawn meshes, with a material for each thing that they are made of.
 namespace ichor
 
-/// Which of `ichor.clothes.DISTANCES` the mesh of a garment has that someone in a game wears.
-const WORN_FINE: u64 = 2
+/// Worn clothes up close. Spend the triangles on puckering and folds. The wear atlas already
+/// carries the stitches, so they need no individual tubes at this distance.
+const WORN_SURFACE: ichor.clothes.Distance = ichor.clothes.Distance {
+    most: 110_000, plain: 0.0075, edge: 0.0036, round: 3, puckers: true, stitch: 0, around: 0
+}
 
 /// Pixels across the sheet on which the pieces of a worn garment lie side by side, which is one to two meters wide.
 const WORN_WIDE: u64 = 2048
@@ -35,7 +38,10 @@ struct Hanging { meshes: Vec<u32>, dyed: Vec<(u32, ichor.scene.Material)>, sheet
 
 priv fn material_of(stuff: ichor.clothes.Stuff, atlas: ichor.clothes.Atlas, t: Trims) -> ichor.scene.Material {
     match stuff {
-        .Cloth { fabric, dye, .. } => ichor.scene.Material { threads: .Bolt { wide: atlas.size.x, high: atlas.size.y }, ..ichor.scene.cloth_material(ichor.scene.fabric_number(fabric), dye) }
+        .Cloth { fabric, dye, weave_scale, .. } => ichor.scene.Material {
+            threads: .Bolt { wide: atlas.size.x / weave_scale, high: atlas.size.y / weave_scale },
+            ..ichor.scene.cloth_material(ichor.scene.fabric_number(fabric), dye)
+        }
         .Thread { color } => ichor.scene.Material {
             base: color.scale(ichor.clothes.THREAD_GAIN), roughness: ichor.clothes.THREAD_ROUGH, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: ichor.scene.MATERIAL_METAL_ROUGH
             base_texture: t.thread_light, normal_texture: t.thread_ways

@@ -27,8 +27,9 @@ pub fn Sheet.normals(s: Sheet) -> Vec<math.Vec3> {
     [n.normalize_or_zero() for n in out]
 }
 
-/// Behind cloth that someone wears is their skin, and the solver keeps so many meters between its triangles and that. The smooth surface sinks in behind them by less.
-priv const SINKS: f32 = 0.001
+/// The solver keeps a millimeter between points and skin. Reserve part of that distance
+/// for the straight edges between points over a curved body. See `sheet_drape`.
+priv const SINKS: f32 = 0.00075
 
 /// The smooth surface at a spot: where it is, its normal, and the way of the weft in it.
 ///

@@ -1818,7 +1818,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     }
     w.plant()
     if s.cloth.sheets.len() > 0 {
-        let out = SheetOut { positions: w.positions, positions_before: w.positions_before, vertices: w.vertices, first: [w.first_blown + x for x in sheet_first], first_before: [w.before_blown + x for x in sheet_first] }
+        let out = SheetOut { positions: w.positions, positions_before: w.positions_before, vertices: w.vertices, coordinates: w.coordinates, first: [w.first_blown + x for x in sheet_first], first_before: [w.before_blown + x for x in sheet_first] }
         w.sheets.push(Sheets.load(dev, shaders, s.cloth, out, 1, SheetPace.play())?)
         w.sheets[0].watch(true)
         // Nobody is there yet, and what is only in a wardrobe is not either.

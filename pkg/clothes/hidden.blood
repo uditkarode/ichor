@@ -97,15 +97,17 @@ priv fn extent_of(places: [math.Vec2]) -> Extent {
     out
 }
 
-priv fn Extent.takes_in(r: Extent, p: math.Vec2) -> bool { p.x > r.low.x - BEFORE && p.y > r.low.y - BEFORE && p.x < r.high.x + BEFORE && p.y < r.high.y + BEFORE }
+priv fn Extent.takes_in(r: Extent, p: math.Vec2, margin: f32) -> bool { p.x > r.low.x - margin && p.y > r.low.y - margin && p.x < r.high.x + margin && p.y < r.high.y + margin }
 
 /// How far out of the smooth cloth a vertex is to be that would be `out` far out if nothing lay over its piece or below it.
 fn Maker.gives_way(m: Maker, piece: u32, at: math.Vec2, out: f32) -> f32 {
     let left: f32 = 1.0
+    // Padding starts to compress before the overlapping edge, over a distance set by its thickness.
+    let before = BEFORE + 2.0 * m.relief.grids[piece.to_u64()].padding
     for c in m.covers {
-        if c.low == piece && out > 0.0 && c.on_low.takes_in(at) {
-            left *= 1.0 - smooth_step(-BEFORE, WITHIN, m.relief.within(c.high, m.relief.up(m.garment, c, at)))
-        } else if c.high == piece && out < 0.0 && c.on_high.takes_in(at) {
+        if c.low == piece && out > 0.0 && c.on_low.takes_in(at, before) {
+            left *= 1.0 - smooth_step(-before, WITHIN, m.relief.within(c.high, m.relief.up(m.garment, c, at)))
+        } else if c.high == piece && out < 0.0 && c.on_high.takes_in(at, BEFORE) {
             let there = m.relief.within(c.low, m.relief.down(m.garment, c, at))
             if there > 0.0 { left *= 1.0 - smooth_step(INSIDE.0, INSIDE.1, m.relief.within(piece, at)) * smooth_step(0.0, 0.004, there) }
         }

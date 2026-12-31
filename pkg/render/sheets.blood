@@ -95,6 +95,8 @@ pub struct SheetOut {
     pub positions: ichor.gpu.Buffer = ichor.gpu.Buffer {}
     pub positions_before: ichor.gpu.Buffer = ichor.gpu.Buffer {}
     pub vertices: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    /// Texture coordinates before the directions in the shared vertex buffer. Trials can use directions alone.
+    pub coordinates: u32 = 0
     pub first: Vec<u32> = []
     pub first_before: Vec<u32> = []
 }
@@ -253,7 +255,7 @@ priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_
         ("SheetPoint", "points"), ("SheetRing", "rings"), ("SheetStiff", "stiff"), ("SheetTurn", "at_turn"), ("packed_float3", "eased"), ("SheetBend", "bends"), ("SheetCrease", "creases"), ("Wrap", "wraps")
         ("SheetButton", "buttons"), ("SheetClasp", "clasps"), ("SheetState", "states"), ("packed_float3", "airs"), ("packed_float3", "starts")
         ("packed_float3", "normals"), ("uint", "ties"), ("SheetPair", "pairs"), ("uint", "pair_counts"), ("SheetNode", "nodes"), ("uint", "near_shapes")
-        ("SheetHold", "holds"), ("SheetCatch", "catches"), ("SheetCling", "clings"), ("float", "coverage"), ("uint", "pulls")
+        ("SheetHold", "holds"), ("SheetCatch", "catches"), ("SheetCling", "clings"), ("packed_float2", "coverage"), ("uint", "pulls")
         ("SheetPoint", "points_from"), ("SheetStiff", "stiff_from"), ("SheetBend", "bends_from"), ("SheetCrease", "creases_from"), ("SheetButton", "buttons_from")
         ("SheetPoint", "points_next"), ("SheetStiff", "stiff_next"), ("SheetBend", "bends_next"), ("SheetCrease", "creases_next"), ("SheetButton", "buttons_next")
     ]
@@ -262,7 +264,7 @@ priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_
     b.buffer("SolidPoint", "solid_points", solid_points)
     b.buffer("packed_float3", "positions", out.positions)
     b.buffer("packed_float3", "positions_before", out.positions_before)
-    b.buffer("Vertex", "vertices", out.vertices)
+    b.directions(out.vertices, out.coordinates)
     // What the card adds up is one list of words, first for the sheets, then for the solids and the grips.
     let sums = all_.lookup("sums") ?? ichor.gpu.Buffer {}
     b.buffer("uint", "sum_words", sums)
@@ -425,7 +427,7 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
     let sum_words = sheets.len() * REACH_WORDS + solids.len() * SUM_WORDS + GRIPS + TOLD_NUMBERS + SHEET_LISTS.len()
     let count = button_words.len() / BUTTON_WORDS
     let zeroed: [(str, u64); 19] = [
-        ("coverage", n), ("plan", PLAN_WORDS), ("rests", cloth_bundles * REST_WORDS), ("leans", n * 2 * 4), ("cross_marks", n), ("cross_counts", n), ("crossed", n)
+        ("coverage", 2 * n), ("plan", PLAN_WORDS), ("rests", cloth_bundles * REST_WORDS), ("leans", n * 2 * 4), ("cross_marks", n), ("cross_counts", n), ("crossed", n)
         ("meet_counts", n), ("hear_counts", n), ("need_sums", n * 2), ("zones", n * 4)
         ("eased", l.stiff.len() / 4 * 3)
         ("clasps", count * 4), ("airs", n * 3), ("pair_counts", n * 2), ("near_shapes", n), ("holds", n * 10), ("pulls", GRIPS * 2), ("sums", sum_words)
@@ -454,7 +456,7 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
     Sheets {
         kernels: move kernels, buffers: move buffers
         solid_points: ichor.gpu.Gpu.new_buffer(dev, std.num.max(all_ - n, 1) * 24, .Zeroed)?
-        out: SheetOut { positions: out.positions, positions_before: out.positions_before, vertices: out.vertices, first: out.first.clone(), first_before: out.first_before.clone() }
+        out: out.clone()
         sheets: move sheets, solids: move solids, order: l.order.clone(), nails: move nails, holders: [Holder {} for _ in 0..GRIPS], fastened: move fastened, buttons: count
         pace, softest: l.softest, limpest: l.limpest, kept: l.kept.clone(), cloth_points: l.cloth_points, all_points: l.all_points, thickest: l.thickest, cloth_bundles: l.cloth_bundles, all_bundles: all_bundles.to_u32()
         slots: [Slot {} for _ in 0..slots], slot_words, told_words: sum_words
@@ -908,8 +910,8 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     }
     // What the card told is as old as the ring is long.
     let since = seconds * (s.slots.len() + 1).to_f32()
-    fast += moment.gravity.length() * since
-    let slack = math.Vec3.splat(0.05 + fast * since)
+    let predicted = fast + moment.gravity.length() * since
+    let slack = math.Vec3.splat(0.05 + predicted * since)
     low = low.sub(slack)
     high = high.add(slack)
     let solid_fast = s.solid_fast
@@ -959,7 +961,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     if asked.len() > 0 { ichor.gpu.Gpu.write(given.words, asked_at, asked) }
     let numbers = SheetNumbers {
         cloth_points: s.cloth_points, all_points: s.all_points, grip_count, shape_count, cloth_bundles: s.cloth_bundles, all_bundles: s.all_bundles, turn: s.pace.turn, look_turns: look, apart: s.pace.apart
-        seconds, dt: if dressed { seconds } else { dt }, find_seconds: if dressed { seconds } else { turn_seconds * FIND_TURNS.to_f32() }, look_seconds: if dressed { seconds } else { turn_seconds * look.to_f32() }, thickest: std.f32.max(s.thickest, SHEET_GAP), fastest: fast + solid_fast, low, high, moment
+        seconds, dt: if dressed { seconds } else { dt }, find_seconds: if dressed { seconds } else { turn_seconds * FIND_TURNS.to_f32() }, look_seconds: if dressed { seconds } else { turn_seconds * look.to_f32() }, thickest: std.f32.max(s.thickest, SHEET_GAP), fastest: predicted + solid_fast, low, high, moment
     }
     let b = Block.new(false)
     write_sheet_block(mut b, s.buffers, s.solid_points, s.out, numbers, given, (ichor.gpu.Buffer {}, ichor.gpu.Buffer {}, ichor.gpu.Buffer {}))
@@ -982,13 +984,16 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
         s.go(g, "sheet_plan", [0, 0, 0, 0], 1)
         ichor.gpu.Gpu.barrier(g.pass)
         s.find(mut g, cmd, dev, 0.0, 0)
-        s.go(g, "sheet_fasten", [s.side, 0, 0, 0], s.buttons.to_u32())
+        s.go(g, "sheet_fasten", [s.side, 1, 0, 0], s.buttons.to_u32())
         if s.buttons > 0 { ichor.gpu.Gpu.shader_barrier(g.pass) }
         s.go_if(g, "sheet_touch", [s.side, 0, 0, 0], STEP_GROUPS)
         ichor.gpu.Gpu.shader_barrier(g.pass)
         s.part(mut g, cmd, dev, "wear")
-        for k in 0..16 {
-            s.go(g, "sheet_wear", [s.side, k.to_u32(), 16, 0], s.cloth_points)
+        // Use measured motion for extra relaxation on turns and snags. The gravity
+        // allowance in the search bounds grows on long frames even at rest.
+        let passes = if solid_fast > 0.5 || fast > 1.5 { 16u32 } else { 8u32 }
+        for k in 0..passes {
+            s.go(g, "sheet_wear", [s.side, k, passes, 0], s.cloth_points)
             ichor.gpu.Gpu.shader_barrier(g.pass)
             s.side ^= 1
         }
@@ -1187,7 +1192,7 @@ priv fn Sheets.begin(mut s: Sheets, g: Going, asks: u32) needs { ichor.gpu.Gpu }
     s.fresh.clear()
     for l in s.sheets { if l.jump is .Some { s.go(g, "sheet_jump", [l.first, s.side, 0, 0], l.count) } }
     ichor.gpu.Gpu.shader_barrier(g.pass)
-    if s.layers_changed && s.out.first.len() > 0 && s.sheets.any(|l| l.worn && !l.away) {
+    if s.layers_changed && s.sheets.any(|l| l.worn && !l.away) {
         s.go(g, "sheet_cover", [s.side, s.sheets.len().to_u32(), 0, 0], s.cloth_points)
         ichor.gpu.Gpu.shader_barrier(g.pass)
         s.layers_changed = false

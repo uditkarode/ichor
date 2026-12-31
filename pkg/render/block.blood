@@ -80,6 +80,12 @@ pub fn Block.buffer_from(mut b: Block, kind: str, name: str, v: ichor.gpu.Buffer
     b.long(v.address + at)
 }
 
+/// `pack_vertices` puts each pair of texture coordinates before the array of normals and tangents.
+/// Both the shaders that move cloth and those that light it need the same start of that array.
+fn Block.directions(mut b: Block, vertices: ichor.gpu.Buffer, coordinates: u32) {
+    b.buffer_from("Vertex", "vertices", vertices, coordinates.to_u64() * 8)
+}
+
 /// A texture for sampling and reading.
 pub fn Block.texture(mut b: Block, name: str, t: ichor.gpu.Texture) {
     b.field("TEXTURE", name, 2)

@@ -318,23 +318,27 @@ bool open_ring(FRAME, uint i) {
     return false;
 }
 
-// On an outfit change, find which points actually lie near a higher layer on
-// the same wearer. The falloff leaves a soft boundary along openings.
+// On an outfit change, find what covers each point and how many layers are
+// beneath it. Ease the spacing out across an opening like the hem of a jacket.
 KERNEL_LINE(sheet_cover) {
     uint i = px.x, from_ = sheet_side(F, push.a);
     SheetInfo sheet = F.sheets[F.points[i].owner];
     if ((sheet.state & (SHEET_WORN | SHEET_AWAY)) != SHEET_WORN) return;
     SheetState s = F.states[from_ + i];
-    float d = 1.0f;
+    float over = 0.0f, under = 0.0f;
     for (uint j = 0u; j < push.b; j++) {
         SheetInfo other = F.sheets[j];
-        if ((other.state & (SHEET_WORN | SHEET_AWAY)) != SHEET_WORN || other.wearer != sheet.wearer || other.order <= sheet.order) continue;
+        if ((other.state & (SHEET_WORN | SHEET_AWAY)) != SHEET_WORN || other.wearer != sheet.wearer || other.order == sheet.order) continue;
+        float d = 1.0f;
         for (uint k = other.first; k < other.first + other.count; k++) {
             float3 off = way_to(s, F.states[from_ + k]);
             d = min(d, dot(off, off));
         }
+        float amount = 1.0f - smoothstep(0.020f, 0.040f, sqrt(d));
+        if (other.order > sheet.order) over = max(over, amount);
+        else under += amount;
     }
-    F.coverage[i] = 1.0f - smoothstep(0.020f, 0.040f, sqrt(d));
+    F.coverage[i] = packed_float2(over, under);
 }
 
 // Points that follow a solid get the speed that takes them along with it in this frame.
@@ -356,7 +360,7 @@ KERNEL_LINE(sheet_follow) {
         s.v = packed_float3(n / max(length(n), 1e-12f));
         s.shared = k.high;
         s.light = push.d != 0u ? 0.0f : max(open_ring(F, i) ? 1.0f : 0.0f, smoothstep(0.004f, 0.026f, k.high));
-        s.light *= 1.0f - F.coverage[i];
+        s.light *= 1.0f - F.coverage[i].x;
         F.states[3u * F.cloth_points + i] = s;
         return;
     }
@@ -1906,12 +1910,16 @@ KERNEL_LINE(sheet_take) {
 // Meters a second at which a fastening draws its two places together.
 #define CLASP_FASTEST 0.5f
 
+// Worn cloth relaxes once per frame. Keep its load, damping and fastenings
+// on the same reference step so the resting shape survives changes in frame time.
+#define WEAR_STEP (1.0f / 60.0f)
+
 // The thread between the two places of a fastening, as `SheetMeeting` has it for things that touch: `n` leads from the first place to the second, `more` is how much too long it is, and `along`
 // how fast it gets longer.
 struct SheetThread { float3 n; float more, along, heavy, alone; };
 struct ButtonStates { SheetState s[6]; };
 
-SheetThread thread_now(FRAME, SheetButton b, ButtonStates at) {
+SheetThread thread_now(float dt, SheetButton b, ButtonStates at) {
     float3 off = float3(0.0f), v = float3(0.0f), of_a = b.shares_a, of_b = b.shares_b;
     float light = 0.0f, shared = 0.0f;
     UNROLL for (uint k = 0u; k < 3u; k++) {
@@ -1926,16 +1934,16 @@ SheetThread thread_now(FRAME, SheetButton b, ButtonStates at) {
     t.n = off / max(far_, 1e-9f);
     t.more = far_ - b.gap;
     t.along = dot(v, t.n);
-    t.heavy = shared > 0.0f ? MEET_HARD / (shared * F.dt) : 0.0f;
+    t.heavy = shared > 0.0f ? MEET_HARD / (shared * dt) : 0.0f;
     t.alone = shared > 0.0f ? light / shared : 0.0f;
     return t;
 }
 
 // How fast it should get longer.
-float thread_wants(FRAME, SheetThread t) { return t.more < 0.0f ? -t.more * MEET_CLOSER / F.dt : -min(t.more * PART_SHARE / F.dt, CLASP_FASTEST); }
+float thread_wants(float dt, SheetThread t) { return t.more < 0.0f ? -t.more * MEET_CLOSER / dt : -min(t.more * PART_SHARE / dt, CLASP_FASTEST); }
 
 // What the fastenings of a point do to it in a small step. `list` is `SheetPoint.ties`, and `shared` as in `touch_force`.
-float3 tie_force(FRAME, uint from_, uint list, INOUT(float) shared) {
+float3 tie_force(FRAME, float dt, uint from_, uint list, INOUT(float) shared) {
     float3 force = float3(0.0f);
     uint first = list & 0xffffffu, count = list >> 24;
     for (uint k = 0u; k < count; k++) {
@@ -1948,10 +1956,10 @@ float3 tie_force(FRAME, uint from_, uint list, INOUT(float) shared) {
             at.s[n] = F.states[from_ + b.a[n]];
             at.s[n + 3u] = F.states[from_ + b.b[n]];
         }
-        SheetThread t = thread_now(F, b, at);
+        SheetThread t = thread_now(dt, b, at);
         float3 of_a = b.shares_a, of_b = b.shares_b;
-        float mine = corner < 3u ? of_a[corner] : -of_b[corner - 3u], pull = min(c.pull + (t.along - thread_wants(F, t)) * t.heavy, b.most);
-        if (pull > 0.0f || -t.more < 3.0f * F.dt * max(MEET_SUDDEN, t.along)) shared += abs(mine);
+        float mine = corner < 3u ? of_a[corner] : -of_b[corner - 3u], pull = min(c.pull + (t.along - thread_wants(dt, t)) * t.heavy, b.most);
+        if (pull > 0.0f || -t.more < 3.0f * dt * max(MEET_SUDDEN, t.along)) shared += abs(mine);
         force += t.n * (max(pull, 0.0f) * mine);
     }
     return force;
@@ -1959,6 +1967,7 @@ float3 tie_force(FRAME, uint from_, uint list, INOUT(float) shared) {
 
 // Buttons, zips and ties: each closed pair is a thread that holds its two places together when it is tight, until something pulls harder.
 KERNEL_LINE(sheet_fasten) {
+    float dt = push.b != 0u ? WEAR_STEP : F.dt;
     SheetButton b = F.buttons[px.x];
     SheetClasp c = F.clasps[px.x];
     uint asked = F.asked[px.x], one = F.bundle_of[b.a[0]], two = F.bundle_of[b.b[0]];
@@ -1985,11 +1994,11 @@ KERNEL_LINE(sheet_fasten) {
             wake_bundle(F, two);
         }
     }
-    SheetThread t = thread_now(F, b, at);
+    SheetThread t = thread_now(dt, b, at);
     // Between two that rest all stays as it is.
     if (c.holds != 0u && t.heavy > 0.0f) {
         // What it does beyond that in each step goes over into it bit by bit, as for things that touch.
-        c.pull = max(c.pull + (t.along - thread_wants(F, t)) * t.heavy * min(MEET_KEEPS, 2.0f * t.alone), 0.0f);
+        c.pull = max(c.pull + (t.along - thread_wants(dt, t)) * t.heavy * min(MEET_KEEPS, 2.0f * t.alone), 0.0f);
         if (t.more < 2e-3f) c.state = CLASP_CLOSED;
         if (c.pull > b.most) {
             c.pull = b.most;
@@ -2332,7 +2341,7 @@ KERNEL_LINE(sheet_move) {
     }
     force += t.lasting;
     if (t.meets != 0u) force += touch_force(F, from_, i, t.meets, first, since, shared);
-    if ((t.ties >> 24) != 0u) force += tie_force(F, from_, t.ties, shared);
+    if ((t.ties >> 24) != 0u) force += tie_force(F, dt, from_, t.ties, shared);
     s.light = t.light;
     s.shared = shared;
     v += (F.gravity + force * t.light) * dt;
@@ -2699,27 +2708,45 @@ KERNEL_LINE(sheet_wear) {
     SheetState skin = F.states[3u * F.cloth_points + i], before = F.states[2u * F.cloth_points + i], s = F.states[from_ + i];
     float dt = F.seconds;
     float3 shift = float3(0.0f);
+    bool moving = push.c > 8u;
+    bool fit = push.b + (moving ? 6u : 3u) < push.c;
     if (push.b == 0u) {
         F.hear_counts[i] = 0u;
         F.leans[2u * i].solid = F.leans[2u * i + 1u].solid = 0u;
-        float3 fly = (float3(s.v) + (F.gravity + float3(F.airs[i]) * p.air) * dt) * dt;
+        // Let loose edges settle at rest and keep momentum through a snag.
+        // Only extrapolation is capped. Contacts use the full elapsed time.
+        const float step = WEAR_STEP;
+        float carry = (moving ? 0.70f : 0.60f) * min(dt, step);
+        float3 fly = float3(s.v) * carry + (F.gravity + float3(F.airs[i]) * p.air) * (step * step);
         float3 follows = way_to(s, skin);
-        shift = mix(follows, fly, skin.light * exp(-9.0f * dt));
+        shift = mix(follows, fly, skin.light * exp(-9.0f * step));
         if ((p.ties >> 24) != 0u) {
             float shared = 0.0f;
-            float3 pull = tie_force(F, from_, p.ties, shared) * (p.light * dt * dt);
-            shift += pull * min(1.0f, CLASP_FASTEST * dt / max(length(pull), 1e-8f));
+            float3 pull = tie_force(F, step, from_, p.ties, shared) * (p.light * step * step);
+            shift += pull * min(1.0f, CLASP_FASTEST * step / max(length(pull), 1e-8f));
         }
     } else {
         float count = 0.0f;
+        bool soften = push.b + 1u == push.c && !open_ring(F, i);
+        float3 bend = float3(0.0f);
+        float weights = 0.0f;
         for (uint part = 0u; part <= (p.more >> 24); part++) {
             uint stiff = part == 0u ? i : F.cloth_points + (p.more & 0xffffffu) + part - 1u;
             RingStiff a = ring_stiff(F, ring_of(F, i, p.more, part), stiff);
             for (uint k = 0u; k < 8u; k++) {
                 if ((a.r.to[k] & RING_JOINED) == 0u) continue;
                 float2 kb = stiff_halves(a.q[k].b) * p.slope, kc = stiff_halves(a.q[k].c) * p.slope;
-                float rest = length(kc) / max(abs(kb.x * kc.y - kb.y * kc.x), 1e-9f);
+                float area = 1.0f / max(abs(kb.x * kc.y - kb.y * kc.x), 1e-9f);
+                float rest = length(kc) * area;
                 float3 way = way_to(s, F.states[from_ + (a.r.to[k] & RING_POINT)]);
+                // Cotangent weights cancel on a flat panel, even on an uneven mesh.
+                // Ease sharp kinks once per frame, leaving open edges free.
+                if (soften) {
+                    float3 next = way_to(s, F.states[from_ + (a.r.to[(k + 1u) & 7u] & RING_POINT)]);
+                    float wb = dot(kb, kb + kc) * area, wc = dot(kc, kb + kc) * area;
+                    bend += way * wb + next * wc;
+                    weights += abs(wb) + abs(wc);
+                }
                 float d = max(length(way), 1e-7f);
                 float strain = (d - rest) / d;
                 float weight = abs(strain) + 0.01f;
@@ -2728,21 +2755,26 @@ KERNEL_LINE(sheet_wear) {
             }
         }
         shift *= 0.7f / max(count, 1e-6f);
-        if (push.b + 6u < push.c) shift += way_to(s, skin) * mix(0.10f, 0.005f, skin.light);
+        if (soften) shift += bend * (0.36f / max(weights, 1e-6f));
+        if (fit) shift += way_to(s, skin) * mix(0.10f, 0.005f, skin.light);
     }
     // Limit free travel in the frame of the body, leaving room for the folds it had at fitting.
     float3 away = way_to(skin, s) + shift, n = skin.v;
     float room = 0.035f + skin.light * 0.04f;
-    if (push.b + 6u < push.c) away *= min(1.0f, room / max(length(away), 1e-8f));
-    if (push.b + 6u < push.c) away += n * max(0.0f, min(skin.shared, 0.004f) - skin.shared - dot(away, n));
+    if (fit) away *= min(1.0f, room / max(length(away), 1e-8f));
+    if (fit) away += n * max(0.0f, min(skin.shared, 0.004f) - skin.shared - dot(away, n));
     shift = way_to(before, skin) + away;
-    if (push.b + 1u == push.c) {
+    // Project before relaxing the edges, so a snag can also pull the surrounding
+    // fabric. A last, isolated correction could stretch a single edge a whole step.
+    if (fit && (F.near_shapes[i] != 0u || (F.meet_counts[i] & 0xff00u) != 0u)) {
         SheetTurn t = F.at_turn[i];
         t.meets = F.meet_counts[i];
         t.shapes = F.near_shapes[i];
         t.light = p.light;
-        float3 v = off_solids(F, i, before, t, 0.0f, 1.0f, shift / dt);
-        shift = v * dt;
+        shift = off_solids(F, i, before, t, 0.0f, 1.0f, shift / dt) * dt;
+    }
+    if (push.b + 1u == push.c) {
+        float3 v = shift / dt;
         s.v = packed_float3(v * min(1.0f, 12.0f / max(length(v), 1e-8f)));
         s.light = p.light;
         s.shared = SHARED_FIRST;
@@ -2819,7 +2851,10 @@ float3 layer_offset(FRAME, uint from_, uint i) {
     SheetState skin = F.states[3u * F.cloth_points + i];
     float3 n = skin.v;
     float height = skin.shared + dot(way_to(skin, F.states[from_ + i]), n);
-    return n * mix(max(0.005f, 0.009f - height), 0.003f - height, F.coverage[i]);
+    // Keep the order at a three-layer overlap, including where the top one ends.
+    float2 layers = F.coverage[i];
+    float base = 0.003f + layers.y * 0.009f;
+    return n * mix(max(0.005f, base + 0.007f - height), base - height, layers.x);
 }
 
 // Puts the drawn vertices where the cloth is now. `push.a` is the first of them in `wraps`, `push.b` in `positions` and `push.c` in `positions_before`, and `push.d` is
@@ -2835,10 +2870,10 @@ KERNEL_LINE(sheet_drape) {
     float3 na = F.normals[w.a], nb = F.normals[w.b], nc = F.normals[w.c], n = normalize(na * k.x + nb * k.y + nc * k.z);
     float3 far_ = k * k * float3(dot(flat_, na), dot(flat_ - b, nb), dot(flat_ - c, nc)) + 0.5f * k.x * k.y * k.z * float3(dot(b + c, na), dot(c - 2.0f * b, nb), dot(b - 2.0f * c, nc));
     float3 at = flat_ - na * far_.x - nb * far_.y - nc * far_.z;
-    // Behind worn cloth is skin, so there the surface sinks in by less than what the triangles keep from it.
+    // Leave a quarter of the contact gap for edges spanning curved skin. See Sheet.surface_at.
     SheetInfo sheet = F.sheets[F.points[w.a].owner];
     float high = dot(at - flat_, n);
-    if (sheet.wearer != 0u && high < 0.0f) at += n * (high / sqrt(1.0f + sq(high / F.least_gap)) - high);
+    if (sheet.wearer != 0u && high < 0.0f) at += n * (high / sqrt(1.0f + sq(high / (0.75f * F.least_gap))) - high);
     at += n * w.out_;
     if ((sheet.state & SHEET_WORN) != 0u) at += layer_offset(F, from_, w.a) * k.x + layer_offset(F, from_, w.b) * k.y + layer_offset(F, from_, w.c) * k.z;
     float3 weft = b * weft_shares.x + c * weft_shares.y;

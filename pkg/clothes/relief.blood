@@ -158,7 +158,7 @@ struct Area { piece: u32, border: Vec<math.Vec2>, low: math.Vec2, high: math.Vec
 struct Dent { piece: u32, at: math.Vec2, radius: f32, deep: f32 }
 
 /// A fold that was worn into a piece so often that it stays: its middle, how long and how wide it is, and which way it runs.
-@derive(Copy) struct Ridge { piece: u32, at: math.Vec2, size: math.Vec2, turn: f32, amount: f32, seed: u32 }
+@derive(Copy) struct Ridge { piece: u32, at: math.Vec2, size: math.Vec2, turn: f32, amount: f32, seed: u32, rolled: bool = false }
 
 /// How much of a crease there is as far along it as `p`, from 0 to 1, and how far beside its crest `p` is, where 1 is half of its width.
 fn Ridge.near(c: Ridge, p: math.Vec2) -> Option<(f32, f32)> {
@@ -167,6 +167,13 @@ fn Ridge.near(c: Ridge, p: math.Vec2) -> Option<(f32, f32)> {
     let (cos, sin) = (std.f32.cos(c.turn), std.f32.sin(c.turn))
     let (x, y) = ((q.x * cos + q.y * sin) / (c.size.x * 0.5), (q.y * cos - q.x * sin) / (c.size.y * 0.5))
     if x.abs() > 1.05 || y.abs() > 4.0 { return .None }
+    if c.rolled {
+        // A loose fold curves back to the flat cloth and narrows towards both ends.
+        let end = x * x
+        let along = smooth_step(1.0, 0.22, x.abs()) * (0.94 + 0.28 * wander(c.seed + 1, x * 2.1))
+        let off = y + 0.35 * wander(c.seed, x * 1.55) + 0.55 * end
+        return .Some((along, off * (1.0 + end * 0.85)))
+    }
     // It bends a little, is stronger here than there, and runs out at both ends.
     .Some((smooth_step(1.05, 0.2, x.abs()) * (0.75 + 0.4 * wander(c.seed + 1, x * 3.0)), y + 0.7 * wander(c.seed, x * 1.7) + 0.5 * x * x))
 }
@@ -178,7 +185,12 @@ const CREASED: f32 = 0.28
 @derive(Copy) struct Near { band: u32, first: u32, last: u32 }
 
 /// Cells over a piece with what is near to them.
-struct Grid { low: math.Vec2, across: u64, up: u64, near: Vec<Vec<Near>>, holes: Vec<Vec<Hole>>, ridges: Vec<Vec<u32>> }
+struct Grid {
+    low: math.Vec2, across: u64, up: u64
+    near: Vec<Vec<Near>>, holes: Vec<Vec<Hole>>, ridges: Vec<Vec<u32>>
+    rolled: bool = false
+    padding: f32 = 0.0
+}
 
 const SQUARE: f32 = 0.008
 
@@ -475,7 +487,11 @@ fn Relief.new(g: Garment) -> Relief {
     }
     for k in 0..g.wear.len() {
         let m = g.wear[k]
-        if m.what == "whiskers" { if m.at is .Spot { piece, at } { r.ridges.push(Ridge { piece, at, size: m.size, turn: m.turn, amount: m.amount, seed: 500 + k.to_u32() * 3 }) } }
+        if m.what == "whiskers" || m.what == "fold" {
+            if m.at is .Spot { piece, at } {
+                r.ridges.push(Ridge { piece, at, size: m.size, turn: m.turn, amount: m.amount, seed: 500 + k.to_u32() * 3, rolled: m.what == "fold" })
+            }
+        }
     }
     r.add_creases(g)
     r.add_rows(g)
@@ -589,12 +605,13 @@ priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
     for p in r.shapes[piece.to_u64()].border { low = low.min(p); high = high.max(p) }
     low = low.sub(math.Vec2.splat(SQUARE))
     let size = high.sub(low).scale(1.0 / SQUARE)
-    let out = Grid { low, across: size.x.to_u64() + 2, up: size.y.to_u64() + 2, near: [], holes: [], ridges: [] }
+    let padding = g.piece(piece).padding
+    let out = Grid { low, across: size.x.to_u64() + 2, up: size.y.to_u64() + 2, near: [], holes: [], ridges: [], padding }
     for _ in 0..out.across * out.up { out.near.push([]); out.holes.push([]); out.ridges.push([]) }
     for b in 0..r.bands.len() {
         let band = r.bands[b]
-        if band.piece != piece || (band.finish.rise == 0.0 && band.finish.waves == 0.0 && band.finish.loose == 0.0 && band.finish.sewing.rows == 0) { continue }
-        let reach = band.finish.wide + BESIDE
+        if band.piece != piece || (padding == 0.0 && band.finish.rise == 0.0 && band.finish.waves == 0.0 && band.finish.loose == 0.0 && band.finish.sewing.rows == 0) { continue }
+        let reach = std.f32.max(band.finish.wide + BESIDE, if padding > 0.0 { std.f32.max(0.018, 2.0 * padding) } else { 0.0 })
         for i in 0..band.line.points.len() - 1 {
             let (a, c) = (band.line.points[i], band.line.points[i + 1])
             let (from_, to) = (a.min(c).sub(math.Vec2.splat(reach)).sub(low).scale(1.0 / SQUARE), a.max(c).add(math.Vec2.splat(reach)).sub(low).scale(1.0 / SQUARE))
@@ -612,6 +629,7 @@ priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
     for k in 0..r.ridges.len() {
         let c = r.ridges[k]
         if c.piece != piece { continue }
+        if c.rolled && c.amount > 0.0 { out.rolled = true }
         let half = math.Vec2.new(std.f32.cos(c.turn), std.f32.sin(c.turn)).scale(c.size.x * 0.525)
         for y in 0..out.up { for x in 0..out.across {
             let middle = low.add(math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(SQUARE))
@@ -642,10 +660,19 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
     let h = Height { layers: 0.0, waves: 0.0, short: 0.0, dents: 0.0, off: 0.0 }
     let g = r.grids[piece.to_u64()]
     let cell = g.cell(p)
+    let seam: f32 = 1.0
+    let filling = g.padding
+    let loft = filling
     for n in g.near[cell] {
         let b = r.bands[n.band.to_u64()]
         let (s, d) = b.line.nearest(p, n.first.to_u64(), n.last.to_u64())
         let f = b.finish
+        if g.rolled && f.other is .Some { seam = std.f32.min(seam, d.abs()) }
+        if filling > 0.0 {
+            // Two padded panels meet at the same height. A cuff or an open edge pinches the filling flat.
+            let join = if f.other is .Some(side) { 0.8 * std.f32.min(filling, r.grids[side.piece.to_u64()].padding) } else { 0.0 }
+            loft = std.f32.min(loft, join + (filling - join) * smooth_step(0.0, std.f32.max(0.018, filling * 2.0), d.abs()))
+        }
         if f.rise > 0.0 && d >= -0.001 { h.layers += f.rise * smooth_step(f.wide + f.slope(), f.wide - f.slope(), d) * b.line.lasts(p, s) }
         if f.loose > 0.0 { h.off += f.loose * std.f32.pow(std.f32.max(std.f32.sin(std.f32.PI * s / b.line.long()), 0.0), 0.7) * std.f32.exp(-d * d / (GAPES * GAPES)) }
         if f.waves > 0.0 { h.waves += b.pucker(s, d) }
@@ -669,8 +696,18 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
         for i in 0..a.border.len() { far_ = std.f32.min(far_, nearest_on(a.border[i], a.border[(i + 1) % a.border.len()], p).1) }
         h.layers += a.rise * smooth_step(0.0, 0.0016, far_)
     }
+    // The relief of a roll runs out before the two sides of a seam meet.
+    h.layers += loft
     for k in g.ridges[cell] {
         let c = r.ridges[k.to_u64()]
+        if c.rolled {
+            // The steep lip doubles back on the underside. Labels and welts ride over the roll too.
+            if c.near(p) is .Some((along, off)) {
+                let lip = if off < 0.0 { 2.9 } else { 0.95 }
+                h.layers += smooth_step(0.002, 0.016, seam) * c.size.y * 0.38 * c.amount * along * std.f32.exp(-off * off * lip)
+            }
+            continue
+        }
         // The cloth beside a crease lies a little lower than all around.
         if c.near(p) is .Some((along, off)) { h.waves += CREASED * c.size.y * c.amount * along * (std.f32.exp(-off * off * 1.1) - 0.35 * std.f32.exp(-(off + 2.0) * (off + 2.0) * 0.9)) }
     }

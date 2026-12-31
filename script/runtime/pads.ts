@@ -4,7 +4,7 @@
  */
 import { isButton } from "./buttons.js"
 import type { Button, Device, Make } from "./buttons.js"
-import { hasPointer, isBodiless, looksOn } from "./camera.js"
+import { hasOrbitInput, hasPointer, isBodiless, looksOn } from "./camera.js"
 import type { Screens } from "./screens.js"
 import { ownKeys, settings } from "./settings.js"
 import { aim, isOnTarget } from "./shots.js"
@@ -135,7 +135,7 @@ export function takePad(w: World, screens: Screens, i: Input): void {
     }
     for (const [b, to] of [["pad_up", -1], ["pad_down", 1]] as const) if (down.includes(b) && !taken.includes(b)) i.wheel = (i.wheel ?? 0) + to * WHEELS * i.dt
   }
-  if (looksOn(w) || (!right[0] && !right[1])) return
+  if ((looksOn(w) && !hasOrbitInput(w)) || (!right[0] && !right[1])) return
   const [x, y] = curved(right), { stick_speed: speed, invert_stick } = known.face
   const slow = (down.includes("left_trigger") ? CAREFUL : 1) * (isTracked(w) ? STICKY : 1) * speed * i.dt
   i.yaw += x * ASIDE * slow

@@ -205,6 +205,81 @@ test "indigo wears by its measured colors, a new dye is a plain color, and what 
     }
 }
 
+test "thread spacing applies only to the main fabric and leaves the sheet and its pattern coordinates alone" {
+    let file = tube(", \"weave_scale\": 0.5").replace("\"back\": {", "\"back\": {\"fabric\": \"rib\", ")
+    let read = read_garment(file)
+    assert read.faults == []
+    assert faults_of(file.replace("\"weave_scale\": 0.5", "\"weave_scale\": 0")) == ["weave_scale"]
+    let g = read.garment
+    let laid = laid_out(g, 0.04)
+    let plain = g.clone()
+    plain.weave_scale = 1.0
+    provide { std.tasks.PoolTasks } {
+        let a = plain.details(laid, DISTANCES[3])
+        let b = g.details(laid, DISTANCES[3])
+        assert a.parts.len() == b.parts.len() && b.parts.len() == 2
+        for i in 0..b.parts.len() {
+            assert b.parts[i].stuff is .Cloth { fabric, weave_scale, .. } && weave_scale == (if fabric == "denim" { 0.5 } else { 1.0 })
+            assert a.parts[i].uv == b.parts[i].uv && a.parts[i].indices == b.parts[i].indices
+        }
+    }
+}
+
+test "a padded panel flattens at its seams and the lip of a fold shades the cloth beneath" {
+    let file = tube(", \"wear\": [{\"what\": \"fold\", \"panel\": \"front\", \"at\": [20, 20], \"size\": [16, 4], \"amount\": 1}]")
+        .replace("\"front\": {", "\"front\": {\"padding\": 0.012, ")
+    let read = read_garment(file)
+    assert read.faults == []
+    let g = read.garment
+    let r = Relief.new(g)
+    let top = math.Vec2.new(0.20, 0.20)
+    let lip = math.Vec2.new(0.20, 0.181)
+    assert r.height(0, top).layers > 0.025
+    assert (r.height(0, math.Vec2.new(0.32, 0.20)).layers - 0.012).abs() < 1.0e-5
+    assert r.height(0, math.Vec2.new(0.0, 0.20)).layers < 0.004
+    let indices = g.mark_indices()
+    assert g.wear_at(r, indices, 0, g.panels[0], top, top, Fold {}).1 > 0.98
+    assert g.wear_at(r, indices, 0, g.panels[0], lip, lip, Fold {}).1 < 0.8
+    assert g.wear_at(r, indices, 1, g.panels[1], lip, lip, Fold {}).1 == 1.0
+    for size in ["[16, 0]", "[2, 4]", "[16, 13]"] { assert faults_of(file.replace("[16, 4]", size)) == ["wear[0].size"] }
+    assert faults_of(file.replace("\"at\": [20, 20], \"size\": [16, 4]", "\"edge\": 1, \"size\": 2")) == ["wear[0]"]
+    assert faults_of(file.replace("0.012", "-0.02")) == ["pattern.panels.front.padding"]
+}
+
+test "the hollows of a roll follow the panel through a change of dye and leave a plain piece alone" {
+    provide { std.tasks.PoolTasks } {
+        let g = read_garment(tube(", \"wear\": [{\"what\": \"fold\", \"panel\": \"front\", \"at\": [20, 32], \"size\": [24, 6], \"turn\": 45, \"amount\": 1}]")).garment
+        let w = g.worn(Folds {}, 256)
+        assert w.visibility.len() == w.gone.len() && w.visibility.len() == w.width * w.height
+        let other = g.dyed(math.Vec3.new(0.04, 0.18, 0.02))
+        let dark = other.painted(w)
+        let plain = other.painted(Wear { visibility: [], ..w.clone() })
+        let count: u64 = 0
+        for i in 0..w.visibility.len() {
+            if w.visibility[i] < 230 {
+                assert w.of[i] == 0 && dark.rgb[i * 3 + 1] < plain.rgb[i * 3 + 1]
+                count += 1
+            }
+        }
+        assert count > 8
+    }
+}
+
+test "flecks are local to the base dye and need no fold" {
+    let file = tube(", \"wash\": {\"flecks\": 0.25}").replace("\"back\": {", "\"back\": {\"dye\": \"#242424\", ")
+    let g = read_garment(file).garment
+    let r = Relief.new(g)
+    assert g.is_worn() && !r.grids[0].rolled
+    assert faults_of(file.replace("0.25", "1.2")) == ["wash.flecks"]
+    let seen = false
+    for i in 0..256u32 {
+        let p = math.Vec2.new(0.04 + i.to_f32() * 0.001, 0.2)
+        if g.gone_at(r, 0, g.panels[0], p, p, Fold {}) > 0.05 { seen = true }
+        assert g.gone_at(r, 1, g.panels[1], p, p, Fold {}) < 0.02
+    }
+    assert seen
+}
+
 test "wear that can't be drawn as the file says is refused" {
     let wear: fn(str) -> str = { of => ", \"wear\": [$of]" }
     let faults: fn(str) -> Vec<Fault> = { text => read_garment(tube(text)).faults }

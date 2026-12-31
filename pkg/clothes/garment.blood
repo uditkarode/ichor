@@ -54,7 +54,7 @@ pub const STUFFS: [str; 10] = ["copper", "brass", "steel", "nickel", "gunmetal",
 pub const FACES: [str; 4] = ["ringed", "dished", "two holes", "four holes"]
 /// What can have any color, so that the file has to say which.
 priv const COLORLESS: [str; 2] = ["plastic", "cloth"]
-pub const WORN: [str; 4] = ["fade", "whiskers", "fray", "crease"]
+pub const WORN: [str; 5] = ["fade", "whiskers", "fray", "crease", "fold"]
 
 /// Something in a file that is missing or wrong: its place, such as `pattern.panels.front.edges[2]`, why, and what would be right.
 @derive(Show, std.Eq) pub struct Fault { pub at: str, pub why: str, pub right: str = "" }
@@ -92,6 +92,8 @@ pub struct Panel {
     /// The way of the warp on it.
     pub warp: math.Vec2 = math.Vec2 { x: 0.0, y: 1.0 }
     pub layers: u32 = 1
+    /// How thick the filling under the outer cloth is away from seams, in meters.
+    pub padding: f32 = 0.0
     /// Whether a second piece of the same shape and cloth lies on its inside, with its outside out, as in a collar or the flap of a pocket. A hem of it is
     /// where both are sewn together and turned, with as much cloth between them as the hem folds.
     pub faced: bool = false
@@ -184,9 +186,10 @@ pub struct Handle { pub name: str, pub at: Hold, pub from_: f32 = 0.0, pub to: f
 /// in from there it goes.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
 
-/// How much of the dye is washed out of all of it, how much more on what stands out, and how strong the small creases are that washing, folding and sitting
-/// left in it, all from 0 to 1.
-@derive(Copy) pub struct Wash { pub fade: f32 = 0.0, pub uneven: f32 = 0.0, pub creased: f32 = 0.0 }
+/// Overall dye loss, extra wear on raised cloth, strength of creases and dye loss from small tufts of fibre, all from 0 to 1.
+@derive(Copy) pub struct Wash { pub fade: f32 = 0.0, pub uneven: f32 = 0.0, pub creased: f32 = 0.0, pub flecks: f32 = 0.0 }
+
+fn Wash.fades(w: Wash) -> bool { w.fade > 0.0 || w.uneven > 0.0 || w.flecks > 0.0 }
 
 pub struct Garment {
     /// What its file is called.
@@ -201,6 +204,8 @@ pub struct Garment {
     /// Whether others can be tucked into its upper end.
     pub takes_in: bool = false
     pub fabric: str = ""
+    /// Spacing of the visible threads relative to the sample of the main fabric.
+    pub weave_scale: f32 = 1.0
     /// The color of the dye, as light and not as in pictures.
     pub dye: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     /// Whether the dye is indigo, whose color was measured from new to washed out.
@@ -377,8 +382,8 @@ pub struct Reading { pub garment: Garment, pub faults: Vec<Fault>, pub numbers: 
 /// Where each seam and so on of a garment is in the lists of its file, since those that are wrong are left out.
 pub struct Numbers { pub seams: Vec<u64> = [], pub hems: Vec<u64> = [], pub creases: Vec<u64> = [], pub tacks: Vec<u64> = [], pub fastenings: Vec<u64> = [] }
 
-priv const TOP: [str; 25] = [
-    "ichor", "title", "source", "license", "order", "tucked", "takes_in", "fabric", "dye", "wash", "made_for", "ease", "pattern", "sits", "sewing", "hems", "creases", "patches", "tacks", "fastenings", "grips", "wear"
+priv const TOP: [str; 26] = [
+    "ichor", "title", "source", "license", "order", "tucked", "takes_in", "fabric", "weave_scale", "dye", "wash", "made_for", "ease", "pattern", "sits", "sewing", "hems", "creases", "patches", "tacks", "fastenings", "grips", "wear"
     // What the files of GarmentCode have beside their pattern.
     "properties", "parameters", "parameter_order"
 ]
@@ -765,11 +770,12 @@ priv fn Reader.pattern(mut r: Reader, v: std.json.Value, mut g: Garment) -> Know
         if !is_plain(keys[i]) { r.wrong(at, "the name has other signs than letters, digits, _ and -", "a name such as front_left") }
         if known.names.contains(keys[i]) { r.wrong(at, "there are two of that name", "a name of its own for each piece") }
         let p = Panel { name: keys[i].clone(), fabric: g.fabric.clone(), dye: g.dye, indigo: g.indigo }
-        if r.object(values[i], at, ["vertices", "edges", "warp", "layers", "faced", "fabric", "dye", "around", "side", "up", "under", "open", "translation", "rotation", "label"]) {
+        if r.object(values[i], at, ["vertices", "edges", "warp", "layers", "padding", "faced", "fabric", "dye", "around", "side", "up", "under", "open", "translation", "rotation", "label"]) {
             r.outline(values[i], at, known.unit, whole, mut p)
             p.warp = r.way(values[i], at, "warp")
             p.up = r.way(values[i], at, "up")
             p.layers = r.count(values[i], at, "layers", 1, 8, .Some(1))
+            p.padding = r.number(values[i], at, "padding", 0.0, 0.04, .Some(0.0)).to_f32()
             p.faced = r.flag(values[i], at, "faced", false)
             if p.faced && p.layers < 2 { r.wrong("$at.layers", "it is ${p.layers}, and a faced piece is at least two layers thick", "\"layers\": 2 or more") }
             p.fabric = r.fabric(values[i], at, .Some(g.fabric.clone()))
@@ -989,6 +995,12 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
             math.Vec2.new(0.0, r.number(list[i], at, "size", 0.0, 1.0e4, .Some(0.0)).to_f32())
         }
         let on = match h { .Spot { piece, .. } => piece, .Along { side } => side.piece }
+        if what == "fold" {
+            if h is .Along { .. } { r.wrong(at, "a fold needs a center", "at with [x, y] on the piece") }
+            else if size.x <= 0.0 || size.y <= 0.0 || size.y > size.x || size.y * known.unit > 0.12 {
+                r.wrong("$at.size", "a fold needs a positive length and width", "[length, width] with width at most the length and at most 12 cm")
+            }
+        }
         if g.piece(on).fabric == "leather" { r.wrong(at, "${g.piece(on).name} is of leather, on which no worn places are drawn yet", "a piece of another fabric") }
         g.wear.push(Mark { what, at: h, size: size.scale(known.unit), turn, amount })
     }
@@ -996,7 +1008,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
 
 /// Tells which dyes can't fade as the file says.
 priv fn Reader.fading(mut r: Reader, g: Garment) {
-    let washed = g.wash.fade > 0.0 || g.wash.uneven > 0.0
+    let washed = g.wash.fades()
     let pieces = [i.to_u32() for i in 0..g.pieces()]
     if washed && pieces.len() > 0 && pieces.all(|i| g.piece(i).fabric == "leather") { r.wrong("wash", "all of it is of leather, whose dye isn't washed out", "fade and uneven left out") }
     for i in pieces {
@@ -1037,6 +1049,7 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
     g.tucked = r.flag(v, "", "tucked", false)
     g.takes_in = r.flag(v, "", "takes_in", false)
     g.fabric = r.fabric(v, "", .None)
+    g.weave_scale = r.number(v, "", "weave_scale", 0.25, 4.0, .Some(1.0)).to_f32()
     if v.get_view("dye") is .None { r.wrong("dye", "it is missing", DYE) }
     if r.dye(v, "") is .Some(d) { g.dye = d.0; g.indigo = d.1 }
 }
@@ -1054,7 +1067,14 @@ pub fn read_garment(text: str) -> Reading {
     g.digest = NOTHING_DIGESTED
     for b in std.bytes.of_str(text) { g.digest = digested(g.digest, b.to_u64()) }
     r.head(v, mut g)
-    if v.get_view("wash") is .Some(w) { if r.object(w, "wash", ["fade", "uneven", "creased"]) { g.wash = Wash { fade: r.number(w, "wash", "fade", 0.0, 1.0, .Some(0.0)).to_f32(), uneven: r.number(w, "wash", "uneven", 0.0, 1.0, .Some(0.0)).to_f32(), creased: r.number(w, "wash", "creased", 0.0, 1.0, .Some(0.0)).to_f32() } } }
+    if v.get_view("wash") is .Some(w) { if r.object(w, "wash", ["fade", "uneven", "creased", "flecks"]) {
+        g.wash = Wash {
+            fade: r.number(w, "wash", "fade", 0.0, 1.0, .Some(0.0)).to_f32(),
+            uneven: r.number(w, "wash", "uneven", 0.0, 1.0, .Some(0.0)).to_f32(),
+            creased: r.number(w, "wash", "creased", 0.0, 1.0, .Some(0.0)).to_f32(),
+            flecks: r.number(w, "wash", "flecks", 0.0, 1.0, .Some(0.0)).to_f32()
+        }
+    } }
     g.made_for = r.measures(v, "made_for", 0.01, 4.0, "the measures of the body that the pieces are cut for, in meters, such as {\"waist\": 0.84, \"hips\": 1.00}")
     g.ease = r.measures(v, "ease", -0.5, 2.0, "how many meters wider than the body the garment is, such as {\"waist\": 0.01, \"hips\": 0.06}")
     let known = r.pattern(v, mut g)

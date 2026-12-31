@@ -203,7 +203,7 @@ declare module "ichor" {
      * how many meters above the player's feet, 2.35 by default, or before them in "side". false cuts nothing off.
      */
     camera_cut?: number | false
-    /** Whether the mouse is a pointer over the world, in all views but "eyes" and "behind". By default it is in "above" and "angle". */
+    /** Whether the mouse is a pointer over the world, in all views but "eyes" and "behind". By default it is in "above" and "angle". Set it to false in "angle" to read relative movement from `world.camera.input`. */
     pointer?: boolean
     /** Whether the player walks to where one clicks, and uses the thing that one clicks on. false by default. */
     click_to_walk?: boolean
@@ -1120,6 +1120,8 @@ declare module "ichor" {
    */
   export interface Camera {
     readonly view: View
+    /** With `view: "angle", pointer: false`, degrees the mouse or right stick looked right and up this tick, and wheel travel (negative for nearer). Otherwise null. */
+    readonly input: { readonly right: number; readonly up: number; readonly wheel: number } | null
     /** The way that it looks in the views from outside, in degrees. */
     readonly turn: number
     /** How many degrees it looks down there, and from how many meters away. */
@@ -1134,8 +1136,9 @@ declare module "ichor" {
     /**
      * Turns such a view around what it looks at by so many degrees, clockwise and up over it, at once and without a cut. For a mouse in a `tick`:
      * `if (player.isDown("turn") && world.pointer) world.camera.orbit(-world.pointer.moved[0] * 220, world.pointer.moved[1] * 90)`
+     * In an angle view of the player, `frame` sets the distance, height above their feet and optional offset to camera right in meters. Walls shorten the distance.
      */
-    orbit(turn: number, up?: number): void
+    orbit(turn: number, up?: number, frame?: { readonly far: number; readonly height: number; readonly right?: number }): void
     /** 2 shows everything twice as large, and 1 ends it. */
     zoom(times: number, how?: { readonly seconds?: number }): void
     /** 1 is a door that slams near by, and 3 an explosion. It fades by itself. */
