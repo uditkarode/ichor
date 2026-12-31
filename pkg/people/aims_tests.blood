@@ -390,3 +390,19 @@ test "an authored gesture keeps the hand and head together when the camera looks
     let told = after_a_second(c, State { act: .Some(Act { to: .Some(target), ..action }), ..state }).bones(c).0
     assert hat(told, k.body.head).distance(hat(left, k.body.head)) > 0.01
 }
+
+test "restoring an earlier pose has no hand motion left from an interrupted gesture" {
+    let c = cast_in(1.0)?
+    let state = State { at: math.Vec3.ZERO, heading: 0.0, act: .Some(Act { deed: .Clap, since: 0.6, seconds: 1.0 }) }
+    let a = after_a_second(c, state)
+    let earlier = State { act: .Some(Act { deed: .HandsUp, since: 0.4, seconds: 1.0 }), placed: true, ..state }
+    let b = after_a_second(c, State { act: .None, ..state })
+    let old = hand_of(a, c, "rightHand")
+    a.now = earlier
+    b.now = earlier
+    let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+    let _ = b.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+    let hand = hand_of(b, c, "rightHand")
+    assert hand.distance(old) > 0.1
+    assert hand_of(a, c, "rightHand").distance(hand) < 0.01
+}

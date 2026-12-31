@@ -143,7 +143,11 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
     let same = match (a.acted, act) { (.Some(x), .Some(y)) => x.deed == y.deed && x.clip == y.clip && y.since >= x.since, (.None, .None) => true, _ => false }
     let unfinished = if a.acted is .Some(x) { x.since < x.seconds - 0.1 || x.deed.is_seat() } else { false }
     let sits_down = if act is .Some(x) { x.deed.is_seat() } else { false }
-    if !same && (unfinished || sits_down) && a.before.len() > 0 {
+    // A placement, including a restored save, has no motion from the old pose.
+    if a.placed {
+        a.left_since = CHANGES * 2.0
+        a.arms_since = CHANGES
+    } else if !same && (unfinished || sits_down) && a.before.len() > 0 {
         a.leaving = [p for p in a.before]
         a.hang.leaving = a.hang.before
         a.left_since = 0.0
