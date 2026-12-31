@@ -133,7 +133,7 @@ priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fail
                 ichor.scene.BadFile { why, .. } => { bad = why; Vec<ichor.scene.Movement>.new() }
                 _ => ?
             }
-            if bad == "" && moves.len() != 1 { bad = "it has ${moves.len()} clips, and a clip of a game is one in a file of its name" }
+            if bad == "" { bad = clip_fault(moves) }
             if bad != "" { j.field_str("why", bad) } else {
                 j.field_f64("seconds", std.f64.round(moves[0].clip.seconds.to_f64() * 100.0) / 100.0)
                 j.field_bool("loops", moves[0].clip.loops)
@@ -144,6 +144,20 @@ priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fail
         }
     }
     j.end_object()
+}
+
+/// `add clip` writes an action for both skeletons. They share one clock in
+/// the game, though stride lengths and foot contacts can differ.
+priv fn clip_fault(moves: [ichor.scene.Movement]) -> str {
+    if moves.len() == 1 { return "" }
+    if moves.len() != 2 || moves[0].clip.name != moves[1].clip.name
+        || moves[0].is_for(moves[1].whose) || moves[1].is_for(moves[0].whose) {
+        return "a game clip needs one movement, or one per skeleton with the same name"
+    }
+    if moves[0].clip.seconds != moves[1].clip.seconds || moves[0].clip.loops != moves[1].clip.loops || moves[0].way != moves[1].way {
+        return "both versions of a game clip must agree on length, looping and way"
+    }
+    ""
 }
 
 /// What the figures look like, which can wear garments and what is wrong with those that can't be read.
@@ -362,7 +376,19 @@ test "the movements in the folder of a game have a name, a length and a speed" {
     for x in [0.0f32, 1.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] { b.push_u32_le(x.to_bits()) }
     std.sys.Fs.make_dir_all("g/assets/clips")?
     std.sys.Fs.write("g/assets/clips/wade.bin", b.view_of().to_vec())?
-    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("{\"buffers\":[{\"uri\":\"wade.bin\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"byteLength\":32}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"min\":[0],\"max\":[1.5]},{\"bufferView\":1,\"componentType\":5126,\"count\":2}],\"nodes\":[{\"name\":\"Root\"}],\"animations\":[{\"name\":\"m_wade\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"rotation\"}}],\"samplers\":[{\"input\":0,\"output\":1}],\"extras\":{\"for\":\"all\",\"does\":\"wades\",\"speed\":0.5,\"loops\":false,\"lead\":0.2,\"way\":\"walks\",\"contacts\":{\"left\":[],\"right\":[]}}}]}"))?
-    assert library_of("e", "g")?.contains("\"clips\":{\"wade\":{\"seconds\":1.5,\"loops\":false,\"speed\":0.5,\"way\":\"walks\"}}")
+    let header = "{\"buffers\":[{\"uri\":\"wade.bin\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"byteLength\":32}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"min\":[0],\"max\":[1.5]},{\"bufferView\":1,\"componentType\":5126,\"count\":2}],\"nodes\":[{\"name\":\"Root\"}],\"animations\":["
+    let clip = "{\"name\":\"wade\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"rotation\"}}],\"samplers\":[{\"input\":0,\"output\":1}],\"extras\":{\"for\":\"all\",\"does\":\"wades\",\"speed\":0.5,\"loops\":false,\"lead\":0.2,\"way\":\"walks\",\"contacts\":{\"left\":[],\"right\":[]}}}"
+    let facts = "\"clips\":{\"wade\":{\"seconds\":1.5,\"loops\":false,\"speed\":0.5,\"way\":\"walks\"}}"
+    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("$header$clip]}"))?
+    assert library_of("e", "g")?.contains(facts)
+    let man = clip.replace("all", "man")
+    let woman = clip.replace("all", "woman")
+    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("$header$man,$woman]}"))?
+    assert library_of("e", "g")?.contains(facts)
+    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("$header$man,$man]}"))?
+    assert library_of("e", "g")?.contains("one per skeleton")
+    let looped = woman.replace("false", "true")
+    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("$header$man,$looped]}"))?
+    assert library_of("e", "g")?.contains("agree on length")
     assert library_of("e", "h")?.contains("\"clips\":{}")
 } }
