@@ -200,7 +200,7 @@ pub fn Cloth.taken(c: Cloth, g: ClothGrip) -> (Vec<u32>, f32) {
 }
 
 /// The points that a grip holds which takes what is nearest to a place.
-priv fn Cloth.held_near(c: Cloth, to: math.Vec3) -> Vec<u32> {
+pub fn Cloth.held_near(c: Cloth, to: math.Vec3) -> Vec<u32> {
     if c.weave.garment == "" {
         let near = c.nearest(to)
         return c.held_at(near, near)

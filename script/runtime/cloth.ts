@@ -232,7 +232,7 @@ function goesOn(was: GripState["by"], by: GripState["by"]): boolean {
  * Lets something take hold of a cloth, or goes on with a grip that has this name already. `t` is the cloth, or nothing for the one
  * that a line meets first. Returns the cloth.
  */
-export function grip(w: World, t: ThingState | null, name: string, how: GripDef): ThingState | null {
+export function grip(w: World, t: ThingState | null, name: string, how: GripDef, contact = false): ThingState | null {
   if (t && !t.cloth) throw new Refusal(`${t.name} is no cloth, and only a cloth can be gripped`, { example: EXAMPLE })
   if (t?.gone) return null
   if (t?.holder) throw new Refusal(`${t.holder} wears ${t.name}, and what someone wears is not gripped`, { example: `${t.holder}.wear([])` })
@@ -241,6 +241,7 @@ export function grip(w: World, t: ThingState | null, name: string, how: GripDef)
   const shift: V3 = how.shift ? [...how.shift] : was?.shift ?? [0, 0, 0], nearer = (was?.nearer ?? 0) + (how.nearer ?? 0)
   const strength = how.strength ?? was?.strength ?? (by === "pointer" || (by && "bone" in by && by.bone) ? PINCH : null)
   const line = lineOfGrip(w, by), at = how.at
+  if (contact && t && at === undefined) return takeHold(w, name, of, t, { part: null, near: null }, { by, shift, strength, nearer })
   const place = (c: ThingState): Pick<GripState, "part" | "place" | "near"> => (at === undefined || isPoint(at) ? { part: null, near: isPoint(at) ? [...at] : null } : { ...partOf(clothOf(w, c)!, at, w.files.garments), near: null })
   if (was) {
     const cloth = t ?? (was.cloth === null ? null : w.thing(was.cloth)), now = at === undefined || !cloth ? was : place(cloth)
@@ -282,6 +283,7 @@ export function lay(w: World, t: ThingState): void {
 /** Whether a grip of a saved game can go on: its cloth still has the part or the place that it is at. */
 export function stillHeld(files: Files, cloths: readonly ThingState[], g: GripState): boolean {
   const model = files.kinds.get(cloths.find(t => t.name === g.cloth)?.kind ?? "")?.model
+  if (g.part === null && g.place === undefined && g.by && typeof g.by === "object" && "bone" in g.by && g.by.bone) return isCloth(model)
   return g.near !== null || (isGarment(model) ? g.place !== undefined && !!files.garments[model.garment]?.grips?.includes(g.place) : g.place === undefined)
 }
 

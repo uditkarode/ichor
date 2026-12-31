@@ -97,9 +97,10 @@ priv fn Session.hang_again(mut s: Session, i: u64) fails { ichor.motion.MotionEr
     let held: Vec<(Vec<u32>, math.Vec3)> = []
     for g in s.plays[0].stage.cloth_grips {
         if g.cloth != c.thing || !g.holds || g.stays() || g.eye.len() == 3 || s.plays[0].clasped.any(|x| x.id == g.id) { continue }
-        let points = c.taken(g).0
-        if points.len() == 0 { continue }
-        if s.holder_of(g)? is .Some(to) { held.push((points, to.translation)) }
+        if s.holder_of(g)? is .Some(to) {
+            let points = grip_points(c, g, .Some(to)).0
+            if points.len() > 0 { held.push((points, to.translation)) }
+        }
     }
     if held.len() > 0 { s.plays[0].stage.cloths[i].hang_at(held) }
 }
@@ -177,17 +178,26 @@ priv fn Session.clasp(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.moti
     s.plays[0].stage.cloth_grasps = grasps
 }
 
+/// An animation can reach for the fabric at the hand itself. The normal
+/// distance check still applies and the same points stay held after contact.
+priv fn grip_points(c: ichor.game.Cloth, g: ichor.game.ClothGrip, to: Option<math.Transform>) -> (Vec<u32>, f32) {
+    if g.person is .Some(_) && g.part.len() == 0 && g.near.len() == 0 && g.place == "" {
+        if to is .Some(hand) { return (c.held_near(hand.translation), 0.0) }
+    }
+    c.taken(g)
+}
+
 /// Takes hold of the cloth with a grip that is near enough to its place there, with every point where it is. Otherwise tells how many meters are left, as
 /// far as there is such a place.
 priv fn Session.take_hold(mut s: Session, g: ichor.game.ClothGrip, to: Option<math.Transform>) -> (Option<u32>, Option<f32>) needs { ichor.gpu.Gpu } {
     let strength = if g.strength is .Some(n) { n.to_f32() } else { std.f32.INFINITY }
-    if g.part.len() == 0 && g.near.len() == 0 && g.place == "" {
+    if g.eye.len() == 3 && g.part.len() == 0 && g.near.len() == 0 && g.place == "" {
         let .Some(place) = to else { return (.None, .None) }
         return (s.r.world.sheets[0].grip(ichor.cloth.Grip { hold: .Ray { from_: vec_of(g.eye), way: vec_of(g.way) }, place, strength }), .Some(0.0))
     }
     let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { return (.None, .None) }
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
-    let (points, beside) = c.taken(g)
+    let (points, beside) = grip_points(c, g, to)
     if points.len() == 0 { return (.None, .None) }
     let off = beside
     if beside <= ichor.game.TAKES_WITHIN { if to is .Some(place) { off = if g.eye.len() == 3 { c.gap_beside(points, vec_of(g.eye), vec_of(g.way)) } else { c.gap(points, place.translation) } } }

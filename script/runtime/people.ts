@@ -35,6 +35,7 @@ export interface TaskState {
   what: string | null
   place: { at: V3; turn: Q4 } | null
   gesture: string | null
+  cloth?: ActState["cloth"]
   /** The corners that are left, and when they were worked out. */
   way: V3[] | null
   planned: number
@@ -645,7 +646,7 @@ function work(w: World, p: PersonState, dt: number): void {
       }
       t.step = 1
       const body = bodyOf(w, p)
-      startAct(w, p, t.gesture!, { to: t.to, about: t.who, seconds: t.distance || (body ? actOf(body, t.gesture!) : secondsOf(w, t.gesture!)) })
+      startAct(w, p, t.gesture!, { to: t.to, about: t.who, seconds: t.distance || (body ? actOf(body, t.gesture!) : secondsOf(w, t.gesture!)), cloth: t.cloth })
       if (body && CALLS.has(t.gesture!)) w.emit(t.gesture!, w.eyes(p), {}, p.name)
       return
     }

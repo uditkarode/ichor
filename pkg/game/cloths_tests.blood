@@ -63,6 +63,23 @@ priv fn told(from_: str, to: str, play: str) -> str needs { ichor.scene.Fbx, ich
     tried([("kinds/shawl.ts", shawl), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", PARLOR), ("tests/cloth.ts", draped(play))])?
 }
 
+test "a player's gesture can pick up and release loose fabric" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let actions = """
+            player.act("wave", { seconds: 1, cloth: [
+              { time: 0, thing: "shawl", grip: "edge", at: "top_left", bone: "right_hand" },
+              { time: 1, thing: "shawl", release: "edge" }
+            ] })
+            bot.wait(0.1)
+            expect(shawl.grips["edge"]?.holds === true, "held from the first frame")
+            bot.wait(1)
+            expect(!shawl.grips["edge"], "released at the end of the gesture")
+            """
+        says(parlor(actions)?, "\"ok\":true,\"passed\":1")
+        says(parlor("    player.act(\"wave\", { seconds: 1, cloth: [{ time: 1, thing: \"shawl\", release: \"edge\" }, { time: 0.1, thing: \"shawl\", grip: \"edge\" }] })")?, "cloth cues must run in order")
+    }
+}
+
 test "what a cloth can't have is told with what would fit" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         says(told("", "", "    shawl.pieces_off(player)")?, "shawl is no garment")

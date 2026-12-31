@@ -6,7 +6,8 @@
  * cloth that someone wears.
  */
 import { host } from "./host.js"
-import { fastenedIn, isGarment, loosen } from "./cloth.js"
+import { fastenedIn, grip, isGarment, loosen, release } from "./cloth.js"
+import type { GripDef } from "./cloth.js"
 import type { Files, OutfitDef, WardrobeDef, WearDef } from "./defs.js"
 import { Refusal, unknown } from "./refusal.js"
 import type { Library } from "./library.js"
@@ -193,6 +194,43 @@ export function putOn(w: World, p: PersonState, list: readonly WearDef[]): void 
   }
   for (const name of has) if (!had.includes(name)) { loosen(w, name); w.dressIn(p, w.thing(name)!) }
   for (const name of had) if (!has.includes(name)) w.comeOff(p, w.thing(name)!)
+}
+
+export interface ClothCue extends Pick<GripDef, "at" | "bone" | "shift" | "strength"> {
+  time: number
+  thing: string
+  take_off?: true
+  grip?: string
+  release?: string
+}
+
+/** Keep only data in the task and the action so a save can resume between two cues. */
+export function clothTrack(w: World, cues: readonly ClothCue[], seconds: number): ClothCue[] {
+  let previous = 0
+  return cues.map(c => {
+    if (!(c.time >= previous && c.time <= seconds)) throw new Refusal(`cloth cues must run in order from 0 to ${seconds} seconds, got ${c.time} after ${previous}`)
+    const t = w.thingOf(c.thing)
+    if (!t.cloth) throw new Refusal(`${t.name} is no cloth`)
+    if (c.take_off && !isGarment(w.kindOf(t).model)) throw new Refusal(`${t.name} is no garment to take off`)
+    if (c.release ? c.grip || c.take_off : !c.grip && !c.take_off) throw new Refusal("a cloth cue takes off a garment, grips cloth, or releases a grip")
+    previous = c.time
+    return { ...c, thing: t.name }
+  })
+}
+
+/** Process every cue crossed by a step, including several at the same time. */
+export function moveCloth(w: World, p: PersonState, cues: ClothCue[], begun: number): void {
+  // Compare on the same clock as the end of the action, including its final cue.
+  while (cues.length && begun + cues[0]!.time <= w.s.time) {
+    const c = cues.shift()!
+    const t = w.thingOf(c.thing)
+    if (c.take_off) {
+      if (t.holder !== p.name) throw new Refusal(`${p.name} is not wearing ${t.name}`)
+      putOn(w, p, p.clothes!.worn.filter(x => x.thing !== t.name))
+    }
+    if (c.grip) grip(w, t, c.grip, { ...c, by: p.name }, true)
+    if (c.release) release(w, t.name, c.release)
+  }
 }
 
 /** The pieces of a garment that is a thing which are not where they belong on someone, with the centimeters that are left. */

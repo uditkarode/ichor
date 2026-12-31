@@ -116,6 +116,29 @@ test "a wardrobe with something that nobody can wear is refused" {
     }
 }
 
+test "a gesture hands a worn jacket to the cloth solver and releases it on cue" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let actions = """
+            bea.wear([...bea.wears, coat])
+            bea.act("hands_up", { seconds: 1, cloth: [
+              { time: 0.2, thing: "coat", take_off: true, grip: "cuff", bone: "left_hand" },
+              { time: 0.2, thing: "coat", grip: "neck", at: "collar" },
+              { time: 0.5, thing: "coat", release: "neck" },
+              { time: 0.8, thing: "coat", release: "cuff" }
+            ] })
+            bot.wait(0.1)
+            expect(has("jeans tee jacket"), "still dressed")
+            bot.wait(0.3)
+            expect(has("jeans tee") && !coat.holder && !!coat.grips["cuff"] && !!coat.grips["neck"], "both hands")
+            bot.wait(0.3)
+            expect(!!coat.grips["cuff"] && !coat.grips["neck"], "one hand")
+            bot.wait(0.4)
+            expect(Object.keys(coat.grips).length === 0, "loose")
+            """
+        says(with_coat(COAT, actions)?, "\"ok\":true,\"passed\":1")
+    }
+}
+
 test "a garment that is a thing is the one that someone wears, and a thing again when it comes off" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let worn = with_coat(COAT, "bea.wear([...bea.wears, coat]); expect(has(\"jeans tee jacket\"), \"on\"); expect(bea.wears[2]!.thing === \"coat\" && coat.holder !== null && !coat.shown, \"it is hers\"); bea.wear(bea.wears.filter(w => w.thing !== \"coat\")); expect(has(\"jeans tee\") && coat.holder === null && coat.shown, \"off\"); expect(Math.hypot(coat.at[0], coat.at[2] + 2) < 0.1, \"it is where she is\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"slipped on\"); coat.put({ at: [2, 0, 0] }); expect(has(\"\") && coat.at[0] === 2, \"put elsewhere\")")?

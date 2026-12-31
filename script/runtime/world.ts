@@ -48,8 +48,8 @@ import type { Spares, SpawnDef } from "./spawn.js"
 import { ANYBODY, builtAs, EYES_LOW, EYES_LYING, EYES_SITTING } from "./figures.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
-import { canWear, needWithout, piecesOff, putOn } from "./clothes.js"
-import type { Clothes, Wardrobe } from "./clothes.js"
+import { canWear, clothTrack, moveCloth, needWithout, piecesOff, putOn } from "./clothes.js"
+import type { Clothes, ClothCue, Wardrobe } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
@@ -783,7 +783,7 @@ export class World {
         begin(o, { name: "throw", what: t.name, to: x ? ("home" in x ? middleOf(w, x) : w.pointOn(x, 1.2)) : [...w.point(at)] as V3 })
       },
       knock: (o, on) => { if (bodyOf(w, me(o))) throw noHands(me(o), "knock"); begin(o, { name: "knock", who: w.thingOf(on).name }) },
-      act: (o, gesture: string, how?: { at?: any; seconds?: number }) => {
+      act: (o, gesture: string, how?: { at?: any; seconds?: number; cloth?: readonly ClothCue[] }) => {
         const p = me(o)
         const body = bodyOf(w, p)
         if (body) actOf(body, gesture)
@@ -794,8 +794,10 @@ export class World {
         const cup = gesture === "drink" && !body ? inHands(w, p) : null
         if (cup && !factOf(w.files, w.kindOf(cup), cup.model, "rim")) throw new Refusal(`${p.name} has ${cup.name} in their hand, and neither its kind nor its model says how wide the opening is that one drinks from: with \`rim\``, { at: `kinds/${cup.kind}`, example: "rim: 0.08" })
         const seconds = how?.seconds === undefined ? undefined : clamp(how.seconds, 0.3, 1e6)
-        if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
-        else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
+        if (body && how?.cloth?.length) throw noHands(p, "grip cloth")
+        const cloth = how?.cloth?.length ? clothTrack(w, how.cloth, seconds ?? secondsOf(w, gesture)) : undefined
+        if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture), cloth })
+        else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0, cloth })
       },
       wear: (o, list: readonly WearDef[]) => { w.meddle(); putOn(w, me(o), list) },
       stance: (o, name: string | null, how?: { at?: any }) => {
@@ -1604,6 +1606,14 @@ export class World {
   /** Lets those who ride in something get out that is not there any more, as after a change of the files. */
   afoot(): void { for (const p of [this.s.player, ...this.s.people]) if (isLost(this, p)) { p.rides = null; p.stance = null; p.posture = "stands" } }
 
+  /** Run cues before a gesture can end, in the frame that sends its pose and wardrobe. */
+  private clothCues(p: PersonState): void {
+    const act = p.act
+    if (!act?.cloth?.length) return
+    try { moveCloth(this, p, act.cloth, act.begun) }
+    catch (e) { this.fail(`${p.name}.act(${act.name})`, e); delete act.cloth }
+  }
+
   /** One moment of the world. */
   step(given: Input): void {
     const s = this.s
@@ -1612,9 +1622,11 @@ export class World {
     if (given.skip) { if (s.cutscene) s.cutscene.skipping = true; else nextLine(this) }
     this.costs.ticks++
     this.touches.clear()
+    this.clothCues(s.player)
     this.play(i)
     for (const p of s.people) {
       if (!this.isThere(p)) continue
+      this.clothCues(p)
       // A task that can't go on ends, so that the time of the world goes on.
       try { if (p.rides || !listens(this, p, i.dt)) moveOn(this, p, i.dt); if (!p.rides) slide(p, i.dt); wade(this, p, i.dt) } catch (e) { this.fail(`${p.kind}, task ${p.task.name}`, e); p.task = resting(s.time); p.pushed = [0, 0, 0] }
     }

@@ -30,6 +30,38 @@ Omit `pieces` to use the whole material. List attached details such as buttons i
 
 The engine keeps the original triangles, UVs and textures for drawing and builds a lighter cloth surface for motion and contact. A mesh garment uses the fit of its source figure. Use a sewing pattern for clothing that needs to resize to different bodies.
 
+### Moving clothes with an animation
+
+Use `cloth` on an existing gesture or a clip you import. Each cue names a cloth thing in the scene. For example, with a scarf hanging from a grip called `top` and the right hand touching it at the start of the wave
+
+    self.act("wave", { cloth: [
+      { time: 0, thing: "scarf", grip: "hand", bone: "right_hand" },
+      { time: 0, thing: "scarf", release: "top" },
+      { time: 0.95, thing: "scarf", release: "hand" }
+    ] })
+
+Cues run in the order listed, including those at the same time. Each hand can have its own grip. The fabric can slip out if the hand moves too fast or pulls too hard.
+
+For a new movement, import a glTF, GLB or VRM file with a mapped skeleton. For example
+
+    ichor add clip remove_coat.glb game=games/example name=remove_coat does="removes a coat" speed=0 loops=no
+
+A garment that stays on follows the actor automatically. To pull one off, make it a thing so that the cloth continues moving after it leaves the wardrobe. For example, define `kinds/coat.ts` with
+
+    import { kind } from "ichor"
+    export default kind({ model: { garment: "jacket", figure: "visitor" } })
+
+Place a thing called `coat` in the scene. For a character starting in `wear: ["tee"]`, add `wardrobe: [["tee", { kind: "coat" }]]`. Put the coat on with `self.wear([...self.wears, world.thing("coat")])`. Use the same setup for an imported mesh garment by replacing `"jacket"` with its name.
+
+Time the grip to a frame where the left hand reaches the cuff. Open any fastenings in the thing's pose before pulling.
+
+    self.act("remove_coat", { cloth: [
+      { time: 0.4, thing: "coat", take_off: true, grip: "cuff", bone: "left_hand" },
+      { time: 1.6, thing: "coat", release: "cuff" }
+    ] })
+
+Times are seconds from the start of the action. The first cue detaches the coat in place and reaches for fabric within 3 cm of the hand. You can use `shift` for the fingers or `at` for a named grip in a sewing pattern. The hand pulls the fabric as the clip plays. The second cue lets go. The clip supplies the body motion, so an arm still in a closed sleeve has to slide out of it.
+
 ### Writing figure.json
 
 See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.json) for a complete profile. Use the names in the FBX exactly. The reader converts the file's axes and units to meters with +Y up. The person should face +Z in the bind pose.

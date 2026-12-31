@@ -3,12 +3,15 @@
  * the hand is where it goes to. The rules go by these, also in a test without a picture. The engine fits its clips to them.
  */
 import { bodyOf } from "./animals.js"
+import { moveCloth } from "./clothes.js"
+import type { ClothCue } from "./clothes.js"
 import type { V3 } from "./host.js"
 import { holdOf, told } from "./facts.js"
 import type { PersonState, ThingState, World } from "./world.js"
 import { add, clamp, headingTo, mix, sub, turned, wrapped } from "./vec.js"
 
 export interface ActState {
+  cloth?: ClothCue[]
   name: string
   begun: number
   seconds: number
@@ -50,11 +53,16 @@ export const CHAIR_FRONT = 0.42
 const lowness = (w: World, p: PersonState, at: V3): number => clamp((0.72 - (at[1] - p.at[1]) / w.sizeOf(p)) / 0.57, 0, 1)
 
 /** A movement that begins now. What is near the ground takes longer. */
-export function startAct(w: World, p: PersonState, name: string, more: { to?: V3 | null; about?: string | null; thing?: string | null; seconds?: number; touch?: number; aside?: V3 | null } = {}): ActState {
+export function startAct(w: World, p: PersonState, name: string, more: { to?: V3 | null; about?: string | null; thing?: string | null; seconds?: number; touch?: number; aside?: V3 | null; cloth?: ActState["cloth"] } = {}): ActState {
   const quick = p === w.s.player && name in QUICK
   const [seconds, touch] = quick ? QUICK[name as keyof typeof QUICK] : name in REACHES ? REACHES[name as keyof typeof REACHES] : [GESTURES[name] ?? 1, 0]
   const longer = more.to && (name === "take" || name === "put" || name === "reach") ? 1 + (quick ? 0.4 : 0.85) * lowness(w, p, more.to) : 1
-  return (p.act = { name, begun: w.s.time, seconds: more.seconds ?? seconds * longer, touch: more.touch ?? touch * longer, reached: false, to: more.to ?? null, about: more.about ?? null, thing: more.thing ?? null, aside: more.aside ?? null })
+  const act: ActState = { name, begun: w.s.time, seconds: more.seconds ?? seconds * longer, touch: more.touch ?? touch * longer, reached: false, to: more.to ?? null, about: more.about ?? null, thing: more.thing ?? null, aside: more.aside ?? null }
+  if (more.cloth?.length) {
+    act.cloth = more.cloth
+    moveCloth(w, p, act.cloth, act.begun)
+  }
+  return (p.act = act)
 }
 /** Whether the hand is there for the first time. */
 export function touches(w: World, p: PersonState): boolean {

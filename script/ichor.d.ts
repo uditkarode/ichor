@@ -845,6 +845,22 @@ declare module "ichor" {
   /** What `act` takes: gestures for a person, the others for an animal. */
   export type Act = Gesture | AnimalAct
 
+  /** A cloth action in seconds from the start of a gesture. Give the cues in time order.
+   * Use a garment that is a thing of the place for `take_off`. It stays where it was on the body.
+   * A grip takes hold when the hand reaches the fabric. Omit `at` to catch the part touching the hand.
+   * A grip continues until released or pulled loose. Replacing the gesture cancels its remaining cues.
+   *
+   *     self.act("wave", { cloth: [
+   *       { time: 0, thing: "scarf", grip: "corner", bone: "right_hand" },
+   *       { time: 2, thing: "scarf", release: "corner" }
+   *     ] })
+   */
+  export type ClothCue = { readonly time: number; readonly thing: ThingName } & (
+    | { readonly take_off: true; readonly grip?: never; readonly release?: never }
+    | ({ readonly take_off?: true; readonly grip: string; readonly release?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength">)
+    | { readonly release: string; readonly grip?: never; readonly take_off?: never }
+  )
+
   /** The player or a character. */
   export interface Person extends Body {
     /** Where they look, as a direction. */
@@ -881,7 +897,7 @@ declare module "ichor" {
     hint(text: string): void
     /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
      * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
-    act(gesture: Act, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
+    act(gesture: Act, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number; readonly cloth?: readonly ClothCue[] }): void
     /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("block", { at: who })`. Tasks
      * go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as that is. With `at` they look there and turn
      * to it. To aim with something is `aimAt`. */
