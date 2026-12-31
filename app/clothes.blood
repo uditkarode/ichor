@@ -545,6 +545,22 @@ fn Session.tell_clothes(s: Session, who: u64, out: Option<str>, mut j: std.json.
     for i in 0..w.racks.len() { if on.contains(w.racks[i].sheet) { j.str(w.wardrobe[i]) } }
     j.end_array()
     let .Some((now, before, bones)) = s.r.world.body_of(s.r.dev, who)? else { return }
+    j.key("stretch")
+    j.begin_object()
+    for i in 0..w.racks.len() {
+        let n = w.racks[i].sheet
+        if !on.contains(n) { continue }
+        let ratio = s.r.world.sheet_stretch(n)
+        if ratio < std.f32.INFINITY { j.field_f64(w.wardrobe[i], round_to(ratio.to_f64(), 1000.0)) }
+        else { j.field_str(w.wardrobe[i], "nonfinite") }
+    }
+    j.end_object()
+    let counts = s.r.world.sheets[0].searches
+    j.field_u64("recoveries", s.r.world.sheets[0].recoveries)
+    j.field_u64("finds", counts.finds.to_u64())
+    j.field_u64("stopped", counts.stopped.to_u64())
+    j.field_u64("work", counts.work.to_u64())
+    j.field_u64("crossed", counts.crossed.to_u64())
     let on_processor = w.dummy.solid.posed(bones, math.Transform.IDENTITY)
     let (moved, off) = (0.0f32, 0.0f32)
     for i in 0..now.len() {

@@ -153,16 +153,16 @@ KERNEL_LINE(find_white) {
 }
 
 // What a camera takes for white, where `day` is one in bright places and zero at night. Shade and sunlight become neutral. Of
-// what is warmer than daylight, as a low sun is, a part stays, and so does most of the warmth of lamps at night. In a bright
+// what is warmer than daylight, as a low sun is, a part stays, and so does a quarter of the warmth of lamps at night. In a bright
 // room no more than WARMEST stays, as eyes get used to its lamps.
 #define DAYLIGHT_WARM 0.27f
-#define WARMEST 0.2f
+#define WARMEST 0.10f
 // Light with so much more or less green than daylight and glowing things have is colored, and stays so.
 #define COLORED 0.2f
 float3 camera_white(float3 light, float balance, float day) {
     float3 l = log(light);
     float warm = 0.5f * (l.x - l.z), full = min(warm, DAYLIGHT_WARM * day), more = max(warm - full, 0.0f);
-    float stays = mix(0.45f * more, WARMEST * (1.0f - exp(-0.6f / WARMEST * more)), day), taken = balance * (warm - stays);
+    float stays = mix(0.25f * more, WARMEST * (1.0f - exp(-0.3f / WARMEST * more)), day), taken = balance * (warm - stays);
     // The green over the root of red times blue, and what daylight and glowing things have of it.
     float usual = mix(warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm, 0.3f * warm, day);
     float green = clamp(l.y - 0.5f * (l.x + l.z), usual - COLORED, usual + COLORED);

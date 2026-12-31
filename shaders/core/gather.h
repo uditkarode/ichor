@@ -201,6 +201,11 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
 float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
 
+// Whether the last frame was exposed for far brighter light, as the very first one is, which can only guess. What it stored says little then: nearly all rays
+// to lamps were spared, for which a few counted many times, and the sums rounded dim light to nothing or to far too much.
+#define DIMMED 64.0f
+bool light_was_dimmed(FRAME) { return F.state[0].exposure > DIMMED * F.state[0].exposure_before; }
+
 // What is left at a surface of the light from a point on a lamp that was just picked for it.
 float3 lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;

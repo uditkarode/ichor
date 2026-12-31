@@ -170,12 +170,15 @@ KERNEL_LINE(cast_spots) {
 }
 
 // What a spot brings to a white surface over pi with all that the others brought to it in the last frame.
-float3 light_of_lit(SpotLit o, float3 from_others, float3 p, float3 n) {
+float3 light_of_lit(SpotLit o, float3 from_others, float3 p, float3 n, OUT(float) view) {
     float3 dir, more = from_others * o.area;
     float facing;
     o.s.front = float3(o.s.front) + more * float3(o.gives_back);
     o.s.back = float3(o.s.back) + more * float3(o.passes);
-    return light_of_spot(o.s, p, n, dir, facing);
+    float3 e = light_of_spot(o.s, p, n, dir, facing);
+    float3 to = float3(o.s.p) - p;
+    view = o.area * abs(dot(float3(o.s.n), dir)) * max(facing, 0.0f) / (max(dot(to, to), 1e-8f) + o.s.size2);
+    return e;
 }
 
 // So many frames the share that arrives is averaged over at most.
@@ -193,12 +196,15 @@ KERNEL_LINE(light_spots) {
     if (lamps_apart(F) && max3(float3(one.gives_back)) > 0.0f) {
         uint rng = random_seed(px, F.frame, 93u);
         float3 n = one.s.n, inner = one.s.inner, p = offset_origin(inner, n);
-        float total = 0.0f, u = random(rng);
+        float total = 0.0f, u = random(rng), coverage = 0.0f;
         for (uint i = 0u; i < F.spot_count + LAMP_PLACES; i++) {
             if (i == at) continue;
             SpotLit o = F.spots_lit[i];
-            float3 e = light_of_lit(o, anew ? float3(0.0f) : first ? float3(o.from_others_b) : float3(o.from_others_a), p, n);
-            if ((i >= F.spot_count) != on_lamp) e *= 1.0f - (on_lamp ? o.touches : one.touches);
+            float view;
+            float3 e = light_of_lit(o, anew ? float3(0.0f) : first ? float3(o.from_others_b) : float3(o.from_others_a), p, n, view);
+            float weight = (i >= F.spot_count) == on_lamp ? 1.0f : 1.0f - (on_lamp ? o.touches : one.touches);
+            coverage += view * weight;
+            e *= weight;
             float bright = luminance(e);
             if (!(bright > 0.0f)) continue;
             light += e;
@@ -210,7 +216,9 @@ KERNEL_LINE(light_spots) {
             float3 share = of_one * total * light_arrives(F, inner, n, F.spots_lit[picked].s) / max(light, float3(1e-20f));
             arrives = mix(arrives, min(share, float3(16.0f)), 1.0f / clamp(float(F.changes[0].calm), 8.0f, SPOT_KEPT));
         }
-        light = finite_or_zero(light * arrives);
+        // Different lamps can sample the same wall many times. Together the spots can cover at most one hemisphere.
+        // Bound the gain of each color too, even when a single visibility ray overestimates its share.
+        light = finite_or_zero(light * min(arrives, float3(1.0f)) / max(coverage, 1.0f));
         if (!on_lamp && max3(float3(one.passes)) > 0.0f) F.spots[at].back = finite_or_zero(float3(one.s.back) + light * float3(one.passes) * one.area);
     }
     F.spots_lit[at].arrives = arrives;

@@ -234,6 +234,7 @@ KERNEL_LINE(patch_resolve) {
     if (F.patch_keys[at] == 0u) return;
     uint count = F.patches[at].count, samples = F.patch_sums[at].count;
     uint have = F.relight == 0u ? count & 0xffffu : 0u, age = count >> 16;
+    if (light_was_dimmed(F)) have = min(have, 1u);
     float before = luminance(float3(F.patches[at].light));
     float shown = before * F.patches[at].shown;
     if (samples == 0u) {

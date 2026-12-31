@@ -199,10 +199,10 @@ def main():
                   f"{max(map(apart, f['turn'], f['turn'][1:])):.4f} a frame while it turns, {apart(f['turn'][-1], whites[place]):.4f} in all")
         if args.only_show:
             continue
-        # At night 0.45 of what is warm about a lamp stays, and by day less than 0.2 of what is warmer than a low sun. The balance takes 0.9 of the rest.
+        # At night 0.25 of what is warm about a lamp stays, and by day less than 0.1 of what is warmer than a low sun. The balance takes 0.9 of the rest.
         (warm, green), cool = lean(WARM), lean(COOL)[0]
-        by_day = .9 * (warm - .2 * (1 - math.exp(-3 * (warm - .27))))
-        check(f"{mode}: the stated part of a lamp's warmth stays at night", abs(lean(whites["white"])[0] - .9 * .55 * warm), .01)
+        by_day = .9 * (warm - .1 * (1 - math.exp(-3 * (warm - .27))))
+        check(f"{mode}: the stated part of a lamp's warmth stays at night", abs(lean(whites["white"])[0] - .9 * .75 * warm), .01)
         check(f"{mode}: and by day", abs(lean(whites["white by day"])[0] - by_day), .01)
         check(f"{mode}: nothing of a cool lamp stays", abs(lean(whites["cool"])[0] - .9 * cool), .01)
         # Grays lean to magenta by 0.08 at night.

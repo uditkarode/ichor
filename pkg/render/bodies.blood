@@ -177,7 +177,7 @@ priv fn World.settle_body(mut w: World, i: u64, mut out: Bending) {
         if back || (w.bodies.all[i].jumps && now.place != before.place) { for n in on { w.sheets_laid[n.to_u64()] = true } }
     } }
     let clings = w.bodies.all[i].far || w.bodies.all[i].held > 0
-    if clings != w.bodies.all[i].clings { for n in on { w.sheets[0].follow(n, solid, clings) } }
+    if clings != w.bodies.all[i].clings { for n in on { w.sheets[0].wear(n, solid, clings) } }
     w.bodies.all[i].clings = clings
     w.bodies.all[i].held = std.num.max(w.bodies.all[i].held, 1) - 1
     // Whoever has their eyes in a body does not see its clothes either.
@@ -202,7 +202,7 @@ fn World.take_clothes(mut w: World, g: Gives) {
         w.show_sheet(x.there, there)
         for k in 0..x.closed.len() { w.sheets[0].fasten(x.there, k.to_u32(), x.closed[k]) }
         w.sheets_laid[x.there.to_u64()] = true
-        w.sheets[0].follow(x.there, w.bodies.all[g.body].solid, w.bodies.all[g.body].clings)
+        w.sheets[0].wear(x.there, w.bodies.all[g.body].solid, w.bodies.all[g.body].clings)
     }
     w.bodies.all[g.body].on = [x.there for x in g.clothes]
     if w.bodies.all[g.body].before is .None { w.bodies.all[g.body].before = .Some(Stand { bones: g.start.bones.clone(), place: g.start.place }) }
@@ -226,7 +226,7 @@ pub fn World.let_loose(mut w: World, figure: u64, sheets: [u32]) {
         if w.bodies.all[i].figure != figure { continue }
         for n in sheets {
             w.sheets[0].set_order(n, 0, 0)
-            if w.bodies.all[i].clings { w.sheets[0].follow(n, w.bodies.all[i].solid, false) }
+            w.sheets[0].follow(n, w.bodies.all[i].solid, false)
             for (k, m) in w.sheet_movers { if k == n { w.movers[m].own = false } }
             w.show_sheet(n, true)
         }
@@ -240,7 +240,7 @@ pub fn World.slip_on(mut w: World, figure: u64, on: [(u32, u32)]) {
         if w.bodies.all[i].figure != figure { continue }
         for (n, order) in on {
             w.sheets[0].set_order(n, figure.to_u32() + 1, order)
-            if w.bodies.all[i].clings { w.sheets[0].follow(n, w.bodies.all[i].solid, true) }
+            w.sheets[0].wear(n, w.bodies.all[i].solid, w.bodies.all[i].clings)
         }
         w.bodies.all[i].on = [x.0 for x in on]
     }

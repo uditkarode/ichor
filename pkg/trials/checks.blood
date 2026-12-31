@@ -150,6 +150,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("slides") { c.slides()? }
     if c.wants("drifts") { c.drifts()? }
     if c.wants("ball") { c.ball()? }
+    if c.wants("restore") { c.restore()? }
     if c.wants("rests") { c.rests()? }
     if c.wants("drawn") { c.drawn()? }
     if c.wants("folds") { c.folds()? }
@@ -162,6 +163,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("changes") { c.changes()? }
     if c.wants("tangled") { c.tangled()? }
     if c.wants("pinched") { c.pinched()? }
+    if c.wants("press") { c.press()? }
     if c.wants("weighs") { c.weighs()? }
     if c.wants("sleeve") { c.sleeve()? }
     if c.wants("hook") { c.hook()? }
@@ -666,6 +668,29 @@ priv fn Checks.tangled(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys
     t.room.close()
 }
 
+/// A firm grip pushes the cloth toward the middle of a solid mesh, then lifts it clear.
+priv fn Checks.press(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let .Some(cloth) = scene("demo", Given { args: ["wide=0.45", "long=0.45", "spacing=0.015", "drop=0.95"] }) else { fail ichor.gpu.GpuError { what: "the demo scene is missing" } }
+    let r = Room.new(c.dev, move cloth, c.shaders, ichor.render.SheetPace.play())?
+    for _ in 0..60 { r.frame()? }
+    let top = at(0.0, 0.921, 0.0)
+    let now = r.points(0)
+    let patch = [i.to_u32() for i in 0..now.len() if now[i].distance(top) < 0.02]
+    let .Some(id) = r.sheets.grip(ichor.cloth.Grip { hold: .Points { sheet: 0, points: move patch }, strength: std.f32.INFINITY }) else { fail ichor.gpu.GpuError { what: "could not take hold of the cloth" } }
+    let least: f32 = 1.0
+    for k in 0..90 {
+        let y = if k < 45 { -0.002 * k.to_f32() } else { -0.09 + 0.004 * (k - 45).to_f32() }
+        r.sheets.move_grip(id, put(0.0, y, 0.0))
+        r.frame()?
+        for p in r.points(0) { least = std.f32.min(least, p.distance(at(0.0, 0.77, 0.0)) - 0.15) }
+    }
+    let (_, high) = box_of(r.points(0))
+    c.within("press: millimeters from the sphere of the nearest point at any time", least * 1000.0, -0.6, 1.5)?
+    c.within("press: millimeters lifted after pressing", (high.y - top.y) * 1000.0, 75.0, 100.0)?
+    c.within("press: sheets recovered", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+    r.close()
+}
+
 /// A pinch lifts cloth off the ground by one place, and lets go of it.
 priv fn Checks.pinched(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let t = c.open("lie", ["wide=0.5", "long=0.5", "lift=0.4"])?
@@ -822,6 +847,33 @@ priv fn Checks.carried(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys
     c.within("carried: millimeters from where it would be without that", most * 1000.0, 0.0, 0.5)?
     a.room.close()
     b.room.close()
+}
+
+/// Make the binding stretch one edge grossly for a single frame. No part of that frame
+/// may be shown, even on the other side of the sheet where the motion is harmless.
+priv fn Checks.restore(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let plate = ichor.cloth.grid(0.3, 0.3, 0.03, 0)
+    let sheet = plate.clone()
+    for i in 0..sheet.points.len() { sheet.points[i] = sheet.points[i].add(math.Vec3.Y.scale(0.01)) }
+    let mesh = ichor.cloth.SolidMesh { points: plate.points.clone(), triangles: [t.points for t in plate.triangles], bends: true }
+    let cloth = ichor.cloth.Cloth { sheets: [move sheet], fabrics: [ichor.cloth.Fabric {}], meshes: [move mesh], solids: [ichor.cloth.Solid { shape: .Mesh { mesh: 0 } }] }
+    let r = Room.new(c.dev, move cloth, c.shaders, ichor.render.SheetPace.play())?
+    r.sheets.follow(0, 0, true)
+    r.sheets.move_solid(0, r.bend(0, plate.points, plate.points)?)
+    r.frame()?
+    let before = r.points(0)
+    let bad = [p.add(math.Vec3.X.scale(0.01)) for p in plate.points]
+    bad[0] = bad[0].add(math.Vec3.Y.scale(0.2))
+    r.sheets.move_solid(0, r.bend(0, bad, plate.points)?)
+    r.frame()?
+    let after = r.points(0)
+    let most: f32 = 0.0
+    for i in 0..before.len() { most = std.f32.max(most, before[i].distance(after[i])) }
+    c.within("restore: millimeters from the previous frame", most * 1000.0, 0.0, 0.001)?
+    r.sheets.move_solid(0, r.bend(0, plate.points, plate.points)?)
+    for _ in 0..r.sheets.frames_late() { r.frame()? }
+    c.within("restore: sheets recovered", r.sheets.recoveries.to_f32(), 1.0, 1.0)?
+    r.close()
 }
 
 /// A sheet that takes over what another solver has moved goes on where that was.

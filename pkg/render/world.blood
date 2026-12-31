@@ -120,6 +120,8 @@ pub struct World {
     /// The cloth that `sheets` was loaded from, and the number in `FABRICS` of each of its fabrics.
     priv sewn: ichor.cloth.Cloth = ichor.cloth.Cloth {}
     priv woven: Vec<u32> = []
+    /// Alternate fabrics for a single loose sheet, indexed as in woven.
+    priv weaves: Vec<ichor.cloth.Layout> = []
     /// The movers that show each sheet.
     priv sheet_movers: Vec<(u32, u64)>
     /// The solids of the cloth that go where a mover is.
@@ -938,6 +940,22 @@ priv const BURIED: math.Vec3 = math.Vec3 { x: 0.0, y: -10000.0, z: 0.0 }
 /// Meters in one frame from which on something leaves the boxes of the acceleration structure so stretched that it is built anew.
 priv const FAR_MOVE: f32 = 0.5
 
+/// Longest edge relative to the pattern in the last completed step. Tiny seam triangles are measured against a 5 mm minimum.
+pub fn World.sheet_stretch(w: World, sheet: u32) -> f32 needs { ichor.gpu.Gpu } {
+    let points = w.sheets[0].newest_points(sheet)
+    let most: f32 = 0.0
+    for t in w.sewn.sheets[sheet.to_u64()].triangles {
+        for k in 0..3 {
+            let next = (k + 1) % 3
+            let rest = std.f32.max(t.bolt[k].distance(t.bolt[next]), 0.005)
+            let ratio = points[t.points[k].to_u64()].distance(points[t.points[next].to_u64()]) / rest
+            if !(ratio < std.f32.INFINITY) { return std.f32.INFINITY }
+            most = std.f32.max(most, ratio)
+        }
+    }
+    most
+}
+
 /// Takes a sheet out of the world or puts it back.
 pub fn World.show_sheet(mut w: World, sheet: u32, shown: bool) {
     w.sheets[0].put_away(sheet, !shown)
@@ -952,7 +970,11 @@ pub fn World.lay_sheet(mut w: World, sheet: u32, points: [math.Vec3]) needs { ic
 
 /// Makes a sheet as heavy, as stiff, as thick and as rough as another fabric of `FABRICS`, which the scene has to have loaded for it.
 pub fn World.change_fabric(mut w: World, dev: ichor.gpu.Device, sheet: u32, fabric: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    for i in 0..w.woven.len() { if w.woven[i] == fabric { return w.sheets[0].change_fabric(dev, mut w.sewn, sheet, i.to_u32())? } }
+    for i in 0..w.woven.len() { if w.woven[i] == fabric {
+        if w.weaves.len() == 0 { return w.sheets[0].change_fabric(dev, mut w.sewn, sheet, i.to_u32())? }
+        for t in 0..w.sewn.sheets[0].triangles.len() { w.sewn.sheets[0].triangles[t].fabric = i.to_u32() }
+        return w.sheets[0].refit(dev, w.sewn, w.weaves[i], [sheet])?
+    } }
     fail ichor.gpu.GpuError { what: "no cloth here was loaded with ${ichor.scene.FABRICS[fabric.to_u64()]}: name it in the fabrics of its model" }
 }
 
@@ -1797,7 +1819,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     w.plant()
     if s.cloth.sheets.len() > 0 {
         let out = SheetOut { positions: w.positions, positions_before: w.positions_before, vertices: w.vertices, first: [w.first_blown + x for x in sheet_first], first_before: [w.before_blown + x for x in sheet_first] }
-        w.sheets.push(Sheets.load(dev, shaders, s.cloth, out, 1, SheetPace {})?)
+        w.sheets.push(Sheets.load(dev, shaders, s.cloth, out, 1, SheetPace.play())?)
         w.sheets[0].watch(true)
         // Nobody is there yet, and what is only in a wardrobe is not either.
         for b in w.bodies.all { w.sheets[0].show_solid(b.solid, false) }
@@ -1805,6 +1827,15 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         for c in s.cabins { w.cabins.push(Cabin.load(dev, c, s.rigs[c.rig.to_u64()].skeleton, w.sheets[0])?) }
         w.sewn = std.mem.replace(mut s.cloth, ichor.cloth.Cloth {})
         w.woven = std.mem.replace(mut s.woven, [])
+        // Keep the expensive stiffness calculation out of a key press. Multiple sheets
+        // would need combinations of layouts. Bound the storage of prepared variants.
+        if w.sewn.sheets.len() == 1 && w.sewn.sheets[0].wearer == 0 && w.woven.len() > 1 && w.woven.len() * w.sewn.sheets[0].points.len() <= 100_000 {
+            let cloth = ichor.cloth.Cloth { sheets: w.sewn.sheets.clone(), fabrics: w.sewn.fabrics.clone() }
+            for i in 0..w.woven.len() {
+                for t in 0..cloth.sheets[0].triangles.len() { cloth.sheets[0].triangles[t].fabric = i.to_u32() }
+                w.weaves.push(w.sheets[0].coefficients(cloth))
+            }
+        }
     }
     w
 }

@@ -28,9 +28,30 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
+/// Where the longest edge of a sheet is, against its length at rest.
+priv fn longest_place(s: ichor.cloth.Sheet, points: [math.Vec3]) -> math.Vec3 {
+    let (most, place) = (0.0f32, math.Vec3.ZERO)
+    for t in s.triangles { for k in 0..3 {
+        let (a, b, rest) = (points[t.points[k].to_u64()], points[t.points[(k + 1) % 3].to_u64()], t.bolt[k].distance(t.bolt[(k + 1) % 3]))
+        if a.distance(b) > most * rest {
+            most = a.distance(b) / rest
+            place = a.add(b).scale(0.5)
+        }
+    } }
+    place
+}
+
+/// Meters a second of the point that went farthest since the last frame, whose places are the last ones in `before`.
+priv fn fastest_of(before: [u32], points: [math.Vec3], pace: f32) -> f32 {
+    if before.len() < points.len() * 3 { return 0.0 }
+    let (first, most) = (before.len() - points.len() * 3, 0.0f32)
+    for i in 0..points.len() { most = std.f32.max(most, points[i].distance(math.Vec3.new(f32.from_bits(before[first + 3 * i]), f32.from_bits(before[first + 3 * i + 1]), f32.from_bits(before[first + 3 * i + 2])))) }
+    most * pace
+}
+
 /// `trials often NAME key=value ... again=N` begins the same thing so many times. Cloth that begins the same way falls the same way, so with `vary=1` it begins a little turned and shifted each time
 /// after the second, and what goes wrong only now and then shows. `first=N` begins with the N-th of them, and `cuts=1` looks at the end of each frame whether the cloth goes through itself. Tells for each time whether it went as the first time, how long the longest edge got, when it passed `long` times its length, and the most places where cloth went through
-/// itself. With `out=PATH` it writes where all points were in the frames of the worst one.
+/// itself. `each=1` prints what the solver did in each frame, and `ends=N` leaves off once an edge is N times as long as at rest. With `out=PATH` it writes where all points were in the frames of the worst one.
 priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let name = if g.args.len() > 1 { g.args[1].clone() } else { "demo" }
     let (worst, bad, film, one): (f32, u32, Vec<u32>, Vec<u32>) = (0.0, 0, [], [])
@@ -42,7 +63,7 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
         if by > 0.0 { cloth.sheets[0].moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_y(by * 0.1), math.Vec3.new(by * 0.003, by * 0.005, by * -0.002))) }
         let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), pace_of(g))?
         let (held, now): (Vec<u32>, Vec<u32>) = ([], [])
-        let (most, since, crossed, first, lost, full, heard, pairs, stopped, stuck, zones, largest, tries, work, cuts, deep) = (0.0f32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, -1.0f32)
+        let (most, since, crossed, first, lost, full, heard, pairs, stopped, stuck, zones, largest, tries, work, drawn, leaps, cuts, deep) = (0.0f32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, -1.0f32)
         for f in 0..(g.num("seconds", 2.0) * r.pace).round().to_u32() {
             act(mut r, name, g, mut held)
             r.frame()?
@@ -50,6 +71,10 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
             let long = longest_edge(r.cloth.sheets[0], points)
             if long > g.num("long", 1.15) && since == 0 { since = f + 1 }
             most = std.f32.max(most, long)
+            if g.num("each", 0.0) > 0.0 {
+                let (n, at_, fast) = (r.sheets.searches, longest_place(r.cloth.sheets[0], points), fastest_of(now, points, r.pace))
+                std.sys.Stdio.write_out("frame ${f + 1}: longest $long at ${at_.x} ${at_.y} ${at_.z}, fastest $fast, moving ${r.sheets.moving(0).0}, crossed ${n.crossed}, stopped ${n.stopped}, stuck ${n.stuck}, zones ${n.zones} of ${n.largest}, work ${n.work}, drawn ${n.drawn}, leaps ${n.leaps}, ms ${r.spent[f.to_u64()]}\n")?
+            }
             if r.sheets.searches.crossed > crossed { crossed = r.sheets.searches.crossed }
             if r.sheets.searches.crossed > 0 && first == 0 { first = f + 1 }
             for v in r.sheets.searches.lost { lost += v }
@@ -60,6 +85,8 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
             largest = std.num.max(largest, r.sheets.searches.largest)
             tries = std.num.max(tries, r.sheets.searches.tries)
             work = std.num.max(work, r.sheets.searches.work)
+            drawn += r.sheets.searches.drawn
+            leaps += r.sheets.searches.leaps
             if g.num("cuts", 0.0) > 0.0 {
                 let through_ = r.crossings()
                 if through_ > 0 { std.sys.Stdio.write_out("frame ${f + 1}: goes through itself at $through_ places\n")? }
@@ -70,8 +97,9 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
             heard = std.num.max(heard, r.sheets.searches.most_heard)
             pairs = std.num.max(pairs, r.sheets.searches.most_pairs)
             for p in points { for v in [p.x, p.y, p.z] { now.push(v.to_bits()) } }
+            if long > g.num("ends", 1.0e9) { break }
         }
-        std.sys.Stdio.write_out("${k + 1}: longest $most, too long since frame $since, at most $crossed points beside a crossing, since frame $first, lost $lost, fullest list $full, heard $heard, pairs $pairs, stopped $stopped, stuck $stuck, zones $zones with up to $largest points, tried $tries times more, work on them $work, through itself at the end of $cuts frames, $deep mm inside of a solid at most, moving at the end ${r.sheets.moving(0).0}/${r.sheets.moving(0).1}, ${times_of(r.spent, [])}")?
+        std.sys.Stdio.write_out("${k + 1}: longest $most, too long since frame $since, at most $crossed points beside a crossing, since frame $first, lost $lost, fullest list $full, heard $heard, pairs $pairs, stopped $stopped, stuck $stuck, zones $zones with up to $largest points, tried $tries times more, work on them $work, drawn back $drawn, leaps cut short $leaps, through itself at the end of $cuts frames, $deep mm inside of a solid at most, moving at the end ${r.sheets.moving(0).0}/${r.sheets.moving(0).1}, ${times_of(r.spent, [])}")?
         if since > 0 { bad += 1 }
         if k == from_ { one = now.clone() } else {
             let same: u64 = 0

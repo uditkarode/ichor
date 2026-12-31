@@ -240,6 +240,12 @@ KERNEL(trace_lamps) {
 
 bool has_gloss(FRAME, Pixel x) { return gloss_kept(F, x) > 0.0f; }
 
+// Reflection history is half precision. One overflow here can spread across
+// a whole surface through the spatial filter and then back into the next frame.
+float4 kept_gloss(float4 g) {
+    return float4(min(finite_or_zero(g.rgb), float3(60000.0f)), abs(g.a) <= 60000.0f ? g.a : 0.0f);
+}
+
 // How many ways a ray off cloth is picked from.
 #define FIBER_TRIES 4
 // What a dull surface mirrors, over what it gives back of it, and how far that is.
@@ -326,7 +332,7 @@ KERNEL(trace_gloss) {
         if (!image && has_gloss(F, x)) found = gloss_of(F, at, x, ng, rng);
         open = open_of(F, at, x, ng, rng);
     }
-    if (!image) tex_write(F.gloss_new_out, at, found);
+    if (!image) tex_write(F.gloss_new_out, at, kept_gloss(found));
     F.open_new[pixel_index(F, at) >> 1u] = open;
 }
 
@@ -548,8 +554,8 @@ KERNEL(keep_light) {
     }
     tex_write(F.lit_out, px, lit);
     tex_write(F.lamp_out, px, lamp);
-    tex_write(F.gloss_out, px, gloss);
-    tex_write(F.lit_known_out, px, float4(frames, known.yzw));
+    tex_write(F.gloss_out, px, kept_gloss(gloss));
+    tex_write(F.lit_known_out, px, float4(frames, clamp(known.yzw, float3(0.0f), float3(60000.0f))));
     tex_write(F.lit_quick_out, px, quick);
     tex_write(F.lit_drift_out, px, float4(quick.xyz - float3(luminance(lit.rgb), lamp.x, luminance(gloss.rgb) * F.state[0].exposure), quick.y));
 }
@@ -631,7 +637,7 @@ KERNEL(hold_light) {
     }
     tex_write(F.lit_new_out, px, lit);
     tex_write(F.lamp_new_out, px, float4(lamp.xyz, lit.a));
-    tex_write(F.gloss_new_out, px, gloss);
+    tex_write(F.gloss_new_out, px, kept_gloss(gloss));
     tex_write(F.lit_calm_out, px, calm);
 }
 
@@ -701,7 +707,7 @@ Soft blur_light(FRAME, TEXTURE lit_from, TEXTURE lamp_from, TEXTURE gloss_from, 
     o.lit.rgb = lit / weight.x;
     o.lamp.x = lamp / weight.y;
     o.lamp.w = open / weight.w;
-    o.gloss = gloss / weight.z;
+    o.gloss = kept_gloss(gloss / weight.z);
     return o;
 }
 

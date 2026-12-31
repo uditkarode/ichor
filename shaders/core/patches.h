@@ -147,7 +147,11 @@ Bounced no_bounced() {
 }
 // Adds what a cell has, with the weight `w`. `known` adds up the weights until all cells are in.
 void add_patch(INOUT(Bounced) b, Patch s, float w, float3 n, float3 to, float bend) {
-    float count = float(s.count & 0xffffu), k = w * count / (count + PATCH_SURE);
+    // A few rays to a bright lamp can dominate an otherwise dark wall. Where the
+    // relative variance is high, trust the larger cells until the fine ones converge.
+    float count = float(s.count & 0xffffu), mean = luminance(float3(s.light));
+    float noise = min(s.spread / max(mean * mean, 1e-12f), 32.0f);
+    float k = w * count / (count + PATCH_SURE * (1.0f + noise));
     if (k <= 0.0f) return;
     float3 way = float3(s.way) / max(s.around, 1e-9f);
     float much = luminance(float3(s.light)) * s.shown * k;

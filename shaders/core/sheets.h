@@ -145,7 +145,9 @@ struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, ord
 #define SHEET_WAKES 1u
 #define SHEET_AWAY 2u
 #define SHEET_FOLLOWS 4u
-// Where a point of cloth that follows a solid is on it: the shares of the second and the third corner of a triangle, and how high above it.
+// With the body solid above the low byte, for points bound in the fitted pose.
+#define SHEET_WORN 8u
+// A triangle and the distances along its tangent, bitangent and normal at fitting.
 struct SheetCling { uint a, b, c; float second, third, high; };
 
 // How a vertex of the drawn mesh hangs on its triangle. `shares` has those of the second and the third corner, as 16 bits each from -1 to 1.
@@ -190,7 +192,7 @@ struct SolidSum { uint x, y, z, turn_x, turn_y, turn_z; };
 // What a point did to a solid in this frame, or in the last one before it came to rest: one more than the number of the solid, or 0, and newton seconds.
 struct SheetLean { uint solid; packed_float3 push; };
 // How far a sheet reaches from its anchor, each number as large as it gets, and how fast its fastest point is, in millimeters and millimeters a second. `awake` counts its bundles that move.
-struct SheetReach { uint high_x, high_y, high_z, low_x, low_y, low_z, fast, awake; };
+struct SheetReach { uint high_x, high_y, high_z, low_x, low_y, low_z, fast, awake, bad, stir; };
 #define REACH_MIDDLE 65536.0f
 
 // What holds points: fingers, a nail or a pointer, the world for pins, or a solid. `most` is its strength in newtons and `size` that of the fingers. For those that
@@ -217,7 +219,9 @@ struct SheetGrip { Placement now, before; float most, size; uint kind; packed_fl
 #define HELD_LARGEST (GRIPS_MOST + 12u)
 #define HELD_TRIES (GRIPS_MOST + 13u)
 #define HELD_WORK (GRIPS_MOST + 14u)
-#define HELD_LOST (GRIPS_MOST + 15u)
+#define HELD_DRAWN (GRIPS_MOST + 15u)
+#define HELD_LEAPS (GRIPS_MOST + 16u)
+#define HELD_LOST (GRIPS_MOST + 17u)
 // The lists that can be full, in the order of `SHEET_LISTS`.
 #define LIST_BUNDLES 0u
 #define LIST_NEARS 1u

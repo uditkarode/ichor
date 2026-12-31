@@ -128,6 +128,7 @@ KERNEL_LINE(cache_resolve) {
     uint count = F.cells[at].count, parts = F.sums[at].count;
     // What was gathered under another light is wrong now.
     if (F.relight != 0u) { count = parts = 0u; clear_sums(F, at); }
+    else if (light_was_dimmed(F)) { parts = 0u; clear_sums(F, at); }
     uint have = count & 0xffffu, age = (count >> 16) & 0xffu;
     float fell = light_spreads(F) ? 0.75f * cell_fell(count) : 0.0f;
     float samples = float(parts) * (1.0f / float(SAMPLE_PARTS));

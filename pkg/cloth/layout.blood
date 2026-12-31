@@ -239,12 +239,7 @@ priv fn corner_of(t: Triangle, a: u32, b: u32) -> Option<u64> {
 
 /// `step` is the longest step in seconds that the solver takes.
 pub fn Cloth.layout(cloth: Cloth, step: f32) -> Layout {
-    let l = Layout {}
-    for n in 0..cloth.sheets.len() { l.add_sheet(cloth, n, step) }
-    l.stiff.append_move(std.mem.replace(mut l.more_stiff, []))
-    l.cloth_points = l.places.len().to_u32()
-    l.cloth_bundles = (l.members.len() / BUNDLE).to_u32()
-    l.all_points = l.cloth_points
+    let l = cloth.layout_sheets(step, [])
     for s in cloth.solids {
         match s.shape {
             .Mesh { mesh } => l.add_solid(cloth.meshes[mesh.to_u64()])
@@ -255,7 +250,21 @@ pub fn Cloth.layout(cloth: Cloth, step: f32) -> Layout {
     l
 }
 
-priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32) {
+/// Changing fabric needs just the cloth coefficients. Keep the solver's permutation and leave
+/// the bundles, solid meshes and their rings alone. An empty order makes a new layout.
+pub fn Cloth.layout_sheets(cloth: Cloth, step: f32, order: [Vec<u32>]) -> Layout {
+    let l = Layout {}
+    for n in 0..cloth.sheets.len() {
+        if order.len() == 0 { l.add_sheet(cloth, n, step, []) } else { l.add_sheet(cloth, n, step, order[n]) }
+    }
+    l.stiff.append_move(std.mem.replace(mut l.more_stiff, []))
+    l.cloth_points = l.places.len().to_u32()
+    l.cloth_bundles = (l.members.len() / BUNDLE).to_u32()
+    l.all_points = l.cloth_points
+    l
+}
+
+priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, previous: [u32]) {
     let s: view Sheet = cloth.sheets[number]
     let around: Vec<Around> = [Around {} for _ in 0..s.points.len()]
     let common = Common {}
@@ -317,14 +326,18 @@ priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32) {
     l.bend(hinges, mut around, number.to_u32(), step)
     cloth.tie(number, mut around)
     // Points that lie together get numbers that do, so that the card finds them in the same part of its memory.
-    let bundles = bundled(besides(around))
     let order = std.Vec.filled(around.len(), 0u32)
-    let next: u32 = 0
-    for p in bundles { if p != NO_POINT {
-        order[p.to_u64()] = next
-        next += 1
-    } }
-    l.gather(bundles, order, l.places.len().to_u32())
+    if previous.len() == order.len() {
+        for i in 0..previous.len() { order[i] = previous[i] - l.places.len().to_u32() }
+    } else {
+        let bundles = bundled(besides(around))
+        let next: u32 = 0
+        for p in bundles { if p != NO_POINT {
+            order[p.to_u64()] = next
+            next += 1
+        } }
+        l.gather(bundles, order, l.places.len().to_u32())
+    }
     l.put(around, order, number.to_u32(), s.points, common)
     l.sheets.push((l.places.len().to_u32() - s.points.len().to_u32(), l.places.len().to_u32()))
     l.order.push([p + l.places.len().to_u32() - s.points.len().to_u32() for p in order])
@@ -910,4 +923,15 @@ test "a large solid gets a closed mesh of small triangles" {
     }
     assert (area - 0.86).abs() < 1.0e-3
     for (_, count) in sides.entries() { assert count == 2 }
+}
+
+
+test "reusing the point order for a new fabric gives the same coefficients as a full layout" {
+    let cloth = Cloth { sheets: [grid(0.2, 0.15, 0.02, 0), grid(0.3, 0.18, 0.03, 0)], fabrics: [Fabric {}, Fabric { weight: 0.22, warp: 450.0 }] }
+    let order = cloth.layout(STEP).order
+    for i in 0..cloth.sheets[1].triangles.len() { cloth.sheets[1].triangles[i].fabric = 1 }
+    let full = cloth.layout(STEP)
+    let changed = cloth.layout_sheets(STEP, order)
+    assert changed.order == full.order && changed.points == full.points
+    assert changed.stiff == full.stiff && changed.bends == full.bends && changed.creases == full.creases
 }

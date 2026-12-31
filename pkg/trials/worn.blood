@@ -90,6 +90,8 @@ struct Worn {
     pace: f32 = 60.0
     /// Seconds in which they go over from that pose to their clip.
     comes: f32 = 1.0
+    /// Radians by which they turn around in the second after that.
+    turns: f32 = 0.0
     time: f32 = 0.0
     way: f32 = 0.0
     spent: Vec<f64> = []
@@ -139,15 +141,47 @@ fn Worn.new(dev: ichor.gpu.Device, shaders: str, rig: ichor.scene.Rig, move clip
     Worn { dev, sheets: move sheets, cloth: move cloth, skeleton: rig.skeleton.clone(), body: move body, clip: move clip, tracks: move tracks, given, fine: move fine, drawn: move drawn, before: move before, from_: move from_ }
 }
 
-/// Where the points of the body are at a time, and the place of its feet.
+/// From 0 to 1, slow at both ends.
+priv fn eased(t: f32) -> f32 { let c = std.f32.clamp(t, 0.0, 1.0); c * c * (3.0 - 2.0 * c) }
+
+/// Where the feet are at a time, and which way they face.
+priv fn Worn.place_at(w: Worn, time: f32) -> math.Transform {
+    math.Transform.from_rotation_translation(math.Quat.from_rotation_y(w.turns * eased(time - w.comes)), math.Vec3.new(0.0, 0.0, w.way))
+}
+
+/// Where the points of the body are at a time.
 priv fn Worn.body_at(w: Worn, time: f32) -> Vec<math.Vec3> {
-    let t = std.f32.clamp(time / w.comes, 0.0, 1.0)
-    let share = t * t * (3.0 - 2.0 * t)
-    let plays = w.clip.at(w.skeleton, w.tracks, time)
-    let poses = [w.from_[i].mix(plays[i], share) for i in 0..plays.len()]
+    let poses = w.from_.clone()
+    if w.clip.names.len() > 0 {
+        let share = eased(time / w.comes)
+        let plays = w.clip.at(w.skeleton, w.tracks, time)
+        poses = [w.from_[i].mix(plays[i], share) for i in 0..plays.len()]
+    }
     let bones: Vec<u32> = []
     w.skeleton.matrices(w.skeleton.places(poses), mut bones)
-    w.body.posed(bones, math.Transform.from_translation(math.Vec3.new(0.0, 0.0, w.way)))
+    w.body.posed(bones, w.place_at(time))
+}
+
+/// Where the points of a sheet are for whoever wears it.
+fn Worn.on_body(w: Worn, sheet: u32) -> Vec<math.Vec3> needs { ichor.gpu.Gpu } {
+    let back = w.place_at(w.time).inverse()
+    [back.transform_point3(p) for p in w.sheets.newest_points(sheet)]
+}
+
+/// Degrees by which points went around the upright axis from one time to another.
+fn around(before: [math.Vec3], now: [math.Vec3]) -> f32 {
+    let (across, along): (f32, f32) = (0.0, 0.0)
+    for i in 0..now.len() {
+        across += before[i].z * now[i].x - before[i].x * now[i].z
+        along += before[i].x * now[i].x + before[i].z * now[i].z
+    }
+    std.f32.atan2(across, along) * 180.0 / std.f32.PI
+}
+
+test "what goes around the upright axis is told in degrees, in the way that a turn has it" {
+    let points = [math.Vec3.new(0.2, 1.0, 0.0), math.Vec3.new(-0.1, 0.5, 0.3), math.Vec3.new(0.0, 0.2, -0.2)]
+    let turned = [math.Quat.from_rotation_y(2.0).mul_vec3(p) for p in points]
+    assert (around(points, turned) * std.f32.PI / 180.0 - 2.0).abs() < 1.0e-4
 }
 
 /// Moves on by one frame and waits for the card.
@@ -161,7 +195,7 @@ fn Worn.frame(mut w: Worn) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } 
     ichor.gpu.Gpu.write(w.given, 0, words)
     let cmd = ichor.gpu.Gpu.begin(w.dev)
     ichor.gpu.Gpu.copy_buffers(cmd, w.dev, [ichor.gpu.BufferCopy { from_: w.given, from_at: 0, to: w.sheets.solid_points, to_at: w.sheets.first_point(0).to_u64() * 24, size: words.len() * 4 }])
-    w.sheets.move_solid(0, math.Transform.from_translation(math.Vec3.new(0.0, 1.0, w.way)))
+    w.sheets.move_solid(0, w.place_at(w.time).mul(math.Transform.from_translation(math.Vec3.Y)))
     let _ = w.sheets.step(cmd, w.dev, ichor.render.SheetMoment { seconds, time: w.time }, 0)
     ichor.gpu.Gpu.commit(cmd)
     ichor.gpu.Gpu.wait(cmd)?
@@ -211,19 +245,35 @@ fn worn(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.tasks.
         if !g.word("wears", "trousers,tee").contains(name) { continue }
         if shell_named(name, g.num("ease_$name", ease)) is .Some(s) { shells.push(move s) }
     }
-    let (rig, clip) = (rig_in(g.word("figure", ""))?, clip_in(g.word("clip", ""))?)
+    let rig = rig_in(g.word("figure", ""))?
+    let clip = if g.word("clip", "") != "" { clip_in(g.word("clip", ""))? } else { ichor.scene.Clip { name: "stands", seconds: 1.0, names: [], poses: [] } }
     let garments = g.word("garments", "")
     let on = if garments != "" { attire(rig, garments_in(garments)?, g.word("keep", "build/drapes"), g.num("size", ichor.clothes.SIZE), if g.word("distance", "") == "" { .None } else { .Some(g.num("distance", 1.0).to_u64()) })? } else { attire_of(shells, g.num("apart", 0.0125), g.num("fine", 0.0), rig.skeleton.rest)? }
-    let w = Worn.new(dev, g.word("shaders", "shaders"), rig, move clip, move on, pace_of(g))?
+    let live = g.num("live", 0.0) != 0.0
+    let w = Worn.new(dev, g.word("shaders", "shaders"), rig, move clip, move on, if live { ichor.render.SheetPace.play() } else { pace_of(g) })?
+    if live { for i in 0..w.cloth.sheets.len() { w.sheets.wear(i.to_u32(), 0, false) } }
     defer w.close()
     w.comes = g.num("comes", w.comes)
+    w.turns = g.num("around", 0.0) * std.f32.PI / 180.0
     let line = "body ${w.body.points.len()} points"
     for i in 0..w.cloth.sheets.len() { line.push(", ${w.cloth.sheets[i].name} ${w.cloth.sheets[i].points.len()}${if w.fine.len() > 0 { " and ${w.fine[i].points.len()} drawn" } else { "" }}") }
     std.sys.Stdio.write_out("$line, clip ${w.clip.seconds} s at ${w.clip.speed} m/s\n")?
     let film = g.num("film", 1.0).to_u64()
     let (cloth, fine) = (Recorder {}, Recorder {})
+    let began: Vec<Vec<math.Vec3>> = []
     for f in 0..(g.num("seconds", 1.0) * w.pace).round().to_u64() {
         w.frame()?
+        if w.sheets.searches.full() != "" { std.sys.Stdio.write_out("frame ${f + 1}: no room in ${w.sheets.searches.full()}\n")? }
+        if w.turns != 0.0 && w.time > w.comes - 0.5 / w.pace {
+            if began.len() == 0 { began = [w.on_body(i.to_u32()) for i in 0..w.cloth.sheets.len()] }
+            if f % 6 == 0 {
+                let line = "at ${w.time} s"
+                for i in 0..began.len() { line.push(", ${w.cloth.sheets[i].name} ${around(began[i], w.on_body(i.to_u32()))} degrees around the body") }
+                let (push, turning) = w.sheets.push_on(0)
+                line.push(", recoveries ${w.sheets.recoveries}, which feels ${-push.y} N downward and ${turning.y} N m around")
+                std.sys.Stdio.write_out("$line\n")?
+            }
+        }
         if f % film != 0 { continue }
         cloth.shots += 1
         cloth.take(w.before)

@@ -225,7 +225,7 @@ priv fn Session.holder_of(s: Session, g: ichor.game.ClothGrip) -> Option<math.Tr
 
 /// Lets the world run on for some seconds and tells how each cloth lies then, with the mean milliseconds of each step of the graphics card meanwhile.
 fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
-    if s.plays.len() == 0 || s.plays[0].stage.cloths.len() == 0 { fail Refused { why: "no cloth is in this place", example: "model: { cloth: [1.4, 1.4], fabric: \"silk\" } in kinds/NAME.ts" } }
+    if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { fail Refused { why: "no cloth is in this place", example: "model: { cloth: [1.4, 1.4], fabric: \"silk\" } in kinds/NAME.ts" } }
     let frames = std.num.max(s.frames_in(w.number("seconds", 1.0)?)?, 1)
     let times = FrameTimes {}
     for _ in 0..frames { s.timed_frame(mut times)? }
@@ -240,6 +240,7 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
         for i in 0..t.len() { add_step(mut all, s.r.steps[i], t[i] / frames.to_f64(), []) }
     }
+    let probe = math.Vec3.new(w.number("x", 0.0)?, w.number("y", 0.0)?, w.number("z", 0.0)?)
     j.key("cloths")
     j.begin_array()
     for c in s.plays[0].stage.cloths {
@@ -249,6 +250,20 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         j.field_str("fabric", c.fabric)
         j.field_u64("points", c.count())
         j.field_bool("rests", c.rests)
+        if c.now.len() > 0 {
+            let (low, high) = (c.now[0], c.now[0])
+            let nearest = std.f32.MAX
+            for p in c.now {
+                nearest = std.f32.min(nearest, p.distance(probe))
+                low = low.min(p)
+                high = high.max(p)
+            }
+            if w.text("x") is .Some { j.field_f64("nearest", round_to(nearest.to_f64(), 10000.0)) }
+            j.field_f64("bottom", round_to(low.y.to_f64(), 1000.0))
+            j.field_f64("top", round_to(high.y.to_f64(), 1000.0))
+            j.field_f64("span", round_to(high.distance(low).to_f64(), 1000.0))
+            j.field_f64("speed", round_to(s.r.world.sheets[0].speed(c.sheet).to_f64(), 1000.0))
+        }
         let drawn_out: f32 = if c.drawn_out(0, 1) is .Some(r) { r.share } else { 1.0 }
         j.field_f64("drawn_out", round_to(drawn_out.to_f64(), 100.0))
         // Cloth that has flown apart crosses everything, and counting that takes minutes.
@@ -256,6 +271,20 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         j.end_object()
     }
     j.end_array()
+    let kept: view ichor.render.SheetSearches = s.r.world.sheets[0].searches
+    j.key("kept_apart")
+    j.begin_object()
+    j.field_u64("recoveries", s.r.world.sheets[0].recoveries)
+    j.field_u64("finds", kept.finds.to_u64())
+    j.field_u64("wide", kept.looks.to_u64())
+    j.field_u64("stopped", kept.stopped.to_u64())
+    j.field_u64("zones", kept.zones.to_u64())
+    j.field_u64("largest", kept.largest.to_u64())
+    j.field_u64("tries", kept.tries.to_u64())
+    j.field_u64("stuck", kept.stuck.to_u64())
+    j.field_u64("work", kept.work.to_u64())
+    j.field_str("no_room", kept.full())
+    j.end_object()
     j.key("card_ms")
     j.begin_object()
     let sum: f64 = 0.0

@@ -206,6 +206,31 @@ For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idl
 
 `python3 tools/check_white.py /tmp/ichor-white` checks what the camera takes for white. The engine knows the color of every source of light, so white comes from the sun, the sky and the lamps as they give off their light, each by how much of it arrives at what the camera sees. Colored walls, cloth and glass on the way change nothing about it. The script builds rooms with lamps of known colors, some of them behind red cloth or between red walls, and needs no assets either.
 
+### Check cloth in play
+
+`SheetPace.play()` gives loose cloth 60 small steps per frame at 60 Hz. It searches for contact four times, with one correction when points approach too fast. Points repel neighbours across a fold. Small crossings in a pile can remain. Fitting measurements and the usual solver trials still have the longer solve with repeated corrections and zones.
+
+Each worn point keeps its place relative to a triangle of the body in the fitting pose. Tight and covered places follow that triangle. Open edges and loose parts have inertia and fall under gravity. With only clothes in the world, the card relaxes the edges around the moving body in 16 passes. Grabbing, pinning or adding loose cloth uses the small steps again with the same targets.
+
+Before drawing, the card checks speeds and pattern edges. A nonfinite speed or an edge longer than 2.5 times its length in the pattern (counting at least 5 mm) restores that whole sheet to its last good frame at rest. `recoveries` counts such restores. Like the contact counts, it reaches the processor a few frames later.
+
+```sh
+# With a game running, ask about the player or the first other person.
+./build/ichor do wears 1
+./build/ichor do wears 0
+# Time the sheets pass and measure loose cloth, including its distance from a point.
+./build/ichor do cloths seconds=1 x=0 y=0.77 z=-1.85
+
+# Run separately from the game. Turn the body through 180 degrees in one second.
+./build/trials worn figure=games/wardrobe/assets/figures/bare_man/bare_man.gltf \
+    garments=jeans,tee,jacket keep=games/wardrobe/out/drapes live=1 distance=1 \
+    around=180 seconds=2.25 out=out/turn.film
+./build/trials check only=restore
+./build/trials check only=press
+```
+
+The turn trial prints degrees **relative to the body**. Zero means the clothes turned with it. The film holds the simulated points. With `distance=1` a second file ending in `.fine` holds the drawn vertices too.
+
 ### Check cloth against real cloth
 
 `pkg/scene/measured.blood` has the weight, thickness, stiffness, friction, air and light of every fabric, and says for each number who measured it or what it was derived from. Two programs do with cloth of these numbers what textile laboratories do with real cloth.

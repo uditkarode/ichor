@@ -78,7 +78,7 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
             cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
         }
         // Falling from half a meter onto a lamp with a globe on a round table, as in `games/cloth`. The table can have another `radius` and its `top` another height, and the cloth falls from
-        // `drop`. After `pinch` seconds fingers lift it.
+        // `drop`. After `pinch` seconds fingers lift it, and after `pull` seconds they pull it off to the side.
         "demo" => {
             let (wider, higher) = (g.num("radius", 0.33) / 0.33, g.num("top", 0.56) - 0.56)
             let rows = g.num("hem", 0.0)
@@ -339,6 +339,25 @@ fn act(mut r: Room, name: str, g: Given, mut held: Vec<u32>) needs { ichor.gpu.G
         let (top, since) = (at(0.0, 0.921 + g.num("top", 0.56) - 0.56, 0.0), time - g.num("pinch", 0.0))
         if held.len() == 0 { if r.sheets.grip(ichor.cloth.Grip { hold: .Near { at: top }, place: put(top.x, top.y, top.z), strength: g.num("strength", 30.0) }) is .Some(id) { held.push(id) } }
         if held.len() == 1 { r.sheets.move_grip(held[0], put(0.15 * (since * 4.0).sin(), top.y + std.f32.min(since * 0.5, 0.35), 0.0)) }
+    }
+    if name == "demo" && g.num("pull", 0.0) > 0.0 && time > g.num("pull", 0.0) {
+        // Fingers take it at the front of the table after so many seconds, lift it in a second, pull it off to the side with `fast` meters a second in the next one, and let go. They have hold of what is less than `size` meters from the nearest point.
+        let since = time - g.num("pull", 0.0)
+        if held.len() == 0 {
+            let now = r.points(0)
+            let front = at(-0.1, 0.57 + g.num("top", 0.56) - 0.56, 0.3)
+            let near = 0u64
+            for i in 0..now.len() { if now[i].distance(front) < now[near].distance(front) { near = i } }
+            let points = [i.to_u32() for i in 0..now.len() if now[i].distance(now[near]) < g.num("size", 0.018)]
+            if r.sheets.grip(ichor.cloth.Grip { hold: .Points { sheet: 0, points: move points }, strength: g.num("strength", 30.0) }) is .Some(id) { held.push(id) }
+        }
+        if held.len() == 1 {
+            r.sheets.move_grip(held[0], put(std.f32.clamp(since - 1.0, 0.0, 1.0) * g.num("fast", 1.0), std.f32.min(since, 1.0) * 0.4, 0.0))
+            if since > 2.1 {
+                r.sheets.let_go(held[0])
+                held.push(0)
+            }
+        }
     }
     if name == "lie" {
         // A pinch in the middle that lifts it and lets go.

@@ -86,7 +86,10 @@ pub fn Fitting.is_ready(f: Fitting) -> bool { f.busy && f.way.is_over() }
 
 /// Moves the clothes on by a hidden step. The points of the body for it are in `body` from the byte `at` on, as `SolidPoint` in shaders/core/sheets.h.
 pub fn Fitting.step(mut f: Fitting, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, body: ichor.gpu.Buffer, at: u64, bytes: u64) needs { ichor.gpu.Gpu } {
-    for (sheet, points) in std.mem.replace(mut f.puts, []) { f.sheets.put(sheet, points) }
+    for (sheet, points) in std.mem.replace(mut f.puts, []) {
+        f.sheets.wear(sheet, 0, false)
+        f.sheets.put(sheet, points)
+    }
     ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_: body, from_at: at, to: f.sheets.solid_points, to_at: f.sheets.first_point(0).to_u64() * 24, size: bytes }])
     f.sheets.move_solid(0, math.Transform.from_translation(math.Vec3.Y))
     let _ = f.sheets.step(cmd, dev, SheetMoment { seconds: HIDDEN_STEP }, ichor.gpu.TIMER_SLOTS)
