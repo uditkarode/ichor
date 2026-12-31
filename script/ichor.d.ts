@@ -727,6 +727,13 @@ declare module "ichor" {
     show(copies: Copies, how: { readonly model: ModelName }): void
     /** For a cloth: lets someone or something take hold of it, or goes on with the grip that has this name. `ichor help Grip` has examples. */
     grip(name: string, how: Grip): void
+    /** World position of the patch a grip would take, even when nobody holds it. Uses the last measured
+     * frame and returns null until cloth has been measured, including in ichor try.
+     * @example
+     * const cuff = coat.cloth_at("cuff")
+     * if (cuff && cuff[1] > self.at[1] + 0.5) self.act("pull_sleeve")
+     */
+    cloth_at(at: ClothPart | GripName): Vec3 | null
     /** For a cloth: lets a grip go, or all of them. */
     release(name?: string): void
     /** For a cloth: its grips by their names. One that the cloth was pulled out of is gone from them. */

@@ -724,7 +724,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if n[0].to_f32() > before { st.news.shake = .Some((n[0].to_f32(), n[1].to_f32())) }
             mark([])
         }
-        "dress" | "grips" | "slips" | "holds" | "shut" | "cloths" | "cloth_ray" | "held_shape" | "resume_shape" => mark(st.answer_cloth(m, what, text, n) ?? [])
+        "dress" | "grips" | "slips" | "holds" | "shut" | "cloths" | "cloth_at" | "cloth_ray" | "held_shape" | "resume_shape" => mark(st.answer_cloth(m, what, text, n) ?? [])
         "pieces_off" => .Text { text: st.pieces_off(n[0].to_u64(), n[1].to_u64()) }
         "effects" => {
             st.tell_effects(text)

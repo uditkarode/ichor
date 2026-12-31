@@ -199,6 +199,10 @@ export const host = {
 
   /** The fabric and the color of a cloth, and how far each of its fastenings is closed. Tells whether there are such. */
   dress(thing: number, fabric: string, color: string, closed: readonly number[]): boolean { return numbers("dress", `${fabric} ${color}`, [thing, ...closed]).length > 0 },
+  clothAt(thing: number, place: string, part: readonly number[]): V3 | null {
+    const n = numbers("cloth_at", place, [thing, ...part])
+    return n.length ? [n[0]!, n[1]!, n[2]!] : null
+  },
   heldShape(thing: number): number[] { return numbers("held_shape", "", [thing]) },
   resumeShape(thing: number, xyz: number[]): void { numbers("resume_shape", "", [thing, ...xyz]) },
   /** All that holds cloth, as JSON: see `Held` in pkg/game/cloths.blood. */

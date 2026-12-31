@@ -200,11 +200,25 @@ pub fn Cloth.taken(c: Cloth, g: ClothGrip) -> (Vec<u32>, f32) {
         let off = c.gap(points, to)
         return (points, off)
     }
-    if g.place != "" {
-        for p in c.places { if p.name == g.place { return (p.points.clone(), 0.0) } }
-        return ([], 0.0)
+    (c.patch(g.place, g.part), 0.0)
+}
+
+/// Use the same patch for locating a grip and taking hold of it.
+priv fn Cloth.patch(c: Cloth, place: str, part: [f64]) -> Vec<u32> {
+    if place != "" {
+        for p in c.places { if p.name == place { return p.points.clone() } }
+        return []
     }
-    if g.part.len() == 4 { (c.held_at(math.Vec2.new(g.part[0].to_f32(), g.part[1].to_f32()), math.Vec2.new(g.part[2].to_f32(), g.part[3].to_f32())), 0.0) } else { ([], 0.0) }
+    if part.len() != 4 || c.spots.len() == 0 { return [] }
+    c.held_at(math.Vec2.new(part[0].to_f32(), part[1].to_f32()), math.Vec2.new(part[2].to_f32(), part[3].to_f32()))
+}
+
+priv fn Cloth.cloth_at(c: Cloth, place: str, part: [f64]) -> Vec<f64> {
+    if c.now.len() == 0 { return [] }
+    let patch = c.patch(place, part)
+    if patch.len() == 0 { return [] }
+    let p = c.middle_of(patch)
+    [p.x.to_f64(), p.y.to_f64(), p.z.to_f64()]
 }
 
 /// The points that a grip holds which takes what is nearest to a place.
@@ -528,6 +542,7 @@ fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: st
             }
             .Some(out)
         }
+        "cloth_at" => .Some(if st.cloth_of(n[0].to_u64()) is .Some(i) { st.cloths[i].cloth_at(text, n[1..]) } else { [] })
         "cloth_ray" => {
             let best: Vec<f64> = []
             for c in st.cloths {
@@ -598,6 +613,20 @@ fn Stage.lay_all(mut st: Stage) {
         c.fasten_as_made()
         c.lay(at, turn)
     }
+}
+
+test "a named grip follows the moving cloth before anyone takes hold" {
+    let weave = Weave { name: "top", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE }
+    let c = Cloth.new(7, weave, math.Vec3.ZERO, math.Quat.IDENTITY)
+    c.places = [GarmentPlace { name: "edge", points: [0, 1] }]
+    assert c.cloth_at("edge", []).len() == 0
+    c.now = [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Z]
+    assert c.cloth_at("edge", []) == [0.5f64, 0.0, 0.0]
+    c.now[1] = math.Vec3.Y
+    assert c.cloth_at("edge", []) == [0.0f64, 0.5, 0.0]
+    assert c.cloth_at("unknown", []).len() == 0
+    c.spots = [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y]
+    assert c.cloth_at("", [0.0, 1.0, 0.0, 1.0]) == [0.0f64, 0.0, 1.0]
 }
 
 test "a garment tells what of it is not at its place, once it is known where it is" {

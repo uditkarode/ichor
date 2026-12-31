@@ -7,8 +7,8 @@ import { beginCamera, cameraFace, direct, hasOrbitInput, isBodiless, looksOn, pa
 import type { CameraState, Pose as CameraPose } from "./camera.js"
 import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
 import type { Going, PointerState } from "./control.js"
-import { fastenedIn, grip, gripsOf, lay, posed, release, seeCloths, showCloth, tellGrips } from "./cloth.js"
-import type { ClothState, GripDef, GripState } from "./cloth.js"
+import { clothAt, fastenedIn, grip, gripsOf, lay, posed, release, seeCloths, showCloth, tellGrips } from "./cloth.js"
+import type { ClothPart, ClothState, GripDef, GripState } from "./cloth.js"
 import { Costs, lineOf } from "./cost.js"
 import { filmed, play as playCutscene, roll } from "./cutscene.js"
 import type { CutsceneState, Unframed } from "./cutscene.js"
@@ -667,6 +667,7 @@ export class World {
       stick: (o, to?) => { const t = me(o); if (!t.gone && !t.holder) stick(w, t, to === undefined || to === null ? null : w.one(to)) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => w.push(me(o), speed),
+      cloth_at: (o, at: ClothPart) => clothAt(w, me(o), at),
       grip: (o, name: string, how: GripDef) => { grip(w, me(o), name, how) },
       release: (o, name?: string) => release(w, me(o).name, name),
       pieces_off: (o, who) => { const p = w.meant(who); if (!p || "home" in p) throw new Refusal(`${me(o).name}.pieces_off wants someone who can wear it`, { example: `${me(o).name}.pieces_off(self)` }); return piecesOff(w, me(o), p) },

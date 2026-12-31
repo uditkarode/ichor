@@ -296,6 +296,14 @@ export const gripsOf = (w: World, of: string | null): Record<string, { holds: bo
 /** Ends all that holds a cloth, or that something or someone holds. */
 export function loosen(w: World, who: string): void { w.s.grips = w.s.grips.filter(g => g.cloth !== who && !(g.by && typeof g.by === "object" && "who" in g.by && g.by.who === who)) }
 
+export function clothAt(w: World, t: ThingState, at: ClothPart): V3 | null {
+  const c = clothOf(w, t)
+  if (!c) throw new Refusal(`${t.name} is no cloth`, { example: EXAMPLE })
+  if (t.gone) return null
+  const { part, place } = partOf(c, at, w.files.garments)
+  return host.clothAt(t.slot, place ?? "", part ?? [])
+}
+
 /** A cloth was put somewhere: it is flat there, and only what it hangs by holds it. */
 export function lay(w: World, t: ThingState): void {
   const c = clothOf(w, t)

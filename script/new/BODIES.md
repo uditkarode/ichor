@@ -96,6 +96,18 @@ Use `take_off` to free the garment while the hand keeps its grip.
 
 At 0.4 seconds the right hand starts reaching for the left cuff while the coat is still worn. At 0.6 seconds the coat stops following the pose and moves as loose cloth. At 1.6 seconds the hand lets go. The clip supplies the body motion, so an arm still in a sleeve has to slide out of it.
 
+Before starting another gesture, check where the fabric ended up. `cloth_at` gives the center of the patch the hand would grip in the last measured frame, even after release. It takes a named place on a garment, or a corner, edge or pair of fabric coordinates on a flat sheet. It returns `null` before the first measurement and in `ichor try`.
+
+For example, at the end of a pull, play the next clip only if the other cuff is still above knee height. Here the character's knees are about half a meter above their feet.
+
+    const cuff = coat.cloth_at("right_cuff")
+    if (cuff && cuff[1] > self.at[1] + 0.5) {
+      self.act("pull_free", { cloth: [
+        { time: 0.3, thing: "coat", grip: "hem", bone: "left_hand", at: "right_cuff", reach: 0.1 },
+        { time: 1.3, thing: "coat", release: "hem" }
+      ] })
+    }
+
 To put a held garment on, move it into place with the hands and use a `put_on` cue when it fits. For example, a clip that lifts a cap and sets it back on the head can use
 
     self.act("lift_cap", { cloth: [

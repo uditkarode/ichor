@@ -207,6 +207,7 @@ test "a garment that is a thing says for whom it is cut, and is held at the plac
         says(with_coat(COAT.replace("\"jacket\"", "\"torn\""), "bot.wait(0.1)")?, "the garment torn can't be read: it has no order")
         says(with_coat(COAT, "bea.wear([\"jacket\", coat])")?, "jacket is twice in the clothes of one person")
         says(with_coat(COAT, "bea.wear([{ garment: \"jacket\", as_it_is: true }])")?, "only a thing of the place lies somewhere")
+        says(with_coat(COAT, "coat.cloth_at(\"top\")")?, "\"valid\":[\"hem\",\"collar\"]")
         says(with_coat(COAT, "coat.grip(\"hand\", { at: \"hem\", by: bea, reach: -1 })")?, "reach needs a positive distance")
         says(with_coat(COAT, "coat.grip(\"hand\", { at: \"hem\", by: bea, bone: \"head\", reach: 0.1 })")?, "reach needs a hand")
         says(with_coat(COAT, "coat.grip(\"hand\", { at: \"top\" as never, by: bea })")?, "\"valid\":[\"hem\",\"collar\"]")
@@ -275,7 +276,7 @@ test "a gesture can open a fastener in steps without moving other fasteners" {
 
 test "without a picture nobody knows what of a garment is not on, and only who it is cut for is asked" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        says(with_coat(COAT, "expect(coat.pieces_off(bea) === null, \"not known\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"on\")")?, "\"ok\":true,\"passed\":1")
+        says(with_coat(COAT, "expect(coat.cloth_at(\"collar\") === null && coat.pieces_off(bea) === null, \"not measured\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"on\")")?, "\"ok\":true,\"passed\":1")
         says(with_coat(COAT, "coat.pieces_off(player)")?, "coat is cut for Bea")
     }
 }
