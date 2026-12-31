@@ -11,9 +11,6 @@ uint sheet_units(float v) { return uint(int(round(v * SHEET_UNITS))); }
 
 uint sheet_side(FRAME, uint side) { return side * F.cloth_points; }
 
-// A hand can change direction in a single frame. Allow for its whole travel
-// until the next contact search, even at the instant the grip takes hold.
-#define HAND_SPEED 4.0f
 bool in_hand(FRAME, uint i) { uint g = F.holds[i].grip; return g != 0u && g <= GRIPS_MOST; }
 
 // A point of cloth, or one of a solid when `share` of the frame has passed.
@@ -1138,7 +1135,7 @@ KERNEL_LINE(sheet_sift) {
     float3 to = way_to_node(me, o), against = float3(o.v) - float3(me.v), my_n = flat_normal(me.flat_), its_n = flat_normal(o.flat_);
     float my_slab = flat_slab(me.flat_), its_slab = flat_slab(o.flat_), facing = dot(its_n, my_n), leant = leaning(facing), soon = 1.3f * F.find_seconds;
     float thick = pair_thickness(F, p, q, solid), reach = thick + spare_of(two.a), far_ = nearest_pass(to, against, soon);
-    if (solid && in_hand(F, i)) reach += HAND_SPEED * F.find_seconds;
+    if (solid && in_hand(F, i)) reach += F.hand_speed * F.find_seconds;
     if (push.a != 0u && !solid && p.owner == q.owner) {
         if (looks && far_ < sq(round_reach(me, o, reach))) pick(F, PICK_CORNERS, two.a, other | PICK_TIP);
         return;
@@ -1286,8 +1283,8 @@ KERNEL_LINE(sheet_corners) {
     float3 v = me.v, to = way_to_node(me, o);
     float spare = spare_of(two.a), thick = pair_thickness(F, p, q, solid), reach = thick + spare + 1.3f * F.find_seconds * distance(v, float3(o.v));
     if (solid && in_hand(F, i)) {
-        reach += HAND_SPEED * F.find_seconds;
-        spare += HAND_SPEED * F.find_seconds;
+        reach += F.hand_speed * F.find_seconds;
+        spare += F.hand_speed * F.find_seconds;
     }
     if (!solid && (two.b & PICK_TIP) != 0u) {
         add_find(F, i, PAIR_ROUND | PAIR_POINT, other, i, i, length(to) - round_gap(me, o));
@@ -1392,7 +1389,7 @@ KERNEL_LINE(sheet_corners) {
     if (!may_touch(F, near_ - thick, speed, way, spare)) return;
     // A grip can drive straight into the solid at full speed. Keep the nearest
     // plane ahead of the many contacts with folds around the fingers.
-    float soon = solid && in_hand(F, i) ? near_ - thick - HAND_SPEED * F.find_seconds : touch_soon(F, near_ - thick, speed, way);
+    float soon = solid && in_hand(F, i) ? near_ - thick - F.hand_speed * F.find_seconds : touch_soon(F, near_ - thick, speed, way);
     add_find(F, i, PAIR_POINT | (behind ? PAIR_BEHIND : 0u), other, corners.x, corners.y, soon);
 }
 
@@ -1692,7 +1689,7 @@ KERNEL_LINE(sheet_touch) {
     if (count == 0u) return;
     float share = asfloat(push.b), turn = F.dt * float(F.turn), slips = 0.0f;
     uint rush = F.boxes[bundle].rush;
-    if (in_hand(F, i)) rush = max(rush, uint(HAND_SPEED * 1000.0f));
+    if (in_hand(F, i)) rush = max(rush, uint(F.hand_speed * 1000.0f));
     SheetPoint p = F.points[i];
     for (uint k = 0u; k < count; k++) {
         uint slot = (half_ + i) * PAIRS_MOST + k;
@@ -1733,7 +1730,7 @@ KERNEL_LINE(sheet_touch) {
         m.c = t.c < F.cloth_points ? t.c : i;
         m.shares = packed_float3(float3(t.a < F.cloth_points ? near_.shares.y : 0.0f, t.b < F.cloth_points ? near_.shares.z : 0.0f, t.c < F.cloth_points ? near_.shares.w : 0.0f));
         m.thick = pair_thickness(F, p, q, solid);
-        if (solid && (t.what & PAIR_KIND) == PAIR_POINT && in_hand(F, i)) m.thick += HAND_SPEED * turn;
+        if (solid && (t.what & PAIR_KIND) == PAIR_POINT && in_hand(F, i)) m.thick += F.hand_speed * turn;
         if ((t.what & PAIR_ROUND) != 0u) m.thick = max(m.thick, round_gap(F.nodes[i], F.nodes[partner]));
         m.n = packed_float3(near_.n);
         m.grip = solid ? mix(p.slides, p.grips, F.solids[q.owner].rough) : 0.5f * (p.grips + q.grips);
@@ -1860,7 +1857,7 @@ KERNEL_LINE(sheet_near) {
     uint found = 0u, count = 0u;
     for (uint k = 0u; k < F.shape_count; k++) {
         SolidMeet m = meet_solid(F, F.shapes[k], sheet, s, share);
-        if (m.gap - 1.5f * F.find_seconds * max(length(float3(s.v) - m.v), in_hand(F, i) ? HAND_SPEED : 0.0f) > max(0.5f * p.thick, F.least_gap) + 5e-3f) continue;
+        if (m.gap - 1.5f * F.find_seconds * max(length(float3(s.v) - m.v), in_hand(F, i) ? F.hand_speed : 0.0f) > max(0.5f * p.thick, F.least_gap) + 5e-3f) continue;
         if (count == 4u) {
             lose(F, LIST_SHAPES);
             break;
@@ -2380,7 +2377,7 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
     float3 before = grip_start(g, h.before), end = turned_by(g.now, h.now);
     float3 goal = mix(before, end, share), off = from_place(sheet, s, float3(g.now.at)), want = (goal - off) / dt;
     float fast = length(want), given = 1.0f;
-    float limit = h.grip <= GRIPS_MOST ? HAND_SPEED : HOLD_FASTEST;
+    float limit = h.grip <= GRIPS_MOST ? F.hand_speed : HOLD_FASTEST;
     // Count only the gap the point cannot close this step. A taut edge
     // or a solid can hold it back even when the hand is moving slowly.
     float room = 0.0f;

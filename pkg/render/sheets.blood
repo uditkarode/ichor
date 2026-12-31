@@ -252,6 +252,7 @@ priv fn push_place(mut w: Vec<u32>, t: math.Transform) { for v in [t.x_axis, t.y
 @derive(Copy) struct SheetNumbers {
     cloth_points: u32 = 0, all_points: u32 = 0, grip_count: u32 = 0, shape_count: u32 = 0, cloth_bundles: u32 = 0, all_bundles: u32 = 0, turn: u32 = 0, look_turns: u32 = 0, apart: u32 = 0
     seconds: f32 = 0.0, dt: f32 = 0.0, find_seconds: f32 = 0.0, look_seconds: f32 = 0.0, thickest: f32 = 0.0, fastest: f32 = 0.0
+    hand_speed: f32 = 0.0
     low: math.Vec3 = math.Vec3.ZERO, high: math.Vec3 = math.Vec3.ZERO
     moment: SheetMoment = SheetMoment { seconds: 0.0 }
 }
@@ -318,6 +319,7 @@ priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_
     b.float("thickest", n.thickest)
     // Meters a second that anything in the room goes against anything else at most.
     b.float("fastest", n.fastest)
+    b.float("hand_speed", n.hand_speed)
     // What stays farther apart than this until pairs are found again needs no pair, if nothing moves against anything.
     b.float("least_spare", 0.001)
     b.float("off_most", OFF_MOST)
@@ -966,7 +968,13 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
         if b.solid.there && b.solid.place != b.before && near_box(low, high, b.solid.place.translation, b.size) { solid_fast = std.f32.max(solid_fast, speed_between(b.before, b.solid.place, b.size, seconds)) }
     }
 
-    for h in s.holders { if h.state != .No { solid_fast = std.f32.max(solid_fast, speed_between(h.before, h.grip.place, h.grip.size, seconds)) } }
+    // A hand may reverse in one frame. Cover its travel until the next
+    // contact search, with room for a new grip even at rest.
+    let hand_speed: f32 = 0.0
+    for h in s.holders {
+        if h.state != .No { hand_speed = std.f32.max(hand_speed, speed_between(h.before, h.grip.place, h.grip.size, seconds)) }
+    }
+    solid_fast = std.f32.max(solid_fast, hand_speed)
 
     // With only clothes, one sweep against the room and a position solve around the moving skin
     // suffice. Grips, pins and loose sheets use the force solver with the same skin targets.
@@ -1008,7 +1016,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     if asked.len() > 0 { ichor.gpu.Gpu.write(given.words, asked_at, asked) }
     let numbers = SheetNumbers {
         cloth_points: s.cloth_points, all_points: s.all_points, grip_count, shape_count, cloth_bundles: s.cloth_bundles, all_bundles: s.all_bundles, turn: s.pace.turn, look_turns: look, apart: s.pace.apart
-        seconds, dt: if dressed { seconds } else { dt }, find_seconds: if dressed { seconds } else { turn_seconds * FIND_TURNS.to_f32() }, look_seconds: if dressed { seconds } else { turn_seconds * look.to_f32() }, thickest: std.f32.max(s.thickest, SHEET_GAP), fastest: predicted + solid_fast, low, high, moment
+        seconds, dt: if dressed { seconds } else { dt }, find_seconds: if dressed { seconds } else { turn_seconds * FIND_TURNS.to_f32() }, look_seconds: if dressed { seconds } else { turn_seconds * look.to_f32() }, thickest: std.f32.max(s.thickest, SHEET_GAP), fastest: predicted + solid_fast, hand_speed: std.f32.clamp(hand_speed, 4.0, 20.0), low, high, moment
     }
     let b = Block.new(false)
     write_sheet_block(mut b, s.buffers, s.solid_points, s.out, numbers, given, (ichor.gpu.Buffer {}, ichor.gpu.Buffer {}, ichor.gpu.Buffer {}))
