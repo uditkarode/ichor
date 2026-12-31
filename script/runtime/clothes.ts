@@ -274,6 +274,6 @@ export function clothesHelp(library: Library): object {
     open_and_closed: 'self.wear([{ garment: "jacket", fastened: { chest: false } }]) puts it on with that button open, and changes it at once when they wear it already. For a thing its pose says so: fastened: { chest: self.buttoned }. What a file has under `fastenings` can be opened and closed. ichor help Fastened',
     getting_into_it: 'A clip can do the whole act: grips hold the coat at places that its file names, coat.grip("right", { at: "front_left", by: self, bone: "right_hand" }), and the clip moves the arms into the sleeves. ichor help Grip',
     make: "ichor help patterns tells how to write the file of a garment",
-    others: "Hats, glasses, bags and the like are things that are no cloth: ichor help worn",
+    others: "For rigid accessories such as glasses use ichor help worn. A cloth hat can be a garment.",
   }
 }

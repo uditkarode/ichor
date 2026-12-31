@@ -116,6 +116,32 @@ test "a wardrobe with something that nobody can wear is refused" {
     }
 }
 
+test "a hand can adjust a worn layer and keep its grip when the layer comes off" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let actions = """
+            bea.wear([...bea.wears, coat])
+            bea.act("shrug", { seconds: 1, cloth: [
+              { time: 0, thing: "coat", grip: "edge", bone: "left_hand" },
+              { time: 0.3, thing: "coat", release: "edge" },
+              { time: 0.5, thing: "coat", grip: "neck", at: "collar" },
+              { time: 0.7, thing: "coat", take_off: true },
+              { time: 1, thing: "coat", release: "neck" }
+            ] })
+            bot.wait(0.15)
+            expect(!!coat.holder && !!coat.grips["edge"]?.holds, "adjusting")
+            bot.wait(0.25)
+            expect(!!coat.holder && !coat.grips["edge"], "still on")
+            bot.wait(0.2)
+            expect(!!coat.holder && !!coat.grips["neck"]?.holds, "caught")
+            bot.wait(0.2)
+            expect(!coat.holder && !!coat.grips["neck"]?.holds, "still in hand")
+            bot.wait(0.3)
+            expect(!coat.grips["neck"], "released")
+            """
+        says(with_coat(COAT, actions)?, "\"ok\":true,\"passed\":1")
+    }
+}
+
 test "a gesture hands a worn jacket to the cloth solver and releases it on cue" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let actions = """

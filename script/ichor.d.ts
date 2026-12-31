@@ -850,6 +850,7 @@ declare module "ichor" {
    * `put_on` wears that same cloth in place and lets go of it. If it is still too far away, the grips
    * stay on and the outfit stays as it was. Check `pieces_off` or `wears` after the cue.
    * A grip takes hold when the hand reaches the fabric. Omit `at` to catch the part touching the hand.
+   * To adjust a worn garment, grip it and release it. A later `take_off` keeps any active grips.
    * A grip continues until released or pulled loose. Replacing the gesture cancels its remaining cues.
    *
    *     self.act("wave", { cloth: [

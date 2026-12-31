@@ -53,10 +53,11 @@ A garment that stays on follows the actor automatically. To pull one off, make i
 
 Place a thing called `coat` in the scene. For a character starting in `wear: ["tee"]`, add `wardrobe: [["tee", { kind: "coat" }]]`. Put the coat on with `self.wear([...self.wears, world.thing("coat")])`. Use the same setup for an imported mesh garment by replacing `"jacket"` with its name.
 
-Time the grip to a frame where the left hand reaches the cuff. Open any fastenings in the thing's pose before pulling.
+A hand can straighten a collar or tug on a sleeve while the garment is worn. Grip the fabric as the hand reaches it and release it after the adjustment. To remove the garment, open any fastenings in its pose and use `take_off` when the hand starts pulling. The hand keeps its grip.
 
     self.act("remove_coat", { cloth: [
-      { time: 0.4, thing: "coat", take_off: true, grip: "cuff", bone: "left_hand" },
+      { time: 0.4, thing: "coat", grip: "cuff", bone: "left_hand" },
+      { time: 0.6, thing: "coat", take_off: true },
       { time: 1.6, thing: "coat", release: "cuff" }
     ] })
 

@@ -235,7 +235,6 @@ function goesOn(was: GripState["by"], by: GripState["by"]): boolean {
 export function grip(w: World, t: ThingState | null, name: string, how: GripDef, contact = false): ThingState | null {
   if (t && !t.cloth) throw new Refusal(`${t.name} is no cloth, and only a cloth can be gripped`, { example: EXAMPLE })
   if (t?.gone) return null
-  if (t?.holder) throw new Refusal(`${t.holder} wears ${t.name}, and what someone wears is not gripped`, { example: `${t.holder}.wear([])` })
   const of = t?.name ?? null, was = w.s.grips.find(g => same(g, of, name)), by = how.by === undefined && was ? was.by : holderIn(w, how)
   if (how.strength !== undefined && !(how.strength > 0)) throw new Refusal(`a grip has a strength above 0 newtons, and not ${how.strength}`, { example: 'self.grip("hand", { at: "top", by: player, strength: 40 })' })
   const shift: V3 = how.shift ? [...how.shift] : was?.shift ?? [0, 0, 0], nearer = (was?.nearer ?? 0) + (how.nearer ?? 0)
