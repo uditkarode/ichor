@@ -270,3 +270,36 @@ test "how far a grip is from its place on the cloth is measured from a hand, and
     assert (c.gap_beside([0], math.Vec3.new(0.0, 3.0, 0.0), math.Vec3.Y) - 3.0).abs() < 1.0e-6
     assert c.middle_of([0, 1]) == math.Vec3.new(0.5, 0.0, 0.0)
 }
+
+test "a saved hand grip keeps the folds of its cloth through a reload" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let yard = PARLOR.replace("  start:", """
+              on: {
+                start({ world, player }) {
+                  world.thing("shawl").grip("hand", { at: "top_left", by: player })
+                },
+                tick({ world }) {
+                  if (world.time > 0.05 && world.time < 0.075) world.save("held")
+                  if (world.time > 0.1) world.load("held")
+                },
+              },
+              start:
+            """)
+        let folders = write_game([("game.ts", GAME), ("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", yard)])?
+        let l = live(folders)?
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        l.ticks(3)?
+        let fold = l.set.stage.cloths[0].begins()
+        fold[0].y += 0.12
+        l.set.stage.cloths[0].now = fold.clone()
+        l.set.stage.cloths[1].now = l.set.stage.cloths[1].begins()
+        l.ticks(1)?
+        l.set.stage.cloths[0].now = []
+        l.ticks(3)?
+        assert l.set.stage.cloths[0].now == fold
+        assert l.set.stage.cloths[0].begins() != fold
+        // The curtain hangs by fixed points, so needs no saved shape.
+        assert l.set.stage.cloths[1].now.len() == 0
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}

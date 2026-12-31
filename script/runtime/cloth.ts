@@ -311,6 +311,19 @@ export function stillHeld(files: Files, cloths: readonly ThingState[], g: GripSt
   return g.near !== null || (isGarment(model) ? g.place !== undefined && !!files.garments[model.garment]?.grips?.includes(g.place) : g.place === undefined)
 }
 
+/** A held garment can be folded or turned inside out. Capture that shape
+ * once per save, even when both hands are holding it. */
+export function heldShapes(w: World): Record<string, number[]> {
+  const held = new Set<string>()
+  for (const g of w.s.grips) {
+    if (g.holds && g.cloth && g.by && typeof g.by === "object" && "who" in g.by) held.add(g.cloth)
+  }
+  return Object.fromEntries([...held].flatMap(name => {
+    const t = w.thing(name)
+    return t?.cloth && !t.holder && !t.gone ? [[name, host.heldShape(t.slot)]] : []
+  }))
+}
+
 /** What was told to the engine last. */
 const told = new WeakMap<World, string>()
 /** Tells the engine what holds what now. */

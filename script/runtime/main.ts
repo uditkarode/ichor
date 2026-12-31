@@ -6,7 +6,7 @@ import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import type { PlayersTold, WayTold } from "./bots.js"
 import { freshCamera, hasPointer, keepCamera, pointed, shownAt } from "./camera.js"
-import { clothMade, clothMistakes, freshCloth, isCloth, isGarment, stillHeld } from "./cloth.js"
+import { clothMade, clothMistakes, freshCloth, heldShapes, isCloth, isGarment, stillHeld } from "./cloth.js"
 import type { ClothDef } from "./cloth.js"
 import { play as playCutscene, running as filmRunning } from "./cutscene.js"
 import { choose } from "./dialogue.js"
@@ -819,7 +819,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   w.wardrobes = ready
   laid!.follow(name => w.person(name)?.at ?? null, name => { const t = w.thing(name); return !!t && (t.gone || !t.shown || t.holder !== null) })
   w.keeps = () => ({
-    filling: filled(), motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
+    filling: filled(), motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard, heldShapes: heldShapes(w),
     moved: w.s.things.filter(t => { if (t.spawned) return false; const p = filling!.things[t.slot]!; return t.home.at.some((x, k) => x !== p.at[k]) || t.home.turn.some((x, k) => x !== p.turn[k]) }).map(t => t.name),
     speeds: Object.fromEntries(host.speeds().flatMap(({ thing, ...how }) => { const t = w.slots[thing]; return t ? [[t.name, how]] : [] })),
   })
@@ -867,6 +867,12 @@ function goOn(w: World, kept: Kept | null): void {
   host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
   if (!kept) { seatAll(w); return }
   w.heard = kept.heard as World["heard"]
+  if (kept.filling === filled() && kept.heldShapes) {
+    for (const [name, xyz] of Object.entries(kept.heldShapes)) {
+      const t = w.thing(name)
+      if (t?.cloth && !t.holder && !t.gone) host.resumeShape(t.slot, xyz)
+    }
+  }
   host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims, true)
   seatAll(w)
   if (!isExact(kept, filled()) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }

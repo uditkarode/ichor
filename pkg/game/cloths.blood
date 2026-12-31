@@ -460,6 +460,27 @@ fn Cloth.meet(c: Cloth, from_: math.Vec3, to: math.Vec3) -> Option<(f32, math.Ve
     best
 }
 
+/// Save only the points of the moving surface. The original pattern and
+/// the drawn mesh stay in the asset.
+priv fn Cloth.held_shape(c: Cloth) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(3 * c.now.len())
+    for p in c.now {
+        out.push(p.x.to_f64())
+        out.push(p.y.to_f64())
+        out.push(p.z.to_f64())
+    }
+    out
+}
+
+priv fn Cloth.resume_shape(mut c: Cloth, xyz: [f64]) {
+    if xyz.len() != c.count() * 3 || xyz.len() == 0 { return }
+    let points = [vec(xyz, 3 * i) for i in 0..c.count()]
+    if !points.all(|p| p.is_finite()) { return }
+    c.now = move points
+    c.laid += 1
+    c.rests = false
+}
+
 /// Answers the questions of cloth.ts, or nothing for those that are none of these.
 fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: str, n: [f64]) -> Option<Vec<f64>> {
     match what {
@@ -473,6 +494,11 @@ fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: st
             st.cloths[i].color = color
             st.cloths[i].closed = [n[k].to_f32() for k in 1..n.len()]
             .Some([1.0])
+        }
+        "held_shape" => .Some(if st.cloth_of(n[0].to_u64()) is .Some(i) { st.cloths[i].held_shape() } else { [] })
+        "resume_shape" => {
+            if st.cloth_of(n[0].to_u64()) is .Some(i) { st.cloths[i].resume_shape(n[1..]) }
+            .Some([])
         }
         "grips" => {
             if (try decode<Clutch>(text, "grips")).ok() is .Some(x) { st.cloth_grips = x.grips }
@@ -561,6 +587,7 @@ priv fn Cloth.fasten_as_made(mut c: Cloth) { for k in 0..c.rows.len() { c.closed
 
 /// All cloth is as the place put it, and nothing holds it.
 fn Stage.lay_all(mut st: Stage) {
+    st.cloth_reset = true
     st.cloth_grips = []
     st.cloth_slips = []
     st.cloth_grasps = []

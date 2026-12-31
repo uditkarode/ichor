@@ -30,6 +30,8 @@ export interface Kept {
    */
   filling: string
   motion: string
+  /** Positions of cloth points in meters for things held by a person or another thing. */
+  heldShapes?: Record<string, number[]>
   /** Things that are not where the place puts them any more, and the speeds of those that move, for a place that has other things now. */
   moved: string[]
   speeds: Record<string, { speed: V3; spin: V3 }>

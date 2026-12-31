@@ -23,6 +23,12 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { return }
     let count = s.plays[0].stage.cloths.len()
     if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: [r.closed for r in c.rows] } for c in s.plays[0].stage.cloths] }
+    // Script grip numbers can repeat after loading, but the old holds belong
+    // to the sheets before they were laid down again.
+    if std.mem.replace(mut s.plays[0].stage.cloth_reset, false) {
+        for x in s.plays[0].clasped { s.r.world.sheets[0].let_go(x.grip) }
+        s.plays[0].clasped.clear()
+    }
     s.plays[0].stage.cloth_measured = true
     s.note_postures()?
     for i in 0..count {
@@ -98,7 +104,8 @@ fn Session.settle_cloth(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fa
 /// Hangs a cloth that was laid down anew at those who had hold of it by then, as in a saved game.
 priv fn Session.hang_again(mut s: Session, i: u64) fails { ichor.motion.MotionError } {
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
-    if c.worn || c.laid == s.plays[0].draped[i].laid { return }
+    // A saved shape already includes the folds at the hands.
+    if c.worn || c.now.len() > 0 || c.laid == s.plays[0].draped[i].laid { return }
     let held: Vec<(Vec<u32>, math.Vec3)> = []
     for g in s.plays[0].stage.cloth_grips {
         if g.cloth != c.thing || !g.holds || g.stays() || g.eye.len() == 3 || s.plays[0].clasped.any(|x| x.id == g.id) { continue }
@@ -121,7 +128,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
     let d: view HeardCloth = s.plays[0].draped[i]
     let (sheet, material, laid, away) = (c.sheet, c.material.to_u64(), c.laid, s.motion.mode(c.thing) == .Gone)
-    let anew: Option<Vec<math.Vec3>> = if d.laid != laid { .Some(c.begins()) } else { .None }
+    let anew: Option<Vec<math.Vec3>> = if d.laid != laid { .Some(if c.now.len() > 0 { c.now.clone() } else { c.begins() }) } else { .None }
     // The materials of a garment are those of its closet.
     let looks: Option<ichor.scene.Material> = if c.weave.garment == "" && (d.fabric != c.fabric || d.color != c.color) { .Some(ichor.scene.cloth_material(ichor.scene.fabric_number(c.fabric), c.color)) } else { .None }
     let other: Option<u32> = if c.weave.garment == "" && d.fabric != c.fabric { .Some(ichor.scene.fabric_number(c.fabric)) } else { .None }
