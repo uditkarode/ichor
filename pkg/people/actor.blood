@@ -27,7 +27,7 @@ namespace ichor.people
     pub looks: Option<math.Vec3> = .None
     /// What they do beside all this, and what they have in their hands.
     pub act: Option<Act> = .None
-    pub reaches: [Option<HandTarget>; 2] = [.None, .None]
+    pub reaches: [HandTarget; 2] = [.Free, .Free]
     pub load: Option<Load> = .None
     /// What they have in their right hand that is made to be aimed, up or not.
     pub aim: Option<Aiming> = .None

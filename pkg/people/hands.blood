@@ -364,7 +364,11 @@ test "two hands hold a chair at the height that it says, as wide as it is there"
 
 /// A place in the world a hand can meet by adjusting its animated pose by
 /// at most `reach` meters. The shift from the hand to the grip is body local.
-@derive(Copy) pub struct HandTarget { pub at: math.Vec3, pub reach: f32, pub shift: math.Vec3 = math.Vec3.ZERO }
+@derive(Copy) pub enum HandTarget {
+    Free
+    Reach { at: math.Vec3, reach: f32, shift: math.Vec3 }
+    Hold
+}
 
 fn Body.grip_bone(b: Body, hand: u64) -> u64 {
     let finger = b.fingers[hand][1][1]
@@ -372,21 +376,23 @@ fn Body.grip_bone(b: Body, hand: u64) -> u64 {
 }
 
 fn Actor.reaching(a: Actor) -> bool {
-    a.now.reaches[0] is .Some(_) || a.now.reaches[1] is .Some(_) || a.offsets[0] != math.Vec3.ZERO || a.offsets[1] != math.Vec3.ZERO
+    a.now.reaches[0] is .Reach || a.now.reaches[1] is .Reach || a.offsets[0] != math.Vec3.ZERO || a.offsets[1] != math.Vec3.ZERO
 }
 
-/// At contact the grip begins to follow the hand. Ease the arm back into
-/// the authored motion without pulling the wrist towards its own grip.
+/// Carry the adjustment through the gesture. Returning to the unadjusted
+/// pose at contact would tug on the cloth even when the hand is still.
 fn Actor.reach_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
     let f = frames(k.skeleton, poses)
     let back = a.turn().conjugate()
     for hand in 0..2u64 {
         let contact = f.at[k.body.grip_bone(hand)]
-        let want = math.Vec3.ZERO
-        if a.now.reaches[hand] is .Some(target) {
-            let to = back.mul_vec3(target.at.sub(a.origin())).sub(target.shift)
-            let off = to.sub(contact)
-            if off.length() <= target.reach { want = off }
+        let want = match a.now.reaches[hand] {
+            .Free => math.Vec3.ZERO
+            .Hold => a.offsets[hand]
+            .Reach { at, reach, shift } => {
+                let off = back.mul_vec3(at.sub(a.origin())).sub(shift).sub(contact)
+                if off.length() <= reach { off } else { math.Vec3.ZERO }
+            }
         }
         let offset = a.offsets[hand].lerp(want, part(16.0, dt))
         if offset.length() < 0.0001 {

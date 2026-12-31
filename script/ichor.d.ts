@@ -520,7 +520,7 @@ declare module "ichor" {
     readonly bone?: "right_hand" | "left_hand" | "head" | "chest" | "hips" | "right_foot" | "left_foot"
     /** Meters beside the middle of what holds it: to its right, up and to its front. */
     readonly shift?: Vec3
-    /** Let a hand adjust toward the indicated patch when it comes within this many meters of it. The arm keeps its length. */
+    /** Let a hand adjust toward the indicated patch within this many meters. The arm keeps its length and the hand keeps the adjustment until release. */
     readonly reach?: number
     /** Newtons. When something pulls harder, the cloth slips out. A hand has 40 by default, and all else holds whatever comes. */
     readonly strength?: number

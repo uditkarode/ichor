@@ -14,11 +14,11 @@ test "a grip reaches a nearby moving target without twisting the hand or lengthe
         let shift = math.Vec3.new(0.02, 0.0, 0.03)
         let want = rest.at[grip].add(math.Vec3.new(0.02, 0.06, 0.045))
         let at = a.origin().add(a.turn().mul_vec3(want.add(shift)))
-        a.now.reaches[hand] = .Some(HandTarget { at, reach: 0.03, shift })
+        a.now.reaches[hand] = .Reach { at, reach: 0.03, shift }
         let poses = [p for p in s.rest]
         a.reach_for(k, mut poses, 1.0 / 60.0)
         assert a.offsets[hand] == math.Vec3.ZERO
-        a.now.reaches[hand] = .Some(HandTarget { at, reach: 0.10, shift })
+        a.now.reaches[hand] = .Reach { at, reach: 0.10, shift }
         let was = rest.at[grip]
         for _ in 0..20 {
             poses = [p for p in s.rest]
@@ -33,7 +33,13 @@ test "a grip reaches a nearby moving target without twisting the hand or lengthe
             was = f.at[grip]
         }
         assert was.distance(want) < 0.001
-        a.now.reaches[hand] = .None
+        a.now.reaches[hand] = .Hold
+        for _ in 0..10 {
+            poses = [p for p in s.rest]
+            a.reach_for(k, mut poses, 1.0 / 60.0)
+            assert frames(s, poses).at[grip].distance(was) < 0.0001
+        }
+        a.now.reaches[hand] = .Free
         for _ in 0..30 {
             poses = [p for p in s.rest]
             a.reach_for(k, mut poses, 1.0 / 60.0)
@@ -59,7 +65,7 @@ test "an extended arm can turn the wrist to meet a grip at the fingertips" {
     poses[wrist].turn = math.Quat.from_rotation_x(-1.4)
     let f = frames(s, poses)
     let at = f.at[grip].sub(math.Vec3.Y.scale(0.05))
-    a.now.reaches[0] = .Some(HandTarget { at, reach: 0.08 })
+    a.now.reaches[0] = .Reach { at, reach: 0.08, shift: math.Vec3.ZERO }
     a.reach_for(k, mut poses, 1.0)
     let now = frames(s, poses)
     assert now.at[grip].distance(at) < 0.002

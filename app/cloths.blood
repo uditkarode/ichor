@@ -221,19 +221,20 @@ priv fn Session.take_hold(mut s: Session, g: ichor.game.ClothGrip, to: Option<ma
 
 /// Before contact the hand follows the patch on the live sheet. Once it
 /// holds, the solver moves that patch with the hand instead.
-fn Session.hand_targets(s: Session, who: u64) -> [Option<ichor.people.HandTarget>; 2] {
-    let targets: [Option<ichor.people.HandTarget>; 2] = [.None, .None]
+fn Session.hand_targets(s: Session, who: u64) -> [ichor.people.HandTarget; 2] {
+    let targets: [ichor.people.HandTarget; 2] = [.Free, .Free]
     if s.plays.len() == 0 { return targets }
     for g in s.plays[0].stage.cloth_grips {
-        if g.reach <= 0.0 || g.holds || g.person != .Some(who) { continue }
+        if g.reach <= 0.0 || g.person != .Some(who) { continue }
         let hand: u64 = if g.bone == "left_hand" { 0 } else { 1 }
-        if targets[hand] is .Some(_) { continue }
+        if g.holds { targets[hand] = .Hold; continue }
+        if !(targets[hand] is .Free) { continue }
         let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { continue }
         let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
         let (points, beside) = c.taken(g)
         if points.len() == 0 || beside > ichor.game.TAKES_WITHIN { continue }
         let shift = if g.shift.len() == 3 { vec_of(g.shift) } else { math.Vec3.ZERO }
-        targets[hand] = .Some(ichor.people.HandTarget { at: c.middle_of(points), reach: g.reach.to_f32(), shift: math.Vec3.new(-shift.x, shift.y, shift.z) })
+        targets[hand] = .Reach { at: c.middle_of(points), reach: g.reach.to_f32(), shift: math.Vec3.new(-shift.x, shift.y, shift.z) }
     }
     targets
 }

@@ -39,7 +39,7 @@ Name a grip on the mesh when an action must catch a particular patch, for exampl
       "grips": { "left_cuff": [0.65, 1.43, -0.08] }
     }
 
-Use `at: "left_cuff"` in a grip or a cloth cue. Add `reach: 0.1` to let the arm adjust when the animated hand comes within 10 cm of the patch. The elbow bends first. Near full extension the wrist can turn to bring the fingertips to the fabric. The grip still requires contact within 3 cm. Once the fingers close, the hand returns smoothly to the motion in the clip and carries the patch with it.
+Use `at: "left_cuff"` in a grip or a cloth cue. Add `reach: 0.1` to let the arm adjust when the animated hand comes within 10 cm of the patch. The elbow bends first. Near full extension the wrist can turn to bring the fingertips to the fabric. The grip still requires contact within 3 cm. After contact the hand carries the patch through the rest of the motion, keeping the adjustment until release. This lets the hand pause on the fabric without tugging it.
 
 `ichor do cloths seconds=0` reports the world positions of named grips under `handles`. Compare those with `hands` from `ichor do wears 0` to time the contact for person 0.
 
