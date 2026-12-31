@@ -16,7 +16,8 @@ test "a figure garment selects fabric and trim separately" {
 
 test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let s = ichor.scene.Scene.new()
-    let material = s.add_material("outfit", ichor.scene.Material { base_texture: 7 })
+    let original = ichor.scene.Material { base_texture: 7, normal_texture: 4, base: math.Vec3.splat(0.65), flags: ichor.scene.MATERIAL_METAL_ROUGH | ichor.scene.MATERIAL_WORN }
+    let material = s.add_material("outfit", original)
     // Two patches with separate UVs along the common edge.
     for piece in 0..2u32 {
         let first = s.vertex_count().to_u32()
@@ -48,8 +49,12 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
     }
     let front = fitted.details.parts[0]
     assert front.indices.len() == 108 && front.uv[3].x == 1.0 && front.uv[16].x == 0.0
-    assert front.stuff is .Figure { look } && look.base_texture == 7
+    let .Figure { look } = front.stuff else { assert false }
+    assert look.base_texture == 7 && look.normal_texture == 4 && look.base == original.base
+    assert look.fabric == ichor.scene.fabric_number("jersey") && look.threads == ichor.scene.Threads.Flat
+    assert look.flags == (original.flags | ichor.scene.MATERIAL_CLOTH)
     let trim = fitted.details.parts[1]
+    assert trim.stuff is .Figure { look: metal } && !metal.is_cloth() && metal.flags == original.flags
     assert trim.wraps.len() == 3 && trim.wraps[0].flipped
     let shown = sheet.clone()
     shown.wraps = trim.wraps.clone()

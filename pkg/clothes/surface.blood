@@ -108,8 +108,16 @@ priv fn add_surface(mesh: ichor.scene.GarmentMesh, fabric: u32, mut body: ichor.
 
 /// Hang every original vertex, including vertices of details that have no
 /// independent mass or stretch constraints, on the fitted sheet.
-priv fn on_surface(sheet: ichor.cloth.Sheet, map: ichor.cloth.WrapMap, mesh: ichor.scene.GarmentMesh) -> Part fails { Fault } {
-    let part = Part { stuff: .Figure { look: mesh.look } }
+priv fn on_surface(sheet: ichor.cloth.Sheet, map: ichor.cloth.WrapMap, mesh: ichor.scene.GarmentMesh, fabric: u32) -> Part fails { Fault } {
+    // A texture atlas says where the print is. Measure the weave on the
+    // surface itself so separate UV islands keep the same thread spacing.
+    let look = mesh.look
+    if fabric != 0 {
+        look.fabric = fabric
+        look.flags |= ichor.scene.MATERIAL_CLOTH | ichor.scene.MATERIAL_WORN
+        look.threads = .Flat
+    }
+    let part = Part { stuff: .Figure { look } }
     for i in 0..mesh.shape.points.len() {
         let at = i * ichor.scene.ATTRIBUTE_WORDS
         let t = mesh.attributes[at + 1]
@@ -135,9 +143,10 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
     let sheet = ichor.cloth.Sheet { name: name.clone(), wearer: 1 }
     let binding = ichor.scene.RigSolid { points: [], triangles: [], joints: [], weights: [] }
     let details = Details { parts: [], atlas: Atlas {} }
+    let cloth = ichor.scene.fabric_number(fabric)
     for i in 0..which.len() {
         if m.trim.contains(i) || (m.pieces.len() > 0 && !m.pieces.contains(i)) { continue }
-        add_surface(clothing[which[i]], ichor.scene.fabric_number(fabric), mut binding, mut sheet)?
+        add_surface(clothing[which[i]], cloth, mut binding, mut sheet)?
     }
     if binding.points.len() == 0 { fail Fault { at: "mesh", why: "there is only trim", right: "at least one piece of fabric" } }
     sheet.points = binding.points.clone()
@@ -147,7 +156,7 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
     let map = ichor.cloth.WrapMap.new(sheet)
     for i in 0..which.len() {
         if m.pieces.len() == 0 || m.pieces.contains(i) || m.trim.contains(i) {
-            details.parts.push(on_surface(sheet, map, clothing[which[i]])?)
+            details.parts.push(on_surface(sheet, map, clothing[which[i]], if m.trim.contains(i) { 0 } else { cloth })?)
         }
     }
     FittedMesh { binding: move binding, sheet: move sheet, details: move details }

@@ -144,5 +144,11 @@ priv fn Closet.dye_rack(c: Closet, mut r: ichor.render.Renderer, rack: Rack, nam
             _ => ?
         }
     }
-    for (material, look) in rack.dyed { r.wear(material.to_u64(), ichor.scene.Material { base: ichor.scene.cloth_material(0, dye).base, ..look })? }
+    for (material, look) in rack.dyed {
+        let next = look
+        // The color on a figure multiplies its original material and print.
+        if look.flags & ichor.scene.MATERIAL_WORN != 0 { next.dye.color = dye }
+        else { next.base = ichor.scene.cloth_material(0, dye).base }
+        r.wear(material.to_u64(), next)?
+    }
 }

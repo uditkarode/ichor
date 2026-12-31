@@ -67,7 +67,7 @@ fn add_garment(mut s: ichor.scene.Scene, t: Trims, d: ichor.clothes.Details, she
         if p.stuff is .Cloth { .. } { if worn is .Some(picture) { look = ichor.scene.Material { base: math.Vec3.ONE, base_texture: picture, ..look } } }
         let material = s.add_material_like("$name ${out.meshes.len()}", look, "fabric")
         if p.stuff is .Cloth { own, .. } { if !own && worn is .None { out.dyed.push((material, look)) } }
-        if p.stuff is .Figure { .. } { out.dyed.push((material, look)) }
+        if p.stuff is .Figure { .. } && look.is_cloth() { out.dyed.push((material, look)) }
         out.sheet.wraps = p.wraps.clone()
         let (first_vertex, first_index) = (s.vertex_count(), s.indices.len())
         let places = out.sheet.hung()
