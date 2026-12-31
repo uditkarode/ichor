@@ -15,6 +15,17 @@ test "a figure garment selects fabric and trim separately" {
     }
 }
 
+test "a short edge collapses toward the end that preserves the height of its neighbour" {
+    let points = [
+        math.Vec3.new(-0.45, 0.38, 0.0), math.Vec3.new(-0.5, 0.065, 0.0),
+        math.Vec3.ZERO, math.Vec3.X, math.Vec3.new(-0.5, -0.5, 0.0)
+    ]
+    let faces: Vec<[u32; 3]> = [[0, 2, 3], [0, 1, 2], [1, 4, 2]]
+    // Both directions preserve winding, but one would flatten the top face.
+    reduce_surface(points, mut faces, 0.34)
+    assert faces == [[0u32, 2, 3], [0u32, 4, 2]]
+}
+
 test "a shaped panel keeps the signed bend of its bind pose" {
     // Two triangles meeting at the ridge, then at the bottom of a valley.
     let sheet = ichor.cloth.Sheet { points: [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y, math.Vec3.NEG_Z] }

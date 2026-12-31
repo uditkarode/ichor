@@ -24,8 +24,13 @@ priv fn can_collapse(points: [math.Vec3], faces: [[u32; 3]], incident: [Vec<u32>
         let p = points[u.to_u64()]
         let edge = points[v.to_u64()].sub(p)
         let old = edge.cross(points[a.to_u64()].sub(p))
-        let next = edge.cross(points[b.to_u64()].sub(p))
-        if old.dot(next) <= 0.0 || next.length() < 0.1 * old.length() { return false }
+        let side = points[b.to_u64()].sub(p)
+        let next = edge.cross(side)
+        if old.dot(next) <= 0.0 { return false }
+        // Keep both area and shape. A sliver has little area relative to
+        // its squared side lengths and becomes unstable under a pull.
+        let sides = edge.length_sq() + side.length_sq() + side.sub(edge).length_sq()
+        if next.length_sq() < 0.01 * std.f32.max(old.length_sq(), sides * sides) { return false }
     }
     if shared == 0 || shared > 2 || (incident[a.to_u64()].len() == shared && incident[b.to_u64()].len() == shared) { return false }
     if shared == 2 && neighbors[a.to_u64()].len() > incident[a.to_u64()].len() { return false }
