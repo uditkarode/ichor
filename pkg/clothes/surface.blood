@@ -139,6 +139,19 @@ priv fn on_surface(sheet: ichor.cloth.Sheet, map: ichor.cloth.WrapMap, mesh: ich
     part
 }
 
+/// The bind mesh gives both the lengths of the yarns and the bend at
+/// each edge. A shaped panel should relax towards its original curvature.
+priv fn set_rest_bends(mut sheet: ichor.cloth.Sheet) {
+    sheet.fold_edges()
+    for f in mut sheet.folds {
+        let a = sheet.points[f.a.to_u64()]
+        let edge = sheet.points[f.b.to_u64()].sub(a).normalize_or_zero()
+        let left = edge.cross(sheet.points[f.c.to_u64()].sub(a))
+        let right = sheet.points[f.d.to_u64()].sub(a).cross(edge)
+        f.angle = std.f32.atan2(edge.dot(left.cross(right)), left.dot(right))
+    }
+}
+
 priv fn mesh_spot(sheet: ichor.cloth.Sheet, map: ichor.cloth.WrapMap, at: math.Vec3, path: str) -> ichor.cloth.Spot fails { Fault } {
     let .Some(spot) = map.find(sheet, at, 3.0 * SIZE) else {
         fail Fault { at: path.clone(), why: "the point is too far from the cloth", right: "a point in meters on the chosen fabric in the bind pose" }
@@ -153,7 +166,7 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
     for ids in [m.pieces.clone(), m.trim.clone()] { for i in ids {
         if i >= which.len() { fail Fault { at: "mesh", why: "no piece $i of ${m.material}", right: "a number from 0 to ${which.len() - 1}" } }
     } }
-    let sheet = ichor.cloth.Sheet { name: name.clone(), wearer: 1 }
+    let sheet = ichor.cloth.Sheet { name: name.clone(), wearer: 1, bend_scale: m.bend_scale }
     let binding = ichor.scene.RigSolid { points: [], triangles: [], joints: [], weights: [] }
     let details = Details { parts: [], atlas: Atlas {} }
     let cloth = ichor.scene.fabric_number(fabric)
@@ -164,7 +177,7 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
     if binding.points.len() == 0 { fail Fault { at: "mesh", why: "there is only trim", right: "at least one piece of fabric" } }
     sheet.points = binding.points.clone()
     sheet.bindings = [ichor.cloth.Binding { at: binding.points[i], joints: binding.joints[i], weights: binding.weights[i] } for i in 0..binding.points.len()]
-    sheet.fold_edges()
+    set_rest_bends(mut sheet)
     if sheet.fault(ichor.scene.FABRICS.len()) is .Some(why) { fail Fault { at: "mesh", why } }
     let map = ichor.cloth.WrapMap.new(sheet)
     for i in 0..which.len() {

@@ -8,10 +8,27 @@ test "a figure garment selects fabric and trim separately" {
     let source = check_garment(mesh_file("{\"material\":\"outfit\",\"pieces\":[2,3],\"trim\":[1]}"))
     assert source.faults == []
     let .Some(m) = source.garment.mesh else { assert false }
-    assert m.pieces == [2u64, 3] && m.trim == [1u64] && m.material == "outfit"
+    assert m.pieces == [2u64, 3] && m.trim == [1u64] && m.material == "outfit" && m.bend_scale == 1.0
+    assert check_garment(mesh_file("{\"material\":\"shell\",\"bend_scale\":0}")).faults.len() > 0
     for bad in ["{}", "{\"material\":\"a\",\"pieces\":[0,0]}", "{\"material\":\"a\",\"pieces\":[1],\"trim\":[1]}", "{\"material\":\"a\",\"pieces\":[-1]}"] {
         assert check_garment(mesh_file(bad)).faults.len() > 0
     }
+}
+
+test "a shaped panel keeps the signed bend of its bind pose" {
+    // Two triangles meeting at the ridge, then at the bottom of a valley.
+    let sheet = ichor.cloth.Sheet { points: [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y, math.Vec3.NEG_Z] }
+    for points in [[0u32, 1, 2], [1u32, 0, 3]] {
+        sheet.triangles.push(ichor.cloth.Triangle { points, bolt: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y] })
+    }
+    set_rest_bends(mut sheet)
+    assert sheet.folds.len() == 1 && (sheet.folds[0].angle - 1.5707963).abs() < 1e-5
+    sheet.points[3] = math.Vec3.Z
+    set_rest_bends(mut sheet)
+    assert (sheet.folds[0].angle + 1.5707963).abs() < 1e-5
+    sheet.points[3] = math.Vec3.NEG_Y
+    set_rest_bends(mut sheet)
+    assert sheet.folds[0].angle == 0.0
 }
 
 test "a fitted garment specifies named grips in bind coordinates" {
@@ -92,8 +109,9 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
         [math.Vec3.ZERO, math.Vec3.new(0.02, 0.0, 0.0)]
         [math.Vec3.new(0.0, 0.03, 0.0), math.Vec3.new(0.07, 0.03, 0.0)]
     ] }
-    let closing = MeshSource { fastenings: [zip], ..source.clone() }
+    let closing = MeshSource { fastenings: [zip], bend_scale: 3.0, ..source.clone() }
     let with_zip = closing.fit(pieces, "jersey", "shirt")?.sheet
+    assert with_zip.bend_scale == 3.0 && sheet.bend_scale == 1.0
     let rows = with_zip.rows()
     assert rows.len() == 1 && rows[0].closed == 0.5 && rows[0].name == "front"
     assert rows[0].reaches(with_zip.points, 1.0) == 0.5

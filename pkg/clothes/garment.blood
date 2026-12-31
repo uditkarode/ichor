@@ -1058,7 +1058,7 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
 
 /// Connected pieces under one material, as listed by `check clothes FILE.fbx`.
 /// With no selection, all pieces except the trim are simulated.
-pub struct MeshSource { pub material: str, pub pieces: Vec<u64>, pub trim: Vec<u64>, pub grips: Vec<MeshGrip> = [], pub fastenings: Vec<MeshFastening> = [] }
+pub struct MeshSource { pub material: str, pub pieces: Vec<u64>, pub trim: Vec<u64>, pub bend_scale: f32 = 1.0, pub grips: Vec<MeshGrip> = [], pub fastenings: Vec<MeshFastening> = [] }
 
 /// A position on a fitted garment in the bind pose, in meters.
 pub struct MeshGrip { pub name: str, pub at: math.Vec3 }
@@ -1148,12 +1148,13 @@ pub fn read_garment(text: str) -> Reading {
     if v.get_view("mesh") is .Some(mesh) {
         if r.object(v, "", ["ichor", "title", "source", "license", "order", "fabric", "mesh"]) {
             r.head(v, mut g)
-            if r.object(mesh, "mesh", ["material", "pieces", "trim", "grips", "fastenings"]) {
+            if r.object(mesh, "mesh", ["material", "pieces", "trim", "bend_scale", "grips", "fastenings"]) {
                 let material = r.text(mesh, "mesh", "material", "a garment material on the figure")
                 let pieces = r.components(mesh, "pieces")
                 let trim = r.components(mesh, "trim")
                 if pieces.any(|p| trim.contains(p)) { r.wrong("mesh.trim", "a piece is also in mesh.pieces", "separate pieces for the trim") }
-                g.mesh = .Some(MeshSource { material, pieces, trim, grips: r.mesh_grips(mesh), fastenings: r.mesh_fastenings(mesh) })
+                let bend_scale = r.number(mesh, "mesh", "bend_scale", 0.01, 100.0, .Some(1.0)).to_f32()
+                g.mesh = .Some(MeshSource { material, pieces, trim, bend_scale, grips: r.mesh_grips(mesh), fastenings: r.mesh_fastenings(mesh) })
             }
         }
         return Reading { garment: g, faults: r.faults }

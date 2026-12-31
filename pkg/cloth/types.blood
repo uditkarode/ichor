@@ -95,6 +95,8 @@ pub struct Sheet {
     pub points: Vec<math.Vec3> = []
     pub triangles: Vec<Triangle> = []
     pub folds: Vec<Fold> = []
+    /// Bending stiffness relative to the fabric, for cloth with a stiff backing.
+    pub bend_scale: f32 = 1.0
     pub pins: Vec<Pin> = []
     pub fastenings: Vec<Fastening> = []
     /// The drawn mesh. Empty for a sheet that is not drawn.

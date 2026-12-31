@@ -277,7 +277,10 @@ priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, pr
     let (gives, eases) = giving(loss / whole_area)
     common.gives = gives / (1.0 + gives)
     common.eases = eases
-    let fabrics: Vec<Fabric> = [Fabric { warp: f.warp * (1.0 + gives), weft: f.weft * (1.0 + gives), both: f.both * (1.0 + gives), shear: f.shear * (1.0 + gives), ..f } for f in cloth.fabrics]
+    let fabrics: Vec<Fabric> = [Fabric {
+        warp: f.warp * (1.0 + gives), weft: f.weft * (1.0 + gives), both: f.both * (1.0 + gives), shear: f.shear * (1.0 + gives)
+        bend_warp: f.bend_warp * s.bend_scale, bend_weft: f.bend_weft * s.bend_scale, bend_bias: f.bend_bias * s.bend_scale, ..f
+    } for f in cloth.fabrics]
     let (held, swift) = s.held(fabrics, step)
     common.loss = (STRETCH_LOSS_MOST.to_f64() / (swift * step.to_f64())).to_f32()
     let (yields, bends): (f32, math.Vec2) = (0.0, math.Vec2.ZERO)
@@ -287,7 +290,7 @@ priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, pr
         l.softest = std.f32.min(l.softest, k.share)
         l.note_stretch(number.to_u32(), i.to_u32(), t, cloth.fabrics[t.fabric.to_u64()], k, gives)
         for v in t.slopes() { common.slope = std.f32.max(common.slope, std.f32.max(v.x.abs(), v.y.abs()) / 32000.0) }
-        let (f, size) = (cloth.fabrics[t.fabric.to_u64()], t.bolt_area().abs() * t.layers)
+        let (f, size) = (fabrics[t.fabric.to_u64()], t.bolt_area().abs() * t.layers)
         common.hard = std.f32.max(common.hard, std.f32.max(k.weft, k.warp) * size / 65535.0)
         common.hard_both = std.f32.max(common.hard_both, k.both * size / 1023.0)
         common.hard_shear = std.f32.max(common.hard_shear, k.shear * size / 4095.0)
@@ -298,7 +301,7 @@ priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, pr
     common.yields = bends.scale(2.0 / std.f32.max(bends.x + bends.y, 1.0e-30) * yields * (1.0 + gives))
     for i in 0..s.triangles.len() {
         let t = s.triangles[i]
-        let f = cloth.fabrics[t.fabric.to_u64()]
+        let f = fabrics[t.fabric.to_u64()]
         let area = t.bolt_area().abs()
         let slopes = t.slopes()
         let size = area * t.layers
@@ -322,7 +325,7 @@ priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, pr
             around[p].rank = if around[p].rank == NO_RANK || around[p].rank == t.rank { t.rank } else { MIXED }
         }
     }
-    let hinges = s.hinges(cloth.fabrics)
+    let hinges = s.hinges(fabrics)
     l.bend(hinges, mut around, number.to_u32(), step)
     cloth.tie(number, mut around)
     // Points that lie together get numbers that do, so that the card finds them in the same part of its memory.
@@ -801,6 +804,18 @@ test "cloth that is rolled up takes the energy that its stiffness against bendin
         let turn = math.Transform.from_rotation_translation(math.Quat.from_axis_angle(math.Vec3.new(r, r, 0.0), 0.7), math.Vec3.new(0.3, 0.2, 0.1))
         assert l.bending_energy([turn.transform_point3(p) for p in l.places]).abs() < 3.0e-8
     }
+}
+
+test "a stiff backing increases bending energy without changing the fabric or its mass" {
+    let cloth = Cloth { sheets: [grid(0.2, 0.2, 0.02, 0)], fabrics: [Fabric {}] }
+    let plain = cloth.layout(1.0 / 7200.0)
+    let cylinder = rolled(cloth.sheets[0], plain.order[0], math.Vec3.X, 0.1)
+    let energy = plain.bending_energy(cylinder)
+    cloth.sheets[0].bend_scale = 4.0
+    let backed = cloth.layout(1.0 / 7200.0)
+    assert energy > 0.0 && (backed.bending_energy(cylinder) / energy - 4.0).abs() < 0.001
+    for i in 0..plain.places.len() { assert backed.points[i * POINT_WORDS] == plain.points[i * POINT_WORDS] }
+    assert cloth.fabrics[0].bend_warp == 1.0e-5
 }
 
 test "a squeezed triangle pushes back as hard as a strip of its side that buckles" {
