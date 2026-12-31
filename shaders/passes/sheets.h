@@ -11,7 +11,7 @@ uint sheet_units(float v) { return uint(int(round(v * SHEET_UNITS))); }
 
 uint sheet_side(FRAME, uint side) { return side * F.cloth_points; }
 
-bool in_hand(FRAME, uint i) { uint g = F.holds[i].grip; return g != 0u && g <= GRIPS_MOST; }
+bool is_held(FRAME, uint i) { return F.holds[i].grip != 0u; }
 
 // A point of cloth, or one of a solid when `share` of the frame has passed.
 SheetState sheet_state(FRAME, uint side, uint i, float share) {
@@ -1141,7 +1141,7 @@ KERNEL_LINE(sheet_sift) {
     float3 to = way_to_node(me, o), against = float3(o.v) - float3(me.v), my_n = flat_normal(me.flat_), its_n = flat_normal(o.flat_);
     float my_slab = flat_slab(me.flat_), its_slab = flat_slab(o.flat_), facing = dot(its_n, my_n), leant = leaning(facing), soon = 1.3f * F.find_seconds;
     float thick = pair_thickness(F, p, q, solid), reach = thick + spare_of(two.a), far_ = nearest_pass(to, against, soon);
-    if (solid && in_hand(F, i)) reach += F.hand_speed * F.find_seconds;
+    if (solid && is_held(F, i)) reach += F.grip_speed * F.find_seconds;
     if (push.a != 0u && !solid && p.owner == q.owner) {
         if (looks && far_ < sq(min(round_reach(me, o, reach), rest_gap(p, q) + reach))) pick(F, PICK_CORNERS, two.a, other | PICK_TIP);
         return;
@@ -1288,9 +1288,9 @@ KERNEL_LINE(sheet_corners) {
     bool solid = other >= F.cloth_points;
     float3 v = me.v, to = way_to_node(me, o);
     float spare = spare_of(two.a), thick = pair_thickness(F, p, q, solid), reach = thick + spare + 1.3f * F.find_seconds * distance(v, float3(o.v));
-    if (solid && in_hand(F, i)) {
-        reach += F.hand_speed * F.find_seconds;
-        spare += F.hand_speed * F.find_seconds;
+    if (solid && is_held(F, i)) {
+        reach += F.grip_speed * F.find_seconds;
+        spare += F.grip_speed * F.find_seconds;
     }
     if (!solid && (two.b & PICK_TIP) != 0u) {
         add_find(F, i, PAIR_ROUND | PAIR_POINT, other, i, i, length(to) - max(thick, min(round_gap(me, o), rest_gap(p, q))));
@@ -1387,7 +1387,7 @@ KERNEL_LINE(sheet_corners) {
     if (solid && high < 0.0f) {
         // A back face in the short play search need not have its nearer front
         // in the list. The full solver also handles cloth fitted deep inside.
-        if (push.a != 0u && !in_hand(F, i) && (near_ > min(2.0f * thick, 0.002f) || -high < 0.7f * near_)) return;
+        if (push.a != 0u && !is_held(F, i) && (near_ > min(2.0f * thick, 0.002f) || -high < 0.7f * near_)) return;
         add_find(F, i, PAIR_POINT | PAIR_DEEP, other, corners.x, corners.y, near_);
         return;
     }
@@ -1395,7 +1395,7 @@ KERNEL_LINE(sheet_corners) {
     if (!may_touch(F, near_ - thick, speed, way, spare)) return;
     // A grip can drive straight into the solid at full speed. Keep the nearest
     // plane ahead of the many contacts with folds around the fingers.
-    float soon = solid && in_hand(F, i) ? near_ - thick - F.hand_speed * F.find_seconds : touch_soon(F, near_ - thick, speed, way);
+    float soon = solid && is_held(F, i) ? near_ - thick - F.grip_speed * F.find_seconds : touch_soon(F, near_ - thick, speed, way);
     add_find(F, i, PAIR_POINT | (behind ? PAIR_BEHIND : 0u), other, corners.x, corners.y, soon);
 }
 
@@ -1695,7 +1695,7 @@ KERNEL_LINE(sheet_touch) {
     if (count == 0u) return;
     float share = asfloat(push.b), turn = F.dt * float(F.turn), slips = 0.0f;
     uint rush = F.boxes[bundle].rush;
-    if (in_hand(F, i)) rush = max(rush, uint(F.hand_speed * 1000.0f));
+    if (is_held(F, i)) rush = max(rush, uint(F.grip_speed * 1000.0f));
     SheetPoint p = F.points[i];
     for (uint k = 0u; k < count; k++) {
         uint slot = (half_ + i) * PAIRS_MOST + k;
@@ -1736,7 +1736,7 @@ KERNEL_LINE(sheet_touch) {
         m.c = t.c < F.cloth_points ? t.c : i;
         m.shares = packed_float3(float3(t.a < F.cloth_points ? near_.shares.y : 0.0f, t.b < F.cloth_points ? near_.shares.z : 0.0f, t.c < F.cloth_points ? near_.shares.w : 0.0f));
         m.thick = pair_thickness(F, p, q, solid);
-        if (solid && (t.what & PAIR_KIND) == PAIR_POINT && in_hand(F, i)) m.thick += F.hand_speed * turn;
+        if (solid && (t.what & PAIR_KIND) == PAIR_POINT && is_held(F, i)) m.thick += F.grip_speed * turn;
         if ((t.what & PAIR_ROUND) != 0u) m.thick = max(m.thick, min(round_gap(F.nodes[i], F.nodes[partner]), rest_gap(p, q)));
         m.n = packed_float3(near_.n);
         m.grip = solid ? mix(p.slides, p.grips, F.solids[q.owner].rough) : 0.5f * (p.grips + q.grips);
@@ -1770,9 +1770,9 @@ KERNEL_LINE(sheet_touch) {
                 call_bundle(F, bundle, min(call_of(F, other), holds ? 2u : 1u));
             }
         }
-        // A point held firmly has zero inverse mass too. It still needs the
-        // contact plane when the grip moves it in the next step.
-        if (now.heavy == 0.0f && !(skin && in_hand(F, i))) continue;
+        // A pin or hand gives a point zero inverse mass. Its contact
+        // plane still has to constrain the next step.
+        if (now.heavy == 0.0f && !(skin && is_held(F, i))) continue;
         float push_ = 0.0f;
         float3 drag = float3(0.0f);
         if (near_.on != 0u && !skin && !crossed) {
@@ -1863,7 +1863,7 @@ KERNEL_LINE(sheet_near) {
     uint found = 0u, count = 0u;
     for (uint k = 0u; k < F.shape_count; k++) {
         SolidMeet m = meet_solid(F, F.shapes[k], sheet, s, share);
-        if (m.gap - 1.5f * F.find_seconds * max(length(float3(s.v) - m.v), in_hand(F, i) ? F.hand_speed : 0.0f) > max(0.5f * p.thick, F.least_gap) + 5e-3f) continue;
+        if (m.gap - 1.5f * F.find_seconds * max(length(float3(s.v) - m.v), is_held(F, i) ? F.grip_speed : 0.0f) > max(0.5f * p.thick, F.least_gap) + 5e-3f) continue;
         if (count == 4u) {
             lose(F, LIST_SHAPES);
             break;
@@ -2160,8 +2160,7 @@ KERNEL_LINE(sheet_fasten) {
 // Forgets what grips were asked for in the turn before the last one. `push.a` is the half of `pulls` for the coming one.
 KERNEL_LINE(sheet_ease) { F.pulls[push.a * GRIPS_MOST + px.x] = 0u; }
 
-// Meters a second at which a grip takes cloth to where it is wanted, and meters that it stays behind when it slips.
-#define HOLD_FASTEST 20.0f
+// Meters a point stays behind a grip when it slips.
 #define HOLD_GIVES 5e-4f
 #define PULL_UNITS 1024.0f
 
@@ -2182,12 +2181,12 @@ RingStiff ring_stiff(FRAME, uint ring, uint stiff) {
 #define CREEP_ENDS 30.0f
 
 // How the neighbours of a point go: the sum of their speeds, how many there are, one over the height of the lowest triangle at rest, and a bit for each that rests. `back` adds up the speeds
-// that take the point back to those from which it is too far, and `longs` counts them.
-struct RingGoes { float3 v; float count, steep; uint rests; float3 back; float longs; };
+// that take the point back to those from which it is too far, and `longs` counts them. `grip` is the fraction of the longest stretched edge still within its allowed length.
+struct RingGoes { float3 v; float count, steep; uint rests; float3 back; float longs, grip; };
 // Meters by which a point may move against its neighbours in a step, as a share of that height, and how fast it may go at all. Nothing that cloth does by itself comes near this.
 #define RING_MOST 0.2f
-// When cloth lies crumpled in more layers than stops and zones can hold, a point now and then leaps away from its neighbours, and the cloth would tear from there. So the ends of an edge that is
-// longer than so many times what it is at rest come no farther apart, and go back to each other with up to so many meters a second. Cloth that is whole never gets there.
+// Beyond this multiple of the rest length, limit separation and bring the
+// ends of the edge back together at up to this many meters per second.
 #define EDGE_MOST 1.3f
 #define EDGE_BACK 4.0f
 // What stops do to a point in a small step takes it no farther than this share of the height of its lowest triangle.
@@ -2228,9 +2227,11 @@ float3 ring_force(FRAME, uint from_, RingStiff a, uint stiff, SheetState s, Shee
             for (uint side = 0u; side < 2u; side++) {
                 float over = side == 0u ? long_.x - rest.x * EDGE_MOST : long_.y - rest.y * EDGE_MOST;
                 if (over <= 0.0f) continue;
-                float3 way = side == 0u ? e[k] / long_.x : e[n] / long_.y;
+                float d = side == 0u ? long_.x : long_.y;
+                float3 way = (side == 0u ? e[k] : e[n]) / d;
                 goes.back += way * (0.5f * max(dot(side == 0u ? w[k] : w[n], way) + min(over / F.dt, EDGE_BACK), 0.0f));
                 goes.longs += 1.0f;
+                goes.grip = min(goes.grip, 1.0f - over / d);
             }
         }
         // How the cloth runs through space along its weft and its warp, and how that changes.
@@ -2374,7 +2375,7 @@ float3 crease_force(FRAME, uint from_, uint list) {
 }
 
 // Takes a held point to where its grip wants it. `asked` is what all points of that grip asked for in the last turn, in newtons.
-void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint half_, bool last, INOUT(SheetState) s, INOUT(float3) v) {
+void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint half_, bool last, float grip, INOUT(SheetState) s, INOUT(float3) v) {
     SheetHold h = F.holds[i];
     if (h.grip == 0u) return;
     SheetGrip g = F.grips[h.grip - 1u];
@@ -2383,7 +2384,7 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
     float3 before = grip_start(g, h.before), end = turned_by(g.now, h.now);
     float3 goal = mix(before, end, share), off = from_place(sheet, s, float3(g.now.at)), want = (goal - off) / dt;
     float fast = length(want), given = 1.0f;
-    float limit = h.grip <= GRIPS_MOST ? F.hand_speed : HOLD_FASTEST;
+    float limit = F.grip_speed;
     // Count only the gap the point cannot close this step. A taut edge
     // or a solid can hold it back even when the hand is moving slowly.
     float room = 0.0f;
@@ -2402,11 +2403,16 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
         given = min(all_ > g.most ? g.most / all_ : 1.0f, asked > g.most ? g.most / asked : 1.0f);
         if (last) atomic_add(F.pulls[half_ * GRIPS_MOST + h.grip - 1u], uint(min(asked, 1e4f) * PULL_UNITS));
     }
+    // Tension can loosen a hand or slow a displaced pin on its way
+    // back to its anchor. A pin never changes its attachment.
+    bool pin = h.grip > GRIPS_MOST;
+    if (room > 0.0f || (pin && fast > limit)) given = min(given, grip);
     v += need * given;
     if (given == 1.0f) {
         s.light = 0.0f;
         return;
     }
+    if (pin) return;
     // The cloth slips through the fingers, which go on pulling at it.
     float3 now = off + v * dt, left = goal - now;
     float far_ = length(left);
@@ -2486,7 +2492,7 @@ KERNEL_LINE(sheet_move) {
         return;
     }
     if ((push.a & 8u) != 0u) F.leans[2u * i].solid = F.leans[2u * i + 1u].solid = 0u;
-    RingGoes goes = { float3(0.0f), 0.0f, 1.0f, 0u, float3(0.0f), 0.0f };
+    RingGoes goes = { float3(0.0f), 0.0f, 1.0f, 0u, float3(0.0f), 0.0f, 1.0f };
     float3 lasting = float3(0.0f);
     force += ring_force(F, from_, around, i, s, t, first, p, blows, goes, lasting);
     // A pull runs through cloth that rests as fast as through any other.
@@ -2516,17 +2522,18 @@ KERNEL_LINE(sheet_move) {
     float3 with_ = float3(s.v) + goes.v / max(goes.count, 1.0f), against = v - with_;
     float fast = length(against), most = RING_MOST / (goes.steep * dt);
     if (!(fast < most)) v = with_ + (fast < 1e9f ? against * (most / fast) : float3(0.0f));
-    // What holds a point says how far apart it is from others that are held.
-    // Include tension in the load the grip must carry. Above its force
-    // limit the same slip calculation applies as for any other pull.
+    // The edge correction uses the speed at the start of the step. Subtract
+    // the part already supplied by the forces above. Applying it twice can
+    // turn a steady pull into an oscillation across the whole panel.
     if (goes.longs > 0.0f) {
-        v += goes.back / goes.longs;
+        float3 back = goes.back / goes.longs;
+        v += back * clamp(1.0f - dot(back, v - float3(s.v)) / max(dot(back, back), 1e-12f), 0.0f, 1.0f);
         atomic_add(F.held[HELD_DRAWN], 1u);
     }
     fast = length(v);
     if (!(fast < SHEET_FASTEST)) v = fast < 1e9f ? v * (SHEET_FASTEST / fast) : float3(0.0f);
 
-    if ((t.about & TURN_HELD) != 0u) hold_point(F, i, F.sheets[F.points[i].owner], t.light, share, push.c, last, s, v);
+    if ((t.about & TURN_HELD) != 0u) hold_point(F, i, F.sheets[F.points[i].owner], t.light, share, push.c, last, goes.grip, s, v);
     uint state = F.sheets[F.points[i].owner].state;
     // A moving joint must not pull a taut edge farther apart. Let the
     // stretch constraint above move it back before applying the fit again.
@@ -2548,8 +2555,11 @@ KERNEL_LINE(sheet_move) {
             v += n * (contact_share(skin, delta) * max(0.0f, closing));
         }
     }
-    // A hand may slide along a solid but cannot carry its points through it.
+    // A blocked grip no longer prescribes the velocity. Allow the
+    // other layers of cloth to push this point away from the solid.
+    float3 wanted = v;
     v = off_solids(F, i, s, t, since, share, v);
+    if (s.light == 0.0f && any(v != wanted)) s.light = t.light;
 
     s.v = packed_float3(v);
     s.x += sheet_units(v.x * dt);

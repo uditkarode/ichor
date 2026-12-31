@@ -154,6 +154,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("stride") { c.stride()? }
     if c.wants("knee") { c.knee()? }
     if c.wants("snag") { c.snag()? }
+    if c.wants("tug") { c.tug()? }
     if c.wants("restore") { c.restore()? }
     if c.wants("rests") { c.rests()? }
     if c.wants("drawn") { c.drawn()? }
@@ -1319,4 +1320,37 @@ priv fn Checks.jacket(mut c: Checks, path: str) needs { ichor.gpu.Gpu, std.sys.F
     c.outside("jacket", holes)?
     c.within("jacket: meters a second of its fastest point 2 s after the arms are down", fastest(a, b, r.pace), 0.0, 0.02)?
     r.close()
+}
+
+/// Pull a patch away from a fixed hem. A hand should lose its grip before
+/// it pulls the cloth apart, including on a coarse imported surface.
+priv fn Checks.tug(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let .Some(denim) = ichor.scene.measured(ichor.scene.fabric_number("denim")) else { fail ichor.gpu.GpuError { what: "missing denim" } }
+    for spacing in [0.015f32, 0.03] {
+        let s = ichor.cloth.grid(0.24, 0.30, spacing, 0)
+        for i in 0..s.points.len() {
+            if s.points[i].z < -0.149 { s.pins.push(ichor.cloth.Pin { point: i.to_u32(), at: s.points[i] }) }
+        }
+        // The middle triangle along the free edge of the grid.
+        let patch = s.triangles[(0.24 / spacing).round().to_u64()].points
+        let finger = s.points[patch[0].to_u64()]
+        let room = ichor.cloth.Cloth { sheets: [s.clone()], fabrics: [denim.cloth()] }
+        let r = Room.new(c.dev, move room, c.shaders, ichor.render.SheetPace.play())?
+        defer r.close()
+        r.gravity = math.Vec3.ZERO
+        let grip = ichor.cloth.Grip { hold: .Points { sheet: 0, points: [p for p in patch] }, place: math.Transform.from_translation(finger), strength: 40.0 }
+        let .Some(id) = r.sheets.grip(move grip) else { fail ichor.gpu.GpuError { what: "missing grip" } }
+        let (strain, pulled): (f32, f32) = (0.0, 0.0)
+        for k in 0..55 {
+            r.sheets.move_grip(id, math.Transform.from_translation(finger.add(math.Vec3.Z.scale(0.01 * k.to_f32()))))
+            r.frame()?
+            let points = r.points(0)
+            strain = std.f32.max(strain, stretch(s, points).0)
+            pulled = std.f32.max(pulled, points[patch[0].to_u64()].z - finger.z)
+        }
+        c.within("tug at $spacing m: meters the cloth followed the hand", pulled, 0.005, 0.15)?
+        c.within("tug at $spacing m: greatest strain", strain, 0.0, 1.0)?
+        c.within("tug at $spacing m: the hand is still holding", if r.sheets.holds(id) { 1.0 } else { 0.0 }, 0.0, 0.0)?
+        c.within("tug at $spacing m: resets", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+    }
 }

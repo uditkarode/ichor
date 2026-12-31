@@ -253,7 +253,7 @@ priv fn push_place(mut w: Vec<u32>, t: math.Transform) { for v in [t.x_axis, t.y
 @derive(Copy) struct SheetNumbers {
     cloth_points: u32 = 0, all_points: u32 = 0, grip_count: u32 = 0, shape_count: u32 = 0, cloth_bundles: u32 = 0, all_bundles: u32 = 0, turn: u32 = 0, look_turns: u32 = 0, apart: u32 = 0
     seconds: f32 = 0.0, dt: f32 = 0.0, find_seconds: f32 = 0.0, look_seconds: f32 = 0.0, thickest: f32 = 0.0, fastest: f32 = 0.0
-    hand_speed: f32 = 0.0
+    grip_speed: f32 = 0.0
     low: math.Vec3 = math.Vec3.ZERO, high: math.Vec3 = math.Vec3.ZERO
     moment: SheetMoment = SheetMoment { seconds: 0.0 }
 }
@@ -320,7 +320,7 @@ priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_
     b.float("thickest", n.thickest)
     // Meters a second that anything in the room goes against anything else at most.
     b.float("fastest", n.fastest)
-    b.float("hand_speed", n.hand_speed)
+    b.float("grip_speed", n.grip_speed)
     // What stays farther apart than this until pairs are found again needs no pair, if nothing moves against anything.
     b.float("least_spare", 0.001)
     b.float("off_most", OFF_MOST)
@@ -383,7 +383,14 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
 }
 
 priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipeline>, cloth: ichor.cloth.Cloth, out: SheetOut, rounds: u32, pace: SheetPace) -> Sheets needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    for s in cloth.sheets { if s.fault(cloth.fabrics.len()) is .Some(what) { fail ichor.gpu.GpuError { what } } }
+    for s in cloth.sheets {
+        if s.fault(cloth.fabrics.len()) is .Some(what) { fail ichor.gpu.GpuError { what } }
+        for pin in s.pins {
+            if pin.solid is .Some(k) && k.to_u64() >= cloth.solids.len() {
+                fail ichor.gpu.GpuError { what: "pin at point ${pin.point} refers to missing solid $k" }
+            }
+        }
+    }
     if cloth.sheets.len() == 0 { fail ichor.gpu.GpuError { what: "there is no sheet to load" } }
     let l = cloth.layout(pace.step)
     let (n, all_) = (l.cloth_points.to_u64(), l.all_points.to_u64())
@@ -969,13 +976,14 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
         if b.solid.there && b.solid.place != b.before && near_box(low, high, b.solid.place.translation, b.size) { solid_fast = std.f32.max(solid_fast, speed_between(b.before, b.solid.place, b.size, seconds)) }
     }
 
-    // A hand may reverse in one frame. Cover its travel until the next
-    // contact search, with room for a new grip even at rest.
-    let hand_speed: f32 = 0.0
+    // A grip may reverse in one frame. Cover the travel of hands and
+    // moving pins until the next contact search.
+    let (asks, pinned) = s.asks()
+    let grip_speed = pinned / seconds
     for h in s.holders {
-        if h.state != .No { hand_speed = std.f32.max(hand_speed, speed_between(h.before, h.grip.place, h.grip.size, seconds)) }
+        if h.state != .No { grip_speed = std.f32.max(grip_speed, speed_between(h.before, h.grip.place, h.grip.size, seconds)) }
     }
-    solid_fast = std.f32.max(solid_fast, hand_speed)
+    solid_fast = std.f32.max(solid_fast, grip_speed)
 
     // With only clothes, one sweep against the room and a position solve around the moving skin
     // suffice. Grips, pins and loose sheets use the force solver with the same skin targets.
@@ -1007,7 +1015,6 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     }
     let grip_count: u32 = 0
     for i in 0..GRIPS { if s.holders[i].state != .No { grip_count = i.to_u32() + 1 } }
-    let asks = s.asks()
     ichor.gpu.Gpu.write(given.words, base, s.told_to_card(grip_count))
     if shapes.len() > 0 { ichor.gpu.Gpu.write(given.words, shapes_at, shapes) }
     ichor.gpu.Gpu.write(given.words, grips_at, s.grip_words())
@@ -1017,7 +1024,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     if asked.len() > 0 { ichor.gpu.Gpu.write(given.words, asked_at, asked) }
     let numbers = SheetNumbers {
         cloth_points: s.cloth_points, all_points: s.all_points, grip_count, shape_count, cloth_bundles: s.cloth_bundles, all_bundles: s.all_bundles, turn: s.pace.turn, look_turns: look, apart: s.pace.apart
-        seconds, dt: if dressed { seconds } else { dt }, find_seconds: if dressed { seconds } else { turn_seconds * FIND_TURNS.to_f32() }, look_seconds: if dressed { seconds } else { turn_seconds * look.to_f32() }, thickest: std.f32.max(s.thickest, SHEET_GAP), fastest: predicted + solid_fast, hand_speed: std.f32.clamp(hand_speed, 4.0, 20.0), low, high, moment
+        seconds, dt: if dressed { seconds } else { dt }, find_seconds: if dressed { seconds } else { turn_seconds * FIND_TURNS.to_f32() }, look_seconds: if dressed { seconds } else { turn_seconds * look.to_f32() }, thickest: std.f32.max(s.thickest, SHEET_GAP), fastest: predicted + solid_fast, grip_speed: std.f32.clamp(grip_speed, 4.0, 20.0), low, high, moment
     }
     let b = Block.new(false)
     write_sheet_block(mut b, s.buffers, s.solid_points, s.out, numbers, given, (ichor.gpu.Buffer {}, ichor.gpu.Buffer {}, ichor.gpu.Buffer {}))
@@ -1231,10 +1238,37 @@ priv fn Sheets.grip_words(s: Sheets) -> Vec<u32> {
     w
 }
 
-/// `SheetAsk` of the pins that are new or moved, and of grips on given points.
-priv fn Sheets.asks(s: Sheets) -> Vec<u32> {
+/// Distance a pin travels in the world, including motion of its support.
+priv fn Nail.travel(n: Nail, solids: [Standing]) -> f32 {
+    if n.grip > WORLD_GRIP.to_u32() {
+        let b: view Standing = solids[n.grip.to_u64() - WORLD_GRIP - 1]
+        if b.before != b.solid.place {
+            return b.before.transform_point3(n.before).distance(b.solid.place.transform_point3(n.now))
+        }
+    }
+    if n.news == 0 { 0.0 } else { n.before.distance(n.now) }
+}
+
+test "a pin follows its support even when its local position has not changed" {
+    let p = Nail { sheet: 0, point: 0, grip: WORLD_GRIP.to_u32() + 1, before: math.Vec3.X, now: math.Vec3.X, news: 0 }
+    let carriers = [Standing {
+        solid: ichor.cloth.Solid { shape: .Ground, place: math.Transform.from_translation(math.Vec3.X) }
+        before: math.Transform {}, first: 0, points: 0, bends: false, size: 0.0
+    }]
+    assert p.travel(carriers) == 1.0
+    p.news = 2
+    p.now = math.Vec3.ZERO
+    assert p.travel(carriers) == 0.0
+    p.grip = WORLD_GRIP.to_u32()
+    assert p.travel([]) == 1.0
+}
+
+/// New and moved pins, grips on named points and the longest pin travel.
+priv fn Sheets.asks(s: Sheets) -> (Vec<u32>, f32) {
     let w: Vec<u32> = []
+    let farthest: f32 = 0.0
     for n in s.nails {
+        farthest = std.f32.max(farthest, n.travel(s.solids))
         if n.news == 0 { continue }
         for v in [n.point, n.grip, 0] { w.push(v) }
         push_vec(mut w, n.now)
@@ -1244,12 +1278,12 @@ priv fn Sheets.asks(s: Sheets) -> Vec<u32> {
         if s.holders[i].state != .Begins { continue }
         if s.holders[i].grip.hold is .Points { sheet, points } {
             for p in points {
-                if w.len() / ASK_WORDS >= s.cloth_points.to_u64() { return w }
+                if w.len() / ASK_WORDS >= s.cloth_points.to_u64() { return (move w, farthest) }
                 for v in [s.order[sheet.to_u64()][p.to_u64()], i.to_u32(), 1, 0, 0, 0, 0, 0, 0] { w.push(v) }
             }
         }
     }
-    w
+    (move w, farthest)
 }
 
 /// Takes sheets that become another fabric a frame closer to it.
