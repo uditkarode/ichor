@@ -887,7 +887,7 @@ KERNEL_LINE(sheet_bundle) {
     SheetNode mid = { 0u, 0u, 0u, 0.0f, packed_float3(float3(0.0f)), 0u, 0u };
     if (first != NO_POINT) mid = F.nodes[first];
     bool round_ = push.a != 0u && first < F.cloth_points;
-    if (round_) round_ = (F.sheets[F.points[first].owner].state & SHEET_WORN) == 0u;
+    if (round_) round_ = (F.sheets[F.points[first].owner].state & (SHEET_WORN | SHEET_GRIPPED)) != SHEET_WORN;
     for (uint part = 0u; part < BUNDLE && first != NO_POINT; part += 8u) {
         uint of[8];
         SheetNode n[8];
@@ -999,12 +999,16 @@ KERNEL_LINE(sheet_meet_bundles) {
             float spare = push.a != 0u && same_sheet(one, two[k]) ? 0.0f : reach;
             if (b < a || two[k].what == 0u || (either & (BOX_LOOKS | BOX_MOVES)) == 0u || !boxes_meet(one, two[k], spare, seconds)) continue;
             // Skin and layers of the same outfit move in the fitted frame.
-            SheetInfo sheet = F.sheets[one.what >> BOX_OWNER];
+            // A hand can bring two folds of the same sheet together before
+            // it comes off. Keep those contacts through the change of fit.
+            uint owner = one.what >> BOX_OWNER;
+            SheetInfo sheet = F.sheets[owner];
             if ((sheet.state & SHEET_WORN) != 0u) {
                 uint other = two[k].what >> BOX_OWNER;
                 if ((two[k].what & BOX_SOLID) != 0u) {
                     if (other == (sheet.state >> 8)) continue;
-                } else if ((F.sheets[other].state & SHEET_WORN) != 0u && (F.sheets[other].state >> 8) == (sheet.state >> 8)) continue;
+                } else if ((F.sheets[other].state & SHEET_WORN) != 0u && (F.sheets[other].state >> 8) == (sheet.state >> 8)
+                           && (other != owner || (sheet.state & SHEET_GRIPPED) == 0u)) continue;
             }
             uint rush = boxes_rush(one, two[k]);
             if (rush > WAKE_RUSH || (either & BOX_MOVES) != 0u) {

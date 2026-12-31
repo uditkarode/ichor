@@ -150,6 +150,7 @@ struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, ord
 #define SHEET_WORN 8u
 #define SHEET_FITTED 16u
 #define SHEET_SLIDING 32u
+#define SHEET_GRIPPED 64u
 // A triangle and the distances along its tangent, bitangent and normal at fitting.
 // For a shared hem, a/b are the hips, c/d the knees, and the three distances
 // are the rest offset from the midpoint of the hips. hips is the fitting height.

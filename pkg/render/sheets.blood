@@ -83,6 +83,7 @@ priv const SHEET_FOLLOWS: u32 = 4
 priv const SHEET_WORN: u32 = 8
 priv const SHEET_FITTED: u32 = 16
 priv const SHEET_SLIDING: u32 = 32
+priv const SHEET_GRIPPED: u32 = 64
 
 /// The steps, by the names of their shaders.
 priv const SHEET_KERNELS: [str; 44] = [
@@ -1007,7 +1008,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     let grip_count: u32 = 0
     for i in 0..GRIPS { if s.holders[i].state != .No { grip_count = i.to_u32() + 1 } }
     let asks = s.asks()
-    ichor.gpu.Gpu.write(given.words, base, s.told_to_card())
+    ichor.gpu.Gpu.write(given.words, base, s.told_to_card(grip_count))
     if shapes.len() > 0 { ichor.gpu.Gpu.write(given.words, shapes_at, shapes) }
     ichor.gpu.Gpu.write(given.words, grips_at, s.grip_words())
     if asks.len() > 0 { ichor.gpu.Gpu.write(given.words, asks_at, asks) }
@@ -1142,14 +1143,37 @@ priv fn speed_between(a: math.Transform, b: math.Transform, size: f32, seconds: 
     (a.translation.distance(b.translation) + (if size < 1.0e6 { turned * size } else { 0.0 })) / seconds
 }
 
+/// Point grips select one sheet. For a ray or a world point the card
+/// chooses the sheet at contact.
+priv fn takes_sheet(holders: [Holder], count: u32, target: u32) -> bool {
+    for i in 0..count.to_u64() {
+        if holders[i].state == .No { continue }
+        if holders[i].grip.hold is .Points { sheet, .. } && sheet != target { continue }
+        return true
+    }
+    false
+}
+
+test "a grip on one sheet leaves the other garments alone" {
+    let hands = [Holder { state: .Begins, grip: ichor.cloth.Grip { hold: .Points { sheet: 2, points: [0] } } }]
+    assert takes_sheet(hands, 1, 2)
+    assert !takes_sheet(hands, 1, 1)
+    hands[0].state = .Goes
+    assert takes_sheet(hands, 1, 2)
+    hands[0].state = .No
+    assert !takes_sheet(hands, 1, 2)
+}
+
 /// `SheetInfo` of all sheets and `SheetSolid` of all solids.
-priv fn Sheets.told_to_card(s: Sheets) -> Vec<u32> {
+priv fn Sheets.told_to_card(s: Sheets, grip_count: u32 = 0) -> Vec<u32> {
     let w: Vec<u32> = []
-    for l in s.sheets {
+    for i in 0..s.sheets.len() {
+        let l: view Lying = s.sheets[i]
         push_anchor(mut w, l.anchor)
         push_anchor(mut w, if l.jump is .Some(j) { j.1 } else { l.anchor })
         w.push(l.windy.to_bits())
         let following = if l.worn { SHEET_WORN | ((l.follows ?? 0) << 8) } else if l.sliding { SHEET_SLIDING } else if l.follows is .Some { SHEET_FOLLOWS } else { 0 }
+        if l.worn && takes_sheet(s.holders, grip_count, i.to_u32()) { following |= SHEET_GRIPPED }
         w.push((if l.wakes { SHEET_WAKES } else { 0 }) | (if l.away { SHEET_AWAY } else { 0 }) | (if l.binding is .Some { SHEET_FITTED } else { 0 }) | following)
         for v in [l.wearer, l.order, l.first, l.count] { w.push(v) }
         push_place(mut w, if l.jump is .Some(j) { math.Transform { translation: j.0.transform_point3(j.1).sub(l.anchor), ..j.0 } } else { math.Transform {} })
