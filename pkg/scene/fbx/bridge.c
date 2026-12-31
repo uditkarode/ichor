@@ -28,6 +28,7 @@ typedef struct {
     /* For each mesh of the scene without bones the node that it was written for, and the number that it got. */
     const ufbx_node **first_node;
     int64_t *number;
+    ufbx_transform *rest;
     int full;
 } File;
 
@@ -316,20 +317,50 @@ static int is_shown(const ufbx_node *n) {
     return 1;
 }
 
+/* A saved scene can be posed. Fit a character and its clothes in the
+ * coordinates of the skin instead. TransformLink also carries the world
+ * bind matrix in files without an explicit BindPose object. */
+static void bind_nodes(File *f, const ufbx_scene *s) {
+    size_t count = s->nodes.count;
+    const ufbx_matrix **world = calloc(count, sizeof *world);
+    f->rest = malloc(count * sizeof *f->rest);
+    if (!world || !f->rest) { free(world); f->full = 1; return; }
+    for (size_t i = 0; i < s->skin_clusters.count; i++) {
+        const ufbx_skin_cluster *c = s->skin_clusters.data[i];
+        if (c->bone_node && ufbx_matrix_determinant(&c->bind_to_world) != 0.0) world[c->bone_node->typed_id] = &c->bind_to_world;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const ufbx_node *n = s->nodes.data[i];
+        const ufbx_bone_pose *p = n->bind_pose ? ufbx_get_bone_pose(n->bind_pose, n) : NULL;
+        if (p) world[i] = &p->bone_to_world;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const ufbx_node *n = s->nodes.data[i];
+        f->rest[i] = n->local_transform;
+        if (!world[i] || !n->parent) continue;
+        const ufbx_matrix *up = world[n->parent->typed_id];
+        ufbx_matrix inverse = ufbx_matrix_invert(up ? up : &n->parent->node_to_world);
+        ufbx_matrix local = ufbx_matrix_mul(&inverse, world[i]);
+        f->rest[i] = ufbx_matrix_to_transform(&local);
+    }
+    free(world);
+}
+
 static void add_nodes(File *f, const ufbx_scene *s) {
     Text *t = &f->whole;
     say(f, t, "\"nodes\":[");
     for (size_t i = 0; i < s->nodes.count; i++) {
         const ufbx_node *n = s->nodes.data[i];
+        const ufbx_transform *rest = f->rest ? &f->rest[i] : &n->local_transform;
         if (i) say(f, t, ",");
         say(f, t, "{\"name\":");
         say_text(f, t, n->name);
         say(f, t, ",\"translation\":");
-        say_numbers(f, t, n->local_transform.translation.v, 3);
+        say_numbers(f, t, rest->translation.v, 3);
         say(f, t, ",\"rotation\":");
-        say_numbers(f, t, n->local_transform.rotation.v, 4);
+        say_numbers(f, t, rest->rotation.v, 4);
         say(f, t, ",\"scale\":");
-        say_numbers(f, t, n->local_transform.scale.v, 3);
+        say_numbers(f, t, rest->scale.v, 3);
         if (n->children.count) {
             say(f, t, ",\"children\":[");
             for (size_t k = 0; k < n->children.count; k++) {
@@ -399,7 +430,8 @@ static void add_clip(File *f, const ufbx_scene *s, const ufbx_anim_stack *stack)
     for (size_t i = 0; i < s->nodes.count; i++) {
         const ufbx_node *n = s->nodes.data[i];
         if (n->is_root) continue;
-        ufbx_quat last = n->local_transform.rotation;
+        const ufbx_transform *rest = f->rest ? &f->rest[i] : &n->local_transform;
+        ufbx_quat last = rest->rotation;
         for (size_t k = 0; k < moments; k++) {
             ufbx_transform p = ufbx_evaluate_transform(stack->anim, n, stack->time_begin + times[k]);
             /* The same turn has two signs, and the nearer one goes on from the last. */
@@ -409,9 +441,9 @@ static void add_clip(File *f, const ufbx_scene *s, const ufbx_anim_stack *stack)
             for (int x = 0; x < 4; x++) turn[k * 4 + x] = (float)sane(p.rotation.v[x]);
         }
         if (input == UINT32_MAX) input = add_numbers(f, times, moments, 4, FLOATS, "SCALAR");
-        add_track(f, &samplers, &channels, &count, n->typed_id, input, at, moments, 3, n->local_transform.translation.v, "translation");
-        add_track(f, &samplers, &channels, &count, n->typed_id, input, turn, moments, 4, n->local_transform.rotation.v, "rotation");
-        add_track(f, &samplers, &channels, &count, n->typed_id, input, size, moments, 3, n->local_transform.scale.v, "scale");
+        add_track(f, &samplers, &channels, &count, n->typed_id, input, at, moments, 3, rest->translation.v, "translation");
+        add_track(f, &samplers, &channels, &count, n->typed_id, input, turn, moments, 4, rest->rotation.v, "rotation");
+        add_track(f, &samplers, &channels, &count, n->typed_id, input, size, moments, 3, rest->scale.v, "scale");
     }
     if (count) {
         say(f, &f->clips, f->clip_count++ ? ",{\"name\":" : "{\"name\":");
@@ -541,7 +573,7 @@ static void say_why(const ufbx_error *e, char *why, size_t room) {
 }
 
 /* Reads a file. Returns 0 and writes why into `why` when it can't be read. */
-uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_t room) {
+uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_t room, int32_t bind) {
     ufbx_load_opts o = { 0 };
     o.temp_allocator.memory_limit = MOST_MEMORY;
     o.result_allocator.memory_limit = MOST_MEMORY;
@@ -569,8 +601,10 @@ uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_
     if (f) {
         f->first_node = calloc(s->meshes.count + 1, sizeof *f->first_node);
         f->number = calloc(s->meshes.count + 1, sizeof *f->number);
-        if (f->first_node && f->number) write_file(f, s, bytes, length);
+        if (bind) bind_nodes(f, s);
+        if (!f->full && f->first_node && f->number) write_file(f, s, bytes, length);
         else f->full = 1;
+        free(f->rest);
         free(f->first_node);
         free(f->number);
         free_text(&f->accessors);

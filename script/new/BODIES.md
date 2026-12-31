@@ -6,7 +6,7 @@ Use `ichor check body FILE` to check a person before adding them to a game.
 
 The engine reads FBX directly, including embedded pictures. Keep external pictures under the model's folder at their original relative paths. A prop only needs the model and its pictures. To use the human animation library and wear clothes, put a `figure.json` beside the skinned model. Keep one figure per folder.
 
-When you load the FBX as a static model, Ichor reads only `materials` from the adjacent `figure.json`. This keeps the original pose and outfit visible even when the playable figure hides those clothes.
+For a playable figure, Ichor fits clothes and skin in the FBX bind pose. Use that same pose when placing contact segments, grips and fastenings. You can save the scene with the armature posed. When you load the FBX as a static model, Ichor uses the saved pose and reads only `materials` from the adjacent `figure.json`, so the entire original outfit stays visible.
 
     ichor check body visitor.fbx
     ichor add character visitor.fbx game=games/example name=visitor
@@ -116,7 +116,7 @@ See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.
 
 These fields are optional.
 
-- Set `start_in_bind` to `true` to show the original FBX pose until the first movement or action. Normal animation continues from then on.
+- Set `start_in_bind` to `true` to show the FBX bind pose until the first movement or action. Normal animation continues from then on.
 - `hide` lists nodes to leave out, such as the original outfit. In `materials`, each key is a material name. Its `layer` can be `skin`, `body`, `head`, `hair`, `strands`, `eyes`, `lashes`, `mouth`, `cloth`, `garment` or `thing`. Set `color_from_opacity` to true if the exporter connected its RGBA picture to opacity alone. You can also set `two_sided`, `alpha` (`OPAQUE`, `MASK` or `BLEND`), `cutoff` and `roughness`.
 - `hems` lists garments whose opening spans both legs. Give the `garment` name and the `hip` and `knee` contact points on the positive X side in the fitting pose. The other side mirrors them. `front` gives the last three control values of a cubic curve for extra room down the front, starting at zero at the hips and ending at the knee. These distances are in meters at full stride. They scale with how far the leading knee advances from the fitting pose, as a fraction of the hip-to-knee length.
 - `offsets` displaces vertices of a `material` by a vector `by`. `patches` fills gaps left by hidden clothing using a named `material` on the contact surface. Its `inset` moves the patch inward, with extra depth `border` at the edges. Each of `u` and `v` gives three coefficients to multiply by x, y, z and a fourth to add to the sum.
@@ -239,7 +239,7 @@ For an FBX, export the armature with **Bake Animation** in Blender. Include ever
     ichor add clip gestures.fbx
     ichor add clip gestures.fbx game=games/example figure=visitor name=greet clip="Armature|Greeting"
 
-`figure=visitor` uses the installed FBX and its `figure.json` for the rest pose and joint roles. Keep this reference in its bind pose. Without `figure=`, the importer reads the profile next to the motion file and uses the default transforms in that file. If the reference is a frame of the take, give its time in `rest=` seconds. The mesh is optional in the motion file.
+`figure=visitor` uses the installed FBX and its `figure.json` for the rest pose and joint roles. Without `figure=`, the importer reads the profile next to the motion file. In either case, the importer uses the bind pose for joints that have one and the file's default transform for other nodes. To use a frame of the take as the reference, give its time in `rest=` seconds. The mesh is optional in the motion file.
 
 FBX actions play in place at the authored height. The defaults are `speed=0 loops=no height=file hangs=none`. Use `begin=` and `end=` in seconds to cut a clip. Time cloth cues from the start of the cut. For hands that swing freely, use `hangs=left`, `right` or `both`. Leave a hand that has to make contact out of this list.
 

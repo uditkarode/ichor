@@ -4,7 +4,7 @@ namespace ichor.scene
 /// Reads FBX files with the C library ufbx. The functions are those of `pkg/scene/fbx/bridge.c`.
 pub shareable extern service Fbx {
     /// Turns a file into glTF. Returns 0 when it can't be read, and writes the reason.
-    fn open(bytes: [u8], mut why: [u8]) -> u64 = "ichor_fbx_open";
+    fn open(bytes: [u8], mut why: [u8], bind: i32) -> u64 = "ichor_fbx_open";
     /// The bytes of its text (0) or of its numbers (1).
     fn size(file: u64, of: i32) -> u64 = "ichor_fbx_size";
     fn copy(file: u64, of: i32, @ptr mut to: [u8]) = "ichor_fbx_copy";
@@ -53,7 +53,7 @@ pub struct FbxMotion {
 }
 
 pub fn fbx_motion(path: str) -> FbxMotion needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let o = read_fbx(path)?
+    let o = read_fbx(path, [], true)?
     o.check_nodes(path)?
     o.plain_clips(path)?
     let all = GSkin { joints: [i for i in 0..o.g.nodes.len()], inverse_bind: .None, extras: .None }
@@ -97,9 +97,9 @@ priv fn part_of(file: u64, of: i32) -> Vec<u8> needs { Fbx } {
     out
 }
 
-fn read_fbx(path: str, color_from_opacity: [str] = []) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+fn read_fbx(path: str, color_from_opacity: [str] = [], bind: bool = false) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let why: Vec<u8> = std.Vec.filled(256, 0u8)
-    let file = Fbx.open(std.sys.Fs.read(path)?, mut why)
+    let file = Fbx.open(std.sys.Fs.read(path)?, mut why, if bind { 1 } else { 0 })
     if file == 0 { fail BadFile { path: path.clone(), why: std.text.from_utf8_lossy([b for b in why if b != 0]) } }
     defer Fbx.drop(file)
     let text = part_of(file, 0)
@@ -180,9 +180,9 @@ pub fn figure_skeleton(path: str) -> Skeleton needs { std.sys.Fs } fails { std.s
 
 @derive(std.Json) priv struct FigureLook { materials: Map<str, FigureMaterial> = Map.new() }
 
-priv fn with_materials(path: str, materials: Map<str, FigureMaterial>) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+priv fn with_materials(path: str, materials: Map<str, FigureMaterial>, bind: bool = false) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let rgba = [name.clone() for (name, m) in materials.entries() if m.color_from_opacity]
-    let o = read_fbx(path, rgba)?
+    let o = read_fbx(path, rgba, bind)?
     for (name, info) in materials.entries() {
         if !o.g.materials.any(|m| m.name == name) { fail BadFile { path: path.clone(), why: "no material $name in the FBX" } }
         if !["skin", "body", "head", "hair", "strands", "eyes", "lashes", "mouth", "cloth", "garment", "thing"].any(|x| x == info.layer) {
@@ -212,7 +212,7 @@ priv fn with_materials(path: str, materials: Map<str, FigureMaterial>) -> Opened
 
 /// Returns the visible, skinned parts without placing them as separate people.
 pub fn Scene.fbx_parts(mut s: Scene, path: str, hide: [str], materials: Map<str, FigureMaterial>) -> Vec<Rig> needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let o = with_materials(path, materials)?
+    let o = with_materials(path, materials, true)?
     o.leave_out(path, hide)?
     for n in mut o.g.nodes { if n.skin is .None { n.mesh = .None } }
     o.ready(path, [])?
