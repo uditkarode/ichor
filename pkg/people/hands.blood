@@ -381,10 +381,11 @@ fn Actor.reach_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: 
     let f = frames(k.skeleton, poses)
     let back = a.turn().conjugate()
     for hand in 0..2u64 {
+        let contact = f.at[k.body.grip_bone(hand)]
         let want = math.Vec3.ZERO
         if a.now.reaches[hand] is .Some(target) {
             let to = back.mul_vec3(target.at.sub(a.origin())).sub(target.shift)
-            let off = to.sub(f.at[k.body.grip_bone(hand)])
+            let off = to.sub(contact)
             if off.length() <= target.reach { want = off }
         }
         let offset = a.offsets[hand].lerp(want, part(16.0, dt))
@@ -396,7 +397,10 @@ fn Actor.reach_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: 
         let arm = k.body.arms[hand]
         let limb = Limb { upper: arm[0], lower: arm[1], end: arm[2] }
         let was = Leg { hip: f.at[arm[0]], knee: f.at[arm[1]], ankle: f.at[arm[2]] }
-        let now = was.reach(was.ankle.add(offset), 0.0, k.elbows[hand])
-        limb.apply(k, f, mut poses, was, now, f.turns[arm[2]])
+        let to = contact.add(offset)
+        let way = was.ankle.sub(contact)
+        let turn = was.pivot_at(to, way)
+        let now = was.reach(to.add(turn.mul_vec3(way)), 0.0, k.elbows[hand])
+        limb.apply(k, f, mut poses, was, now, turn.mul(f.turns[arm[2]]))
     }
 }

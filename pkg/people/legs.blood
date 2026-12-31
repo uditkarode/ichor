@@ -43,16 +43,21 @@ fn Limb.apply(l: Limb, k: Kind, f: Frames, mut poses: Vec<ichor.scene.Pose>, was
 
 /// The turn that lifts the heel when the leg is too short for the foot to be flat. `ball` stays where it is, and `way`
 /// leads from there to the ankle.
-pub fn Leg.heel(l: Leg, ball: math.Vec3, way: math.Vec3) -> math.Quat {
-    let flat = way.add(ball).distance(l.hip)
+pub fn Leg.heel(l: Leg, ball: math.Vec3, way: math.Vec3) -> math.Quat { l.pivot_at(ball, way) }
+
+/// Turn the hand or foot about a contact only as far as needed to bring
+/// the wrist or ankle within reach. A rig without fingers has no lever.
+fn Leg.pivot_at(l: Leg, contact: math.Vec3, way: math.Vec3) -> math.Quat {
+    let flat = way.add(contact).distance(l.hip)
     let long = l.stretch(flat)
-    let up = l.hip.sub(ball)
+    let up = l.hip.sub(contact)
     let far = up.length()
-    let foot = way.length()
-    if flat <= long || far < 1.0e-4 || foot < 1.0e-4 { return math.Quat.IDENTITY }
-    let angle = std.f32.acos(std.f32.clamp(up.dot(way) / (far * foot), -1.0, 1.0))
-    let most = std.f32.acos(std.f32.clamp((far * far + foot * foot - long * long) / (2.0 * far * foot), -1.0, 1.0))
-    math.Quat.from_axis_angle(way.cross(up).normalize_or_zero(), std.f32.clamp(angle - most, 0.0, 0.8))
+    let last = way.length()
+    let axis = way.cross(up)
+    if flat <= long || far < 1.0e-4 || last < 1.0e-4 || axis.length_sq() < 1.0e-12 { return math.Quat.IDENTITY }
+    let angle = std.f32.acos(std.f32.clamp(up.dot(way) / (far * last), -1.0, 1.0))
+    let most = std.f32.acos(std.f32.clamp((far * far + last * last - long * long) / (2.0 * far * last), -1.0, 1.0))
+    math.Quat.from_axis_angle(axis.normalize_or_zero(), std.f32.clamp(angle - most, 0.0, 0.8))
 }
 
 /// Farther than this from where the clip has it, a foot takes a step: for someone who stands, and for someone who walks.

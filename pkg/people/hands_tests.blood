@@ -45,3 +45,25 @@ test "a grip reaches a nearby moving target without twisting the hand or lengthe
         assert was.distance(rest.at[grip]) < 0.0001
     }
 }
+
+test "an extended arm can turn the wrist to meet a grip at the fingertips" {
+    let s = someone()
+    let c = Cast.new(s.still_movements(1.2))
+    c.add("person", s, Outline {})?
+    let k = c.kinds[0]
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: std.f32.PI }
+    let wrist = k.body.arms[0][2]
+    let grip = k.body.grip_bone(0)
+    let poses = [p for p in s.rest]
+    poses[wrist].turn = math.Quat.from_rotation_x(-1.4)
+    let f = frames(s, poses)
+    let at = f.at[grip].sub(math.Vec3.Y.scale(0.05))
+    a.now.reaches[0] = .Some(HandTarget { at, reach: 0.08 })
+    a.reach_for(k, mut poses, 1.0)
+    let now = frames(s, poses)
+    assert now.at[grip].distance(at) < 0.002
+    let cosine = now.turns[wrist].dot(f.turns[wrist]).abs()
+    assert cosine > 0.92 && cosine < 0.999
+    assert (now.at[grip].distance(now.at[wrist]) - f.at[grip].distance(f.at[wrist])).abs() < 0.0001
+}
