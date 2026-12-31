@@ -156,10 +156,18 @@ test "a gesture hands a worn jacket to the cloth solver and releases it on cue" 
             expect(has("jeans tee jacket"), "still dressed")
             bot.wait(0.3)
             expect(has("jeans tee") && !coat.holder && !!coat.grips["cuff"] && !!coat.grips["neck"], "both hands")
+            world.save("both")
             bot.wait(0.3)
             expect(!!coat.grips["cuff"] && !coat.grips["neck"], "one hand")
             bot.wait(0.4)
             expect(Object.keys(coat.grips).length === 0, "loose")
+            world.load("both")
+            bot.wait(1 / 60)
+            expect(has("jeans tee") && !!coat.grips["cuff"] && !!coat.grips["neck"], "the same two grips")
+            bot.wait(0.25)
+            expect(!!coat.grips["cuff"] && !coat.grips["neck"], "the next cue runs after loading")
+            bot.wait(0.4)
+            expect(Object.keys(coat.grips).length === 0, "the last cue releases the fabric")
             """
         says(with_coat(COAT, actions)?, "\"ok\":true,\"passed\":1")
     }
