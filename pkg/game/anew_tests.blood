@@ -16,7 +16,7 @@ priv fn state_after(mut g: Game, mut set: Set, ticks: u64) -> str needs { ichor.
 priv const STILL: str = "{\"dt\":0.0167,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]}"
 
 test "a look that a rule asked for is over when the place begins anew" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let dark = test_of("    world.look(\"night\")\n    bot.wait(0.3)\n    expect(player.lit < 0.5, \"it is night\")\n    world.restart()\n    bot.wait(0.3)\n    expect(player.lit > 0.5, \"it is day again\")\n    world.look(\"night\")\n    bot.wait(0.1)")
         let day = test_of("    bot.wait(0.3)\n    expect(player.lit > 0.5, `the test before this one changes nothing here: $${player.lit}`)\n    void world")
         let answer = tried([("places/yard.ts", SKY), ("tests/a_dark.ts", dark), ("tests/b_day.ts", day)])?
@@ -25,7 +25,7 @@ test "a look that a rule asked for is over when the place begins anew" {
 }
 
 test "a look that a rule asked for stays after the files changed" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = SKY.replace("things: {}", "look: \"noon\", things: {}, on: { start({ world }) { world.look({ lamps: 0, sun: { height: 9 } }); world.look({ from: \"night\", sun: { heading: 5 } }) } }")
         let folders = write_game([("game.ts", GAME), ("places/yard.ts", yard)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -42,14 +42,14 @@ test "a look that a rule asked for stays after the files changed" {
 }
 
 test "a test that begins the place anew goes on from its start" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([("places/yard.ts", SKY), ("tests/anew.ts", test_of("    bot.goTo([0, 0, -3])\n    world.restart()\n    bot.wait(0.5)\n    expect(world.time > 0.4 && world.time < 0.6, `time goes on: $${world.time}`)\n    expect(player.at[2] > 0.9, \"the player is at the start\")"))])?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "a test ends when a rule begins the place anew again and again before the player gets anywhere" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = SKY.replace("things: {}", "things: {}, on: { tick({ world }) { if (world.time > 2) world.restart() } }")
         let far = "import { test } from \"ichor\"\nexport default test({ place: \"yard\", within: 20, play({ bot }) { bot.goTo([0, 0, -20]) } })\n"
         let answer = tried([("places/yard.ts", yard), ("tests/far.ts", far)])?
@@ -58,7 +58,7 @@ test "a test ends when a rule begins the place anew again and again before the p
 }
 
 test "the player goes on from the start when the place begins anew on the way" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = SKY.replace("things: {}", "things: { post: put(\"post\", { at: [8, 0, 8] }) }, on: { tick({ player, world }) { if (player.at[2] < -3 && world.random() < 2 && !world.saves.length) { world.save(\"once\"); world.restart() } } }").replace("{ place }", "{ place, put }")
         let answer = tried([("kinds/post.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 1, 0.2] } })\n"), ("places/yard.ts", yard), ("tests/far.ts", test_of("    bot.goTo([0, 0, -8])\n    expect(world.saves.length === 1 && world.time < 8, `the place began anew: $${world.time}`)\n    expect(player.distance([0, 0, -8]) < 0.6, `the player is there: $${player.at.join(\" \")}`)"))])?
         assert answer.contains("\"ok\":true,\"passed\":1")
@@ -66,7 +66,7 @@ test "the player goes on from the start when the place begins anew on the way" {
 }
 
 test "a test ends when it waits for a world that stands still" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let menu = "import { screen } from \"ichor\"\nexport default screen({ pauses: true, view: () => <text>Wait</text> })\n"
         let answer = tried([("places/yard.ts", SKY), ("ui/menu.tsx", menu), ("tests/waits.ts", test_of("    while (world.time < 1) bot.wait(0.1)\n    expect(player.sneaks, \"never\")"))])?
         assert answer.contains("\"ok\":false") && answer.contains("the screen menu stops it")

@@ -1,0 +1,229 @@
+/// A small FBX file written as text so these tests need no assets.
+namespace ichor.scene
+
+priv const WALL_FILE: str = "a/wall.FBX"
+
+/// One face of four corners, 200 by 300 centimeters, with z up.
+priv const WALL: [str; 38] = [
+    "; FBX 7.5.0 project file"
+    "FBXHeaderExtension: { FBXHeaderVersion: 1003"
+    "FBXVersion: 7500"
+    "Creator: 'test' }"
+    "GlobalSettings: { Version: 1000"
+    "Properties70: {"
+    "P: 'UpAxis', 'int', 'Integer', '',2"
+    "P: 'UpAxisSign', 'int', 'Integer', '',1"
+    "P: 'FrontAxis', 'int', 'Integer', '',1"
+    "P: 'FrontAxisSign', 'int', 'Integer', '',-1"
+    "P: 'CoordAxis', 'int', 'Integer', '',0"
+    "P: 'CoordAxisSign', 'int', 'Integer', '',1"
+    "P: 'UnitScaleFactor', 'double', 'Number', '',1"
+    "} }"
+    "Objects: {"
+    "Geometry: 10, 'Geometry::', 'Mesh' {"
+    "Vertices: *12 { a: 0,0,0,200,0,0,200,0,300,0,0,300 }"
+    "PolygonVertexIndex: *4 { a: 0,1,2,-4 }"
+    "GeometryVersion: 124"
+    "LayerElementUV: 0 { Version: 101"
+    "Name: 'map1'"
+    "MappingInformationType: 'ByPolygonVertex'"
+    "ReferenceInformationType: 'Direct'"
+    "UV: *8 { a: 0,0,1,0,1,1,0,1 } }"
+    "LayerElementMaterial: 0 { Version: 101"
+    "MappingInformationType: 'AllSame'"
+    "ReferenceInformationType: 'IndexToDirect'"
+    "Materials: *1 { a: 0 } }"
+    "Layer: 0 { Version: 100"
+    "LayerElement: { Type: 'LayerElementUV'"
+    "TypedIndex: 0 }"
+    "LayerElement: { Type: 'LayerElementMaterial'"
+    "TypedIndex: 0 } } }"
+    "Model: 11, 'Model::Wall', 'Mesh' { Version: 232 }"
+    "Material: 12, 'Material::Wall', '' { Version: 102"
+    "ShadingModel: 'phong'"
+    "Properties70: { P: 'DiffuseColor', 'Color', '', 'A',0.5,0.5,0.5"
+    "P: 'TransparencyFactor', 'Number', '', 'A',1 } }"
+]
+
+priv fn write_wall(picture: str, embedded: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_panel(picture, embedded, [], [])?
+}
+
+/// The wall with extra FBX objects and their connections, for testing skinning and motion.
+priv fn write_panel(picture: str, embedded: bool, objects: [str], links: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines = [l.clone() for l in WALL]
+    lines.push("Texture: 13, 'Texture::Wall', '' { FileName: 'C:\\art\\wall.tga'")
+    lines.push("RelativeFilename: '$picture' }")
+    // A TGA picture of one pixel, red 10, green 20, blue 30.
+    if embedded { lines.push("Video: 14, 'Video::Wall', 'Clip' { Content: ,'AAACAAAAAAAAAAAAAQABACAIHhQK/w==' }") }
+    for line in objects { lines.push(line.clone()) }
+    lines.push("}\nConnections: { C: 'OO',11,0\nC: 'OO',10,11\nC: 'OO',12,11\nC: 'OP',13,12, 'DiffuseColor'")
+    if embedded { lines.push("C: 'OO',14,13") }
+    for line in links { lines.push(line.clone()) }
+    lines.push("}")
+    std.sys.Fs.make_dir_all("a")?
+    std.sys.Fs.write(WALL_FILE, std.bytes.of_str(std.text.join(lines, "\n").replace("'", "\"")))?
+}
+
+test "an FBX file has meters, y up, and its picture upright" { provide { std.sys.MemFs, Fbx } {
+    write_wall("wall.tga", false)?
+    write_dot("a/wall.tga", [10, 20, 30, 255])?
+    let s = Scene.new()
+    let m = s.add_model_file("wall", FileModel { file: WALL_FILE, said: [Said { name: "Wall", is: "wall", like: "brick" }] })?
+    assert m.size.distance(math.Vec3.new(2.0, 3.0, 0.0)) < 0.001
+    assert m.pieces.len() == 1
+    let mesh = s.meshes[m.pieces[0].0.to_u64()]
+    assert mesh.triangles == 2 && mesh.vertices == 4
+    let material = mesh.material.to_u64()
+    assert s.material_names[material] == "Wall" && s.material_likes[material] == "brick" && s.materials[material].flags & MATERIAL_WALL != 0
+    for i in 0..mesh.vertices.to_u64() {
+        let v = mesh.first_vertex.to_u64() + i
+        let p = m.pieces[0].1.transform_point3(s.position(v))
+        // The front looks to +z, as in glTF, and the top of a picture is where v is 0.
+        assert m.pieces[0].1.transform_vector3(unpack_direction(s.attributes[v * ATTRIBUTE_WORDS])).distance(math.Vec3.Z) < 0.001
+        let (u, w) = coords_of(s, v)
+        assert (p.x - (u * 2.0 - 1.0)).abs() < 0.001 && (p.y - (3.0 - w * 3.0)).abs() < 0.001
+    }
+} }
+
+test "an FBX with every mesh hidden stays hidden" { provide { std.sys.MemFs, Fbx } {
+    write_wall("wall.tga", true)?
+    let wall = std.sys.Fs.read_text(WALL_FILE)?
+    let hidden = wall.replace("Version: 232 }", "Version: 232\nProperties70: { P: \"Visibility\",\"Visibility\",\"\",\"A\",0 } }")
+    std.sys.Fs.write(WALL_FILE, std.bytes.of_str(hidden))?
+    let o = read_fbx(WALL_FILE)?
+    assert o.g.meshes.len() == 0
+} }
+
+test "an FBX skin normalizes the weights and leaves unweighted corners on the mesh" { provide { std.sys.MemFs, Fbx } {
+    // The two top corners have one bone each. The bottom corners have none.
+    write_panel("wall.tga", true, [
+        "Model: 21, 'Model::Hinge', 'LimbNode' { Version: 232 }"
+        "Deformer: 22, 'Deformer::Skin', 'Skin' { Version: 101 }"
+        "Deformer: 23, 'SubDeformer::Hinge', 'Cluster' { Version: 100"
+        "Indexes: *2 { a: 2,3 }"
+        "Weights: *2 { a: 0.25,0.5 }"
+        "Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }"
+        "TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 } }"
+    ], ["C: 'OO',21,0", "C: 'OO',22,10", "C: 'OO',23,22", "C: 'OO',21,23"])?
+    let s = Scene.new()
+    let materials: Map<str, FigureMaterial> = Map.new()
+    materials.insert("Wall", FigureMaterial { layer: "skin", alpha: .Some("MASK"), roughness: .Some(0.4) })
+    let rigs = s.fbx_parts(WALL_FILE, [], materials)?
+    assert rigs.len() == 1 && rigs[0].parts.len() == 1 && s.rigs.len() == 0 && s.instances.len() == 0
+    let part = rigs[0].parts[0]
+    let mesh = s.meshes[part.mesh.to_u64()]
+    assert s.materials[mesh.material.to_u64()].flags & MATERIAL_PERSON != 0
+    assert s.materials[mesh.material.to_u64()].flags & MATERIAL_CUTOUT != 0
+    assert s.materials[mesh.material.to_u64()].roughness == 0.4
+    assert mesh.bounds.min.distance(math.Vec3.ZERO) < 0.001 && mesh.bounds.max.distance(math.Vec3.new(2.0, 3.0, 0.0)) < 0.001
+    for i in 0..mesh.vertices.to_u64() {
+        let top = s.position(mesh.first_vertex.to_u64() + i).y > 1.5
+        assert part.weights[i] == 255
+        assert rigs[0].skeleton.names[(part.joints[i] & 255).to_u64()] == (if top { "Hinge" } else { "Wall" })
+    }
+    let why = try { let _ = s.fbx_parts(WALL_FILE, ["Wall"], materials)?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert why.contains("no visible skinned meshes")
+    materials.insert("Missing", FigureMaterial { layer: "eyes" })
+    let missing = try { let _ = s.fbx_parts(WALL_FILE, [], materials)?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert missing.contains("no material Missing")
+} }
+
+test "an FBX clip moves the model in meters at the times in the file" { provide { std.sys.MemFs, Fbx } {
+    // 46,186,158,000 ticks of the FBX clock make a second. The panel slides 200 cm in that time.
+    write_panel("wall.tga", true, [
+        "AnimationStack: 31, 'AnimStack::slide', '' { Properties70: {"
+        "P: 'LocalStart', 'KTime', 'Time', '',0"
+        "P: 'LocalStop', 'KTime', 'Time', '',46186158000 } }"
+        "AnimationLayer: 32, 'AnimLayer::Layer', '' {}"
+        "AnimationCurveNode: 33, 'AnimCurveNode::T', '' { Properties70: { P: 'd|X', 'Number', '', 'A',0 } }"
+        "AnimationCurve: 34, 'AnimCurve::', '' {"
+        "KeyTime: *2 { a: 0,46186158000 }"
+        "KeyValueFloat: *2 { a: 0,200 }"
+        "KeyAttrFlags: *1 { a: 4 }"
+        "KeyAttrDataFloat: *4 { a: 0,0,0,0 }"
+        "KeyAttrRefCount: *1 { a: 2 } }"
+    ], ["C: 'OO',32,31", "C: 'OO',33,32", "C: 'OP',33,11,'Lcl Translation'", "C: 'OP',34,33,'d|X'"])?
+    assert look_into(WALL_FILE)?.clips == [("slide", 1.0f32)]
+    let s = Scene.new()
+    let m = s.add_model_file("wall", FileModel { file: WALL_FILE, clips: ["slide"] })?
+    let r = m.reel ?? Reel { seconds: 0.0, places: [] }
+    assert r.seconds == 1.0
+    assert r.at(0, 0.5).translation.distance(m.pieces[0].1.translation.add(math.Vec3.X)) < 0.001
+} }
+
+/// Both the model and the missing or damaged part belong in the error.
+priv fn wall_error() -> (str, str) needs { Fbx, std.sys.Fs } fails { std.sys.IoError } {
+    try { let _ = load_model(WALL_FILE)?; ("", "") } catch { BadFile { path, why } => (path, why), _ => ? }
+}
+
+test "an FBX texture is found by its relative path and named when missing" { provide { std.sys.MemFs, Fbx } {
+    write_wall("maps\\wall.tga", false)?
+    write_dot("a/wall.tga", [1, 2, 3, 255])?
+    assert wall_error()? == (WALL_FILE, "its picture a/maps/wall.tga is missing")
+    std.sys.Fs.make_dir_all("a/maps")?
+    write_dot("a/maps/wall.tga", [10, 20, 30, 255])?
+    let contents = look_into(WALL_FILE)?
+    assert contents.nodes.contains("Wall") && contents.pictures == ["a/maps/wall.tga"]
+    assert contents.materials[0].pictures == [("color", "a/maps/wall.tga")]
+    let s = load_model(WALL_FILE)?
+    let t = s.materials[s.meshes[0].material.to_u64()].base_texture
+    assert s.textures[t.to_u64()].srgb && s.textures[t.to_u64()].paths() == contents.pictures
+    assert dot_of(s, t)? == [10u8, 20, 30, 255]
+} }
+
+test "an FBX file keeps its embedded picture even with a stale path" { provide { std.sys.MemFs, Fbx } {
+    write_wall("..\\missing\\wall.tga", true)?
+    let contents = look_into(WALL_FILE)?
+    assert contents.pictures == ["picture 0 (inside of the file)"]
+    let s = load_model(WALL_FILE)?
+    let t = s.materials[s.meshes[0].material.to_u64()].base_texture
+    assert s.textures[t.to_u64()].paths().len() == 0
+    assert dot_of(s, t)? == [10u8, 20, 30, 255]
+} }
+
+test "a binary FBX picture can be read from the file after the parser closes" { provide { std.sys.MemFs, Fbx } {
+    // A binary FBX 7.4 file containing just a Texture and its Video, connected by their IDs.
+    // The same 22-byte TGA as above starts at byte 170, with more FBX records after it.
+    let encoded = "S2F5ZGFyYSBGQlggQmluYXJ5ICAAGgDoHAAA2gAAAAAAAAAAAAAAB09iamVjdHNgAAAAAwAAAB0AAAAHVGV4dHVyZUwBAAAAAAAAAFMKAAAAVAABVGV4dHVyZVMAAAAAzQAAAAMAAAAfAAAABVZpZGVvTAIAAAAAAAAAUwgAAABWAAFWaWRlb1MEAAAAQ2xpcMAAAAABAAAAGwAAAAdDb250ZW50UhYAAAAAAAIAAAAAAAAAAAABAAEAIAgeFAr/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAmAQAAAAAAAAAAAAALQ29ubmVjdGlvbnMZAQAAAwAAABkAAAABQ1MCAAAAT09MAgAAAAAAAABMAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    std.sys.Fs.write("picture.fbx", std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard)?)?
+    let o = read_model("picture.fbx")?
+    assert o.pictures.len() == 1
+    let f = o.pictures[0]
+    assert f.path == "picture.fbx" && f.at == 170 && f.size == 22 && f.held.len() == 0
+    assert f.read()?.pixels[0..4].to_vec() == [10u8, 20, 30, 255]
+} }
+
+test "an external FBX picture must stay in the model folder" { provide { std.sys.MemFs, Fbx } {
+    for path in ["", "../wall.tga", "maps\\..\\wall.tga", "/art/wall.tga", "C:\\art\\wall.tga", "\\\\host\\art\\wall.tga"] {
+        write_wall(path, false)?
+        let (file, why) = wall_error()?
+        assert file == WALL_FILE && why.contains("outside the model folder") && why.contains("relative path")
+    }
+} }
+
+test "a damaged or truncated FBX file gives its name and a reason" { provide { std.sys.MemFs, Fbx } {
+    write_wall("wall.tga", true)?
+    let whole = std.sys.Fs.read(WALL_FILE)?
+    for n in [0u64, 32, 100, 800] {
+        std.sys.Fs.write(WALL_FILE, whole[0..n].to_vec())?
+        let (file, why) = wall_error()?
+        assert file == WALL_FILE && (why.contains("missing") || why.contains("damaged"))
+    }
+    std.sys.Fs.write(WALL_FILE, std.bytes.of_str("no model at all"))?
+    let (file, why) = wall_error()?
+    assert file == WALL_FILE && why != ""
+    std.sys.Fs.write(WALL_FILE, whole)?
+    assert load_model(WALL_FILE)?.instances.len() == 1
+} }
+
+test "an unused FBX texture is not an external dependency" { provide { std.sys.MemFs, Fbx } {
+    write_panel("wall.tga", true, [
+        "Texture: 99, 'Texture::Unused', '' { FileName: 'C:\\art\\unused.png'"
+        "RelativeFilename: '../obsolete.png' }"
+    ], [])?
+    let c = look_into(WALL_FILE)?
+    assert c.pictures == ["picture 0 (inside of the file)"]
+    let s = load_model(WALL_FILE)?
+    assert s.textures.len() == 1 && s.textures[0].paths().len() == 0
+} }

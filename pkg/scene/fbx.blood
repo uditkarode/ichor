@@ -1,0 +1,186 @@
+/// FBX meshes, skinning, materials and embedded images in the same in-memory form as glTF.
+namespace ichor.scene
+
+/// Reads FBX files with the C library ufbx. The functions are those of `pkg/scene/fbx/bridge.c`.
+pub shareable extern service Fbx {
+    /// Turns a file into glTF. Returns 0 when it can't be read, and writes the reason.
+    fn open(bytes: [u8], mut why: [u8]) -> u64 = "ichor_fbx_open";
+    /// The bytes of its text (0) or of its numbers (1).
+    fn size(file: u64, of: i32) -> u64 = "ichor_fbx_size";
+    fn copy(file: u64, of: i32, @ptr mut to: [u8]) = "ichor_fbx_copy";
+    fn drop(file: u64) = "ichor_fbx_drop";
+}
+
+/// What an FBX file says about one thing of a material: numbers, a picture, or both.
+@derive(std.Json) priv struct FMap { value: Vec<f64> = [], picture: Option<u64> = .None }
+@derive(std.Json) priv struct FMaterial {
+    name: str = ""
+    two_sided: bool = false
+    base: FMap = FMap {}
+    base_factor: FMap = FMap {}
+    rough: FMap = FMap {}
+    gloss: FMap = FMap {}
+    metal: FMap = FMap {}
+    opacity: FMap = FMap {}
+    glow: FMap = FMap {}
+    glow_factor: FMap = FMap {}
+    normal: FMap = FMap {}
+}
+/// A picture is relative to the model, a range of the original FBX, or an unpacked buffer view.
+@derive(std.Json) priv struct FPicture { near: str = "", at: Option<u64> = .None, view: Option<u64> = .None, size: u64 = 0 }
+@derive(std.Json) priv struct FMore { materials: Vec<FMaterial> = [], pictures: Vec<FPicture> = [] }
+@derive(std.Json) priv struct FFile { fbx: FMore = FMore {} }
+
+/// Overrides for a material named by the figure profile. Unset properties come from the file.
+@derive(std.Json) pub struct FigureMaterial {
+    pub layer: str = "thing"
+    pub color_from_opacity: bool = false
+    pub alpha: Option<str> = .None
+    pub cutoff: Option<f64> = .None
+    pub roughness: Option<f64> = .None
+    pub two_sided: Option<bool> = .None
+}
+
+pub fn is_fbx(path: str) -> bool { has_ending(path, ".fbx") }
+
+/// Only the model readers need the native parser. Engine-authored glTF scenes and motion libraries still use open_file.
+fn read_model(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if is_fbx(path) { read_fbx(path)? } else { read_file(path)? }
+}
+
+fn open_model(path: str, said: [Said]) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = read_model(path)?
+    o.ready(path, said)?
+    o
+}
+
+/// The bridge owns both buffers until drop. Copy them while the handle is live.
+priv fn part_of(file: u64, of: i32) -> Vec<u8> needs { Fbx } {
+    let out: Vec<u8> = std.Vec.filled(Fbx.size(file, of), 0u8)
+    Fbx.copy(file, of, mut out)
+    out
+}
+
+fn read_fbx(path: str, color_from_opacity: [str] = []) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let why: Vec<u8> = std.Vec.filled(256, 0u8)
+    let file = Fbx.open(std.sys.Fs.read(path)?, mut why)
+    if file == 0 { fail BadFile { path: path.clone(), why: std.text.from_utf8_lossy([b for b in why if b != 0]) } }
+    defer Fbx.drop(file)
+    let text = part_of(file, 0)
+    let g = parsed(path, text)?
+    let .Some(more) = (try std.json.decode_bytes<FFile>(text)).ok() else { fail BadFile { path: path.clone(), why: "cannot read the FBX materials" } }
+    let o = Opened { g: move g, files: [std.bytes.Bytes.from_vec(move part_of(file, 1))] }
+    for name in color_from_opacity {
+        if !more.fbx.materials.any(|m| m.name == name && m.opacity.picture is .Some(_)) {
+            fail BadFile { path: path.clone(), why: "no opacity texture for $name in color_from_opacity" }
+        }
+    }
+    // Exporters can leave obsolete file references in the texture table. Only resolve connected maps.
+    let shown: Set<u64> = Set.new()
+    for m in more.fbx.materials {
+        let material = m.as_material(color_from_opacity.any(|name| name == m.name))
+        for r in named_by(material) { let _ = shown.insert(r.index) }
+        o.g.materials.append_move([move material])
+    }
+    for p in more.fbx.pictures {
+        if p.at is .None && p.view is .None && !shown.contains(o.g.textures.len()) {
+            // Keep the FBX texture index without opening an unused external file.
+            o.g.textures.push(GTexture { source: .None, extensions: .None })
+            continue
+        }
+        let f = TextureFile { path: path.clone(), srgb: false }
+        let name = p.near.replace("\\", "/")
+        if p.at is .Some(at) {
+            f.at = at
+            f.size = p.size
+        } else if p.view is .Some(i) {
+            let v = o.g.views[i]
+            f.held = o.files[0].view_range(v.offset, v.offset + v.bytes).to_vec()
+        } else {
+            // Exporters often write the artist's absolute path. Only resolve references beside the model.
+            if name == "" || name.starts_with("/") || name.contains(":") || name.split("/").contains("..") {
+                fail BadFile { path: path.clone(), why: "an FBX texture is outside the model folder. Embed it or use a relative path" }
+            }
+            f.path = std.path.join(std.path.parent(path) ?? ".", name)
+        }
+        let _ = o.add_picture(move f)
+        if p.at is .None && p.view is .None { o.g.images[o.g.images.len() - 1].uri = name.clone() }
+    }
+    o
+}
+
+priv fn FMap.amount(m: FMap, fallback: f64) -> f64 { if m.value.len() > 0 { m.value[0] } else { fallback } }
+priv fn FMap.texture(m: FMap) -> Option<GTextureRef> { if m.picture is .Some(i) { .Some(GTextureRef { index: i }) } else { .None } }
+
+priv fn FMaterial.as_material(m: FMaterial, rgba: bool) -> GMaterial {
+    let color = if rgba { m.opacity.texture() } else { m.base.texture() }
+    let base = vec3_or(m.base.value, math.Vec3.ONE).scale(m.base_factor.amount(1.0).to_f32())
+    let glow = vec3_or(m.glow.value, math.Vec3.ZERO).scale(m.glow_factor.amount(1.0).to_f32())
+    let p = GMetalRough {
+        base: [base.x.to_f64(), base.y.to_f64(), base.z.to_f64(), m.opacity.amount(1.0)], base_texture: color
+        metallic: m.metal.amount(0.0), roughness: m.rough.amount(1.0 - m.gloss.amount(0.3))
+    }
+    GMaterial {
+        name: m.name.clone(), metal_rough: .Some(p), normal: m.normal.texture(), two_sided: m.two_sided
+        emissive: [glow.x.to_f64(), glow.y.to_f64(), glow.z.to_f64()], emissive_texture: m.glow.texture()
+        alpha_mode: if m.opacity.picture is .Some(_) { "MASK" } else { "OPAQUE" }, extensions: .None, extras: .None
+    }
+}
+
+/// A figure uses the same joint names, local rotations and reference lengths as a set of clips.
+/// Only the hierarchy is needed here, so no meshes or pictures are opened.
+pub fn figure_skeleton(path: str) -> Skeleton needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = Opened { g: read_words(path)? }
+    o.check_nodes(path)?
+    if o.g.skins.len() != 1 || o.g.skins[0].joints.any(|j| j >= o.g.nodes.len()) {
+        fail BadFile { path: path.clone(), why: "expected one human skeleton" }
+    }
+    let skin = o.g.skins[0].clone()
+    skin.inverse_bind = .None
+    let (s, _) = skeleton(o.g, [], skin)
+    if s.person is .None || s.names.len() != ROLES.len() { fail BadFile { path: path.clone(), why: "the reference skeleton lacks human joints" } }
+    s
+}
+
+/// Returns the visible, skinned parts without placing them as separate people.
+pub fn Scene.fbx_parts(mut s: Scene, path: str, hide: [str], materials: Map<str, FigureMaterial>) -> Vec<Rig> needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let rgba = [name.clone() for (name, m) in materials.entries() if m.color_from_opacity]
+    let o = read_fbx(path, rgba)?
+    o.leave_out(path, hide)?
+    for (name, info) in materials.entries() {
+        if !o.g.materials.any(|m| m.name == name) { fail BadFile { path: path.clone(), why: "no material $name in the FBX" } }
+        if !["skin", "body", "head", "hair", "strands", "eyes", "lashes", "mouth", "cloth", "thing"].any(|x| x == info.layer) {
+            fail BadFile { path: path.clone(), why: "unknown layer ${info.layer} for $name" }
+        }
+        if info.alpha is .Some(a) {
+            if a != "OPAQUE" && a != "MASK" && a != "BLEND" { fail BadFile { path: path.clone(), why: "unknown alpha mode $a for $name" } }
+        }
+        for value in [info.cutoff ?? 0.0, info.roughness ?? 0.0] {
+            if !(value >= 0.0 && value <= 1.0) { fail BadFile { path: path.clone(), why: "cutoff and roughness for $name must be between 0 and 1" } }
+        }
+    }
+    for n in mut o.g.nodes { if n.skin is .None { n.mesh = .None } }
+    for m in mut o.g.materials {
+        let info = materials.lookup(m.name) ?? FigureMaterial {}
+        let e = no_extras()
+        e.layer = info.layer.clone()
+        if info.alpha is .Some(a) { m.alpha_mode = a.clone() }
+        if info.two_sided is .Some(b) { m.two_sided = b }
+        if info.cutoff is .Some(v) { m.cutoff = v }
+        if info.roughness is .Some(v) {
+            if m.metal_rough is .Some(p) { m.metal_rough = .Some(GMetalRough { roughness: v, ..p.clone() }) }
+        }
+        m.extras = .Some(e)
+    }
+    o.ready(path, [])?
+    let first = s.rigs.len()
+    s.add_opened(o)
+    let out: Vec<Rig> = []
+    while s.rigs.len() > first {
+        let .Some(r) = (try s.rigs.pop()).ok() else { break }
+        s.bend_to_rest(r)
+        if r.parts.len() > 0 { out.append_move([move r]) }
+    }
+    if out.len() == 0 { fail BadFile { path: path.clone(), why: "the figure has no visible skinned meshes" } }
+    out
+}

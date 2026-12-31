@@ -99,7 +99,7 @@ priv fn way_in(v: std.json.Value, name: str) -> Option<math.Vec3> {
 
 /// Adds the models of a place to a scene: those out of parts, those from files of the game, and those of the library.
 /// `text` is what `Game.ask_filling` returned.
-pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
+pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
     let out: Vec<ichor.scene.Model> = []
     let .Some(v) = (try std.json.Value.parse(text)).ok() else { fail odd("models") }
     let .Some(all) = v.get_view("models") else { fail odd("models") }

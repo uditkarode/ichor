@@ -4,6 +4,7 @@
 
 | What | From | License |
 |---|---|---|
+| `pkg/scene/fbx/ufbx.c` and `ufbx.h` | [ufbx](https://github.com/ufbx/ufbx) 0.25.0 by Samuli Raivio | [MIT or public domain](pkg/scene/fbx/LICENSE) |
 | The street | [niagara_bistro](https://github.com/zeux/niagara_bistro), an edit of NVIDIA's [rtxdi-assets](https://github.com/NVIDIAGameWorks/rtxdi-assets), after [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro) in the Open Research Content Archive | MIT; the original is CC-BY 4.0 |
 | The people and their motion | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT |
 

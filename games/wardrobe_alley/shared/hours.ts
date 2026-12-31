@@ -1,0 +1,1 @@
+../../still/shared/hours.ts

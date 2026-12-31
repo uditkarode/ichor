@@ -1,5 +1,5 @@
-/// `ichor add character` and `ichor add clip`: a figure or a movement for a game out of a glTF or VRM file, and `ichor check body`, which says
-/// whether such a file has all that it needs. The tools in tools/ do the work. `ichor add model` is in add_model.blood.
+/// `ichor add character`, `ichor add clip` and `ichor check body`. The engine handles FBX figures directly.
+/// The tools in tools/ handle glTF and VRM. `ichor add model` is in add_model.blood.
 namespace ichor
 
 /// Something that one of the tools does: the command and its word, the tool, the options that it has with those of the tool, the ones that
@@ -80,7 +80,10 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
         out.push("${o.1}=$value")
         there.push(o.0.clone())
     }
-    let .Some(path) = file else { return .Err { error: not_added("$command $what needs a file: a .glb, .gltf or .vrm", [], k.example) } }
+    let .Some(path) = file else {
+        let formats = if what == "clip" { ".glb, .gltf, .vrm or .vrma" } else { ".fbx, .glb, .gltf or .vrm" }
+        return .Err { error: not_added("$command $what needs a file ending in $formats", [], k.example) }
+    }
     if k.options.any(|o| o.0 == "game") && !there.any(|t| t == "game") { out.push("--game=.") }
     for need in k.needs { if !there.any(|t| t == need) { return .Err { error: not_added("$command $what needs $need=", ["${o.0}=" for o in k.options], k.example) } } }
     out.push("--from=$path")
@@ -88,10 +91,18 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
 }
 
 /// Runs one of the tools, or writes the script of a model, and returns what there is to say about it.
-fn run_tool(engine: str, command: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+fn run_tool(engine: str, command: str, args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let words = [a.clone() for a in args if !a.contains("=")]
     if command == "add" && words.len() > 0 && words[0] == "model" { return add_model(args)? }
     let given = match arguments_of(command, args) { .Ok { value } => value, .Err { error } => { return error } }
+    let file = option(given, "--from") ?? ""
+    if words[0] != "clip" && ichor.scene.is_fbx(file) {
+        return try { fbx_character(engine, file, given)? } catch {
+            Refused { why, valid, example } => not_added(why, valid, example)
+            ichor.scene.BadFile { path, why } => not_added("$path: $why", [], "ichor help bodies")
+            std.sys.IoError { path, kind } => not_added("$path: $kind", [], "")
+        }
+    }
     let c = std.sys.command("uv")
     c.args = ["run", "--quiet"]
     c.args.push(std.path.join(engine, given[0]))

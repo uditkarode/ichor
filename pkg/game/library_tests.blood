@@ -11,7 +11,7 @@ priv const HANDLES: f32 = 0.075
 priv const HEAVIEST: u64 = 100_000
 
 test "models of the library are as large as they say" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let engine = std.path.resolve(".")?
         let folders = Folders { engine: engine.clone(), game: engine.clone() }
         let names = [e.name[0..e.name.len() - 3].clone() for e in std.sys.Fs.list("script/library")? if e.name.ends_with(".ts") && std.sys.Fs.read_text("script/library/${e.name}")?.contains("parts: [")]
@@ -46,14 +46,14 @@ test "models of the library are as large as they say" {
 }
 
 test "a model of the library is there for a game without a file of its own" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([("kinds/box.ts", BOX.replace("\"crate\"", "\"chest\"")), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "models of the library say what they weigh and what they are made of" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let engine = std.path.resolve(".")?
         let folders = Folders { engine: engine.clone(), game: engine.clone() }
         let (names, untold): (Vec<str>, Vec<str>) = ([], [])
@@ -73,7 +73,7 @@ test "models of the library say what they weigh and what they are made of" {
 }
 
 test "a game names a material of its own in models and rooms" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let hull = "import { material } from \"ichor\"\nexport default material({ of: \"steel\", color: \"#24405c\", rough: 0.6 })\n"
         let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: \"hull\" }] })\n"
         let right = tried([("assets/hull.ts", hull.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
@@ -84,7 +84,7 @@ test "a game names a material of its own in models and rooms" {
 }
 
 test "a game says what cloth is made of, and a wrong word tells the right ones" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let coat = "import { material } from \"ichor\"\nexport default material({ color: \"#24405c\", fabric: \"wool\" })\n"
         let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: { of: \"coat\", fabric: \"denim\" } }] })\n"
         let game: fn(str, str) -> Vec<(str, str)> = { coat, crate => [("assets/coat.ts", coat.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
@@ -96,7 +96,7 @@ test "a game says what cloth is made of, and a wrong word tells the right ones" 
 }
 
 test "thin cloth of a game needs a fabric" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let veil = "import { material } from \"ichor\"\nexport default material({ color: \"#b01010\", fabric: \"silk\", thin: true })\n"
         let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: { of: \"veil\", thin: true } }] })\n"
         let game: fn(str, str) -> Vec<(str, str)> = { veil, crate => [("assets/veil.ts", veil.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
@@ -115,7 +115,7 @@ test "games can name all fabrics" {
 }
 
 test "rooms can be made of a material of the game" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, ichor.scene.Fbx } {
         std.sys.Fs.make_dir_all("game/assets/moss")?
         for x in ["color", "normal", "shine"] { std.sys.Fs.write("game/assets/moss/$x.png", image.png_encode(image.Image { w: 1, h: 1, pixels: [96, 112, 80, 255] })?)? }
         let wall = Slab { block: Piece { at: [0.0, 1.0, 0.0], half: [2.0, 1.0, 0.1], turn: 0.0 }, material: "moss" }

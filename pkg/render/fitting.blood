@@ -67,7 +67,21 @@ pub fn Fitting.begin(mut f: Fitting, k: ichor.scene.Skeleton, move clothes: Vec<
     if k.joint("hips") is .Some(hips) {
         let at = k.places(drape)[hips].translation
         for (sheet, points) in clothes {
-            f.sheets.sheets[sheet.to_u64()].skirt = if spans_legs(points, at) { at.y } else { 0.0 }
+            let i = sheet.to_u64()
+            f.sheets.sheets[i].skirt = 0.0
+            if k.hems is .Some(hems) {
+                for h in hems {
+                    if h.garment != f.sheets.sheets[i].name { continue }
+                    f.sheets.sheets[i].skirt = h.hip[1].to_f32()
+                    f.sheets.sheets[i].hip = math.Vec3.new(h.hip[0].to_f32(), h.hip[1].to_f32(), h.hip[2].to_f32())
+                    f.sheets.sheets[i].knee = math.Vec3.new(h.knee[0].to_f32(), h.knee[1].to_f32(), h.knee[2].to_f32())
+                    f.sheets.sheets[i].front = math.Vec3.new(h.front[0].to_f32(), h.front[1].to_f32(), h.front[2].to_f32())
+                }
+            } else if spans_legs(points, at) {
+                f.sheets.sheets[i].skirt = at.y
+                f.sheets.sheets[i].hip = math.Vec3.new(0.17, 1.04, -0.025).scale(at.y)
+                f.sheets.sheets[i].knee = math.Vec3.new(0.21, 0.53, -0.04).scale(at.y)
+            }
         }
     }
     f.puts = move clothes

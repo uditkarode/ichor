@@ -17,7 +17,7 @@ priv const ENOUGH_BROKEN: u64 = 12
 priv const PATIENCE: i64 = 800
 
 /// Plays a place, or all of them, and returns the answer as JSON.
-pub fn play_alone(folders: Folders, library: str, place: Option<str>, crew: Crew) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+pub fn play_alone(folders: Folders, library: str, place: Option<str>, crew: Crew) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
     defer g.close()
     try {
@@ -31,7 +31,7 @@ pub fn play_alone(folders: Folders, library: str, place: Option<str>, crew: Crew
     } catch { Wrong { json } => json, _ => ? }
 }
 
-priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew, long: u64) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew, long: u64) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {
     let begun = std.perf.now_ns()
     let set = g.set(place, library)?
     let _ = g.call(mut set.stage, mut set.motion, "engine_bots", "{\"seconds\":${crew.seconds}}")?

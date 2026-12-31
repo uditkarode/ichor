@@ -1,0 +1,304 @@
+/// A figure profile binds a skinned FBX to the human clip library.
+namespace ichor.people
+
+@derive(std.Json) priv struct BoneLink {
+    role: str
+    node: str
+    pivot: Option<Vec<f64>> = .None
+    turn: Vec<f64> = [0.0, 0.0, 0.0, 1.0]
+}
+/// A tapered segment in the figure's bind space. The fourth number at each end is the radius.
+@derive(std.Json) priv struct Segment { role: str, start: Vec<f64>, end: Vec<f64> }
+/// A half space. A point inside is at most limit along normal.
+@derive(std.Json) priv struct Plane { normal: Vec<f64>, limit: f64, fade: f64 = 0.0 }
+/// A local displacement in the bind pose, weighted by the given planes.
+@derive(std.Json) priv struct Offset { material: str, by: Vec<f64>, planes: Vec<Plane> }
+/// Part of the contact surface to draw in gaps left by the original outfit.
+@derive(std.Json) priv struct Patch {
+    material: str
+    planes: Vec<Plane>
+    inset: f64
+    border: f64
+    u: Vec<f64>
+    v: Vec<f64>
+}
+@derive(std.Json) priv struct Casting {
+    person: str
+    height: f64
+    eyes: f64
+    ball: f64
+    origin: Vec<f64>
+    hide: Vec<str> = []
+    materials: Map<str, ichor.scene.FigureMaterial> = Map.new()
+    bones: Vec<BoneLink>
+    weights: Map<str, str> = Map.new()
+    solid: Vec<Segment>
+    step: f64
+    patches: Vec<Patch> = []
+    offsets: Vec<Offset> = []
+    hems: Vec<ichor.scene.Hem> = []
+}
+
+pub fn fbx_profile_path(path: str) -> str { std.path.join(std.path.parent(path) ?? ".", "figure.json") }
+
+pub fn fbx_standard(library: str, moves: ichor.scene.Whose) -> str {
+    let name = if moves == .Man { "Male_Adult_02" } else { "Female_Adult_01" }
+    std.path.join(library, "$name/$name.gltf")
+}
+
+priv fn xyz(a: [f64]) -> math.Vec3 { v3(a[0].to_f32(), a[1].to_f32(), a[2].to_f32()) }
+
+priv fn numbers(a: [f64], count: u64) -> bool { a.len() == count && !a.any(|v| !std.f32.is_finite(v.to_f32())) }
+
+priv fn Plane.valid(p: Plane) -> bool {
+    numbers(p.normal, 3) && xyz(p.normal).length() > 0.0 && numbers([p.limit, p.fade], 2) && p.fade >= 0.0
+}
+
+priv fn casting_of(path: str) -> Casting needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+    let file = fbx_profile_path(path)
+    if !std.sys.Fs.exists(file)? { fail ichor.scene.BadFile { path: file, why: "an FBX character needs figure.json beside the model. See script/new/BODIES.md" } }
+    let .Some(c) = (try std.json.decode_bytes<Casting>(std.sys.Fs.read(file)?)).ok() else {
+        fail ichor.scene.BadFile { path: file, why: "expected a character profile with person, height, eyes, ball, origin, bones, solid and step" }
+    }
+    if c.person != "man" && c.person != "woman" { fail ichor.scene.BadFile { path: file, why: "person must be man or woman" } }
+    if !numbers([c.height, c.eyes, c.ball], 3) || !(c.height > c.eyes && c.eyes > c.ball && c.ball >= 0.0) { fail ichor.scene.BadFile { path: file, why: "expected height > eyes > ball >= 0, in meters" } }
+    if c.solid.len() == 0 || !std.f32.is_finite(c.step.to_f32()) || c.step.to_f32() <= 0.0 { fail ichor.scene.BadFile { path: file, why: "solid needs segments and step must be positive" } }
+    if !numbers(c.origin, 3) { fail ichor.scene.BadFile { path: file, why: "origin needs three coordinates" } }
+    let garments: Set<str> = Set.new()
+    for h in c.hems {
+        if !garments.insert(h.garment.clone()) { fail ichor.scene.BadFile { path: file, why: "duplicate hem for ${h.garment}" } }
+        if !numbers(h.front, 3) || h.front.any(|v| v < 0.0) { fail ichor.scene.BadFile { path: file, why: "hem front needs three nonnegative distances" } }
+        if h.garment == "" || !numbers(h.hip, 3) || !numbers(h.knee, 3) || h.hip[0] <= 0.0 || h.knee[0] <= 0.0 || h.hip[1] <= h.knee[1] {
+            fail ichor.scene.BadFile { path: file, why: "hems needs a garment and three coordinates each for hip and knee on the positive x side" }
+        }
+    }
+    for x in c.patches {
+        if !numbers(x.u, 4) || !numbers(x.v, 4) || !numbers([x.inset, x.border], 2) || x.planes.any(|p| !p.valid()) {
+            fail ichor.scene.BadFile { path: file, why: "invalid projection, depth or plane in the patch for ${x.material}" }
+        }
+    }
+    for x in c.offsets {
+        if !numbers(x.by, 3) || x.planes.any(|p| !p.valid()) {
+            fail ichor.scene.BadFile { path: file, why: "invalid displacement or plane in the offset for ${x.material}" }
+        }
+    }
+    let names: Set<str> = Set.new()
+    let roles: Set<str> = Set.new()
+    for b in c.bones {
+        if ichor.scene.role_number(b.role) is .None { fail ichor.scene.BadFile { path: file, why: "unknown role ${b.role} in bones" } }
+        if b.node == "" { fail ichor.scene.BadFile { path: file, why: "missing node for ${b.role}" } }
+        if !roles.insert(b.role.clone()) || !names.insert(b.node.clone()) { fail ichor.scene.BadFile { path: file, why: "duplicate role or node for ${b.role}" } }
+        let q = b.turn
+        if !numbers(q, 4) { fail ichor.scene.BadFile { path: file, why: "turn for ${b.role} needs four numbers" } }
+        if b.pivot is .Some(p) { if !numbers(p, 3) { fail ichor.scene.BadFile { path: file, why: "pivot for ${b.role} needs three numbers" } } }
+        let norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]
+        if !(norm > 0.99 && norm < 1.01) { fail ichor.scene.BadFile { path: file, why: "turn for ${b.role} must be a unit quaternion" } }
+    }
+    for role in ["root", "hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes"] {
+        if !roles.contains(role) { fail ichor.scene.BadFile { path: file, why: "missing role $role in bones" } }
+    }
+    for (node, role) in c.weights.entries() {
+        if node == "" || names.contains(node) { fail ichor.scene.BadFile { path: file, why: "weights needs a separate node for $role" } }
+        if !roles.contains(role) { fail ichor.scene.BadFile { path: file, why: "weights for $node use unbound role $role" } }
+    }
+    for x in c.solid {
+        if !roles.contains(x.role) { fail ichor.scene.BadFile { path: file, why: "solid uses unbound role ${x.role}" } }
+        if !numbers(x.start, 4) || !numbers(x.end, 4) || x.start[3].to_f32() <= 0.0 || x.end[3].to_f32() <= 0.0 || xyz(x.start).distance(xyz(x.end)) <= 1.0e-6 {
+            fail ichor.scene.BadFile { path: file, why: "a solid segment for ${x.role} needs different ends and positive radii" }
+        }
+    }
+    c
+}
+
+priv fn Casting.words(c: Casting) -> ichor.scene.FigureWords {
+    ichor.scene.FigureWords { person: c.person.clone(), moves: if c.person == "man" { .Man } else { .Woman }, height: c.height.to_f32(), eyes: c.eyes.to_f32() }
+}
+
+pub fn fbx_words(path: str) -> ichor.scene.FigureWords needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+    casting_of(path)?.words()
+}
+
+priv fn Plane.inside(plane: Plane, p: math.Vec3) -> f32 {
+    let distance = plane.limit.to_f32() - xyz(plane.normal).dot(p)
+    if distance < 0.0 { return 0.0 }
+    if plane.fade <= 0.0 { return 1.0 }
+    let t = std.f32.min(1.0, distance / plane.fade.to_f32())
+    t*t*(3.0 - 2.0*t)
+}
+
+/// Positions and offsets use the same coordinate frame as the contact segments.
+priv fn Casting.place(c: Casting, mut scene: ichor.scene.Scene, mesh: u32) {
+    let m = scene.meshes[mesh.to_u64()]
+    let name = scene.material_names[m.material.to_u64()].clone()
+    let (lo, hi) = (math.Vec3.splat(std.f32.MAX), math.Vec3.splat(-std.f32.MAX))
+    for i in 0..m.vertices.to_u64() {
+        let v = m.first_vertex.to_u64() + i
+        let source = scene.position(v).sub(xyz(c.origin))
+        let p = source
+        for x in c.offsets {
+            if x.material != name { continue }
+            let weight = 1.0f32
+            for plane in x.planes { weight *= plane.inside(source) }
+            p = p.add(xyz(x.by).scale(weight))
+        }
+        for k in 0..3u64 { scene.positions[v*3+k] = [p.x, p.y, p.z][k].to_bits() }
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    scene.meshes[mesh.to_u64()].bounds = math.Aabb.new(lo, hi)
+}
+
+pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs { ichor.scene.Fbx, std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+    let c = casting_of(path)?
+    let parts = s.fbx_parts(path, c.hide, c.materials)?
+    for x in c.offsets {
+        if !parts.any(|r| r.parts.any(|p| s.material_names[s.meshes[p.mesh.to_u64()].material.to_u64()] == x.material)) {
+            fail ichor.scene.BadFile { path: path.clone(), why: "no visible material ${x.material} for offset" }
+        }
+    }
+    let words = c.words()
+    let bones = ichor.scene.figure_skeleton(fbx_standard(library, words.moves))?
+    let .Some(person) = bones.person.clone() else { fail ichor.scene.BadFile { path: path.clone(), why: "missing standard skeleton" } }
+    person.height = words.height
+    person.eyes = words.eyes
+    person.ball = c.ball.to_f32()
+    let names = c.weights.clone()
+    for b in c.bones { names.insert(b.node.clone(), b.role.clone()) }
+    let joints: Map<str, math.Vec3> = Map.new()
+    let visible: Vec<ichor.scene.RigPart> = []
+    for r in parts {
+        let world = r.skeleton.places(r.skeleton.rest)
+        let slot: Vec<u32> = []
+        for i in 0..world.len() {
+            let name = r.skeleton.names[i]
+            let .Some(role) = names.lookup(name) else { slot.push(ichor.scene.NO_BONE); continue }
+            let .Some(index) = ichor.scene.role_number(role) else { fail ichor.scene.BadFile { path: path.clone(), why: "unknown role $role for $name" } }
+            slot.push(person.joints[index].to_u32())
+            let p = world[i].translation.sub(xyz(c.origin))
+            if joints.lookup(name) is .Some(previous) {
+                if previous.distance(p) > 1.0e-5 { fail ichor.scene.BadFile { path: path.clone(), why: "different joints share the name $name in the FBX" } }
+            }
+            joints.insert(name.clone(), p)
+        }
+        for p in r.parts {
+            c.place(mut s, p.mesh)
+            let mapped: Vec<u32> = []
+            for i in 0..p.joints.len() {
+                let w: u32 = 0
+                for shift in [0u32, 8, 16, 24] {
+                    if ((p.weights[i] >> shift) & 255) == 0 { continue }
+                    let index = ((p.joints[i] >> shift) & 255).to_u64()
+                    if slot[index] == ichor.scene.NO_BONE {
+                        fail ichor.scene.BadFile { path: path.clone(), why: "joint ${r.skeleton.names[index]} has skin weights but no mapping in figure.json" }
+                    }
+                    w |= slot[index] << shift
+                }
+                mapped.push(w)
+            }
+            visible.push(ichor.scene.RigPart { mesh: p.mesh, detail: 0, joints: move mapped, weights: p.weights.clone() })
+        }
+    }
+    for (node, _) in c.weights.entries() {
+        if joints.lookup(node) is .None { fail ichor.scene.BadFile { path: path.clone(), why: "weights names a missing FBX joint $node" } }
+    }
+    bind_profile(c, mut bones, person, joints, path)?
+    bones.hems = .Some(c.hems.clone())
+    let limbs = [PlainLimb { bone: x.role.clone(), a: xyz(x.start), b: xyz(x.end), from_: x.start[3].to_f32(), to: x.end[3].to_f32() } for x in c.solid]
+    let solid = collision_skin(limbs, person, c.step.to_f32(), path)?
+    for patch in c.patches { patch.draw(mut s, mut visible, limbs, solid, path)? }
+    bones.person = .Some(person)
+    s.rigs.push(ichor.scene.Rig { name: path.clone(), skeleton: bones, parts: move visible, solid: .Some(move solid) })
+}
+
+/// Retarget the library's local rotations to the pivots and frames given by the profile.
+/// Unbound animation channels retain their library rest pose.
+priv fn bind_profile(c: Casting, mut s: ichor.scene.Skeleton, person: ichor.scene.Person, joints: Map<str, math.Vec3>, path: str) fails { ichor.scene.BadFile } {
+    let reference = s.rest.clone()
+    let rest = s.bones(reference)
+    let (at, turns) = ([p.at for p in rest], [p.turn for p in rest])
+    let mapped = std.Vec.filled(rest.len(), false)
+    for b in c.bones {
+        let .Some(p) = joints.lookup(b.node) else { fail ichor.scene.BadFile { path: path.clone(), why: "figure.json names a missing FBX joint ${b.node} for ${b.role}" } }
+        let i = person.joint(b.role)
+        at[i] = if b.pivot is .Some(where_) { xyz(where_) } else { p }
+        let q = b.turn
+        turns[i] = math.Quat.from_xyzw(q[0].to_f32(), q[1].to_f32(), q[2].to_f32(), q[3].to_f32()).mul(rest[i].turn).normalize_or_identity()
+        mapped[i] = true
+    }
+    for i in 0..s.names.len() {
+        let parent = s.parents[i].to_u64()
+        if mapped[i] {
+            s.inverse_bind[i] = math.Transform.from_rotation_translation(turns[i], at[i]).inverse()
+            if parent < i { s.rest[i].at = s.inverse_bind[parent].transform_point3(at[i]) }
+        } else if parent < i {
+            s.inverse_bind[i] = math.Transform.from_rotation_translation(reference[i].turn, reference[i].at).inverse().mul(s.inverse_bind[parent])
+        }
+    }
+    let (l, r) = (person.joint("leftToes"), person.joint("rightToes"))
+    let stood = s.bones(s.rest)
+    let size = (2.0 * stood[0].at.y - stood[l].at.y - stood[r].at.y) / (2.0 * rest[0].at.y - rest[l].at.y - rest[r].at.y)
+    if !(size > 0.0 && size < std.f32.INFINITY) { fail ichor.scene.BadFile { path: path.clone(), why: "the FBX leg lengths are invalid" } }
+    let shift = math.Vec3.Y.scale(person.ball - 0.5 * (rest[l].at.y + rest[r].at.y) * size)
+    s.rest[0].at = reference[0].at.scale(size).add(shift)
+    s.fit = .Some(ichor.scene.Fit { size, shifts: [s.rest[i].at.sub(reference[i].at.scale(size)) for i in 0..s.rest.len()] })
+}
+
+priv fn collision_skin(limbs: [PlainLimb], person: ichor.scene.Person, step: f32, path: str) -> ichor.scene.RigSolid fails { ichor.scene.BadFile } {
+    let (lo, hi) = (math.Vec3.splat(std.f32.MAX), math.Vec3.splat(-std.f32.MAX))
+    for l in limbs {
+        let margin = math.Vec3.splat(std.f32.max(l.from_, l.to) + 3.0*step)
+        lo = lo.min(l.a.min(l.b).sub(margin))
+        hi = hi.max(l.a.max(l.b).add(margin))
+    }
+    let size = hi.sub(lo).scale(1.0/step)
+    if !(size.x < 240.0 && size.y < 200.0 && size.z < 128.0) { fail ichor.scene.BadFile { path: path.clone(), why: "the FBX joints extend too far outside the skin" } }
+    let count: [u64; 3] = [size.x.to_u64()+2, size.y.to_u64()+2, size.z.to_u64()+2]
+    let (points, triangles) = surface_in(limbs, step, lo, count)
+    if triangles.len() == 0 { fail ichor.scene.BadFile { path: path.clone(), why: "no contact surface at step $step. Reduce step in figure.json" } }
+    let of = [person.joint(l.bone).to_u32() for l in limbs]
+    let r = ichor.scene.RigSolid { points: move points, triangles: move triangles, joints: [], weights: [] }
+    for p in r.points {
+        let (j, w) = shares_at(limbs, of, p)
+        r.joints.push(j)
+        r.weights.push(w)
+    }
+    r.arrange()
+    r
+}
+
+priv fn Patch.draw(x: Patch, mut s: ichor.scene.Scene, mut parts: Vec<ichor.scene.RigPart>, limbs: [PlainLimb], solid: ichor.scene.RigSolid, path: str) fails { ichor.scene.BadFile } {
+    let material = std.u32.MAX
+    for p in parts {
+        let m = s.meshes[p.mesh.to_u64()].material
+        if s.material_names[m.to_u64()] == x.material { material = m; break }
+    }
+    if material == std.u32.MAX { fail ichor.scene.BadFile { path: path.clone(), why: "no material ${x.material} for patch" } }
+    let (first, at) = (s.vertex_count(), s.indices.len())
+    let joints: Vec<u32> = []
+    let weights: Vec<u32> = []
+    let index = std.Vec.filled(solid.points.len(), std.u32.MAX)
+    for t in solid.triangles {
+        let mid = solid.points[t[0].to_u64()].add(solid.points[t[1].to_u64()]).add(solid.points[t[2].to_u64()]).scale(1.0/3.0)
+        if x.planes.any(|plane| plane.inside(mid) <= 0.0) { continue }
+        for v in t {
+            let i = v.to_u64()
+            if index[i] == std.u32.MAX {
+                let p = solid.points[i]
+                let n = outward(limbs, p)
+                let weight = 1.0f32
+                for plane in x.planes { weight *= plane.inside(p) }
+                let depth = x.inset.to_f32() + x.border.to_f32() * (1.0 - weight)
+                let u = xyz(x.u).dot(p) + x.u[3].to_f32()
+                let v = xyz(x.v).dot(p) + x.v[3].to_f32()
+                index[i] = joints.len().to_u32()
+                s.add_vertex(p.sub(n.scale(depth)), n, xyz(x.u).normalize_or_zero(), 1.0, u, v)
+                joints.push(solid.joints[i])
+                weights.push(solid.weights[i])
+            }
+            s.indices.push(index[i])
+        }
+    }
+    if s.indices.len() == at { fail ichor.scene.BadFile { path: path.clone(), why: "no contact surface inside patch for ${x.material}" } }
+    let mesh = s.add_mesh(first, at, material)
+    parts.push(ichor.scene.RigPart { mesh, detail: 0, joints, weights })
+}

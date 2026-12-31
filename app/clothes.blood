@@ -74,7 +74,7 @@ enum Change {
 
 /// Finds everyone who can come to wear something, and all things that are garments among the `cloths` of the place. Their figures need a solid for cloth to lie
 /// on. `figures` are the folders with figures.
-fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling, cloths: [ichor.game.Cloth], folders: ichor.game.Folders, figures: [str]) -> Closet needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling, cloths: [ichor.game.Cloth], folders: ichor.game.Folders, figures: [str]) -> Closet needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let out = Closet { drapes: Drapes { keep: folders.out("drapes") } }
     if folders.packed { out.drapes = Drapes { keep: std.path.join(folders.user, "drapes"), others: [folders.out("drapes")] } }
     for i in 0..cloths.len() {
@@ -83,7 +83,7 @@ fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling,
         let (garment, figure) = (cloths[i].weave.garment.clone(), cloths[i].weave.figure.clone())
         let file = garment_file(folders, garment)? ?? fail Refused { why: "there is no garment $garment for ${t.name}", example: "ichor help clothes" }
         let body = figure_file(figures, figure)? ?? fail Refused { why: "there is no figure $figure that ${t.name} could be cut for", example: "ichor help clothes" }
-        out.loose.push(Loose { thing: cloths[i].thing, cloth: i, name: t.name.clone(), kind: t.kind.clone(), garment: ichor.clothes.load_garment(file)?, file, dummy: dummy_in(body)? })
+        out.loose.push(Loose { thing: cloths[i].thing, cloth: i, name: t.name.clone(), kind: t.kind.clone(), garment: ichor.clothes.load_garment(file)?, file, dummy: dummy_in(body, figures[0])? })
     }
     let wardrobes = [(p.name.clone(), p.kind.clone(), p.figure.clone(), p.wardrobe.clone()) for p in filling.people]
     if filling.player is .Some(figure) { wardrobes.push(("player".clone(), "player".clone(), figure.clone(), filling.player_wardrobe.clone())) }
@@ -113,7 +113,7 @@ fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling,
             // One with a kind of thing that this place does not have is for another place.
             if on.len() == o.len() { outfits.push(move on) }
         }
-        let dummy = Dummy { file: figure_file(figures, figure)? ?? "", skeleton: rig.skeleton.clone(), solid }
+        let dummy = Dummy { file: figure_file(figures, figure)? ?? "", library: figures[0].clone(), skeleton: rig.skeleton.clone(), solid }
         // The rules count the player as 1, and the characters from 2 on.
         let told = if i < filling.people.len() { i + 2 } else { 1 }
         out.wearers.push(Wearer { name: name.clone(), kind: kind.clone(), who, told, at: people.all[who].now.at, dummy, wardrobe: names, files, garments, things, outfits })
@@ -134,7 +134,7 @@ priv fn Closet.part_at(c: Closet, names: [str], things: [Option<u64>], x: ichor.
 fn Wearer.asks(w: Wearer, on: [On]) -> (str, Dressing) {
     let outfit = [(w.garments[o.garment.to_u64()].clone(), o.tucked) for o in on]
     let clothes = [Hung { file: w.files[o.garment.to_u64()].clone(), tucked: o.tucked } for o in on]
-    (ichor.clothes.kept_name(w.dummy.skeleton, w.dummy.solid, outfit), Dressing { figure: w.dummy.file.clone(), clothes })
+    (ichor.clothes.kept_name(w.dummy.skeleton, w.dummy.solid, outfit), Dressing { figure: w.dummy.file.clone(), library: w.dummy.library.clone(), clothes })
 }
 
 priv fn Wearer.names(w: Wearer, on: [On]) -> str { std.text.join([w.wardrobe[o.garment.to_u64()].clone() for o in on], ", ") }
@@ -183,13 +183,13 @@ priv fn Drapes.wear_of(d: Drapes, g: ichor.clothes.Garment) -> ichor.clothes.Wea
 priv fn misfit(name: str, f: ichor.clothes.Fault) -> Refused { Refused { why: "$name can't have ${f.at}: ${f.why}", valid: if f.right == "" { [] } else { [f.right.clone()] }, example: "ichor help clothes" } }
 
 /// What can't be cut for those who come to wear it, each as a mistake for the answer of `try`. Figures and garments that can't be read are told by the scripts.
-fn misfits(folders: ichor.game.Folders, fittings: [ichor.game.Fitting]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+fn misfits(folders: ichor.game.Folders, fittings: [ichor.game.Fitting]) -> Vec<str> needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
     let figures = [std.path.join(folders.engine, f) for f in FIGURES]
     figures.push(std.path.join(folders.game, OWN_FIGURES))
     let out: Vec<str> = []
     for x in fittings {
         let .Some(body) = figure_file(figures, x.figure)? else { continue }
-        let dummy = try { dummy_in(body)? } catch { Refused { .. } => continue, ichor.scene.BadFile { .. } => continue, _ => ? }
+        let dummy = try { dummy_in(body, figures[0])? } catch { Refused { .. } => continue, ichor.scene.BadFile { .. } => continue, _ => ? }
         for g in x.garments {
             let .Some(file) = garment_file(folders, g)? else { continue }
             let garment = try { ichor.clothes.load_garment(file)? } catch { ichor.scene.BadFile { .. } => continue, _ => ? }
@@ -308,7 +308,7 @@ priv fn Closet.put_up(c: Closet, mut s: ichor.scene.Scene, t: Trims, of: Sewn, s
 /// Puts the bodies of all who can wear something among the solids of the scene's cloth, and the garments of their wardrobes among its sheets, with the meshes
 /// that show them, and all garments that are things. Each figure gets a cabin with every garment that one of those who have it can come to wear. `People.enter`
 /// has put the figures into the scene by now.
-fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene, mut cloths: Vec<ichor.game.Cloth>) needs { std.tasks.Tasks, std.sys.Fs } fails { Refused, std.sys.IoError } {
+fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene, mut cloths: Vec<ichor.game.Cloth>) needs { ichor.scene.Fbx, std.tasks.Tasks, std.sys.Fs } fails { Refused, std.sys.IoError } {
     if c.wearers.len() == 0 && c.loose.len() == 0 { return }
     let trims = add_trims(mut s)
     let made: Vec<Cut> = []
@@ -642,7 +642,7 @@ fn guests(names: [str]) -> ichor.game.Filling { ichor.game.Filling { things: [],
 
 test "whoever can come to wear something gets a body for cloth, and a figure without a solid is refused" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, ichor.scene.Fbx } {
         write_two(garments)?
         let s = ichor.scene.Scene.new()
         let folders = ichor.game.Folders { engine: "/engine", game: "/game" }
@@ -678,7 +678,7 @@ test "whoever can come to wear something gets a body for cloth, and a figure wit
 
 test "clothes change when it is known how they lie, and come off at once" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, ichor.scene.Fbx } {
         write_two(garments)?
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann"])
@@ -690,6 +690,7 @@ test "clothes change when it is known how they lie, and come off at once" {
         c.wear(2, [ichor.game.Wear { garment: "tube_skirt" }])
         assert c.changes(mut told).len() == 0 && !c.is_settled() && c.drapes.awaited.len() == 1
         // What the other process does.
+        assert c.drapes.awaited[0].told.library == "/people"
         drape_as_told(std.json.encode(c.drapes.awaited[0].told))?
         let now = c.changes(mut told)
         assert now.len() == 1 && c.drapes.awaited.len() == 0
@@ -737,7 +738,7 @@ test "clothes change when it is known how they lie, and come off at once" {
 
 test "someone goes without what can't be cut for them, which is told when they shall wear it" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.scene.Fbx } {
         // Pieces twenty times as large are more cloth than there can be.
         garments[1].1 = garments[1].1.replace("\"units_in_meter\": 100", "\"units_in_meter\": 5")
         write_two(garments)?

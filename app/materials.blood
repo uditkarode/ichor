@@ -151,7 +151,7 @@ priv fn put_tuned(mut j: std.json.Writer, name: str, t: ichor.scene.Tuned) {
 }
 
 /// The command.
-fn Session.material(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+fn Session.material(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     let name = ""
     if w.plain.len() > 0 {
         name = w.plain[0].clone()

@@ -16,7 +16,7 @@ priv const SHUT_DOOR: str = "import { kind } from \"ichor\"\nexport default kind
 priv const COUNTS: str = "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", sight: false, hearing: 0, state: { stuck: 0 }, on: { stuck({ self }) { self.stuck += 1 } } })\n"
 
 test "someone who follows behind a shut door is stuck once, and goes on when it is open" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("assets/leaf.ts", LEAF),
             ("kinds/door.ts", SHUT_DOOR),
@@ -43,7 +43,7 @@ test "someone who follows behind a shut door is stuck once, and goes on when it 
 }
 
 test "a number that is none is refused where a rule gives it to a function" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/ann.ts", COUNTS),
             ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.2, 0.2] }, weight: 0.5, body: \"loose\", most: 4, state: { size: 1 } })\n"),
@@ -81,7 +81,7 @@ test "a number that is none is refused where a rule gives it to a function" {
 }
 
 test "time goes on, and the line is told, when a pose gives a number that is none" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([
             ("game.ts", GAME),
             ("kinds/wheel.ts", """
@@ -118,7 +118,7 @@ test "time goes on, and the line is told, when a pose gives a number that is non
 }
 
 test "names that scripts can't use are refused with one that they can" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/box.ts", BOX),
             ("places/yard.ts", """
@@ -141,7 +141,7 @@ test "names that scripts can't use are refused with one that they can" {
 }
 
 test "a rule that fails in a place without a test is told" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/box.ts", """
     import { kind } from "ichor"
@@ -160,7 +160,7 @@ test "a rule that fails in a place without a test is told" {
 }
 
 test "a thing that does not show is in nobody's way after a rule puts it somewhere" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/ghost.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [1, 2, 1] }, state: { there: false }, pose: ({ self }) => ({ shown: self.there }) })\n"),
             ("places/yard.ts", """
@@ -189,7 +189,7 @@ test "a thing that does not show is in nobody's way after a rule puts it somewhe
 }
 
 test "a thing that was removed can be given to someone, and one that was spawned is refused" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, weight: 0.1, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\", palm: \"bottom\" }, most: 4 })\n"),
             ("places/yard.ts", """
@@ -227,7 +227,7 @@ test "a thing that was removed can be given to someone, and one that was spawned
 }
 
 test "what another thing removes at the start does not start" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { starts: 0 } })\n"),
             ("kinds/bin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", on: { start({ world }) { world.thing(\"coin\").remove() } } })\n"),
@@ -258,7 +258,7 @@ test "what another thing removes at the start does not start" {
 }
 
 test "a place that is left for itself keeps the state and what the player has" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([
             ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { day: 1 } })\n"),
             ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, weight: 0.1, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\", palm: \"bottom\" }, most: 4 })\n"),
@@ -292,7 +292,7 @@ test "a place that is left for itself keeps the state and what the player has" {
 }
 
 test "a spot that the other place lacks is refused with those that it has" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/box.ts", BOX),
             ("places/yard.ts", """
@@ -322,7 +322,7 @@ test "a spot that the other place lacks is refused with those that it has" {
 }
 
 test "all that rules did goes on after the files changed" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([
             ("game.ts", GAME),
             ("kinds/ghost.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [1, 2, 1] }, state: { there: false }, pose: ({ self }) => ({ shown: self.there }) })\n"),
@@ -369,7 +369,7 @@ test "all that rules did goes on after the files changed" {
 }
 
 test "one that is spawned with the name of one that is gone begins without what waited for that one" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/imp.ts", """
     import { kind } from "ichor"
@@ -401,7 +401,7 @@ test "one that is spawned with the name of one that is gone begins without what 
 }
 
 test "a test ends well when a screen of a lost game leads to another place" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("places/yard.ts", """
     import { place } from "ichor"
@@ -436,7 +436,7 @@ test "a test ends well when a screen of a lost game leads to another place" {
 }
 
 test "a text goes into the input that a click chose, and is refused when there is none" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([
             ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { name: \"\", asks: false } })\n"),
             ("places/yard.ts", SKY),
@@ -468,7 +468,7 @@ test "a text goes into the input that a click chose, and is refused when there i
 }
 
 test "the screens after the end of a game show when it ends in a cutscene or a dialogue" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\" })\n"),
             ("kinds/ann.ts", COUNTS),
@@ -535,7 +535,7 @@ test "the screens after the end of a game show when it ends in a cutscene or a d
 }
 
 test "a place or a test that is not there is refused with those that are" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([
             ("game.ts", GAME),
             ("kinds/box.ts", BOX),
@@ -552,7 +552,7 @@ test "a place or a test that is not there is refused with those that are" {
 }
 
 test "rules that fail in places without a test are told for each place" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([
             ("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", on: { start({ self }) { throw new Error(`$${self.name} breaks`) } } })\n"),
             ("kinds/other.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", on: { start({ world }) { world.thing([\"no\", \"body\"].join(\"\") as never) } } })\n"),

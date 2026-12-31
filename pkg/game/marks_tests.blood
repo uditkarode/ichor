@@ -21,7 +21,7 @@ test "the camera behind the player stays in front of a wall and has its own shou
 }
 
 test "the player of game.ts tells where the camera is" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = "import { place } from \"ichor\"\nexport default place({ things: {}, start: { at: [0, 0, 1] } })\n"
         let cases: [(str, Option<Shoulder>); 3] = [("", .None), ("view: \"behind\"", .Some(Shoulder {})), ("view: \"behind\", camera_back: 3, camera_right: -0.5", .Some(Shoulder { back: 3.0, right: -0.5 }))]
         for c in cases {
@@ -112,7 +112,7 @@ priv const SIGNS: [(str, str); 5] = [
 ]
 
 test "tests read the marks that a picture would show" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried(SIGNS)?
         assert answer.contains("\"ok\":true,\"passed\":1")
         let lost = tried([(f.0.clone(), f.1.replace("over=\"near\"", "over={\"ner\" as \"near\"}")) for f in SIGNS])?

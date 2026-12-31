@@ -15,8 +15,8 @@ priv fn Opened.picture_name(o: Opened, i: u64) -> str {
     if image_.uri != "" && !image_.uri.starts_with("data:") { o.pictures[i].path.clone() } else if image_.name != "" { "${image_.name} (inside of the file)" } else { "picture $i (inside of the file)" }
 }
 
-pub fn look_into(path: str) -> Contents needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let o = read_file(path)?
+pub fn look_into(path: str) -> Contents needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = read_model(path)?
     let out = Contents { size: math.Vec3.ZERO }
     for m in o.g.materials {
         let e = m.extras.clone() ?? no_extras()
@@ -47,8 +47,8 @@ pub fn look_into(path: str) -> Contents needs { std.sys.Fs } fails { std.sys.IoE
 
 /// What a scene from elsewhere can say about itself in `extras` and does not say anywhere, one line for each field. Whatever is not said does
 /// not happen, so this is why something stands still, stays dark or can't be used.
-pub fn left_open(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let g = read_words(path)?
+pub fn left_open(path: str) -> Vec<str> needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let g = if is_fbx(path) { read_fbx(path)?.g } else { read_words(path)? }
     let out: Vec<str> = []
     let says: fn(GFile, fn(GNodeExtras) -> bool) -> bool = |g, f| g.nodes.any(|n| if n.extras is .Some(e) { f(e) } else { false })
     let names = [if g.materials[i].name != "" { g.materials[i].name.clone() } else { "number $i" } for i in 0..g.materials.len()]

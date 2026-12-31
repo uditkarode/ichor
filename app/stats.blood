@@ -20,7 +20,7 @@ priv fn add_step(mut all: Vec<StepCost>, name: str, ms: f64, kinds: [u32]) {
 }
 
 /// All steps of a frame, those that take most first. The world stands still meanwhile.
-fn Session.steps_cost(mut s: Session, rays: bool) -> Vec<StepCost> needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+fn Session.steps_cost(mut s: Session, rays: bool) -> Vec<StepCost> needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let all: Vec<StepCost> = []
     s.r.apart = true
     defer s.r.apart = false
@@ -75,7 +75,7 @@ priv fn Session.put_things(mut s: Session, mut j: std.json.Writer) needs { ichor
 }
 
 /// Everything about a frame here: the card, its memory, the sizes, the world and each step.
-fn Session.put_stats(mut s: Session, rays: bool, things: bool, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+fn Session.put_stats(mut s: Session, rays: bool, things: bool, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let card = ichor.gpu.Gpu.info(s.r.dev)
     let memory = ichor.gpu.Gpu.memory(s.r.dev)
     let all = s.steps_cost(rays)?
@@ -125,7 +125,7 @@ fn Session.put_stats(mut s: Session, rays: bool, things: bool, mut j: std.json.W
 const STATS_KEY: str = "f3"
 
 /// Writes the file for someone at the window and tells them where it is. A packed game has no terminal, so it tells in a window.
-fn Session.keep_stats(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.keep_stats(mut s: Session) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let folder = if s.plays.len() == 0 { std.path.join(s.folder, "out/stats") } else if s.plays[0].folders.packed { std.path.join(s.plays[0].folders.user, "stats") } else { s.plays[0].folders.out("stats") }
     let told: str = try {
         std.sys.Fs.make_dir_all(folder)?
@@ -147,7 +147,7 @@ fn Session.keep_stats(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ic
 }
 
 /// The command: into the answer, or into the file `out`.
-fn Session.stats(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+fn Session.stats(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let rays = w.number("rays", 0.0)? != 0.0
     let things = w.number("things", 0.0)? != 0.0
     let .Some(path) = w.text("out") else { return s.put_stats(rays, things, mut j)? }

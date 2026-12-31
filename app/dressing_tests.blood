@@ -13,7 +13,7 @@ priv fn room(far_: f32) -> ichor.motion.Motion fails { ichor.motion.MotionError 
 
 test "clothes are on when a place opens, and come and go while the game goes on" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { ichor.gpu.NoCard, std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { ichor.gpu.NoCard, std.sys.MemFs, std.tasks.PoolTasks, ichor.scene.Fbx } {
         write_two(garments)?
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
@@ -72,7 +72,7 @@ test "clothes are on when a place opens, and come and go while the game goes on"
 
 test "a garment that lies in the place is put on, goes on as it lies when it comes off, and someone can get into it by themselves" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { ichor.gpu.NoCard, std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { ichor.gpu.NoCard, std.sys.MemFs, std.tasks.PoolTasks, ichor.scene.Fbx } {
         write_two(garments)?
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)

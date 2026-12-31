@@ -4,13 +4,13 @@ export const SIDE = 0.56
 const JACKET = { far: 2.32, height: 1.21, down: 4 }
 export const FULL = { far: 3.78, height: 0.84, down: 5 }
 export const OPENING = { ...JACKET, turn: 0 }
-export const closeUp = (far: number) => far < (JACKET.far + FULL.far) / 2
+export const closeUp = (far: number, full = FULL) => far < (JACKET.far + full.far) / 2
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
 
-export function reframe({ world, player }: Event, reset: boolean, home = JACKET) {
+export function reframe({ world, player }: Event, reset: boolean, home = JACKET, full = FULL) {
   const aim = world.state.aim
-  Object.assign(aim, reset ? home : closeUp(aim.far) ? FULL : JACKET)
+  Object.assign(aim, reset ? home : closeUp(aim.far, full) ? full : JACKET)
   if (reset) {
     // Return to the wearer's front by the shorter route, even after several turns.
     const turn = world.camera.turn
@@ -19,7 +19,7 @@ export function reframe({ world, player }: Event, reset: boolean, home = JACKET)
   }
 }
 
-export function moveCamera({ world, player }: Event) {
+export function moveCamera({ world, player }: Event, side = SIDE) {
   const { camera, dt, state } = world
   const { aim } = state
   const input = camera.input
@@ -39,6 +39,6 @@ export function moveCamera({ world, player }: Event) {
   const down = Math.max(lowest, camera.down + (aim.down - camera.down) * look)
   const turn = (aim.turn - camera.turn) * look
   // Frame both at the opening distance and center the wearer on a close zoom.
-  const right = SIDE * Math.cos((camera.turn + turn) * Math.PI / 180) * clamp((far - 1) / (JACKET.far - 1), 0, 1)
+  const right = side * Math.cos((camera.turn + turn) * Math.PI / 180) * clamp((far - 1) / (JACKET.far - 1), 0, 1)
   camera.orbit(turn, down - camera.down, { far, height: state.height, right })
 }

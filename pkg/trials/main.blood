@@ -4,12 +4,12 @@ namespace ichor.trials
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
-    if std.os.target() is .MacOs { provide { std.tasks.PoolTasks, ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal } { report(args) } } else {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan } { report(args) } }
+    if std.os.target() is .MacOs { provide { std.tasks.PoolTasks, ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.scene.Fbx } { report(args) } } else {
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.scene.Fbx } { report(args) } }
     }
 }
 
-pub fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } {
+pub fn report(args: [str]) -> u8 needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } {
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, .. } => wrong(what)
         std.sys.IoError { path, kind } => wrong("$path: $kind")
@@ -122,7 +122,7 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
     0
 }
 
-priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
+priv fn start(args: [str]) -> u8 needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let g = Given { args: [a.clone() for a in args] }
     // `silk` and `wool` stand for all of their numbers.
     if g.args.contains("silk") { for a in SILK { g.args.push(a.clone()) } }

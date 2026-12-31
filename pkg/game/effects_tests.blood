@@ -9,14 +9,14 @@ priv const NIGHT: str = "import { place, put } from \"ichor\"\nexport default pl
 priv const PUT_OUT: str = "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, expect }) {\n    bot.wait(2)\n    const lit = world.light([0, 1, -1])\n    bot.use(\"drum\")\n    expect(lit > 20, \"the fire gives light\")\n    bot.wait(4)\n    expect(world.light([0, 1, -1]) < 1, \"it is dark without it\")\n    world.effect(\"dust\", [0, 1, 0], { color: \"#8a7a63\", toward: [1, 0, 0] })\n    bot.wait(20)\n  },\n})\n"
 
 test "a fire lights what is around it for as long as the pose has it" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried([("game.ts", SPARKLES), ("kinds/drum.ts", DRUM), ("places/yard.ts", NIGHT), ("tests/out.ts", PUT_OUT)])?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "a wrong name and a color that an effect can't have are told with what would fit" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let name = tried([("game.ts", SPARKLES), ("kinds/drum.ts", DRUM.replace("\"sparks\", { size: 2 }", "\"spark\"")), ("places/yard.ts", NIGHT)])?
         assert name.contains("\"ok\":false") && name.contains("kinds/drum.ts:6") && name.contains("\"sparks\"")
         let color = tried([("game.ts", SPARKLES), ("kinds/drum.ts", DRUM.replace("size: 2", "color: \"#ff0000\"")), ("places/yard.ts", NIGHT), ("tests/out.ts", PUT_OUT)])?
@@ -25,7 +25,7 @@ test "a wrong name and a color that an effect can't have are told with what woul
 }
 
 test "effects are saved with the world, go on after a change of the files, and are gone after a restart" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([("game.ts", SPARKLES), ("kinds/drum.ts", DRUM), ("places/yard.ts", NIGHT)])?
         let l = live(folders)?
         let _ = l.ask("engine_begin", "{\"seed\":1}")?
@@ -44,7 +44,7 @@ test "effects are saved with the world, go on after a change of the files, and a
 }
 
 test "a game that does not say that it has effects is told so where a rule or a pose makes one" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let pose = tried([("kinds/drum.ts", DRUM), ("places/yard.ts", NIGHT)])?
         assert pose.contains("\"ok\":false") && pose.contains("there is no fire in this game, since game.ts does not say that it has effects") && pose.contains("\"example\":\"effects: true\"")
         let rule = tried([("kinds/drum.ts", DRUM.replace("burns: true", "burns: false")), ("places/yard.ts", NIGHT), ("tests/out.ts", PUT_OUT.replace("expect(lit > 20, \"the fire gives light\")", "void lit"))])?

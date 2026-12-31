@@ -66,6 +66,7 @@ export type AreaFacts = RoomFacts | ZoneFacts
 /** The part of PlaceDef that says where things are. */
 export interface PlaceFacts {
   readonly base?: string
+  readonly clothBoxes?: Base["cloth_boxes"]
   readonly land?: LandFacts
   readonly without?: readonly string[]
   readonly look?: string | object
@@ -353,6 +354,15 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const refuse = (at: string, why: string, more: { valid?: readonly string[]; example?: string } = {}): void => { refused.push(new Refusal(why, { at, ...more })) }
 
   let scene = OPEN
+  if (place.clothBoxes !== undefined) {
+    if (!place.base) refuse("clothBoxes", "these boxes stand for the fixed scenery of a base")
+    for (const [i, box] of place.clothBoxes.entries()) {
+      if (box.at.length !== 3 || !box.at.every(Number.isFinite) || box.size.length !== 3 || !box.size.every(x => Number.isFinite(x) && x > 0))
+        refuse(`clothBoxes[${i}]`, "a box needs a center and three positive lengths in meters")
+      if (!Number.isFinite(box.turn ?? 0) || !((box.rough ?? 0.5) >= 0 && (box.rough ?? 0.5) <= 1))
+        refuse(`clothBoxes[${i}]`, "turn is in degrees and rough is from 0 to 1")
+    }
+  }
   if (place.base !== undefined) {
     if (scenes[place.base]) scene = scenes[place.base]!
     else refused.push(unknown("base", place.base, Object.keys(scenes), { at: "base" }))
@@ -940,7 +950,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const look = place.look
   return {
-    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, own: scene.own ?? false, said: saidOf(scene.materials), hidden: [...(scene.hidden ?? [])], outside: scene.outside ?? "", look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, gone: madeGone(gone), roofs, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
+    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, own: scene.own ?? false, said: saidOf(scene.materials), hidden: [...(scene.hidden ?? [])], ...(place.clothBoxes ? { cloth_boxes: place.clothBoxes } : {}), outside: scene.outside ?? "", look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, gone: madeGone(gone), roofs, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
     areas, doors, windows, surfaces, spots, standing: stands.filter(s => !gone.has(s)), gone: [...gone], start, refused,
   }
 }

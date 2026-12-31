@@ -2,7 +2,7 @@
 namespace ichor
 
 /// Models and figures that are there without the scripts of a game, as JSON. The figures of the game itself come last.
-fn library_of(engine: str, game: str) -> str needs { ichor.sound.Decoder, std.sys.Fs } fails { Refused, std.sys.IoError } {
+fn library_of(engine: str, game: str) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, std.sys.Fs } fails { Refused, std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
     j.key("models")
@@ -32,7 +32,6 @@ fn library_of(engine: str, game: str) -> str needs { ichor.sound.Decoder, std.sy
     put_clips(mut j, std.path.join(game, OWN_CLIPS))?
     put_animals(mut j, folders)?
     put_people(mut j, folders)?
-    put_bodies(mut j, folders)?
     put_garments(mut j, [std.path.join(f, CLOTHES) for f in [engine.clone(), game.clone()]])?
     j.end_object()
     j.finish()
@@ -56,21 +55,6 @@ priv fn listed_in(text: str) -> Vec<(str, Vec<f32>)> fails { Refused } {
 test "a line of the list of props that has no size is refused" {
     assert listed_in("# name | size\n\ncup | 0.1 x 0.2 x 0.3 | CC0 | Ann\n")? == [("cup", [0.1f32, 0.2, 0.3])]
     for bad in ["cup", "cup | 0.1 x 0.2 | CC0 | Ann", "cup | wide | CC0 | Ann"] { assert (try listed_in(bad)).ok() is .None }
-}
-
-/// Which of the figures garments fit.
-priv fn put_bodies(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    j.key("bodies")
-    j.begin_array()
-    for path in folders {
-        if !std.sys.Fs.exists(path)? { continue }
-        for e in std.sys.Fs.list(path)? {
-            let file = std.path.join(path, "${e.name}/${e.name}.gltf")
-            if e.name.contains(".") || !std.sys.Fs.exists(file)? { continue }
-            if ichor.scene.takes_clothes(std.sys.Fs.read_text(file) ?? "") { j.str(e.name) }
-        }
-    }
-    j.end_array()
 }
 
 /// The file of a garment. One of the game goes before one of the engine with the same name.
@@ -162,17 +146,29 @@ priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fail
     j.end_object()
 }
 
-/// What the figures look like, by name, what the files of people say about their bodies, and what is wrong with the files of others.
-priv fn put_people(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// What the figures look like, which can wear garments and what is wrong with those that can't be read.
+priv fn put_people(mut j: std.json.Writer, folders: [str]) needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
     let all: Vec<(str, ichor.scene.FigureWords)> = []
     let broken: Vec<(str, str)> = []
+    let bodies: Vec<str> = []
     for path in folders {
         if !std.sys.Fs.exists(path)? { continue }
         for e in std.sys.Fs.list(path)? {
-            let file = std.path.join(path, "${e.name}/${e.name}.gltf")
-            if e.name.contains(".") || !std.sys.Fs.exists(file)? { continue }
-            let animal = std.sys.Fs.exists(std.path.join(path, "${e.name}/creature.json"))?
-            try { all.push((e.name.clone(), if animal { ichor.scene.figure_words(file)? } else { ichor.scene.person_words(file)? })) } catch {
+            if e.name.contains(".") || e.name == "clips" { continue }
+            let .Some(file) = figure_in(path, e.name)? else { continue }
+            let own = std.path.join(path, "${e.name}/creature.json")
+            let animal = std.sys.Fs.exists(own)?
+            try {
+                if ichor.scene.is_fbx(file) {
+                    if animal { fail ichor.people.unfit(own, "a creature needs its glTF file beside it") }
+                    all.push((e.name.clone(), ichor.people.fbx_words(file)?))
+                    // A character profile includes its contact geometry.
+                    bodies.push(e.name.clone())
+                } else {
+                    if ichor.scene.takes_clothes(std.sys.Fs.read_text(file) ?? "") { bodies.push(e.name.clone()) }
+                    all.push((e.name.clone(), if animal { ichor.scene.figure_words(file)? } else { ichor.scene.person_words(file)? }))
+                }
+            } catch {
                 ichor.scene.BadFile { why, .. } => broken.push((e.name.clone(), why))
                 _ => ?
             }
@@ -199,6 +195,7 @@ priv fn put_people(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } 
     j.begin_object()
     for x in broken { j.field_str(x.0, x.1) }
     j.end_object()
+    put_names(mut j, "bodies", bodies)
 }
 
 /// Which of the figures are animals, with the sizes of their bodies, how fast they go and what they can do.
@@ -234,7 +231,7 @@ priv fn put_animals(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs }
 
 /// Where the figures of people are, and those of animals.
 const FIGURES: [str; 3] = ["assets/people", "assets/honore/people", "assets/animals"]
-/// Where those are, in the folder of a game, that `ichor add character` made for it.
+/// Where a game keeps its own figures.
 const OWN_FIGURES: str = "assets/figures"
 /// And the movements that `ichor add clip` made for it.
 const OWN_CLIPS: str = "assets/clips"
@@ -254,7 +251,7 @@ priv fn rest_of(args: [str]) -> str { std.text.join([a.clone() for a in args if 
 priv fn whole(x: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.path.resolve(x)? }
 
 /// Runs a command about a game and returns its answer.
-fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
+fn about_game(command: str, args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
     if command == "find" { return look_for(args)? }
     if command == "check" && !args.any(|a| a == "body") { return check_file(args)? }
     if command == "add" || command == "check" { return run_tool(option(args, "engine") ?? ".", command, args)? }
@@ -309,7 +306,7 @@ fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.scrip
 }
 
 /// Checks a game, and whether its clothes can be cut for those who come to wear them.
-priv fn attempt_with_clothes(folders: ichor.game.Folders, library: str, aim: ichor.game.Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { ichor.game.Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn attempt_with_clothes(folders: ichor.game.Folders, library: str, aim: ichor.game.Aim) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { ichor.game.Broken, std.sys.IoError, ichor.motion.MotionError } {
     let (answer, fittings) = ichor.game.attempt_fitting(folders, library, aim)?
     let mistakes = misfits(folders, fittings)?
     if mistakes.len() == 0 { return answer }
@@ -360,7 +357,7 @@ test "a new game can be in a folder that is nearer to the root than the engine" 
     assert std.sys.Fs.read_text("/home/me/tools/ichor/games/heist/AGENTS.md")? == "Run ../../bin/ichor"
 } }
 
-test "the movements in the folder of a game have a name, a length and a speed" { provide { std.sys.MemFs, ichor.sound.Decoder } {
+test "the movements in the folder of a game have a name, a length and a speed" { provide { std.sys.MemFs, ichor.sound.Decoder, ichor.scene.Fbx } {
     let b = std.bytes.Bytes.new()
     for x in [0.0f32, 1.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] { b.push_u32_le(x.to_bits()) }
     std.sys.Fs.make_dir_all("g/assets/clips")?

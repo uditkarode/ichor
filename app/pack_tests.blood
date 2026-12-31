@@ -1,7 +1,7 @@
 /// Tries what `ichor pack` refuses.
 namespace ichor
 
-priv fn refusal_of(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
+priv fn refusal_of(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
     try {
         let _ = order_of(args)?
         ""
@@ -9,7 +9,7 @@ priv fn refusal_of(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ich
 }
 
 test "a game with mistakes is not packed, unless someone insists" {
-    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.script.Js } {
+    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.script.Js, ichor.scene.Fbx } {
         let game = std.path.resolve("out/pack-${std.perf.now_ns()}")?
         std.sys.Fs.make_dir_all(std.path.join(game, "places"))?
         std.sys.Fs.write(std.path.join(game, "game.ts"), std.bytes.of_str("import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"hall\" })\n"))?
@@ -22,7 +22,7 @@ test "a game with mistakes is not packed, unless someone insists" {
 }
 
 test "options and systems that there are none of are refused with those that there are" {
-    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.script.Js } {
+    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.script.Js, ichor.scene.Fbx } {
         assert refusal_of(["game=games/basement", "icon=x.png"]).contains("no option")
         assert refusal_of(["game=games/basement", "for=dreamcast"]).contains("no packages")
         assert refusal_of(["game=games/basement", "textures=9"]).contains("64 to 16384")
@@ -72,6 +72,83 @@ test "a figure goes inside only when it says who made it and that it may be pass
             assert if told == "" { why == "" } else { why.contains(told) && why.contains("the figure thief") }
         }
         std.sys.Fs.remove_tree(folder)?
+    }
+}
+
+/// A small FBX for a packaging test. The catalog reads the dimensions from the profile.
+priv fn skinned_triangle() -> Vec<u8> {
+    std.bytes.of_str("""
+        ; FBX 7.5.0 project file
+        FBXHeaderExtension: { FBXHeaderVersion: 1003
+        FBXVersion: 7500 }
+        Objects: {
+        Geometry: 1, "Geometry::Panel", "Mesh" {
+        Vertices: *9 { a: 0,0,0,100,0,0,0,180,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 } }
+        Model: 2, "Model::Panel", "Mesh" { Version: 232 }
+        Model: 3, "Model::Joint", "LimbNode" { Version: 232 }
+        Deformer: 4, "Deformer::Skin", "Skin" { Version: 101 }
+        Deformer: 5, "SubDeformer::Joint", "Cluster" { Version: 100
+        Indexes: *3 { a: 0,1,2 }
+        Weights: *3 { a: 1,1,1 }
+        Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }
+        TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 } } }
+        Connections: {
+        C: "OO",2,0
+        C: "OO",1,2
+        C: "OO",3,0
+        C: "OO",4,1
+        C: "OO",5,4
+        C: "OO",3,5 }
+        """)
+}
+
+test "FBX figures have a body, a credit and just the skeleton of a library figure in a package" {
+    let sources = provide { std.sys.Host } { sources_of(".")? }
+    provide { std.sys.MemFs, ichor.scene.Fbx, ichor.sound.Decoder } {
+        let folder = "/g/assets/figures"
+        let file = "$folder/visitor/visitor.FBX"
+        let profile = "$folder/visitor/figure.json"
+        std.sys.Fs.make_dir_all("$folder/visitor")?
+        std.sys.Fs.write(file, skinned_triangle())?
+        assert figure_file(["/e/assets/people", folder], "visitor")? == .Some(file.clone())
+        let why = try { check_figure(sources, "visitor", file)?; "" } catch { Refused { why, .. } => why, _ => ? }
+        assert why.contains("figure.json needs source and license")
+        let links = std.text.join(["{\"role\":\"$r\",\"node\":\"$r\"}" for r in ichor.scene.ROLES], ",")
+        let data = """
+            {"person":"man","source":"test","license":"CC0","origin":[0,0,0],
+             "height":1.8,"eyes":1.68,"ball":0.02,"bones":[$links],"step":0.015,
+             "solid":[{"role":"hips","start":[0,0.9,0,0.13],"end":[0,1.05,0,0.11]}]}
+            """
+        std.sys.Fs.write(profile, std.bytes.of_str(data))?
+        let library = library_of("/e", "/g")?
+        assert library.contains("\"figures\":[\"visitor\"]") && library.contains("\"bodies\":[\"visitor\"]")
+        assert library.contains("\"visitor\":{\"person\":\"man\",\"height\":1.8,") && library.contains("\"broken\":{}")
+        let bones = ichor.people.fbx_standard("/e/assets/people", .Man)
+        let at = std.path.parent(bones) ?? ""
+        std.sys.Fs.make_dir_all(at)?
+        std.sys.Fs.write(bones, std.bytes.of_str("{\"asset\":{\"extras\":{\"source\":\"reference\",\"license\":\"CC0\"}},\"buffers\":[{\"uri\":\"model.bin\"}]}"))?
+        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources }
+        assert c.add_figure("visitor", file, "/e/assets/people")?.moves == .Man
+        assert c.files.len() == 3 && c.files.contains(file) && c.files.contains(profile) && c.files.contains(bones)
+        assert c.said.len() == 2 && c.said[0].source == "test" && c.said[1].source == "reference"
+        // Another place uses the same library figure in full.
+        let _ = c.add_figure("reference", bones, "/e/assets/people")?
+        assert c.files.len() == 4 && c.files.contains("$at/model.bin") && c.said.len() == 2
+    }
+}
+
+test "a damaged FBX figure is named and a glTF figure beside it takes precedence" {
+    provide { std.sys.MemFs, ichor.scene.Fbx, ichor.sound.Decoder } {
+        let folder = "/g/assets/figures"
+        let file = "$folder/visitor/visitor.fbx"
+        std.sys.Fs.make_dir_all("$folder/visitor")?
+        std.sys.Fs.write(file, std.bytes.of_str("damaged"))?
+        assert figure_file([folder.clone()], "visitor")? == .Some(file)
+        let library = library_of("/e", "/g")?
+        assert library.contains("\"broken\":{\"visitor\":") && library.contains("\"bodies\":[]")
+        std.sys.Fs.write("$folder/visitor/visitor.gltf", [])?
+        assert figure_file([folder.clone()], "visitor")? == .Some("$folder/visitor/visitor.gltf")
     }
 }
 
@@ -176,7 +253,7 @@ test "the shaders of a package are found without a graphics card" {
 test "a package has ready how all outfits lie that the game states, and no others" {
     let garments = provide { std.sys.Host } { two_garments()? }
     let sources = provide { std.sys.Host } { sources_of(".")? }
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.scene.Fbx } {
         write_two(garments)?
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann", "Ann"])

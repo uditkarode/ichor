@@ -8,7 +8,7 @@ const STEPS_TOLD: u64 = 6
 struct FrameTimes { card: Vec<f64> = [], whole: Vec<f64> = [] }
 
 /// Draws the next frame of a sixtieth of a second and notes what it took.
-fn Session.timed_frame(mut s: Session, mut t: FrameTimes) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.timed_frame(mut s: Session, mut t: FrameTimes) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let began = std.perf.now_ns()
     s.advance(1.0 / 60.0)?
     t.card.push(s.gpu_ms)
@@ -42,7 +42,7 @@ fn FrameTimes.tell(t: FrameTimes, mut j: std.json.Writer) {
 }
 
 /// Lets the world run on for some seconds and tells the mean milliseconds of a frame.
-fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let n = std.num.clamp(s.frames_in(w.number("seconds", 2.0)?)?, 1, MOST_FRAMES)
     for k in (w.text("press") ?? "").split(",") {
         if k == "" { continue }

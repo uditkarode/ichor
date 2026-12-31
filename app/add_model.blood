@@ -6,10 +6,10 @@ priv const NAMES_IN_ANSWER: u64 = 200
 
 /// `ichor add model`: lists what a model file of a game has and what nobody has stated about it, and writes a script for it in which all
 /// that only a person can know is empty. A script that is there already stays as it is.
-fn add_model(args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+fn add_model(args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
     let example = "ichor add model assets/chairs/old_chair.glb game=games/heist"
     let given = [a.clone() for a in args if a != "model" && !["game", "name", "engine"].any(|o| a.starts_with("$o="))]
-    if given.len() != 1 { return not_added(if given.len() == 0 { "add model needs a file: a .glb or .gltf in the assets/ of the game" } else { "add model takes one file, and not ${ichor.scene.quoted(given)}" }, ["game=", "name="], example) }
+    if given.len() != 1 { return not_added(if given.len() == 0 { "add model needs a file: a .fbx, .glb or .gltf in the assets/ of the game" } else { "add model takes one file, and not ${ichor.scene.quoted(given)}" }, ["game=", "name="], example) }
     let from_ = given[0].clone()
     let game = option(args, "game") ?? "."
     let path = if std.sys.Fs.exists(std.path.join(game, from_))? { std.path.join(game, from_) } else { from_.clone() }
@@ -79,7 +79,7 @@ priv fn entry_for(file: str, c: ichor.scene.Contents) -> str {
         export default model({
           file: ${std.json.encode(file)},
           size: ${rounded_size(c.size)},
-          // The front of a glTF file looks to +z, and here to -z. 0 for a file whose front does so already.
+          // The front looks to -z here. Use 0 if the file already faces that way.
           turn: 180,
         $materials$clips  // How a hand has it, when someone carries it.
           hold: { grip: "", at: [], thumb: "" },
@@ -91,7 +91,7 @@ priv fn entry_for(file: str, c: ichor.scene.Contents) -> str {
         """
 }
 
-test "add model lists what a file has and leaves open what nobody has stated" { provide { std.sys.MemFs } {
+test "add model lists what a file has and leaves open what nobody has stated" { provide { std.sys.MemFs, ichor.scene.Fbx } {
     std.sys.Fs.make_dir_all("g/assets/old")?
     std.sys.Fs.write("g/assets/old/Old Block.gltf", std.bytes.of_str("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"block\",\"mesh\":0}],\"materials\":[{\"name\":\"Old Rock\"},{\"name\":\"Moss\",\"extras\":{\"is\":\"leaves\",\"like\":\"grass\"}},{\"name\":\"Rug\",\"extras\":{\"is\":\"plain\",\"like\":\"fabric\",\"fabric\":\"wool\"}}],\"meshes\":[{\"primitives\":[{\"material\":0,\"attributes\":{\"POSITION\":0},\"indices\":1}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5121,\"count\":12,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],\"buffers\":[{\"byteLength\":60,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAA/AAIBAAEDAAMCAQID\"}]}"))?
     let made = add_model(["model", "assets/old/Old Block.gltf", "game=g"])?

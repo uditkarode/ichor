@@ -131,6 +131,10 @@ priv fn outward(limbs: [PlainLimb], p: math.Vec3) -> math.Vec3 {
 priv fn plain_surface(limbs: [PlainLimb], step: f32) -> (Vec<math.Vec3>, Vec<[u32; 3]>) {
     let low = v3(-0.76, -0.05, -0.2)
     let count: [u64; 3] = [(1.52 / step).to_u64() + 2, (1.9 / step).to_u64() + 2, (0.46 / step).to_u64() + 2]
+    surface_in(limbs, step, low, count)
+}
+
+priv fn surface_in(limbs: [PlainLimb], step: f32, low: math.Vec3, count: [u64; 3]) -> (Vec<math.Vec3>, Vec<[u32; 3]>) {
     let stride: [u64; 3] = [1, count[0], count[0] * count[1]]
     let far: Vec<f32> = Vec.with_capacity(count[0] * count[1] * count[2])
     for z in 0..count[2] { for y in 0..count[1] { for x in 0..count[0] { far.push(far_from(limbs, low.add(v3(x.to_f32(), y.to_f32(), z.to_f32()).scale(step)))) } } }

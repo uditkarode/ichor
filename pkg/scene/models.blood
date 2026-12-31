@@ -288,8 +288,8 @@ fn wrong_model(g: GFile) -> Option<str> {
 }
 
 /// Makes a model out of a glTF file and what a game states about it.
-pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let o = open_file(m.file, m.said)?
+pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_model(m.file, m.said)?
     o.leave_out(m.file, m.hidden)?
     if wrong_model(o.g) is .Some(why) { fail BadFile { path: m.file.clone(), why } }
     s.files.insert(m.file.clone())
@@ -353,7 +353,7 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
 }
 
 /// Makes a model out of a thing in the library in `folder`, or returns nothing where it is not there.
-pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let path = std.path.join(folder, "$name/$name.gltf")
     if !std.sys.Fs.exists(path)? { return .None }
     .Some(s.add_model_file(name, FileModel { file: path, size })?)
@@ -532,7 +532,7 @@ test "movers of models are counted on from those that are there" { provide { std
     assert s.movers().len() == 6
 } }
 
-test "a game says what the materials of a model from a file are made of" { provide { std.sys.MemFs } {
+test "a game says what the materials of a model from a file are made of" { provide { std.sys.MemFs, Fbx } {
     // A triangle whose material is called Coat.
     let triangle = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"Coat\"}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"uri\":\"a.bin\",\"byteLength\":36}]}"
     std.sys.Fs.write("a.gltf", std.bytes.of_str(triangle))?

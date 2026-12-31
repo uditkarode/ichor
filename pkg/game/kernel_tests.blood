@@ -12,7 +12,7 @@ priv fn moths(edits: [(str, str, str)]) -> Folders needs { std.sys.Fs } fails { 
     write_game(files)?
 }
 
-priv fn tried_moths(edits: [(str, str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn tried_moths(edits: [(str, str, str)]) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let folders = moths(edits)?
     let answer = attempt(folders, LIBRARY, Aim {})?
     std.sys.Fs.remove_tree(folders.game)?
@@ -24,8 +24,8 @@ priv const TICK: str = "{\"dt\":0.0166,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\
 
 /// A game that runs in its first place.
 struct Live { game: Game, set: Set }
-fn live(folders: Folders) -> Live needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } { live_with(folders, LIBRARY)? }
-fn live_with(folders: Folders, library: str) -> Live needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
+fn live(folders: Folders) -> Live needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } { live_with(folders, LIBRARY)? }
+fn live_with(folders: Folders, library: str) -> Live needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
     let g = Game.open(folders, library, .None)?
     let set = g.set("yard", library)?
     Live { game: g, set }
@@ -34,7 +34,7 @@ fn Live.ask(mut l: Live, function: str, text: str) -> str needs { ichor.script.J
 fn Live.ticks(mut l: Live, count: u64) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { for _ in 0..count { let _ = l.ask("engine_tick", TICK)? } }
 
 test "the game with moths passes, and the engine gets a place, a turn and a size for each" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let engine = std.path.resolve(".")?
         let folders = Folders { engine: engine.clone(), game: std.path.join(engine, "games/moths") }
         let answer = attempt(folders, LIBRARY, Aim {})?
@@ -67,7 +67,7 @@ priv fn files_below(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
 }
 
 test "a packed game runs without its sources and a compiler, and writes nothing beside them" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = moths([])?
         let to = "${folders.game}-packed"
         let p = pack_scripts(folders, LIBRARY, to)?
@@ -90,7 +90,7 @@ test "a packed game runs without its sources and a compiler, and writes nothing 
 priv fn things_in(saved: str) -> str { saved.splitn("\"things\":", 2)[1].splitn("\"player\":", 2)[0].clone() }
 
 test "a saved state goes on as if nothing had happened" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = moths([])?
         let a = live(folders)?
         defer a.game.close()
@@ -113,7 +113,7 @@ test "a saved state goes on as if nothing had happened" {
 }
 
 test "copies go when the rule that showed them in each tick is gone" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = moths([])?
         let a = live(folders)?
         defer a.game.close()
@@ -141,7 +141,7 @@ test "copies go when the rule that showed them in each tick is gone" {
 }
 
 test "a state whose struct changed is made again, and the answer says so" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = moths([])?
         let a = live(folders)?
         defer a.game.close()
@@ -169,7 +169,7 @@ test "a state whose struct changed is made again, and the answer says so" {
 }
 
 test "a kernel that stops tells its line, the line of the rule, and a file that runs it again" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; if scare.z < 8.0 { let n = swarm.at.len(); stirred += swarm.at[n].x; }")])?
         let answer = attempt(folders, LIBRARY, Aim {})?
         assert answer.contains("the rule lamp.tick failed: index out of bounds: the len is 300 but the index is 300")
@@ -188,7 +188,7 @@ test "a kernel that stops tells its line, the line of the rule, and a file that 
 }
 
 test "a kernel that stops in every tick tells of the first time" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; assert!(dt < 0.0, \"dt is {dt}\");")])?
         let l = live(folders)?
         defer l.game.close()
@@ -203,7 +203,7 @@ test "a kernel that stops in every tick tells of the first time" {
 }
 
 test "a kernel that never ends stops at the same step each time, and changes nothing" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let endless = ("kernels/moths.rs", "    Step {", "    while stirred >= 0.0 { stirred += dt; }\n    Step {")
         let answer = tried_moths([(endless.0.clone(), endless.1.clone(), endless.2.clone())])?
         assert answer.contains("the kernel was stopped after 1000000000 steps") && answer.contains("\"at\":\"kernels/moths.rs:37\"")
@@ -219,14 +219,14 @@ test "a kernel that never ends stops at the same step each time, and changes not
 }
 
 test "a thing shows only copies of models that its kind names" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let told = tried_moths([("kinds/lamp.ts", "  shows: [\"moth\"],\n", "")])?
         assert told.contains("lamp can't show copies of moth, since its file does not say that it does") && told.contains("shows: [\\\"moth\\\"]")
     }
 }
 
 test "mistakes in kernels and in calls of them are told with their line" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let rust = tried_moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; let x = 3;")])?
         assert rust.contains("{\"why\":\"unused variable: `x`\",\"at\":\"kernels/moths.rs:28\",\"example\":\"let mut stirred = 0.0; let _x = 3;\"}")
         let both = tried_moths([("kernels/moths.rs", "swarm.at.len() as f32 }", "swarm.att.len() as f32 }"), ("kinds/lamp.ts", "dt: world.dt", "dt: `$${world.dt}`")])?
@@ -245,7 +245,7 @@ test "mistakes in kernels and in calls of them are told with their line" {
 priv const ECHO: str = "use ichor::*;\nuse std::collections::{BTreeMap, HashMap, VecDeque};\n\npub enum Mood { Calm, Afraid }\npub struct Part { pub name: String, pub mood: Mood, pub at: Option<Vec3> }\npub const SIDE: usize = 2;\npub struct All { pub a: (f64, i32), pub b: [u8; SIDE], pub parts: Vec<Part>, pub turn: Quat, pub yes: bool, pub none: Option<u16>, pub grid: Vec<Vec<i8>> }\n\n#[state]\npub struct Kept { all: Vec<Part>, seen: HashMap<u32, String>, order: BTreeMap<String, (u8, u64)>, last: VecDeque<i16>, rng: Rng }\n\n#[kernel]\npub fn echo(all: All, names: &[String], word: &str) -> All {\n    assert!(names.len() == 2 && word == \"grün\", \"got {names:?} and {word}\");\n    all\n}\n\n#[kernel]\npub fn keep(parts: Vec<Part>, mut rng: Rng) -> Kept {\n    let n = rng.bits();\n    let seen = (0..50).map(|i| (i, format!(\"{i}\"))).collect();\n    Kept { all: parts, seen, order: BTreeMap::from([(\"b\".to_string(), (1, n)), (\"a\".to_string(), (2, 3))]), last: VecDeque::from([1, -2]), rng }\n}\n\n#[kernel]\npub fn look(kept: &mut Kept, other: &Kept) -> Option<(u32, String, i16)> {\n    kept.last.rotate_left(1);\n    if other.rng.clone().bits() == 0 || kept.order[\"b\"].1 == 0 { return None; }\n    Some((kept.seen.len() as u32, kept.all[0].name.clone() + &kept.seen[&49], kept.last[0]))\n}\n"
 
 test "all types go to a kernel and back" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([("game.ts", GAME), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("kernels/echo.rs", ECHO)])?
         let all = "{ a: [0.1, -7], b: [0, 255], parts: [{ name: 'né', mood: 'Afraid', at: [1, 2, 3] }, { name: '', mood: 'Calm', at: null }], turn: [0, 0, 0, 1], yes: true, none: null, grid: [[-1, 2], []] } as const"
         let answer = trial(folders, LIBRARY, Aim {}, "const all = $all; const out = echo.echo({ all, names: ['a', 'b'], word: 'grün' }); if (JSON.stringify(out) !== JSON.stringify(all)) throw new Error(JSON.stringify(out)); const a = echo.keep({ parts: all.parts }); const b = echo.keep({ parts: [] }); return [echo.look(a, b), echo.look(a, b), echo.look(a, a)]")?
@@ -258,7 +258,7 @@ test "all types go to a kernel and back" {
 }
 
 test "a rule that costs too much points to kernels" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let slow = "import { kind } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false, sum: 0 },\n  on: {\n    use({ self }) { self.open = true },\n    tick({ self }) { let s = 0; for (let i = 0; i < 50000; i++) s += Math.sqrt(i) * 0.5; self.sum = s },\n  },\n})\n"
         let game: Vec<(str, str)> = [("kinds/box.ts", slow.clone()), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS.replace("bot.use(\"box\")", "bot.wait(1); bot.use(\"box\")"))]
         let answer = tried(game)?

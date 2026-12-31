@@ -88,6 +88,7 @@ priv fn text_of(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoErr
 
 /// Finds the fields that nothing reads. A file that can't be read at all has none.
 pub fn spare_fields(path: str) -> Spare needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_fbx(path) { return Spare {} }
     let .Some(.Object { keys, values }) = (try std.json.Value.parse_bytes(text_of(path)?)).ok() else { return Spare {} }
     let out = Spare {}
     let x = Search {}

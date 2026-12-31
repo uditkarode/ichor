@@ -1332,6 +1332,9 @@ declare module "ichor" {
   export interface PlaceDef {
     /** A scene to build on. Without one there is open ground: that of `land`, or 60 x 60 m of level grass with hills in the distance. */
     base?: BaseName
+    /** Contact boxes for cloth in the fixed scenery of the base. Leave out to use its meshes, or use [] for no contacts with the scenery.
+     * Each box has a center and full size in meters, a clockwise turn in degrees and friction from 0 to 1. Placed objects keep their own shapes. */
+    clothBoxes?: readonly { readonly at: Vec3; readonly size: Vec3; readonly turn?: number; readonly rough?: number }[]
     /** The open ground of a place without a `base`: its shape, its water and what grows on it. */
     land?: Land
     /**
@@ -1737,7 +1740,7 @@ declare module "ichor" {
   // Models
 
   /**
-   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF file beside it. A place can put such a file
+   * A model of your own, the default export of a file in assets/. Use simple shapes or a glTF or FBX file beside it. A place can put such a file
    * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.glb. This is for another size, direction or `hinge`,
    * and for two files in different folders that have the same name.
    * @example
@@ -1756,7 +1759,7 @@ declare module "ichor" {
   export interface ModelDef extends ThingFacts {
     /** Width, height and depth. Its front looks to -z, and the middle of its bottom is at [0, 0, 0]. A model from a file has the size of its file without this. */
     size?: Vec3
-    /** A .glb or .gltf file in assets/. Blender exports these from all others. It is scaled to `size`. */
+    /** A .glb, .gltf or .fbx file in assets/. It is scaled to `size`. */
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
@@ -1882,7 +1885,7 @@ declare module "ichor" {
   export function base(def: BaseDef): Base
   export interface Base { readonly base: true }
   export interface BaseDef {
-    /** A .glb or .gltf file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. */
+    /** A .glb, .gltf or .fbx file in assets/. Use meters with y up and the ground near y = 0. */
     file: string
     /** What the materials of the file are, where the file does not say it. Each one needs `like`, by which people walk and sounds come back. */
     materials?: FileMaterials

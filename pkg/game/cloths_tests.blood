@@ -6,12 +6,12 @@ priv const CURTAIN: str = "import { kind } from \"ichor\"\nexport default kind({
 priv const PARLOR: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { stand: put(\"crate\", { at: [0, 0, -2] }), shawl: put(\"shawl\", { on: \"stand\" }), curtain: put(\"curtain\", { at: [3, 0.5, -2], facing: \"south\" }) },\n  start: { at: [0, 0, 1] },\n})\n"
 priv fn draped(play: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const shawl = world.thing(\"shawl\"), curtain = world.thing(\"curtain\")\n    void [player, shawl, curtain]\n    bot.wait(0.1)\n$play\n  },\n})\n" }
 
-priv fn parlor(play: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn parlor(play: str) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     tried([("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", PARLOR), ("tests/cloth.ts", draped(play))])?
 }
 
 test "a cloth lies over what it is put on, hangs by its upper edge, and is held and let go by names" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = parlor("    expect(Math.abs(shawl.at[0]) < 0.01 && Math.abs(shawl.at[2] + 2) < 0.01 && shawl.at[1] > 0.5 && shawl.at[1] < 0.56, \"it is over the stand\")
     expect(Math.abs(curtain.at[1] - 1.5) < 0.01, \"its middle is a meter above its lower edge\")
     expect(Object.keys(curtain.grips).join(\" \") === \"top point_2\" && curtain.grips[\"top\"]?.holds === true, \"it hangs\")
@@ -42,7 +42,7 @@ test "a cloth lies over what it is put on, hangs by its upper edge, and is held 
 }
 
 test "a line meets a cloth where it is, and takes hold of the first one" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = parlor("    const hit = world.ray([0.3, 3, -2.1], { along: [0, -1, 0], meters: 5 })
     expect(hit?.what?.name === \"shawl\" && hit.normal[1] > 0.99 && hit.like === \"fabric\", \"a line from above meets it first\")
     const beside = world.ray([0.7, 3, -2.1], { along: [0, -1, 0], meters: 5 })
@@ -58,13 +58,13 @@ test "a line meets a cloth where it is, and takes hold of the first one" {
 }
 
 /// What trying the same game says when a piece of the shawl's file is another one.
-priv fn told(from_: str, to: str, play: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn told(from_: str, to: str, play: str) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let shawl = if from_ == "" { SHAWL } else { SHAWL.replace(from_, to) }
     tried([("kinds/shawl.ts", shawl), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", PARLOR), ("tests/cloth.ts", draped(play))])?
 }
 
 test "what a cloth can't have is told with what would fit" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         says(told("", "", "    shawl.pieces_off(player)")?, "shawl is no garment")
         says(told("[1.2, 0.8]", "[1.2, 0.01]", "")?, "a cloth has two sides of 0.05 to 12 meters")
         says(told("fabrics: [\"wool\"], ", "", "    shawl.fabric = \"wool\"\n    bot.wait(0.1)")?, "shawl can't be of wool, since the file of its kind does not say that it can")
@@ -86,7 +86,7 @@ test "what a cloth can't have is told with what would fit" {
 }
 
 test "the engine hears of the fabric, the zip, who holds a cloth and where it was laid" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = PARLOR.replace("  start:", "  on: { start({ world, player }) { const shawl = world.thing(\"shawl\"); shawl.fabric = \"wool\"; shawl.color = \"#ffffff\"; shawl.zip = 0.5; shawl.grip(\"hand\", { at: \"top_left\", by: player, strength: 20 }) } },\n  start:")
         let folders = write_game([("game.ts", GAME), ("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", yard)])?
         let l = live(folders)?
@@ -117,7 +117,7 @@ test "the engine hears of the fabric, the zip, who holds a cloth and where it wa
 }
 
 test "a cloth has its points as far apart as it says, and is drawn with as many triangles whatever that is" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let coarse = SHAWL.replace("fabric: \"silk\",", "fabric: \"silk\", points_apart: 0.02,")
         let counts: Vec<(u64, u32)> = []
         for shawl in [SHAWL.clone(), coarse] {
@@ -153,7 +153,7 @@ test "a cloth is met where the picture has it" {
 }
 
 test "the wind gets to cloth in the open, and not to cloth in a room" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let hall = PARLOR.replace("import { place, put }", "import { place, put, room }").replace("  things:", "  areas: { hall: room(\"9x9 m\") },\n  things:")
         for (yard, share) in [(PARLOR.clone(), 1.0f32), (hall, 0.0)] {
             let folders = write_game([("game.ts", GAME), ("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", yard.clone())])?

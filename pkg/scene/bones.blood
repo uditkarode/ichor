@@ -32,7 +32,12 @@ pub struct Skeleton {
     pub fit: Option<Fit> = .None
     /// What the figure of a person says about its body.
     pub person: Option<Person> = .None
+    /// Named garments with a hem around both legs and its support points in the fitting pose.
+    pub hems: Option<Vec<Hem>> = .None
 }
+
+/// Positive x of a pair mirrored across the center line. All coordinates are in meters.
+@derive(std.Json) pub struct Hem { pub garment: str, pub hip: Vec<f64>, pub knee: Vec<f64>, pub front: Vec<f64> = [0.0, 0.0, 0.0] }
 
 /// A clip has the places of its own bones. On these, the place of bone i becomes `place * size + shifts[i]`. `face` is how
 /// much farther than usual the bones of the face move.

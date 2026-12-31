@@ -2,8 +2,8 @@
 /// folder, and each outfit is worked out once for a body.
 namespace ichor
 
-/// An outfit for the figure in a file, as one process tells it to another. `keep` is the folder for how it lies.
-@derive(std.Json) struct Dressing { figure: str, clothes: Vec<Hung>, keep: str = "" }
+/// An outfit for the figure in a file, as one process tells it to another. `library` has the skeletons for FBX figures. `keep` is the folder for how it lies.
+@derive(std.Json) struct Dressing { figure: str, library: str = "", clothes: Vec<Hung>, keep: str = "" }
 /// A garment of an outfit: its file, and whether its lower edge is in what is worn on the hips.
 @derive(std.Json) struct Hung { file: str, tucked: bool }
 
@@ -12,24 +12,27 @@ const DRAPES: str = "out/drapes"
 /// Nanoseconds after which nobody waits for an answer any more, since the process must have broken down. An outfit takes about 3 s for each garment.
 priv const LONGEST_DRAPE: u64 = 120_000_000_000
 
-/// What a figure has that garments are put on.
-struct Dummy { file: str, skeleton: ichor.scene.Skeleton, solid: ichor.scene.RigSolid }
+/// What a figure has that garments are put on. A dummy read outside the scene keeps the names of its pictures for packing.
+struct Dummy { file: str, library: str, skeleton: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, pictures: Vec<str> = [] }
 
-priv fn dummy_in(path: str) -> Dummy needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+priv fn dummy_in(path: str, library: str) -> Dummy needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let s = ichor.scene.Scene.new()
-    s.add_gltf(path)?
+    if ichor.scene.is_fbx(path) { ichor.people.add_fbx_person(mut s, path, library)? } else { s.add_gltf(path)? }
+    if s.rigs.len() == 0 { fail Refused { why: "the figure in $path has no skeleton", example: "ichor help clothes" } }
     let .Some(solid) = s.rigs[0].solid.clone() else { fail Refused { why: "the figure in $path has no solid for cloth to lie on", example: "ichor help clothes" } }
     if solid.fault() is .Some(why) { fail Refused { why: "cloth can't lie on the solid of the figure in $path, since $why", example: "ichor help clothes" } }
-    Dummy { file: path.clone(), skeleton: s.rigs[0].skeleton.clone(), solid }
+    let pictures: Vec<str> = []
+    for t in s.textures { pictures.append_move(t.paths()) }
+    Dummy { file: path.clone(), library: library.clone(), skeleton: s.rigs[0].skeleton.clone(), solid, pictures }
 }
 
 /// Where the reason stands why an outfit can't be put on.
 priv fn why_file(path: str) -> str { "$path.txt" }
 
 /// Works out how an outfit lies, which `ichor drape` does for the process that a game runs in, and keeps it. A reason why that can't be is kept in its place.
-fn drape_as_told(text: str) needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+fn drape_as_told(text: str) needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let told = try { std.json.decode<Dressing>(text)? } catch { std.json.Bad { .. } => { fail Refused { why: "an outfit is not in the form that this engine gives it" } } }
-    let body = dummy_in(told.figure)?
+    let body = dummy_in(told.figure, told.library)?
     let outfit = [(ichor.clothes.load_garment(c.file)?, c.tucked) for c in told.clothes]
     let path = std.path.join(told.keep, ichor.clothes.kept_name(body.skeleton, body.solid, outfit))
     std.sys.Fs.make_dir_all(told.keep)?
@@ -63,7 +66,7 @@ fn Drapes.ask(mut d: Drapes, name: str, told: Dressing) -> DrapeAnswer needs { s
     let .Some(i) = at else {
         // One that is left from before was about files that can be other ones now.
         if std.sys.Fs.exists(why_file(path))? { std.sys.Fs.remove(why_file(path))? }
-        d.awaited.push(Awaited { path, told: Dressing { figure: told.figure.clone(), clothes: [Hung { file: c.file.clone(), tucked: c.tucked } for c in told.clothes], keep: d.keep.clone() } })
+        d.awaited.push(Awaited { path, told: Dressing { keep: d.keep.clone(), ..told.clone() } })
         return .Later
     }
     let why: Option<str> = if d.awaited[i].fails is .Some(x) { .Some(x.clone()) } else { (try std.sys.Fs.read_text(why_file(path))).ok() }
@@ -73,9 +76,9 @@ fn Drapes.ask(mut d: Drapes, name: str, told: Dressing) -> DrapeAnswer needs { s
 }
 
 /// How one garment lies on a body by itself, which is worked out here when it is not known yet.
-fn Drapes.now(mut d: Drapes, dummy: Dummy, file: str, garment: ichor.clothes.Garment) -> ichor.clothes.Lies needs { std.sys.Fs, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+fn Drapes.now(mut d: Drapes, dummy: Dummy, file: str, garment: ichor.clothes.Garment) -> ichor.clothes.Lies needs { ichor.scene.Fbx, std.sys.Fs, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
     let name = ichor.clothes.kept_name(dummy.skeleton, dummy.solid, [(garment.clone(), false)])
-    let told = Dressing { figure: dummy.file.clone(), clothes: [Hung { file: file.clone(), tucked: false }] }
+    let told = Dressing { figure: dummy.file.clone(), library: dummy.library.clone(), clothes: [Hung { file: file.clone(), tucked: false }] }
     loop {
         match d.ask(name, told)? {
             .Known { lies } => { return lies }
@@ -112,7 +115,7 @@ fn Drapes.work(mut d: Drapes, most: u64) needs { std.sys.Process } {
 }
 
 /// Works an outfit out, or returns why that can't be done.
-priv fn drape_or_why(text: str) -> Option<str> needs { std.sys.Fs } {
+priv fn drape_or_why(text: str) -> Option<str> needs { ichor.scene.Fbx, std.sys.Fs } {
     try {
         drape_as_told(text)?
         .None
@@ -124,7 +127,7 @@ priv fn drape_or_why(text: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Works out here and now all that was asked for, several outfits at the same time.
-fn Drapes.work_here(mut d: Drapes) needs { std.sys.Fs, std.tasks.Tasks } {
+fn Drapes.work_here(mut d: Drapes) needs { ichor.scene.Fbx, std.sys.Fs, std.tasks.Tasks } {
     let which = [i for i in 0..d.awaited.len() if !d.awaited[i].done]
     let texts = [std.json.encode(d.awaited[i].told) for i in which]
     let fails = std.tasks.par_map_dynamic(texts, 1, |t| drape_or_why(t))
@@ -136,7 +139,7 @@ fn Drapes.work_here(mut d: Drapes) needs { std.sys.Fs, std.tasks.Tasks } {
 
 /// Works out how every outfit lies that someone in the place comes to have on, as far as that is not known yet. Returns the names of all of them and how many
 /// were new, and `told` hears of those that can't be put on.
-fn Closet.work_out(mut c: Closet, mut told: Vec<str>) -> (Vec<str>, u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+fn Closet.work_out(mut c: Closet, mut told: Vec<str>) -> (Vec<str>, u64) needs { ichor.scene.Fbx, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     for u in c.unfit { told.push(u.why.clone()) }
     let names: Vec<str> = []
     let new: u64 = 0
@@ -188,9 +191,9 @@ priv fn one_on(who: str, garment: str) -> Dressing { Dressing { figure: "/people
 
 test "outfits that are worked out at the same time get an answer each" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.scene.Fbx } {
         write_two(garments)?
-        let ann = dummy_in("/people/Ann/Ann.gltf")?
+        let ann = dummy_in("/people/Ann/Ann.gltf", "/people")?
         let names: Vec<str> = []
         for g in ["tube_skirt", "plain_shirt"] { names.push(ichor.clothes.kept_name(ann.skeleton, ann.solid, [(ichor.clothes.load_garment(one_on("Ann", g).clothes[0].file)?, false)])) }
         let d = Drapes { keep: "/kept" }

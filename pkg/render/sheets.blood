@@ -45,7 +45,7 @@ priv const SHAPES: u64 = 255
 
 // Words of the structs in `shaders/core/sheets.h`.
 priv const PLAN_WORDS: u64 = 65
-priv const INFO_WORDS: u64 = 33
+priv const INFO_WORDS: u64 = 42
 priv const SOLID_WORDS: u64 = 40
 priv const GRIP_WORDS: u64 = 34
 priv const ASK_WORDS: u64 = 9
@@ -112,6 +112,7 @@ pub struct SheetOut {
 
 /// A sheet, and what the graphics card told about it a few frames ago.
 struct Lying {
+    name: str
     first: u32, count: u32, bundles: u32, windy: f32, wearer: u32, order: u32
     first_wrap: u32, wraps: u32
     anchor: math.Vec3
@@ -129,6 +130,9 @@ struct Lying {
     worn: bool = false
     tight: bool = false
     skirt: f32 = 0.0
+    hip: math.Vec3 = math.Vec3.ZERO
+    knee: math.Vec3 = math.Vec3.ZERO
+    front: math.Vec3 = math.Vec3.ZERO
     begins: bool = false
     jump: Option<(math.Transform, math.Vec3)> = .None
     /// Meters a second that it gets with that.
@@ -390,6 +394,7 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
             high = high.max(p)
         }
         sheets.push(Lying {
+            name: s.name.clone()
             first: l.sheets[i].0, count: l.sheets[i].1 - l.sheets[i].0, bundles: [b for b in bundles if b >> 24 > 0 && (b & 0xff_ffff) >= l.sheets[i].0 && (b & 0xff_ffff) < l.sheets[i].1].len().to_u32(), windy: s.windy, wearer: s.wearer, order: s.order
             first_wrap, wraps: (wraps.len() / WRAP_WORDS).to_u32() - first_wrap
             anchor: anchor_near(low.add(high).scale(0.5)), low, high
@@ -1100,6 +1105,9 @@ priv fn Sheets.told_to_card(s: Sheets) -> Vec<u32> {
         for v in [l.wearer, l.order, l.first, l.count] { w.push(v) }
         push_place(mut w, if l.jump is .Some(j) { math.Transform { translation: j.0.transform_point3(j.1).sub(l.anchor), ..j.0 } } else { math.Transform {} })
         push_vec(mut w, l.goes)
+        push_vec(mut w, l.hip)
+        push_vec(mut w, l.knee)
+        push_vec(mut w, l.front)
     }
     for i in 0..s.solids.len() { s.solids[i].words(mut w, i.to_u32()) }
     w
@@ -1291,6 +1299,9 @@ pub fn Sheets.hand_over(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device
     s.sheets[i].anchor = anchor_near(by.transform_point3(from_))
     s.sheets[i].jump = .Some((by, from_))
     s.sheets[i].goes = speed
+    s.sheets[i].hip = there.sheets[k].hip
+    s.sheets[i].knee = there.sheets[k].knee
+    s.sheets[i].front = there.sheets[k].front
     s.sheets[i].anew = true
     s.sheets[i].low = there.sheets[k].low
     s.sheets[i].high = there.sheets[k].high

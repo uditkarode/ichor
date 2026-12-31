@@ -3,10 +3,20 @@
 namespace ichor.game
 
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
-@derive(std.Json) pub struct Base { pub scene: Option<str>, pub own: bool = false, pub outside: str = "", pub said: Vec<ichor.scene.Said> = [], pub hidden: Vec<str> = [], pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [], pub land: Option<ichor.scene.LandDef> = .None, pub clear: Vec<f64> = [], pub spots: Vec<f64> = [], pub gone: Vec<Taken> = [], pub roofs: Vec<Cover> = [] }
+@derive(std.Json) pub struct Base { pub scene: Option<str>, pub own: bool = false, pub outside: str = "", pub said: Vec<ichor.scene.Said> = [], pub hidden: Vec<str> = [], pub cloth_boxes: Option<Vec<ClothBox>> = .None, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [], pub land: Option<ichor.scene.LandDef> = .None, pub clear: Vec<f64> = [], pub spots: Vec<f64> = [], pub gone: Vec<Taken> = [], pub roofs: Vec<Cover> = [] }
 /// The spots of all areas of a place.
 pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0..b.spots.len() / 3] }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
+/// A contact surface supplied in place of the static render meshes of a base.
+@derive(std.Json) pub struct ClothBox { pub at: Vec<f64>, pub size: Vec<f64>, pub turn: f64 = 0.0, pub rough: f64 = 0.5 }
+
+priv fn cloth_boxes(mut s: ichor.scene.Scene, boxes: [ClothBox]) {
+    for o in mut s.objects { if !o.moves && !o.loose { o.walled = true } }
+    for box in boxes {
+        let b = ichor.scene.Block { at: vec(box.at, 0), half: vec(box.size, 0).scale(0.5), heading: box.turn.to_f32() * (std.f32.PI / 180.0) }
+        s.walls.push(ichor.cloth.Solid { shape: .Box { half: b.half }, place: b.frame(), rough: box.rough.to_f32() })
+    }
+}
 /// A thing of the scene that the place takes away: the name of its object in the file and the block that it is in.
 @derive(std.Json) pub struct Taken { pub of: str, pub block: Piece }
 /// The roof of a room. `half` is half the size of its walls along the ridge and across it.
@@ -206,7 +216,7 @@ priv fn slab_of(x: Slab) -> ichor.scene.Slab { ichor.scene.Slab { block: block_o
 pub fn Base.file(b: Base, folders: Folders) -> Option<str> { b.scene.clone().map({ move f => if b.own { std.path.join(folders.game, "assets/$f") } else { std.path.join(folders.engine, f) } }) }
 
 /// Reads the file of the scene of a place. The physics and the sound need to know what each of its surfaces is, so nobody may leave that open.
-priv fn Base.open(b: Base, folders: Folders, file: str) -> ichor.scene.Scene needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+priv fn Base.open(b: Base, folders: Folders, file: str) -> ichor.scene.Scene needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let s = ichor.scene.load_model_as(ichor.scene.FileModel { file: file.clone(), said: at_home(folders, b.said), hidden: b.hidden.clone() })?
     if b.outside != "" {
         if !ichor.scene.OUTSIDES.any(|w| w == b.outside) { fail ichor.scene.BadFile { path: file.clone(), why: "its base has outside: \"${b.outside}\", which is none of ${ichor.scene.quoted(ichor.scene.OUTSIDES)}" } }
@@ -220,10 +230,11 @@ priv fn Base.open(b: Base, folders: Folders, file: str) -> ichor.scene.Scene nee
 }
 
 /// The scene that a place stands on, with its rooms and doorways, and with the light of all lamps.
-pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let s = if b.file(folders) is .Some(file) { b.open(folders, file)? } else { ichor.scene.Scene.new() }
     let _ = s.take(b.file(folders) ?? "", [ichor.scene.Gone { of: g.of.clone(), block: block_of(g.block) } for g in b.gone])?
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
+    if b.cloth_boxes is .Some(boxes) { cloth_boxes(mut s, boxes) }
     name_materials(mut s, folders, b.materials)?
     if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), pools: pools_of(b), ..(b.land.clone() ?? open_land()) })?)? }
     s.add_slabs("rooms", false, [slab_of(x) for x in b.boxes if !x.thin && x.material != "water"])?
@@ -336,7 +347,7 @@ priv fn Stage.need_stuff(st: Stage, f: Filling) fails { Wrong } {
 /// Puts the models of a place into the scene, and finds its lamps. Each thing has all of its forms there, of which one at a time
 /// is shown. Returns the parts in the scene that move with them, for each thing and each of `forms_of`. `text` is what
 /// `filling` was read from.
-pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, filling: Filling, text: str) -> Vec<Vec<Vec<(u64, math.Transform)>>> needs { std.sys.Fs } fails { Wrong, Broken, ichor.scene.BadFile, std.sys.IoError } {
+pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, filling: Filling, text: str) -> Vec<Vec<Vec<(u64, math.Transform)>>> needs { ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, ichor.scene.BadFile, std.sys.IoError } {
     let models = add_models(mut s, folders, text)?
     s.find_colors(folders.out(COLORS))?
     st.shapes = shapes_of(s, models)?
@@ -726,4 +737,26 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         "file" => .Text { text: std.sys.Fs.read_text(std.path.join(st.scripts, text)) ?? "" }
         _ => st.answer_machine(mut m, what, n)? ?? st.answer_player(mut m, what, text, n)? ?? fail ichor.motion.MotionError { what: "the scripts asked for \"$what\", which the engine does not have" }
     }
+}
+
+test "base contact boxes leave the render mesh, movement and placed props alone" {
+    let s = ichor.scene.Scene.new()
+    let wood = s.add_material("wood", ichor.scene.Material { roughness: 0.8 })
+    let _ = s.add_sheet(ichor.cloth.grid(0.2, 0.2, 0.05, s.cloth_fabric(8)), 1, wood, 0.0)
+    let wall = s.add_object("wall", false)
+    let door = s.add_object("door", true)
+    let big = s.add_box(math.Vec3.new(40.0, 10.0, 0.1), wood)
+    let small = s.add_box(math.Vec3.new(0.1, 0.2, 0.05), wood)
+    s.instances.push(ichor.scene.Instance { mesh: big, object: wall, to_world: math.Transform.IDENTITY })
+    s.instances.push(ichor.scene.Instance { mesh: small, object: door, to_world: math.Transform.IDENTITY })
+    cloth_boxes(mut s, [ClothBox { at: [0.0, 1.0, 0.0], size: [80.0, 2.0, 0.2], rough: 0.7 }])
+    let hook = s.add_object("hook", false)
+    s.instances.push(ichor.scene.Instance { mesh: small, object: hook, to_world: math.Transform.IDENTITY })
+    assert s.add_solids() == [(1u32, 0u64)]
+    assert s.cloth.solids.len() == 3 && s.cloth.meshes.len() == 2
+    assert s.cloth.solids[0].rough == 0.7 && s.cloth.solids[0].place.translation == math.Vec3.Y
+    let .Box { half } = s.cloth.solids[0].shape else { assert false }
+    assert half == math.Vec3.new(40.0, 1.0, 0.1)
+    assert s.cloth.meshes[0].name == "door" && s.cloth.meshes[1].name == "hook"
+    assert s.instances[1].mesh == big && s.solidity(s.instances[1]) == .Yes
 }

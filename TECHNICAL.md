@@ -16,7 +16,7 @@ In these tests, the light is traced at half the width and height, and then the p
 
 You need:
 
-- Blood 0.0.26
+- Blood 0.0.28
 - [uv](https://docs.astral.sh/uv/)
 - a Mac with Apple silicon, or Linux with an NVIDIA RTX card and [`slangc`](https://github.com/shader-slang/slang)
 
@@ -401,7 +401,7 @@ When a file changes, the running game changes too. You do not have to start it a
 
 You can use models that were made for Unity, Unreal, Godot or Blender:
 
-1. Put the file into the folder `assets` of the game, as `.glb` or `.gltf`. If it came with a folder of textures, copy that too. A model that comes only as `.fbx`, `.obj` or `.blend` has to become a `.glb` first: open it in Blender and export it as glTF 2.0.
+1. Put a `.glb`, `.gltf` or `.fbx` file into the game's `assets` folder. Keep any external textures in that folder at their original relative paths. FBX files can also carry their own textures. For `.obj` and `.blend`, export a `.glb` from Blender first.
 2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.glb` there. `ichor help models` lists the names and sizes.
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.

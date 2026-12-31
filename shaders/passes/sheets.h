@@ -273,10 +273,12 @@ KERNEL_LINE(sheet_cling) {
     float3 me = from_place(F.sheets[F.points[i].owner], F.states[sheet_side(F, push.b) + i], float3(0.0f));
     float hips = asfloat(push.d);
     if (hips > 0.0f && me.y < hips && abs(me.x) < 0.36f * hips) {
-        uint left = on_body(F, b, hips * float3(-0.17f, 1.04f, -0.025f));
-        uint right = on_body(F, b, hips * float3(0.17f, 1.04f, -0.025f));
-        uint knee_left = on_body(F, b, hips * float3(-0.21f, 0.53f, -0.04f));
-        uint knee_right = on_body(F, b, hips * float3(0.21f, 0.53f, -0.04f));
+        SheetInfo sheet = F.sheets[F.points[i].owner];
+        float3 mirror = float3(-1.0f, 1.0f, 1.0f);
+        uint left = on_body(F, b, mirror * float3(sheet.hip));
+        uint right = on_body(F, b, sheet.hip);
+        uint knee_left = on_body(F, b, mirror * float3(sheet.knee));
+        uint knee_right = on_body(F, b, sheet.knee);
         float3 middle = 0.5f * (float3(F.solid_points[left - F.cloth_points].before) + float3(F.solid_points[right - F.cloth_points].before));
         float3 rel = me - middle;
         SheetCling swing = { left, right, knee_left, rel.x, rel.y, rel.z, knee_right, hips };
@@ -379,7 +381,7 @@ float3 over_leg(float3 p, float3 hip, float3 knee, float3 n, float3 front, float
 }
 
 // The opening spans two legs. Use the hips for direction and both knees for translation.
-float3 skirt_at(float3 a, float3 b, float3 c, float3 d, SheetCling k) {
+float3 skirt_at(float3 a, float3 b, float3 c, float3 d, SheetCling k, float clearance, float3 rest) {
     float3 up = float3(0.0f, 1.0f, 0.0f);
     float3 flat = float3(1.0f, 0.0f, 1.0f);
     float3 side = (b - a) * flat;
@@ -417,7 +419,10 @@ float3 skirt_at(float3 a, float3 b, float3 c, float3 d, SheetCling k) {
     float3 p = mid + up * y + mix(radial, hem, soft);
     p = over_leg(p, hip - reach, c + margin, n, front, size);
     p = over_leg(p, hip + reach, d - margin, n, front, size);
-    return p;
+    // Only open the front as far as a knee has advanced from the fitting pose.
+    float advance = max(dot(c - a, front), dot(d - b, front)) - rest.z;
+    float stride = clamp(advance / max(length(rest), 1e-6f), 0.0f, 1.0f);
+    return p + front * (clearance * stride * max(dot(n, front), 0.0f));
 }
 
 // Points that follow a solid get the speed that takes them along with it in this frame.
@@ -425,16 +430,22 @@ KERNEL_LINE(sheet_follow) {
     uint i = push.a + px.x;
     SheetCling k = F.clings[i];
     SolidPoint a = F.solid_points[k.a - F.cloth_points], b = F.solid_points[k.b - F.cloth_points], c = F.solid_points[k.c - F.cloth_points];
+    SheetInfo sheet = F.sheets[F.points[i].owner];
     float3 before, now;
     if (k.hips > 0.0f) {
         SolidPoint d = F.solid_points[k.d - F.cloth_points];
-        before = skirt_at(a.before, b.before, c.before, d.before, k);
-        now = skirt_at(a.now, b.now, c.now, d.now, k);
+        // The profile's cubic curve starts flush at the hips. Its other
+        // three control values give forward clearance down to the knee.
+        float3 rest = float3(sheet.knee) - float3(sheet.hip);
+        float t = clamp(-k.third / max(-rest.y, 1e-6f), 0.0f, 1.0f);
+        float u = 1.0f - t;
+        float clearance = dot(float3(sheet.front), float3(3.0f * u * u * t, 3.0f * u * t * t, t * t * t));
+        before = skirt_at(a.before, b.before, c.before, d.before, k, clearance, rest);
+        now = skirt_at(a.now, b.now, c.now, d.now, k, clearance, rest);
     } else {
         before = cling_at(a.before, b.before, c.before, k);
         now = cling_at(a.now, b.now, c.now, k);
     }
-    SheetInfo sheet = F.sheets[F.points[i].owner];
     SheetState s = F.states[sheet_side(F, push.b) + i];
     if (push.c != 0u) {
         // The fourth state holds the point on the moving skin for both solvers.

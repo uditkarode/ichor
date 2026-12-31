@@ -1,0 +1,73 @@
+namespace ichor.people
+
+/// A named rig in a separate namespace. No node matches a role by accident.
+priv fn test_profile() -> Casting {
+    let links = [BoneLink { role: r.clone(), node: "joint::$r" } for r in ichor.scene.ROLES]
+    let solid: Vec<Segment> = [
+        Segment { role: "hips", start: [0.0, 0.83, 0.0, 0.12], end: [0.0, 1.06, 0.0, 0.10] }
+        Segment { role: "chest", start: [0.0, 1.06, 0.0, 0.10], end: [0.0, 1.33, 0.0, 0.14] }
+    ]
+    Casting { person: "man", height: 1.79, eyes: 1.665, ball: 0.0073, origin: [0.0, 0.0, 0.0], bones: links, solid, step: 0.02 }
+}
+
+priv fn profile_problem() -> str needs { std.sys.Fs } {
+    try { let _ = fbx_words("/a/visitor.fbx")?; "" } catch { ichor.scene.BadFile { why, .. } => why, _ => "IO" }
+}
+
+priv fn write_profile(c: Casting) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("/a/figure.json", std.bytes.of_str(std.json.encode(c)))?
+}
+
+test "an FBX figure needs explicit roles and contact geometry" { provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/a")?
+    assert profile_problem().contains("figure.json")
+    let c = test_profile()
+    write_profile(c)?
+    let words = fbx_words("/a/visitor.fbx")?
+    assert words.moves == .Man && words.eyes == 1.665
+    write_profile(Casting { solid: [], ..c.clone() })?
+    assert profile_problem().contains("solid")
+    write_profile(Casting { bones: [], ..c.clone() })?
+    assert profile_problem().contains("missing role")
+    c.solid[0].start = [0.0]
+    write_profile(c)?
+    assert profile_problem().contains("hips")
+} }
+
+test "a profile rejects conflicting weight mappings, duplicate hems and unusable planes" { provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/a")?
+    let c = test_profile()
+    let weights: Map<str, str> = Map.new()
+    weights.insert("twist", "forearm")
+    write_profile(Casting { weights: weights.clone(), ..c.clone() })?
+    assert profile_problem().contains("unbound role forearm")
+    weights.insert("twist", "leftLowerArm")
+    weights.insert("joint::head", "chest")
+    write_profile(Casting { weights, ..c.clone() })?
+    assert profile_problem().contains("separate node")
+    let h = ichor.scene.Hem { garment: "coat", hip: [0.15, 0.9, 0.0], knee: [0.18, 0.45, 0.0] }
+    write_profile(Casting { hems: [h.clone(), h], ..c.clone() })?
+    assert profile_problem().contains("duplicate hem")
+    let off = Offset { material: "hair", by: [0.0, 0.0, -0.01], planes: [Plane { normal: [0.0, 0.0, 0.0], limit: 1.0 }] }
+    write_profile(Casting { offsets: [off], ..c })?
+    assert profile_problem().contains("plane")
+} }
+
+test "a figure follows named joints and its closed contact surface has full skin weights" { provide { std.sys.MemFs } {
+    write_plain_body("/plain", "plain")?
+    let s = ichor.scene.figure_skeleton("/plain/plain.gltf")?
+    let .Some(person) = s.person.clone() else { assert false }
+    let c = test_profile()
+    let joints: Map<str, math.Vec3> = Map.new()
+    let why = try { bind_profile(c, mut s, person, joints, "visitor.fbx")?; "" } catch { ichor.scene.BadFile { why, .. } => why }
+    assert why.contains("joint::root")
+    let rest = s.bones(s.rest)
+    for b in c.bones { joints.insert(b.node.clone(), rest[person.joint(b.role)].at) }
+    bind_profile(c, mut s, person, joints, "visitor.fbx")?
+    let .Some(fit) = s.fit else { assert false }
+    assert (fit.size - 1.0).abs() < 1.0e-4
+    let limbs = [PlainLimb { bone: x.role.clone(), a: xyz(x.start), b: xyz(x.end), from_: x.start[3].to_f32(), to: x.end[3].to_f32() } for x in c.solid]
+    let solid = collision_skin(limbs, person, c.step.to_f32(), "visitor.fbx")?
+    assert solid.fault() is .None && solid.points.len() == solid.weights.len()
+    for w in solid.weights { assert (w & 255) + ((w >> 8) & 255) + ((w >> 16) & 255) + (w >> 24) == 255 }
+} }

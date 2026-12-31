@@ -4,7 +4,7 @@ namespace ichor.scene
 /// A reference to the picture of the square that moves it.
 priv fn moved(offset: str, rotation: str, scale: str) -> str { "{\"index\":0,\"extensions\":{\"KHR_texture_transform\":{\"offset\":$offset,\"rotation\":$rotation,\"scale\":$scale}}}" }
 
-test "bumps get as steep as the scale of their picture says" { provide { std.sys.MemFs } {
+test "bumps get as steep as the scale of their picture says" { provide { std.sys.MemFs, Fbx } {
     let steep: fn(str) -> str = { much => "\"normalTexture\":{\"index\":0,\"scale\":$much}" }
     let s = square_of(steep("2"), [])?
     write_dot("a.jpg", [191, 128, 238, 255])?
@@ -29,7 +29,7 @@ test "bumps get as steep as the scale of their picture says" { provide { std.sys
     assert why.contains("material \"it\"") && why.contains("a.dds") && why.contains("Save it as PNG")
 } }
 
-test "each picture of a material lies where the file says" { provide { std.sys.MemFs } {
+test "each picture of a material lies where the file says" { provide { std.sys.MemFs, Fbx } {
     let (color, bumps) = (moved("[0.5,0.25]", "0.5", "[2,3]"), moved("[0,0]", "1.5707963267948966", "[4,4]"))
     // The light lies as the color, but for whole pictures.
     let s = square_of("\"pbrMetallicRoughness\":{\"baseColorTexture\":$color,\"metallicRoughnessTexture\":{\"index\":0}},\"normalTexture\":$bumps,\"emissiveFactor\":[1,1,1],\"emissiveTexture\":${moved("[1.5,-1.75]", "0.5", "[2,3]")}", [])?
@@ -55,7 +55,7 @@ test "each picture of a material lies where the file says" { provide { std.sys.M
     assert why_of(stones(color, ""), [])? == "" && why_of(stones(color, ",\"texCoord\":1"), [])?.contains("stones in its extras")
 } }
 
-test "pictures on other coordinates than the first are refused, and what gets no light is worked out here" { provide { std.sys.MemFs } {
+test "pictures on other coordinates than the first are refused, and what gets no light is worked out here" { provide { std.sys.MemFs, Fbx } {
     let with: fn(str) -> str = { more => "\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}},$more" }
     for x in [("\"normalTexture\":{\"index\":0,\"texCoord\":1}", "normals"), ("\"emissiveFactor\":[1,1,1],\"emissiveTexture\":{\"index\":0,\"texCoord\":1}", "light")] {
         let why = why_of(with(x.0), [])?
@@ -74,7 +74,7 @@ test "pictures on other coordinates than the first are refused, and what gets no
 } }
 
 /// The square with white corners that have these alphas, on a material.
-priv fn fading(m: str, alphas: [f32; 4], said: [Said]) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadFile } {
+priv fn fading(m: str, alphas: [f32; 4], said: [Said]) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadFile } {
     let b = std.bytes.Bytes.new()
     for a in alphas { for x in [1.0f32, 1.0, 1.0, a] { b.push_u32_le(x.to_bits()) } }
     std.sys.Fs.write("c.bin", b.into_vec())?
@@ -84,9 +84,9 @@ priv fn fading(m: str, alphas: [f32; 4], said: [Said]) -> Scene needs { std.sys.
     load_model_as(FileModel { file: "a.gltf", said: said.to_vec() })?
 }
 
-priv fn why_faded(m: str, alphas: [f32; 4]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { try { let _ = fading(m, alphas, [])?; "" } catch { BadFile { why, .. } => why, _ => ? } }
+priv fn why_faded(m: str, alphas: [f32; 4]) -> str needs { Fbx, std.sys.Fs } fails { std.sys.IoError, std.Malformed } { try { let _ = fading(m, alphas, [])?; "" } catch { BadFile { why, .. } => why, _ => ? } }
 
-test "the alpha of corners says how much of a surface is there" { provide { std.sys.MemFs } {
+test "the alpha of corners says how much of a surface is there" { provide { std.sys.MemFs, Fbx } {
     let shown: fn(Scene) -> Material = { s => s.materials[s.meshes[0].material.to_u64()] }
     let half: [f32; 4] = [0.5, 0.5, 0.5, 0.5]
     let pictured = "\"pbrMetallicRoughness\":{$PICTURE,\"baseColorFactor\":[1,1,1,0.5]}"
@@ -110,7 +110,7 @@ test "the alpha of corners says how much of a surface is there" { provide { std.
     assert alpha(p, 0, 0) == 51 && alpha(p, 1, 1) == 214 && alpha(p, 4, 0) == 51 && alpha(p, 5, 1) == 173 && p.pixels[0] == 255
 } }
 
-test "a surface with pictures that fades within its triangles is refused, unless its alpha means something else" { provide { std.sys.MemFs } {
+test "a surface with pictures that fades within its triangles is refused, unless its alpha means something else" { provide { std.sys.MemFs, Fbx } {
     let (m, slope): (str, [f32; 4]) = ("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{$PICTURE}", [0.2, 1.0, 1.0, 0.6])
     let why = why_faded(m, slope)?
     assert why.contains("material \"it\"") && why.contains("Bake that alpha") && why.contains("vertex_colors: false")

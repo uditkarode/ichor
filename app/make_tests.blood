@@ -61,7 +61,7 @@ test "words find things in the list of Poly Haven" {
 }
 
 test "what is made can be used at once" {
-    provide { std.sys.Host, ichor.sound.Decoder, ichor.script.Js } {
+    provide { std.sys.Host, ichor.sound.Decoder, ichor.script.Js, ichor.scene.Fbx } {
         let f = small_game()?
         let library = library_of(f.engine, f.game)?
         let copy = make_thing(f, library, ["safe", "name=vault"])?
@@ -86,7 +86,7 @@ test "what is made can be used at once" {
 }
 
 test "a surface needs to say how it sounds, and a placeholder box how large it is" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let f = small_game()?
         let asked = try { make_thing(f, "{}", ["mossy", "stone", "floor", "kind=material"])?.answer } catch { Refused { valid, .. } => std.text.join(valid, ","), _ => "" }
         assert asked == "stone,plaster,brick,wood,metal,fabric,ceramic,plastic,rubber,grass"
@@ -99,7 +99,7 @@ test "a surface needs to say how it sounds, and a placeholder box how large it i
 }
 
 test "a call that makes no sense says what would" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let f = small_game()?
         for x in [("chair", "size=2"), ("chair", "size=0x1x1"), ("chair", "kind=thing"), ("chair", "from=home"), ("chair", "name=My Chair"), ("", "name=x")] {
             let refused = try { make_thing(f, "{}", [x.0.clone(), x.1.clone()])?.answer } catch { Refused { valid, example, .. } => if valid.len() > 0 || example != "" { "helps" } else { "" }, _ => "" }

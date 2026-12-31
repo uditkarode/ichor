@@ -28,7 +28,7 @@ fn poly_haven(folders: ichor.game.Folders, want: str) -> str needs { std.sys.Fs,
 }
 
 /// Fetches the files of one thing into a folder of its own, checks them, and writes the script that names them.
-fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str], like: Option<str>, wide_: Option<str>, placeholders: [str]) -> MadeThing needs { std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str], like: Option<str>, wide_: Option<str>, placeholders: [str]) -> MadeThing needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     if !is_free(folders, name, placeholders)? { fail taken(name) }
     if want == "material" && like is .None { fail Refused { why: "${c.id} needs to say how it sounds: with `like`", valid: [x.clone() for x in LIKE_WORDS], example: "ichor make \"${c.id}\" like=stone" } }
     let id = c.id["polyhaven:".len()..].clone()
@@ -169,7 +169,7 @@ priv fn picture_in(path: str) -> image.Image needs { std.sys.Fs } fails { ichor.
 
 /// Looks at a model that came from elsewhere: its files are whole, and its size is that of its corners. With `wanted` it is made larger or
 /// smaller until it fits in there.
-priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: str, file: str, like: Option<str>) -> CheckedThing needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: str, file: str, like: Option<str>) -> CheckedThing needs { ichor.scene.Fbx, std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
     let path = std.path.join(stage, file)
     let triangles = ichor.scene.check_gltf(path, MOST_TRIANGLES)?
     read_pictures(stage)?

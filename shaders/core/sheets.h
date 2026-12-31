@@ -140,7 +140,7 @@ struct SheetNode { uint x, y, z; float size; packed_float3 v; uint flat_, stands
 
 // `windy` is how much of the wind gets to a sheet. One that is carried off turns by `jump` about the anchor `was`, which gets `jump.at` away from `anchor`,
 // and goes faster by `goes`.
-struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, order, first, count; Placement jump; packed_float3 goes; };
+struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, order, first, count; Placement jump; packed_float3 goes, hip, knee, front; };
 // One of which all has to move again, one that is not there, and one that goes where a solid goes. The last two are not solved.
 #define SHEET_WAKES 1u
 #define SHEET_AWAY 2u

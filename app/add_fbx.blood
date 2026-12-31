@@ -1,0 +1,79 @@
+/// Checks and installs FBX figures using the same reader and skeleton as the game.
+namespace ichor
+
+/// The same names that add character accepts for glTF figures.
+priv fn figure_name(name: str) -> bool {
+    if name == "" || name == "clips" || name.len() > 48 { return false }
+    let bytes = std.bytes.of_str(name)
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if (b | 32) >= 97 && (b | 32) <= 122 { continue }
+        if i == 0 || !(b == 45 || b == 95 || (b >= 48 && b <= 57)) { return false }
+    }
+    true
+}
+
+/// Copy only what the figure reads. Embedded pictures already travel with the FBX.
+priv fn install_fbx(folder: str, name: str, body: Dummy) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let stage = "$folder.${std.perf.now_ns()}"
+    std.sys.Fs.make_dir_all(std.path.parent(folder) ?? ".")?
+    std.sys.Fs.create_dir_mode(stage, 0o755)?
+    errdefer drop_folder(stage)
+    let files: Vec<str> = [body.file.clone(), ichor.people.fbx_profile_path(body.file)]
+    for p in body.pictures { if !files.contains(p) { files.push(p.clone()) } }
+    let root = std.path.parent(body.file) ?? "."
+    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
+    for file in files {
+        let real = std.path.resolve(file)?.replace("\\", "/")
+        if file != body.file && (!file.starts_with(prefix) || !real.starts_with(prefix)) { fail Refused { why: "$file leads outside the folder of ${body.file}" } }
+        let near = if file == body.file { "$name.fbx" } else { file[prefix.len()..].clone() }
+        let to = std.path.join(stage, near)
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? stage)?
+        let _ = std.sys.Fs.copy_file_with(real, to, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    }
+    std.sys.Fs.rename(stage, folder)?
+    std.path.join(folder, "$name.fbx")
+}
+
+/// The checked arguments include a name only for add character. Check body leaves the files untouched.
+fn fbx_character(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
+    if option(args, "--moves") is .Some(_) { fail Refused { why: "moves=animal needs a glTF, GLB or VRM file. FBX figures use human clips" } }
+    if option(args, "--height") is .Some(_) { fail Refused { why: "an FBX figure uses the height in the file. Set its scale there and leave out height=" } }
+    if !std.sys.Fs.exists(file)? { fail Refused { why: "there is no file $file" } }
+    let game = option(args, "--game") ?? "."
+    let name = option(args, "--name")
+    if name is .Some(n) {
+        if !figure_name(n) { fail Refused { why: "name=$n needs to begin with a letter and have up to 48 letters, digits, _ or -. The name clips is reserved" } }
+        if !std.sys.Fs.exists(game)? || !(std.sys.Fs.stat(std.path.resolve(game)?)?.kind is .Dir) { fail Refused { why: "there is no game in $game", example: "ichor new $game" } }
+        let folders = [std.path.join(engine, f) for f in FIGURES]
+        folders.push(std.path.join(game, OWN_FIGURES))
+        for folder in folders {
+            if std.sys.Fs.exists(std.path.join(folder, n))? { fail Refused { why: "$folder already has $n. Give name= another name" } }
+        }
+    }
+    // Keep an adjacent profile when the model itself is a link to a local asset.
+    let source = std.path.join(std.path.resolve(std.path.parent(file) ?? ".")?, std.path.file_name(file) ?? "").replace("\\", "/")
+    let body = dummy_in(source, std.path.join(engine, FIGURES[0]))?
+    let .Some(person) = body.skeleton.person else { fail Refused { why: "$file lacks a human skeleton" } }
+    let credit = figure_credit(source)? ?? SaysItself {}
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    if name is .Some(n) {
+        let written = install_fbx(std.path.join(game, "$OWN_FIGURES/$n"), n, body)?
+        j.field_str("name", n)
+        j.field_str("file", written)
+        j.field_str("use", "figure: \"$n\"")
+    } else {
+        j.field_str("file", file)
+        j.field_str("next", "ichor add character ${quote(file)} name=NAME")
+    }
+    j.field_str("person", person.person)
+    j.field_f64("height", round_to(person.height.to_f64(), 10000.0))
+    j.field_f64("eyes", round_to(person.eyes.to_f64(), 10000.0))
+    j.field_str("wears_garments", "yes")
+    j.field_str("source", credit.source)
+    j.field_str("license", credit.license)
+    j.end_object()
+    j.finish()
+}

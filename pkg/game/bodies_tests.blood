@@ -6,7 +6,7 @@ priv const SQUARE: str = "import { place, put } from \"ichor\"\nexport default p
 
 priv fn ann_who(rules: str) -> str { "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", sight: false, state: { ticks: 0 }, $rules })\n" }
 
-priv fn in_town(files: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn in_town(files: [(str, str)]) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let folders = write_game(files)?
     let answer = attempt(folders, TOWN.replace(",\"bad\":{\"why\":\"its clip does not say loops\"}", ""), Aim {})?
     std.sys.Fs.remove_tree(folders.game)?
@@ -14,7 +14,7 @@ priv fn in_town(files: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs,
 }
 
 test "the engine hears who was put somewhere, however near that is, and who went there" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         // In the fifth tick she is somewhere else, by two ways of the same length.
         for (how, placed) in [("", true), (", { moves: true }", false)] {
             let ann = ann_who("on: { tick({ self }) { self.ticks += 1; if (self.ticks === 5) self.put([0, 0, -0.2]$how) } }")
@@ -49,7 +49,7 @@ test "the engine hears who was put somewhere, however near that is, and who went
 }
 
 test "eyes are as high as the figure says, and lower for those who sneak or lie" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let test_ = "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, expect }) {\n    const ann = world.thing(\"ann\")\n    ann.put([0, 0, 0])\n    const over = (y: number) => world.ray([0, y, 3], [0, y, -3])?.what === ann\n    expect(over(1.4), \"her head is there\")\n    expect(!over(1.64), \"where that of a taller one would be is nothing\")\n    bot.wait(0.1)\n  },\n})\n"
         let answer = in_town([("game.ts", GAME), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE), ("tests/eyes.ts", test_)])?
         assert answer.contains("\"ok\":true,\"passed\":1")
@@ -57,7 +57,7 @@ test "eyes are as high as the figure says, and lower for those who sneak or lie"
 }
 
 test "a figure with something wrong in its file is refused where a game names it, and one that only sits as the player" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let of: fn(str) -> str = { name => "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", player: { figure: \"$name\" } })\n" }
         let fine = in_town([("game.ts", of("Ann")), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
         assert !fine.contains("can't be used") && !fine.contains("made for sitting")
@@ -69,7 +69,7 @@ test "a figure with something wrong in its file is refused where a game names it
 }
 
 test "only a clip that says its way is a stance, and one with something wrong in its file is told about" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let says: fn(str) -> str = { name => "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, expect }) {\n  world.thing(\"ann\").stance(\"$name\")\n  bot.wait(0.1)\n  expect(true, \"it goes on\")\n} })\n" }
         let files: fn(str) -> Vec<(str, str)> = { test_ => [("game.ts", GAME.clone()), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE.clone()), ("tests/lean.ts", test_.clone())] }
         assert in_town(files(says("lean")))?.contains("\"ok\":true,\"passed\":1")
@@ -89,7 +89,7 @@ priv fn town() -> str { TOWN.replace(",\"bad\":{\"why\":\"its clip does not say 
 priv fn with_player(player: str) -> (str, str) { ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", player: { $player } })\n") }
 
 test "whoever looks on hears as high as the eyes of the player are, and where the camera is when there is no player" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         for (figure, eyes) in [("Ann", Option<f32>.Some(1.4)), ("Kid", .Some(0.9)), ("none", .None)] {
             let folders = write_game([with_player("figure: \"$figure\", view: \"above\""), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
             defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -104,7 +104,7 @@ test "whoever looks on hears as high as the eyes of the player are, and where th
 }
 
 test "a camera from above is back at once with a player who fell out of the world" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([with_player("figure: \"Ann\", view: \"above\""), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let l = live_with(folders, town())?
@@ -126,7 +126,7 @@ test "a camera from above is back at once with a player who fell out of the worl
 priv const KID: str = "import { character } from \"ichor\"\nexport default character({ figure: \"Kid\", sight: false, on: { use() {} } })\n"
 
 test "hands go to someone, and things to and from them, as high as they are" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         // Kid is 1 m tall and Ann is 1.5 m tall, so what is 1.15 m high on others is 0.63 m high on the one.
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [0, 0, 0], facing: \"north\" }), kid: put(\"kid\", { at: [0, 0, -0.9], facing: \"south\" }), cup: put(\"cup\", { at: [2, 0, 0] }) },\n  start: { at: [0, 0, -1.8], facing: \"south\" },\n})\n"
         let cup = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.08, 0.1, 0.08] }, body: \"loose\", weight: 0.3, carry: true, hold: { grip: \"around\", thumb: \"top\" } })\n"
@@ -150,7 +150,7 @@ test "hands go to someone, and things to and from them, as high as they are" {
 }
 
 test "what goes over the head of someone small pushes only those who are taller" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let beam = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [4, 0.1, 0.1] }, state: { out: 0 }, pose: ({ self }) => ({ slide: [0, 0, self.out], seconds: 1 }) })\n"
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [-1, 0, 0] }), kid: put(\"kid\", { at: [1, 0, 0] }), beam: put(\"beam\", { at: [0, 1.2, -1], facing: \"south\" }) },\n  start: { at: [0, 0, 6] },\n})\n"
         let test_ = "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, expect }) {\n    const [ann, kid] = [world.thing(\"ann\"), world.thing(\"kid\")]\n    world.thing(\"beam\").out = 2\n    bot.wait(2)\n    expect(ann.at[2] > 0.5, `it takes her along: $${ann.at}`)\n    expect(Math.abs(kid.at[2]) < 0.01, `it goes over the kid: $${kid.at}`)\n  },\n})\n"
@@ -162,7 +162,7 @@ test "what goes over the head of someone small pushes only those who are taller"
 }
 
 test "the eyes of someone in a seat are as high above it as fits how tall they are" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         for (figure, eyes) in [("Ann", 1.4f32), ("Kid", 0.9)] {
             let rides = ann_who("on: { tick({ self, player }) { self.ticks += 1; if (self.ticks === 2) player.getIn(\"car\"); if (self.ticks === 5) player.getOut() } }")
             let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [0, 0, 9] }), car: put(\"car\", { at: [0, 0, 0], facing: 0 }) },\n  start: { at: [0, 0, 6] },\n})\n"
@@ -181,7 +181,7 @@ test "the eyes of someone in a seat are as high above it as fits how tall they a
 }
 
 test "what is seen from a place goes by the eyes of the player" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [4, 0, 4] }), fence: put(\"fence\", { at: [0, 0, 2] }), box: put(\"box\", { at: [0, 0, -2] }) },\n  start: { at: [0, 0, 4] },\n})\n"
         let block: fn(str) -> str = { size => "import { kind } from \"ichor\"\nexport default kind({ model: { box: $size }, body: \"still\" })\n" }
         for (player, sees) in [("figure: \"Ann\"", true), ("figure: \"Kid\"", false), ("", true)] {

@@ -1,6 +1,36 @@
 # How to make a body in Blender
 
-`ichor add character` takes a model of a person as a `.glb`, `.gltf` or `.vrm` file. This tells what the model needs, and how to export it from Blender. `ichor check body FILE` tells at any time what is still missing.
+Use `ichor check body FILE` to check a person before adding them to a game.
+
+## Skinned FBX figures
+
+The engine reads FBX directly, including embedded pictures. Keep external pictures under the model's folder at their original relative paths. A prop only needs the model and its pictures. To use the human animation library and wear clothes, put a `figure.json` beside the skinned model. Keep one figure per folder.
+
+    ichor check body visitor.fbx
+    ichor add character visitor.fbx game=games/example name=visitor
+
+The second command copies the FBX, the profile and the pictures it uses into `assets/figures/visitor/` in the game. You can also put them there yourself, with the model named `visitor.fbx`. Use `figure: "visitor"` and the same `wear` list as for other figures.
+
+### Writing figure.json
+
+See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.json) for a complete profile. Use the names in the FBX exactly. The reader converts the file's axes and units to meters with +Y up. The person should face +Z in the bind pose.
+
+- `person` selects the `woman` or `man` clip library. `origin` is the point on the ground between the feet, subtracted from the converted positions. Measure `height`, `eyes` and `ball` (the ball of the foot) up from there.
+- `bones` binds each animation `role` to an FBX joint by `node`. Include root, hips, spine, chest, upperChest, neck, head and the shoulder, upper arm, lower arm, hand, upper leg, lower leg, foot and toes on each side. Use names such as `leftUpperArm`. A link can set a `pivot` relative to the origin and a unit quaternion `turn` in x, y, z, w order to rotate the library's bind axes.
+- `weights` maps extra weighted nodes to bound roles. Every joint with a nonzero weight on a visible part needs a link or a weight mapping.
+- `solid` describes skin for clothing contact. Each segment follows a `role`. Its `start` and `end` give x, y, z and radius in meters in the bind pose relative to the origin. `step` is the spacing in meters at which the engine samples the joined surface.
+
+These fields are optional.
+
+- `hide` lists nodes to leave out, such as the original outfit. In `materials`, each key is a material name. Its `layer` can be `skin`, `body`, `head`, `hair`, `strands`, `eyes`, `lashes`, `mouth`, `cloth` or `thing`. Set `color_from_opacity` to true if the exporter connected its RGBA picture to opacity alone. You can also set `two_sided`, `alpha` (`OPAQUE`, `MASK` or `BLEND`), `cutoff` and `roughness`.
+- `hems` lists garments whose opening spans both legs. Give the `garment` name and the `hip` and `knee` contact points on the positive X side in the fitting pose. The other side mirrors them. `front` gives the last three control values of a cubic curve for extra room down the front, starting at zero at the hips and ending at the knee. These distances are in meters at full stride. They scale with how far the leading knee advances from the fitting pose, as a fraction of the hip-to-knee length.
+- `offsets` displaces vertices of a `material` by a vector `by`. `patches` fills gaps left by hidden clothing using a named `material` on the contact surface. Its `inset` moves the patch inward, with extra depth `border` at the edges. Each of `u` and `v` gives three coefficients to multiply by x, y, z and a fourth to add to the sum.
+- Both use `planes` to select a region. For each plane, the dot product of the position and `normal` must be at most `limit`. An optional `fade` softens the boundary on the inside.
+- Include `source` and `license` when distributing a figure.
+
+## glTF and VRM figures
+
+The remaining sections describe preparing a `.glb`, `.gltf` or `.vrm` in Blender.
 
 To begin with something that works, run this in the folder of the engine. It makes a plain body with all bones, shapes and materials:
 

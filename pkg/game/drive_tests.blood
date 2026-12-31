@@ -13,7 +13,7 @@ priv const GROUND: str = """
     """
 
 test "the player gets into a car, drives it to a place with the keys, and gets out where there is room" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 100, play({ bot, world, player, expect }) {
@@ -85,7 +85,7 @@ test "the player gets into a car, drives it to a place with the keys, and gets o
 }
 
 test "a car that parks closes the ground below it, and two can ride in one" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 90, play({ bot, world, player, expect }) {
@@ -116,7 +116,7 @@ test "a car that parks closes the ground below it, and two can ride in one" {
 }
 
 test "what one rides in says how low its floor is, whether it has doors, and whether one sits astride it" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let car = CAR.replace("[0.36, 0.48, 0]] }", "[0.36, 0.48, 0]], floor: 0.3, doors: true }")
         let mule = CAR.replace("[0.36, 0.48, 0]] }", "[0.36, 0.48, 0]], astride: true }")
         let field = GROUND.replace("other: put(\"car\"", "mate: put(\"man\", { at: [6, 0, 7] }), ear: put(\"ear\", { at: [6, 0, 4] }), other: put(\"mule\"")
@@ -128,7 +128,7 @@ test "what one rides in says how low its floor is, whether it has doors, and whe
 }
 
 test "a motor sounds as high as what it drives says" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         for (says, pitch) in [("", 1.0f32), (", motor: 1.7", 1.7)] {
             let field = GROUND.replace("  start: {", "  on: { start({ world }) { world.thing(\"man\").getIn(\"other\") } },\n  start: {").replace("[15, 0, 6]", "[13.5, 0, 0]")
             let folders = write_game([("game.ts", FIELD), ("kinds/car.ts", CAR.replace("[0.36, 0.48, 0]] }", "[0.36, 0.48, 0]]$says }")), ("kinds/man.ts", MAN), ("places/field.ts", field)])?

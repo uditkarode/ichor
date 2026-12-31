@@ -26,9 +26,9 @@ priv const GLB: u32 = 0x4654_6C67
 priv const BINARY: u32 = 0x004E_4942
 
 /// The endings of the model files that can be read.
-priv const MODEL_ENDINGS: [str; 2] = [".gltf", ".glb"]
-/// Those of other programs. None of them says for sure what its pictures are for, so they are refused with a way out.
-priv const OTHER_ENDINGS: [str; 4] = [".fbx", ".obj", ".blend", ".dae"]
+priv const MODEL_ENDINGS: [str; 3] = [".gltf", ".glb", ".fbx"]
+/// Those of other programs. Give an export suggestion for unsupported formats.
+priv const OTHER_ENDINGS: [str; 3] = [".obj", ".blend", ".dae"]
 
 fn has_ending(path: str, ending: str) -> bool { std.text.ascii_lower_str(path).ends_with(ending) }
 
@@ -147,8 +147,8 @@ fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails { std
 }
 
 /// The same for one that somebody looks at to find out what is in it, with all that has to be stated about it in `missing`.
-fn open_to_look(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let o = read_file(path)?
+fn open_to_look(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = read_model(path)?
     o.looks = true
     o.ready(path, [])?
     o
@@ -164,7 +164,7 @@ fn Opened.ready(mut o: Opened, path: str, said: [Said]) needs { std.sys.Fs } fai
 /// The bytes of a file, and where its text begins and ends in them. A `.glb` file has the text and one buffer behind each other, each with its
 /// length and its kind before it.
 priv fn read_text_of(path: str) -> (Vec<u8>, u64, u64) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    if OTHER_ENDINGS.any(|e| has_ending(path, e)) { fail BadFile { path: path.clone(), why: "it is no glTF file, and only those are read, because they say what each picture is for. Open it in Blender and export it as glTF 2.0 (.glb)" } }
+    if OTHER_ENDINGS.any(|e| has_ending(path, e)) { fail BadFile { path: path.clone(), why: "this format is unsupported. Open it in Blender and export it as glTF 2.0 (.glb)" } }
     let all = std.sys.Fs.read(path)?
     if all.len() < 20 || std.bytes.load_u32_le(all, 0) != GLB { return (all, 0, all.len()) }
     if std.bytes.load_u32_le(all, 4) != 2 { fail BadFile { path: path.clone(), why: "it is glTF ${std.bytes.load_u32_le(all, 4)}, and only glTF 2.0 can be read" } }

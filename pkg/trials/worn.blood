@@ -239,7 +239,7 @@ fn Recorder.write(move f: Recorder, path: str, body: ichor.scene.RigSolid, sheet
 /// `trials worn figure=FILE clip=FILE wears=trousers,tee apart=0.0125 fine=0 out=PATH`: moves the plain body in clothes, prints how long the card worked for a
 /// frame, and writes where all points are. `apart` is how far apart those of the cloth are. With `fine` above zero a mesh with that distance hangs on it and is
 /// drawn, and goes to `PATH.fine`. With `garments=jeans,plain_shirt:in` it wears those of `assets/clothes`, and `keep` is the folder for how they lie. Their points are `size` meters apart, and with `distance=1` the drawn meshes for that distance hang on them. What the cloth did is counted from these files, without the card.
-fn worn(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+fn worn(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let shells: Vec<Shell> = []
     for (name, ease) in [("trousers", 0.007f32), ("tee", 0.013)] {
         if !g.word("wears", "trousers,tee").contains(name) { continue }
@@ -305,7 +305,7 @@ fn rig_in(path: str) -> ichor.scene.Rig needs { std.sys.Fs } fails { ichor.gpu.G
 }
 
 /// The first clip of a file.
-priv fn clip_in(path: str) -> ichor.scene.Clip needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+priv fn clip_in(path: str) -> ichor.scene.Clip needs { ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
     try {
         let clips = ichor.scene.load_clips(path)?
         if clips.len() == 0 { fail ichor.gpu.GpuError { what: "there is no clip in $path" } }

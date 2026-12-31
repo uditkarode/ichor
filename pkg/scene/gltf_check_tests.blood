@@ -32,7 +32,7 @@ test "a file from elsewhere is only used when all that it names is there" { prov
     assert (try check_gltf("a.gltf", 1)).ok() is .None
 } }
 
-test "tangents that a file lacks follow the picture" { provide { std.sys.MemFs } {
+test "tangents that a file lacks follow the picture" { provide { std.sys.MemFs, Fbx } {
     write_square(("?", "?"))?
     let s = load_model("a.gltf")?
     for i in 0..4u64 {

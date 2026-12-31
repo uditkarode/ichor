@@ -18,7 +18,7 @@ priv const CELLAR: [(str, str); 12] = [
 ]
 
 test "lamps, pockets, sounds, doors and points do what rules tell" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([(f.0.clone(), f.1.replace("    bot.tick()\n", "    bot.wait(0.02)\n")) for f in CELLAR])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         assert attempt(folders, LIBRARY, Aim {})?.contains("\"ok\":true,\"passed\":2")
@@ -40,7 +40,7 @@ priv const HALL: [(str, str); 4] = [
 ]
 
 test "steps are heard from as far as they are loud" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([(f.0.clone(), f.1.clone()) for f in HALL])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         assert attempt(folders, LIBRARY, Aim {})?.contains("\"ok\":true,\"passed\":1")
@@ -48,7 +48,7 @@ test "steps are heard from as far as they are loud" {
 }
 
 test "a look that a rule asks for at the start is added to that of the place" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = "import { place } from \"ichor\"\nexport default place({\n  look: \"night\",\n  things: {},\n  start: { at: [0, 0, 1] },\n  on: { start({ world }) { world.look({ exposure: -2 }) } },\n})\n"
         let folders = write_game([("game.ts", GAME), ("places/yard.ts", yard)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -63,7 +63,7 @@ test "a look that a rule asks for at the start is added to that of the place" {
 }
 
 test "a name that things have already and things without put are told as what they are" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let jar = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.3, 0.2] }, state: { name: \"plum\", open: false }, on: { use({ self, by }) { self.open = true; self.name = \"x\"; by.hint(self.name) } } })\n"
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: {\n    jar: put(\"jar\", { at: \"ground\" }),\n    pot: { at: \"ground.north\" },\n  },\n  start: { at: [0, 0, 1] },\n})\n"
         let folders = write_game([("game.ts", GAME), ("kinds/jar.ts", jar), ("places/yard.ts", yard)])?
@@ -75,7 +75,7 @@ test "a name that things have already and things without put are told as what th
 }
 
 test "people do movements of the game, and go on in a stance until it is over" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let library = "{\"models\":{},\"figures\":[\"Ann\"],\"clips\":{\"salute\":{\"seconds\":1.5,\"loops\":false,\"speed\":0}}}"
         let guard = "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", sight: false })\n"
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"guard\", { at: [0, 0, 0], facing: \"north\" }), bea: put(\"guard\", { at: [4, 0, 0], facing: \"north\" }) },\n  start: { at: [0, 0, 6] },\n})\n"
@@ -92,7 +92,7 @@ test "people do movements of the game, and go on in a stance until it is over" {
 }
 
 test "a goal is reached by a button of a screen that stops the world, and hidden things take no room" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([
             ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { asks: false, over: false } })\n")
             ("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 0.5, 0.5] }, state: { sold: false }, pose: ({ self }) => ({ shown: !self.sold }) })\n")

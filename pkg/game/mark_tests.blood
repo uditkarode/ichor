@@ -12,7 +12,7 @@ priv fn walked() -> str {
 }
 
 test "code runs at a moment that someone marked" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([("game.ts", GAME), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/panel.tsx", PANEL), ("out/marks/3.play", walked())])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let code = "return { z: player.at[2], open: world.thing(\"box\").open, time: world.time }"

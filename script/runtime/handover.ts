@@ -13,6 +13,7 @@ export interface Base {
   /** What the game says about the materials of that file, and the nodes in it that nobody shall see. */
   said: SaidMade[]
   hidden: string[]
+  cloth_boxes?: readonly { at: V3; size: V3; turn?: number; rough?: number }[]
   /** What one hears outside in it, or an empty text where its file says that. */
   outside: string
   look: object

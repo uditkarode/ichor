@@ -5,7 +5,7 @@ namespace ichor.game
 priv fn box_with(more: str) -> str { "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.2, 0.1] }, $more })\n" }
 
 /// What `try` says about a yard with one thing whose kind is this, and with more files.
-priv fn tried_kind(kind: str, more: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn tried_kind(kind: str, more: [(str, str)]) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let all: Vec<(str, str)> = [("kinds/jug.ts", kind.clone()), ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { jug: put(\"jug\", { at: [0, 0, -1.2] }) }, start: { at: [0, 0, 1] } })\n")]
     for f in more { all.push((f.0.clone(), f.1.clone())) }
     tried(all)?
@@ -15,7 +15,7 @@ priv fn tried_kind(kind: str, more: [(str, str)]) -> str needs { ichor.script.Js
 priv fn playing(what: str) -> (str, str) { ("tests/all.ts", "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\n  expect(!!bot && !!world && !!player, \"all is there\")\n  $what\n} })\n") }
 
 test "what goes into a hand says how that has it" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let nothing = tried_kind(box_with("carry: true"), [])?
         assert nothing.contains("jug goes into a hand, and neither its kind nor its model says how that has it") && nothing.contains("\"at\":\"kinds/jug\"") && nothing.contains("\"example\":\"hold: { grip: \\\"around\\\", thumb: \\\"top\\\" }\"")
         let odd = tried_kind(box_with("carry: true, hold: { grip: \"fist\" }"), [])?
@@ -47,7 +47,7 @@ test "what goes into a hand says how that has it" {
 }
 
 test "each form of a thing says how it is held, or its kind does for all of them" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let shards: fn(str) -> (str, str) = { more => ("assets/shards.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.2, 0.05, 0.1], $more parts: [{ box: [0.2, 0.05, 0.1], material: \"oak\" }] })\n") }
         let breaks = "carry: true, forms: [\"shards\"], pose: () => ({})"
         let own = "import { kind } from \"ichor\"\nexport default kind({ model: \"plate\", $breaks })\n"
@@ -58,7 +58,7 @@ test "each form of a thing says how it is held, or its kind does for all of them
 }
 
 test "someone drinks out of what has a rim" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let jug = "carry: true, hold: { grip: \"around\", thumb: \"top\" }"
         let drinks = playing("player.give(\"jug\"); player.act(\"drink\")")
         let none = tried_kind(box_with(jug), [drinks.clone()])?
@@ -68,7 +68,7 @@ test "someone drinks out of what has a rim" {
 }
 
 test "how something is held and worn arrives in the engine, and a kind goes before its model" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let folders = write_game([
             ("game.ts", GAME)
             ("assets/jug.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.1, 0.2, 0.1], hold: { grip: \"handle\", at: [0.05, 0.1, 0], thumb: \"front\", thick: 0.02, raised: true }, rim: 0.07, parts: [{ box: [0.1, 0.2, 0.1], material: \"oak\" }] })\n")
@@ -96,7 +96,7 @@ test "how something is held and worn arrives in the engine, and a kind goes befo
 }
 
 test "what falls says how heavy it is, and what is solid what it is made of" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let light = tried_kind(box_with("body: \"loose\""), [])?
         assert light.contains("jug falls and can be pushed, and neither its kind nor its model says how heavy it is: with `weight`, in kilograms") && light.contains("\"example\":\"weight: 2\"")
         assert tried_kind(box_with("body: \"loose\", weight: 1"), [])?.contains("\"ok\":true")
@@ -114,7 +114,7 @@ test "what falls says how heavy it is, and what is solid what it is made of" {
 }
 
 test "what drives, is climbed, is opened or sat on says where" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         assert tried_kind(box_with("drives: true, weight: 900"), [])?.contains("jug drives, and neither its kind nor its model says where its wheels are and how large: with `wheels`, nor where one sits in it: with `seats`")
         let wheels: fn(str) -> str = { steers => "drives: { wheels: [{ at: [0, 0.1, -0.3], radius: 0.1$steers }, { at: [0, 0.1, 0.3], radius: 0.1 }], seats: [[0, 0.2, 0]] }, weight: 900" }
         assert tried_kind(box_with(wheels("")), [])?.contains("none of its wheels says that the driver steers it: with `steers: true`")
@@ -137,7 +137,7 @@ test "what drives, is climbed, is opened or sat on says where" {
 }
 
 test "a place knows where a thing stands and what hides, and a game who is seen from outside" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let hall: fn(str) -> (str, str) = { how => ("places/yard.ts", "import { place, put, room } from \"ichor\"\nexport default place({ areas: { hall: room(\"5x4 m\", { light: 60 }) }, things: { jug: put(\"jug\", { in: \"hall\"$how }) }, start: \"hall.south\" })\n") }
         let loose = tried_kind(box_with("label: \"jug\""), [hall("")])?
         assert loose.contains("jug is put anywhere in hall, and neither its kind nor its model says where such a thing stands: with `stands`") && loose.contains("stands: \\\"ceiling\\\"")
@@ -160,7 +160,7 @@ test "a place knows where a thing stands and what hides, and a game who is seen 
 priv fn jug_of(material: str) -> (str, str) { ("assets/jug.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.2, 0.2, 0.2], made_of: \"wood\", parts: [{ box: [0.2, 0.2, 0.2], material: $material }] })\n") }
 
 test "a color that nobody can read is refused, in a model, a material and an effect" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let jug = "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\" })\n"
         for material in ["\"#red\"", "{ color: \"#12zz\" }", "{ of: \"oak\", color: \"#fff\" }"] { assert tried_kind(jug, [jug_of(material)])?.contains("written as #rrggbb") }
         let paint: fn(str) -> (str, str) = { color => ("assets/paint_1.ts", "import { material } from \"ichor\"\nexport default material({ of: \"paint\", color: \"$color\" })\n") }

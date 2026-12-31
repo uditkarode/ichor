@@ -7,7 +7,7 @@ priv const CHEST: f32 = 1.2
 priv const AIRED: u64 = 4
 
 /// Has the picture follow what people wear. When a place opens, and under commands, all is waited for, so that nobody is seen without their clothes.
-fn Session.tend_clothes(mut s: Session) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+fn Session.tend_clothes(mut s: Session) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
     if s.plays.len() == 0 { return }
     let told: Vec<str> = []
     let at = [s.people.all[w.who].now.at for w in s.plays[0].closet.wearers]
@@ -43,7 +43,7 @@ fn Session.send_for_drapes(mut s: Session) needs { std.os.Libc, std.sys.Process 
 
 /// Brings the picture up to what everyone shall wear. While someone plays, that goes on over many frames, and otherwise it is done at once. `cloths` are
 /// those of the place, and `told` hears what can't be put on.
-fn Closet.tend(mut c: Closet, mut r: ichor.render.Renderer, playing: bool, cloths: [ichor.game.Cloth], mut told: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+fn Closet.tend(mut c: Closet, mut r: ichor.render.Renderer, playing: bool, cloths: [ichor.game.Cloth], mut told: Vec<str>) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
     told.append_move(std.mem.replace(mut c.refused, []))
     if c.wearers.len() == 0 && c.loose.len() == 0 { return }
     c.note(mut r.world)

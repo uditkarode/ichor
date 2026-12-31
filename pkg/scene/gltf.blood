@@ -615,7 +615,7 @@ fn Nodes.meshes_at(n: Nodes, clips: [Clip], played: [u64], seconds: f32) -> Vec<
 }
 
 /// The clips in a `.gltf` or `.glb` file.
-pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { clips_of(open_file(path, [])?, path)? }
+pub fn load_clips(path: str) -> Vec<Clip> needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { clips_of(open_model(path, [])?, path)? }
 
 fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
     let out: Vec<Clip> = []
@@ -666,11 +666,11 @@ fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
 }
 
 /// Loads a model file as a scene. What has bones there stands still, as its file leaves it.
-pub fn load_model(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(FileModel { file: path.clone() })? }
+pub fn load_model(path: str) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(FileModel { file: path.clone() })? }
 
 /// The same for a file about which a game states something. Its size and turn stay those of the file.
-pub fn load_model_as(m: FileModel) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let o = open_file(m.file, m.said)?
+pub fn load_model_as(m: FileModel) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_model(m.file, m.said)?
     o.leave_out(m.file, m.hidden)?
     let s = scene_of(o)
     s.files.insert(m.file.clone())
@@ -678,7 +678,7 @@ pub fn load_model_as(m: FileModel) -> Scene needs { std.sys.Fs } fails { std.sys
 }
 
 /// The scene in a file of which nobody has stated anything, as near as it can be shown, and what has to be stated before a game takes it.
-pub fn open_as_is(path: str) -> (Scene, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+pub fn open_as_is(path: str) -> (Scene, Vec<str>) needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_to_look(path)?
     (scene_of(o), [x.clone() for x in o.missing])
 }
@@ -694,9 +694,17 @@ priv fn scene_of(o: Opened) -> Scene {
 
 /// Bends the meshes of a rig into the pose at rest and puts them where it stands.
 fn Scene.add_statue(mut s: Scene, r: Rig) {
+    s.bend_to_rest(r)
+    let object = s.add_object(r.name, false)
+    for p in r.parts {
+        if p.detail == 0 { s.instances.push(Instance { mesh: p.mesh, object, to_world: math.Transform.IDENTITY }) }
+    }
+}
+
+/// Puts parts from separate skins into one coordinate system before binding or displaying them.
+fn Scene.bend_to_rest(mut s: Scene, r: Rig) {
     let places = r.skeleton.places(r.skeleton.rest)
     let bones = [places[i].mul(r.skeleton.inverse_bind[i]) for i in 0..places.len()]
-    let object = s.add_object(r.name, false)
     for p in r.parts {
         if p.detail != 0 { continue }
         let mesh = s.meshes[p.mesh.to_u64()]
@@ -724,7 +732,6 @@ fn Scene.add_statue(mut s: Scene, r: Rig) {
             high = high.max(to)
         }
         s.meshes[p.mesh.to_u64()].bounds = math.Aabb.new(low, high)
-        s.instances.push(Instance { mesh: p.mesh, object, to_world: math.Transform.IDENTITY })
     }
 }
 
