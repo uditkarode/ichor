@@ -362,6 +362,8 @@ KERNEL_LINE(sheet_follow) {
         s.light = push.d != 0u ? 0.0f : max(open_ring(F, i) ? 1.0f : 0.0f, smoothstep(0.004f, 0.026f, k.high));
         s.light *= 1.0f - F.coverage[i].x;
         F.states[3u * F.cloth_points + i] = s;
+        // Pair the last good position with the motion of its patch of skin.
+        F.states[2u * F.cloth_points + i].v = packed_float3((now - before) / F.seconds);
         return;
     }
     float3 at = before - float3(sheet.anchor.at);
@@ -2709,15 +2711,17 @@ KERNEL_LINE(sheet_wear) {
     float dt = F.seconds;
     float3 shift = float3(0.0f);
     bool moving = push.c > 8u;
-    bool fit = push.b + (moving ? 6u : 3u) < push.c;
+    bool project = push.b + (moving ? 6u : 3u) < push.c;
+    bool fit = project;
     if (push.b == 0u) {
         F.hear_counts[i] = 0u;
         F.leans[2u * i].solid = F.leans[2u * i + 1u].solid = 0u;
-        // Let loose edges settle at rest and keep momentum through a snag.
-        // Only extrapolation is capped. Contacts use the full elapsed time.
+        // Carry the fabric through the whole step. Only damp and extrapolate
+        // motion relative to the wearer, so a steady walk cannot inflate a panel.
         const float step = WEAR_STEP;
         float carry = (moving ? 0.70f : 0.60f) * min(dt, step);
-        float3 fly = float3(s.v) * carry + (F.gravity + float3(F.airs[i]) * p.air) * (step * step);
+        float3 body = before.v;
+        float3 fly = body * dt + (float3(s.v) - body) * carry + (F.gravity + float3(F.airs[i]) * p.air) * (step * step);
         float3 follows = way_to(s, skin);
         shift = mix(follows, fly, skin.light * exp(-9.0f * step));
         if ((p.ties >> 24) != 0u) {
@@ -2749,30 +2753,38 @@ KERNEL_LINE(sheet_wear) {
                 }
                 float d = max(length(way), 1e-7f);
                 float strain = (d - rest) / d;
+                // Neighbouring points can be bound to different limbs. Give
+                // the seam priority over the fit while the limbs pull apart.
+                if (moving && d > 1.5f * rest) fit = false;
                 float weight = abs(strain) + 0.01f;
                 shift += way * (strain * weight);
                 count += weight;
             }
         }
         shift *= 0.7f / max(count, 1e-6f);
+        // Reuse the last relaxation step to spread tension across the panel.
+        // The first two dispatches have no previous edge correction yet.
+        if (moving && push.b > 1u) shift += way_to(F.states[to + i], s) * 0.45f;
         if (soften) shift += bend * (0.36f / max(weights, 1e-6f));
         if (fit) shift += way_to(s, skin) * mix(0.10f, 0.005f, skin.light);
     }
-    // Limit free travel in the frame of the body, leaving room for the folds it had at fitting.
-    float3 away = way_to(skin, s) + shift, n = skin.v;
-    float room = 0.035f + skin.light * 0.04f;
-    if (fit) away *= min(1.0f, room / max(length(away), 1e-8f));
+    float3 home = way_to(before, skin), away = way_to(skin, s) + shift, n = skin.v;
     if (fit) away += n * max(0.0f, min(skin.shared, 0.004f) - skin.shared - dot(away, n));
-    shift = way_to(before, skin) + away;
-    // Project before relaxing the edges, so a snag can also pull the surrounding
-    // fabric. A last, isolated correction could stretch a single edge a whole step.
-    if (fit && (F.near_shapes[i] != 0u || (F.meet_counts[i] & 0xff00u) != 0u)) {
-        SheetTurn t = F.at_turn[i];
-        t.meets = F.meet_counts[i];
-        t.shapes = F.near_shapes[i];
-        t.light = p.light;
-        shift = off_solids(F, i, before, t, 0.0f, 1.0f, shift / dt) * dt;
+    if (project) {
+        // A snag can use the slack in a panel. It cannot pull a taut seam
+        // farther from the wearer when a limb passes through an obstacle.
+        float room = 0.035f + skin.light * 0.04f;
+        if (!fit) room = max(room, length(away));
+        if (F.near_shapes[i] != 0u || (F.meet_counts[i] & 0xff00u) != 0u) {
+            SheetTurn t = F.at_turn[i];
+            t.meets = F.meet_counts[i];
+            t.shapes = F.near_shapes[i];
+            t.light = p.light;
+            away = off_solids(F, i, before, t, 0.0f, 1.0f, (home + away) / dt) * dt - home;
+        }
+        away *= min(1.0f, room / max(length(away), 1e-8f));
     }
+    shift = home + away;
     if (push.b + 1u == push.c) {
         float3 v = shift / dt;
         s.v = packed_float3(v * min(1.0f, 12.0f / max(length(v), 1e-8f)));
@@ -2811,13 +2823,25 @@ KERNEL_LINE(sheet_validate) {
 KERNEL_LINE(sheet_save) {
     uint i = px.x, backup = 2u * F.cloth_points + i;
     SheetPoint p = F.points[i];
-    if ((F.sheets[p.owner].state & SHEET_AWAY) != 0u) return;
+    SheetInfo sheet = F.sheets[p.owner];
+    if ((sheet.state & SHEET_AWAY) != 0u) return;
     if (F.reaches[p.owner].bad == 0u) {
         F.states[backup] = F.states[sheet_side(F, push.a) + i];
         return;
     }
+    // Preserve the last good shape in the wearer's frame. Its edges keep
+    // their lengths even if the binding itself caused the rejected stretch.
     SheetState s = F.states[backup];
-    s.v = packed_float3(float3(0.0f));
+    float3 moved = float3(0.0f);
+    if ((sheet.state & SHEET_WORN) != 0u) {
+        SheetSolid body = F.solids[sheet.state >> 8];
+        float3 off = from_place(sheet, s, float3(body.before.at));
+        moved = (float3(body.now.at) - float3(body.before.at)) + (turned_by(body.now, turned_back(body.before, off)) - off);
+        s.x += sheet_units(moved.x);
+        s.y += sheet_units(moved.y);
+        s.z += sheet_units(moved.z);
+    }
+    s.v = packed_float3(moved / F.seconds);
     s.shared = SHARED_FIRST;
     s.light = p.light;
     if (F.holds[i].grip <= GRIPS_MOST) F.holds[i].grip = 0u;

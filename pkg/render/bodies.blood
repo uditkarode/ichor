@@ -49,8 +49,9 @@ struct Body {
 /// someone since cloth moved last, and `dressed` are the figures who got theirs since someone asked.
 pub struct Bodies { rest: ichor.gpu.Buffer = ichor.gpu.Buffer {}, pub points: ichor.gpu.Buffer = ichor.gpu.Buffer {}, all: Vec<Body> = [], news: bool = false, dressed: Vec<u64> = [] }
 
-/// A solid to bend for a frame, with where both of its poses begin in the bones of the frame. `solid` is its number among those of the cloth, and `at` its place.
-@derive(Copy) pub struct BendSolid { pub first: u32, pub points: u32, pub pose: u32, pub before: u32, pub solid: u32, pub at: math.Vec3 }
+/// A solid to bend for a frame, with both poses and the rigid placement of the wearer.
+/// When `put` is true the clothes have already been carried to this placement.
+@derive(Copy) pub struct BendSolid { pub first: u32, pub points: u32, pub pose: u32, pub before: u32, pub solid: u32, pub at: math.Transform, pub put: bool }
 
 /// The words of the solids of all figures that cloth lies on, one after the other.
 priv fn body_words(s: ichor.scene.Scene) -> (Vec<u32>, Vec<Body>) {
@@ -186,7 +187,8 @@ priv fn World.settle_body(mut w: World, i: u64, mut out: Bending) {
 
     let pose = add_pose(mut w.poses, in_world(now))
     let before = add_pose(mut w.poses, in_world(start))
-    out.solids.push(BendSolid { first: w.bodies.all[i].first, points: w.bodies.all[i].points, pose, before, solid, at: now.place.translation })
+    let (at, _) = ichor.scene.stands(now.place)
+    out.solids.push(BendSolid { first: w.bodies.all[i].first, points: w.bodies.all[i].points, pose, before, solid, at, put: hops })
     w.bodies.all[i].before = .Some(now)
     w.bodies.all[i].jumps = false
 }
@@ -259,7 +261,10 @@ pub fn World.dressed(mut w: World) -> Vec<u64> { std.mem.replace(mut w.bodies.dr
 fn World.give_bodies(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, bent: [BendSolid]) needs { ichor.gpu.Gpu } {
     if bent.len() == 0 { return }
     let copies = [ichor.gpu.BufferCopy { from_: w.bodies.points, from_at: b.first.to_u64() * SOLID_POINT_BYTES, to: w.sheets[0].solid_points, to_at: w.sheets[0].first_point(b.solid).to_u64() * SOLID_POINT_BYTES, size: b.points.to_u64() * SOLID_POINT_BYTES } for b in bent]
-    for b in bent { w.sheets[0].move_solid(b.solid, math.Transform.from_translation(b.at)) }
+    for b in bent {
+        if b.put { w.sheets[0].put_solid(b.solid, b.at) }
+        else { w.sheets[0].move_solid(b.solid, b.at) }
+    }
     ichor.gpu.Gpu.copy_buffers(cmd, dev, copies)
 }
 

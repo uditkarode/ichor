@@ -151,6 +151,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("drifts") { c.drifts()? }
     if c.wants("ball") { c.ball()? }
     if c.wants("steady") { c.steady()? }
+    if c.wants("stride") { c.stride()? }
     if c.wants("snag") { c.snag()? }
     if c.wants("restore") { c.restore()? }
     if c.wants("rests") { c.rests()? }
@@ -1075,6 +1076,64 @@ priv fn Checks.steady(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     }
     c.within("steady: millimeters of sag", (settled[0].x - cloth.points[0].x) * 1000.0, 1.0, 75.0)?
     c.within("steady: millimeters of drift", drift * 1000.0, 0.0, 0.25)?
+}
+
+/// A loose panel on the back of a moving body. With no air or gravity, uniform
+/// motion leaves the fit unchanged, even on frames longer than the inertia step.
+priv fn Checks.stride(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let body = ichor.cloth.grid(0.4, 0.4, 0.025, 0)
+    let cloth = ichor.cloth.grid(0.24, 0.24, 0.015, 0)
+    for p in mut cloth.points { p.y = 0.026 }
+    let room = ichor.cloth.Cloth { sheets: [cloth.clone()], fabrics: [ichor.cloth.Fabric {}] }
+    room.meshes.push(ichor.cloth.SolidMesh { points: body.points.clone(), triangles: [t.points for t in body.triangles], bends: true })
+    room.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
+    let r = Room.new(c.dev, move room, c.shaders, ichor.render.SheetPace.play())?
+    defer r.close()
+    r.gravity = math.Vec3.ZERO
+    r.pace = 30.0
+    r.sheets.wear(0, 0, false)
+    let before = body.points.clone()
+    let lag = 0.0f32
+    for k in 0..30 {
+        let by = math.Vec3.Y.scale(-1.6 * k.to_f32() / r.pace)
+        let now = [p.add(by) for p in body.points]
+        r.sheets.move_solid(0, r.bend(0, now, before)?)
+        r.frame()?
+        if k >= 20 {
+            for p in r.points(0) { lag = std.f32.max(lag, p.y - by.y - cloth.points[0].y) }
+        }
+        before = move now
+    }
+    c.within("stride: millimeters trailing the body", lag * 1000.0, 0.0, 3.0)?
+    c.within("stride: recoveries while walking", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+
+    // Force repeated rejections by pulling the binding apart during takeoff.
+    // The last good shape must go with the body, including on the second frame.
+    let good = r.points(0)
+    let start = r.sheets.solid_place(0)
+    let off = 0.0f32
+    for k in 1..=2 {
+        let turn = math.Quat.from_rotation_y(0.25 * k.to_f32())
+        let place = math.Transform.from_rotation_translation(turn, start.translation.add(at(0.0, -0.05, 0.1).scale(k.to_f32())))
+        let now = body.points.clone()
+        for p in mut now {
+            p.x += if p.x < 0.0 { -0.4 } else { 0.4 }
+            p = place.transform_point3(p)
+        }
+        let _ = r.bend(0, now, before)?
+        r.sheets.move_solid(0, place)
+        r.frame()?
+        let points = r.points(0)
+        let by = place.mul(start.inverse())
+        for i in 0..points.len() { off = std.f32.max(off, points[i].distance(by.transform_point3(good[i]))) }
+        before = move now
+    }
+    c.within("stride: millimeters from the last good shape in motion", off * 1000.0, 0.0, 0.01)?
+    let place = r.sheets.solid_place(0)
+    let settled = [place.transform_point3(p) for p in body.points]
+    let _ = r.bend(0, settled, settled)?
+    for _ in 0..=r.sheets.frames_late() { r.frame()? }
+    c.within("stride: rejected frames", r.sheets.recoveries.to_f32(), 2.0, 2.0)?
 }
 
 /// A loose hem goes past the rounded end of a peg at running speed. The peg clears the
