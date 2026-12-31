@@ -350,12 +350,28 @@ priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, pr
 priv fn Sheet.held(s: Sheet, fabrics: [Fabric], step: f32) -> (Vec<Carried>, f64) {
     let most = STRETCH_MOST.to_f64() / (step.to_f64() * step.to_f64())
     // No way to swing is as swift as the swiftest triangle is by itself, so there is room above that.
-    let limit = most
+    let (limit, low) = (most, 0.0f64)
+    let high: Option<f64> = .None
+    let best: (Vec<Carried>, f64) = ([], 0.0)
     loop {
         let held = [carried(t.slopes(), fabrics[t.fabric.to_u64()], limit) for t in s.triangles]
         let swift = s.swiftest_stretch(fabrics, held)
-        if swift <= most && (swift > 0.97 * most || !held.any(|k| k.share < 1.0)) { return (move held, swift) }
-        limit *= 0.985 * most / swift
+        if swift <= most {
+            if swift > 0.97 * most || !held.any(|k| k.share < 1.0) { return (move held, swift) }
+            low = limit
+            best = (move held, swift)
+        } else {
+            high = .Some(limit)
+        }
+        // A different mode can become the fastest as the yarns stiffen.
+        // Once the proportional estimate overshoots, bisect the interval
+        // so the search cannot jump back and forth between modes.
+        if high is .Some(upper) {
+            if upper - low <= 0.001 * low { return move best }
+            limit = 0.5 * (low + upper)
+        } else {
+            limit *= 0.985 * most / swift
+        }
     }
 }
 
@@ -900,6 +916,23 @@ test "a step carries the stiffness that is left" {
     // Large triangles of the same cloth keep all of it.
     let coarse = grid(1.0, 1.0, 0.1, 0)
     assert carried(coarse.triangles[0].slopes(), f, limit).share == 1.0
+}
+
+test "a closed loop finds the stiffness the step carries when the dominant mode changes" {
+    let radius: f32 = 0.05
+    let flat = grid(2.0 * std.f32.PI * radius, 0.04, 0.005, 0)
+    let places = rolled(flat, [i.to_u32() for i in 0..flat.points.len()], math.Vec3.X, radius)
+    let (vertices, bolt, indices): (Vec<math.Vec3>, Vec<math.Vec2>, Vec<u32>) = ([], [], [])
+    for t in flat.triangles { for k in 0..3 {
+        indices.push(vertices.len().to_u32())
+        vertices.push(places[t.points[k].to_u64()])
+        bolt.push(t.bolt[k])
+    } }
+    let s = from_mesh(vertices, bolt, indices, 0)
+    let (held, swift) = s.held([Fabric { warp: 1250.0, weft: 1250.0, both: 62.5, shear: 62.5 }], STEP)
+    let used = swift * STEP.to_f64() * STEP.to_f64()
+    assert used > 0.90 * STRETCH_MOST.to_f64() && used <= STRETCH_MOST.to_f64()
+    assert held.len() == s.triangles.len() && held.all(|k| k.share > 0.0)
 }
 
 test "contact spacing follows the bolt when the sheet stretches" {
