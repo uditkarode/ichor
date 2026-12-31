@@ -211,6 +211,7 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     if s.player.body is .None { return }
     let p = s.player.pawn
     let now = ichor.people.State {
+        reaches: s.hand_targets(1)
         at: p.at, heading: s.player.heading, aloft: !p.on_ground && !p.swims, low: s.player.low, placed
         speed: p.velocity.dot(way_of(s.player.heading)), side: p.velocity.dot(way_of(s.player.heading + std.f32.PI * 0.5))
         doing: if s.plays.len() > 0 { s.plays[0].doing } else { .Stand }

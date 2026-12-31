@@ -30,6 +30,17 @@ pub fn Leg.reach(l: Leg, to: math.Vec3, spin: f32, forward: math.Vec3) -> Leg {
     Leg { hip: l.hip, knee: l.hip.add(dir.scale(along)).add(side.scale(off)), ankle: l.hip.add(dir.scale(d)) }
 }
 
+/// Swing each bone from the animated limb to the solved one, retaining
+/// its twist and the requested orientation of the hand or foot.
+fn Limb.apply(l: Limb, k: Kind, f: Frames, mut poses: Vec<ichor.scene.Pose>, was: Leg, now: Leg, end: math.Quat) {
+    let upper = math.Quat.from_rotation_arc(was.knee.sub(was.hip).normalize_or_zero(), now.knee.sub(now.hip).normalize_or_zero()).mul(f.turns[l.upper])
+    let lower = math.Quat.from_rotation_arc(was.ankle.sub(was.knee).normalize_or_zero(), now.ankle.sub(now.knee).normalize_or_zero()).mul(f.turns[l.lower])
+    let parent = f.turns[k.skeleton.parents[l.upper].to_u64()]
+    poses[l.upper].turn = parent.conjugate().mul(upper).normalize_or_identity()
+    poses[l.lower].turn = upper.conjugate().mul(lower).normalize_or_identity()
+    poses[l.end].turn = lower.conjugate().mul(end).normalize_or_identity()
+}
+
 /// The turn that lifts the heel when the leg is too short for the foot to be flat. `ball` stays where it is, and `way`
 /// leads from there to the ankle.
 pub fn Leg.heel(l: Leg, ball: math.Vec3, way: math.Vec3) -> math.Quat {

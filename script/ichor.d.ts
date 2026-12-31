@@ -520,6 +520,8 @@ declare module "ichor" {
     readonly bone?: "right_hand" | "left_hand" | "head" | "chest" | "hips" | "right_foot" | "left_foot"
     /** Meters beside the middle of what holds it: to its right, up and to its front. */
     readonly shift?: Vec3
+    /** Let a hand adjust toward the indicated patch when it comes within this many meters of it. The arm keeps its length. */
+    readonly reach?: number
     /** Newtons. When something pulls harder, the cloth slips out. A hand has 40 by default, and all else holds whatever comes. */
     readonly strength?: number
   }
@@ -861,7 +863,7 @@ declare module "ichor" {
   export type ClothCue = { readonly time: number; readonly thing: ThingName } & (
     | { readonly put_on: true; readonly take_off?: never; readonly grip?: never; readonly release?: never }
     | { readonly take_off: true; readonly put_on?: never; readonly grip?: never; readonly release?: never }
-    | ({ readonly take_off?: true; readonly grip: string; readonly put_on?: never; readonly release?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength">)
+    | ({ readonly take_off?: true; readonly grip: string; readonly put_on?: never; readonly release?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength" | "reach">)
     | { readonly release: string; readonly grip?: never; readonly take_off?: never; readonly put_on?: never }
   )
 

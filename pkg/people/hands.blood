@@ -361,3 +361,42 @@ test "two hands hold a chair at the height that it says, as wide as it is there"
     let box = Load.new(math.Vec3.new(0.4, 0.3, 0.3), .Both, math.Vec3.Y)
     assert (box.made_of([(math.Vec3.ZERO, box.size)]).half - 0.2).abs() < 0.001
 }
+
+/// A place in the world a hand can meet by adjusting its animated pose by
+/// at most `reach` meters. The shift from the hand to the grip is body local.
+@derive(Copy) pub struct HandTarget { pub at: math.Vec3, pub reach: f32, pub shift: math.Vec3 = math.Vec3.ZERO }
+
+fn Body.grip_bone(b: Body, hand: u64) -> u64 {
+    let finger = b.fingers[hand][1][1]
+    if finger == 0 { b.arms[hand][2] } else { finger }
+}
+
+fn Actor.reaching(a: Actor) -> bool {
+    a.now.reaches[0] is .Some(_) || a.now.reaches[1] is .Some(_) || a.offsets[0] != math.Vec3.ZERO || a.offsets[1] != math.Vec3.ZERO
+}
+
+/// At contact the grip begins to follow the hand. Ease the arm back into
+/// the authored motion without pulling the wrist towards its own grip.
+fn Actor.reach_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
+    let f = frames(k.skeleton, poses)
+    let back = a.turn().conjugate()
+    for hand in 0..2u64 {
+        let want = math.Vec3.ZERO
+        if a.now.reaches[hand] is .Some(target) {
+            let to = back.mul_vec3(target.at.sub(a.origin())).sub(target.shift)
+            let off = to.sub(f.at[k.body.grip_bone(hand)])
+            if off.length() <= target.reach { want = off }
+        }
+        let offset = a.offsets[hand].lerp(want, part(16.0, dt))
+        if offset.length() < 0.0001 {
+            a.offsets[hand] = math.Vec3.ZERO
+            continue
+        }
+        a.offsets[hand] = offset
+        let arm = k.body.arms[hand]
+        let limb = Limb { upper: arm[0], lower: arm[1], end: arm[2] }
+        let was = Leg { hip: f.at[arm[0]], knee: f.at[arm[1]], ankle: f.at[arm[2]] }
+        let now = was.reach(was.ankle.add(offset), 0.0, k.elbows[hand])
+        limb.apply(k, f, mut poses, was, now, f.turns[arm[2]])
+    }
+}

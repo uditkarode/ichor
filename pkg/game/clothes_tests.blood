@@ -123,7 +123,7 @@ test "a hand can adjust a worn layer and keep its grip when the layer comes off"
             bea.act("shrug", { seconds: 1, cloth: [
               { time: 0, thing: "coat", grip: "edge", bone: "left_hand" },
               { time: 0.3, thing: "coat", release: "edge" },
-              { time: 0.5, thing: "coat", grip: "neck", at: "collar" },
+              { time: 0.5, thing: "coat", grip: "neck", at: "collar", reach: 0.12 },
               { time: 0.7, thing: "coat", take_off: true },
               { time: 1, thing: "coat", release: "neck" }
             ] })
@@ -199,6 +199,8 @@ test "a garment that is a thing says for whom it is cut, and is held at the plac
         says(with_coat(COAT.replace("\"jacket\"", "\"torn\""), "bot.wait(0.1)")?, "the garment torn can't be read: it has no order")
         says(with_coat(COAT, "bea.wear([\"jacket\", coat])")?, "jacket is twice in the clothes of one person")
         says(with_coat(COAT, "bea.wear([{ garment: \"jacket\", as_it_is: true }])")?, "only a thing of the place lies somewhere")
+        says(with_coat(COAT, "coat.grip(\"hand\", { at: \"hem\", by: bea, reach: -1 })")?, "reach needs a positive distance")
+        says(with_coat(COAT, "coat.grip(\"hand\", { at: \"hem\", by: bea, bone: \"head\", reach: 0.1 })")?, "reach needs a hand")
         says(with_coat(COAT, "coat.grip(\"hand\", { at: \"top\" as never, by: bea })")?, "\"valid\":[\"hem\",\"collar\"]")
         says(with_coat(COAT, "coat.grip(\"hand\", { at: [0.5, 1], by: bea })")?, "a garment is held at a place that its file names")
         let held = with_coat(COAT, "coat.grip(\"hand\", { at: \"collar\", by: bea }); coat.grip(\"other\", { at: [0, 1, 0], by: player }); bot.wait(0.1); expect(coat.grips[\"hand\"]?.holds === true && coat.grips[\"other\"]?.holds === true, \"held\"); bea.wear([coat]); expect(!coat.grips[\"hand\"], \"on her\")")?

@@ -266,7 +266,8 @@ priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, cha
 }
 
 /// The mark at the start of what `People.save` returns, for this way to write people down.
-priv const PEOPLE_MARK: u32 = 0x33706c70
+priv const PEOPLE_MARK: u32 = 0x34706c70
+priv const BEFORE_REACH: u32 = 0x33706c70
 
 /// What the saved people have to share with those of the scene.
 priv fn People.size(p: People) -> [u64; 5] { [p.all.len(), p.cast.kinds.len(), p.cast.moves.len(), p.seats.len(), p.placed.len()] }
@@ -280,7 +281,7 @@ pub fn People.save(mut p: People) -> Vec<u8> {
         let x = n
         t.long(mut x)
     }
-    p.keep(mut t)
+    p.keep(mut t, mark)
     t.bytes()
 }
 
@@ -289,7 +290,7 @@ pub fn People.fits(p: People, saved: [u8]) -> bool {
     let t = ichor.scene.Tape.of(saved)
     let mark: u32 = 0
     t.number(mut mark)
-    let same = mark == PEOPLE_MARK
+    let same = mark == PEOPLE_MARK || mark == BEFORE_REACH
     for n in p.size() {
         let x: u64 = 0
         t.long(mut x)
@@ -310,16 +311,17 @@ pub fn People.load(mut p: People, saved: [u8]) -> bool {
         let x: u64 = 0
         t.long(mut x)
     }
-    p.keep(mut t)
+    p.keep(mut t, mark)
     if t.torn { p.restart() }
     !t.torn
 }
 
 /// Hands all that changes over time to the tape.
-priv fn People.keep(mut p: People, mut t: ichor.scene.Tape) {
+priv fn People.keep(mut p: People, mut t: ichor.scene.Tape, mark: u32) {
     let all = p.all.len()
     for i in 0..all {
         p.all[i].keep(mut t, p.cast)
+        if mark == PEOPLE_MARK { p.all[i].keep_reach(mut t) }
         t.maybe_number(mut p.walkers[i])
     }
     for k in 0..p.crowds.len() { p.crowds[k].keep(mut t) }

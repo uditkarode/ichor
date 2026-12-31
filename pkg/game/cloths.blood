@@ -81,7 +81,7 @@ pub struct Cloth {
 /// `host.hold` with a part of their body, or the point `at`. Without any of these it stays where it is. `holds` tells that it had hold of the cloth already
 /// when this was said, as in a saved game.
 @derive(std.Json) pub struct ClothGrip {
-    pub id: u64, pub cloth: u64, pub part: Vec<f64> = [], pub place: str = "", pub holds: bool = false, pub near: Vec<f64> = [], pub strength: Option<f64> = .None, pub nearer: f64 = 0.0
+    pub id: u64, pub cloth: u64, pub part: Vec<f64> = [], pub place: str = "", pub holds: bool = false, pub near: Vec<f64> = [], pub strength: Option<f64> = .None, pub nearer: f64 = 0.0, pub reach: f64 = 0.0
     pub eye: Vec<f64> = [], pub way: Vec<f64> = [], pub thing: Option<u64> = .None, pub person: Option<u64> = .None, pub bone: str = "", pub shift: Vec<f64> = [], pub at: Vec<f64> = []
 }
 @derive(std.Json) priv struct Clutch { grips: Vec<ClothGrip> }

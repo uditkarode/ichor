@@ -195,6 +195,12 @@ priv fn Speech.keep(mut s: Speech, mut t: ichor.scene.Tape) {
     t.real(mut s.stress)
 }
 
+/// The grip targets come from the game again on the next step. Keep
+/// the blended corrections so the wrists continue where they left off.
+pub fn Actor.keep_reach(mut a: Actor, mut t: ichor.scene.Tape) {
+    for hand in 0..2 { t.vector(mut a.offsets[hand]) }
+}
+
 /// All that changes of someone over time. The rest, such as their own way to walk, comes from the seed of `Actor.new`.
 /// Whoever has left their seat has none afterwards.
 pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {

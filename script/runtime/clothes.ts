@@ -197,7 +197,7 @@ export function putOn(w: World, p: PersonState, list: readonly WearDef[], allowM
   for (const name of had) if (!has.includes(name)) w.comeOff(p, w.thing(name)!)
 }
 
-export interface ClothCue extends Pick<GripDef, "at" | "bone" | "shift" | "strength"> {
+export interface ClothCue extends Pick<GripDef, "at" | "bone" | "shift" | "strength" | "reach"> {
   time: number
   thing: string
   take_off?: true

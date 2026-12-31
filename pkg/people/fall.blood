@@ -32,8 +32,8 @@ pub fn Actor.part(a: Actor, c: Cast, name: str) -> Option<ichor.scene.Place> {
     let i = match name { "head" => b.head, "chest" => b.spine2, "hips" => b.pelvis, "right_foot" => b.legs[1][2], "left_foot" => b.legs[0][2], _ => b.arms[if name == "left_hand" { 0 } else { 1 }][2] }
     let all = a.worn.bones(k.skeleton)
     if name.ends_with("_hand") {
-        let finger = b.fingers[if name == "left_hand" { 0 } else { 1 }][1][1]
-        if finger != 0 { return .Some(ichor.scene.Place { at: all[finger].at, turn: all[i].turn }) }
+        let grip = b.grip_bone(if name == "left_hand" { 0 } else { 1 })
+        return .Some(ichor.scene.Place { at: all[grip].at, turn: all[i].turn })
     }
     .Some(all[i])
 }

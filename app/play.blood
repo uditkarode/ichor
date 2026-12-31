@@ -499,7 +499,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
                 falls = .Some(level.normalize_or_zero().scale(std.f32.clamp(level.length(), FALLS, FLUNG)))
             } } }
         }
-        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, placed: p.placed, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), left: s.left_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0, aim: s.aim_of(who) }
+        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, placed: p.placed, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), reaches: s.hand_targets(who), load: s.load_of(who), left: s.left_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0, aim: s.aim_of(who) }
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS || (p.doing == ichor.game.RIDES && p.seat > 0.0) { .Some(p.seat) } else { .None }, falls)?
     }
     for x in news.wears { s.plays[0].closet.wear(x.0, x.1) }

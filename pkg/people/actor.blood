@@ -27,6 +27,7 @@ namespace ichor.people
     pub looks: Option<math.Vec3> = .None
     /// What they do beside all this, and what they have in their hands.
     pub act: Option<Act> = .None
+    pub reaches: [Option<HandTarget>; 2] = [.None, .None]
     pub load: Option<Load> = .None
     /// What they have in their right hand that is made to be aimed, up or not.
     pub aim: Option<Aiming> = .None
@@ -46,6 +47,8 @@ namespace ichor.people
 pub struct Actor {
     pub kind: u64
     pub now: State
+    /// Corrections to the wrists while the hands reach for moving targets.
+    offsets: [math.Vec3; 2] = [math.Vec3.ZERO; 2]
     pub shown: bool = false
     pub seat: Option<ichor.scene.Seat> = .None
     pub clip: u64
@@ -363,7 +366,9 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         if a.now.doing == .Stand && a.now.speed == 0.0 && a.now.side == 0.0 && !a.now.aloft && !a.now.low && a.seat is .None
             && a.now.act is .None && a.now.stance is .None && a.now.aim is .None && a.now.load is .None && a.now.left is .None {
             a.eyes = a.origin().add(math.Vec3.Y.scale(k.high))
-            return a.show_pose(k.skeleton.initial.clone())
+            let poses = k.skeleton.initial.clone()
+            if a.reaching() { a.reach_for(k, mut poses, dt) }
+            return a.show_pose(move poses)
         }
         // Fade from the opening pose into the first clip.
         a.last = a.worn.poses.clone()
@@ -403,6 +408,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     a.look(c, f, shift, mut poses, eye, posed, dt)
     a.hold(c, mut poses, dt)
     a.use_hands(c, mut poses, dt)
+    if a.reaching() { a.reach_for(k, mut poses, dt) }
     if a.gets_up() {
         a.come_up(k, mut poses, dt)
         a.up += dt
@@ -613,12 +619,8 @@ priv fn Actor.stand(mut a: Actor, c: Cast, f: Frames, mut poses: Vec<ichor.scene
         on.y = std.f32.max(on.y, k.ball + (if going > 0.05 { a.raised[s] * going } else { 0.0 })) + g.floor.at + g.lift()
         whole = was.heel(on, whole.mul_vec3(way)).mul(whole)
         let leg = was.reach(on.add(whole.mul_vec3(way)), g.turned * 0.4, math.Vec3.Z)
-        let thigh_turn = math.Quat.from_rotation_arc(was.knee.sub(was.hip).normalize_or_zero(), leg.knee.sub(leg.hip).normalize_or_zero()).mul(f.turns[thigh])
-        let calf_turn = math.Quat.from_rotation_arc(was.ankle.sub(was.knee).normalize_or_zero(), leg.ankle.sub(leg.knee).normalize_or_zero()).mul(f.turns[calf])
-        let hip_turn = f.turns[k.skeleton.parents[thigh].to_u64()]
-        poses[thigh].turn = hip_turn.conjugate().mul(thigh_turn).normalize_or_identity()
-        poses[calf].turn = thigh_turn.conjugate().mul(calf_turn).normalize_or_identity()
-        poses[foot].turn = calf_turn.conjugate().mul(whole.mul(f.turns[foot])).normalize_or_identity()
+        let limb = Limb { upper: thigh, lower: calf, end: foot }
+        limb.apply(k, f, mut poses, was, leg, whole.mul(f.turns[foot]))
     }
     a.drop.at
 }
