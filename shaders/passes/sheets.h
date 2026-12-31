@@ -743,9 +743,11 @@ float3 speed_of(FRAME, uint i) { return F.nodes[i].v; }
 // How far apart the middles of two pieces of cloth lie when they touch, or the middle of one and the skin of a solid.
 float pair_thickness(FRAME, SheetPoint p, SheetPoint q, bool solid) { return max(0.5f * (solid ? p.thick : p.thick + q.thick), F.least_gap); }
 
-// In play a sheet meets itself at points. Start pushing just beyond a
-// triangle's altitude (1.5 corner radii) so folds cannot thread between points.
+// In play a sheet meets itself at points. Their search radii change
+// under tension. Cap the contact distance at the spacing on the bolt so
+// stretching the cloth cannot inflate the folds it is pulled through.
 float round_gap(SheetNode a, SheetNode b) { return 1.6f * min(a.size, b.size); }
+float rest_gap(SheetPoint p, SheetPoint q) { return min(p.spacing, q.spacing); }
 // nearest_pass sweeps both points. Keep the spare for a change of speed
 // inside their two radii so a fast corner cannot pair up a whole heap.
 float round_reach(SheetNode a, SheetNode b, float reach) { return min(round_gap(a, b) + reach, 2.0f * min(a.size, b.size)); }
@@ -1137,7 +1139,7 @@ KERNEL_LINE(sheet_sift) {
     float thick = pair_thickness(F, p, q, solid), reach = thick + spare_of(two.a), far_ = nearest_pass(to, against, soon);
     if (solid && in_hand(F, i)) reach += F.hand_speed * F.find_seconds;
     if (push.a != 0u && !solid && p.owner == q.owner) {
-        if (looks && far_ < sq(round_reach(me, o, reach))) pick(F, PICK_CORNERS, two.a, other | PICK_TIP);
+        if (looks && far_ < sq(min(round_reach(me, o, reach), rest_gap(p, q) + reach))) pick(F, PICK_CORNERS, two.a, other | PICK_TIP);
         return;
     }
     float over_it = nearest_across(dot(to, its_n), dot(against, its_n), soon) - its_slab, over_me = nearest_across(dot(to, my_n), dot(against, my_n), soon) - my_slab;
@@ -1287,7 +1289,7 @@ KERNEL_LINE(sheet_corners) {
         spare += F.hand_speed * F.find_seconds;
     }
     if (!solid && (two.b & PICK_TIP) != 0u) {
-        add_find(F, i, PAIR_ROUND | PAIR_POINT, other, i, i, length(to) - round_gap(me, o));
+        add_find(F, i, PAIR_ROUND | PAIR_POINT, other, i, i, length(to) - max(thick, min(round_gap(me, o), rest_gap(p, q))));
         return;
     }
     float near_ = 1e9f, high = 0.0f;
@@ -1731,7 +1733,7 @@ KERNEL_LINE(sheet_touch) {
         m.shares = packed_float3(float3(t.a < F.cloth_points ? near_.shares.y : 0.0f, t.b < F.cloth_points ? near_.shares.z : 0.0f, t.c < F.cloth_points ? near_.shares.w : 0.0f));
         m.thick = pair_thickness(F, p, q, solid);
         if (solid && (t.what & PAIR_KIND) == PAIR_POINT && in_hand(F, i)) m.thick += F.hand_speed * turn;
-        if ((t.what & PAIR_ROUND) != 0u) m.thick = max(m.thick, round_gap(F.nodes[i], F.nodes[partner]));
+        if ((t.what & PAIR_ROUND) != 0u) m.thick = max(m.thick, min(round_gap(F.nodes[i], F.nodes[partner]), rest_gap(p, q)));
         m.n = packed_float3(near_.n);
         m.grip = solid ? mix(p.slides, p.grips, F.solids[q.owner].rough) : 0.5f * (p.grips + q.grips);
         m.what = t.what | (k << 8);

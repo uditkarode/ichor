@@ -21,6 +21,7 @@ struct SheetPoint {
     uint more;
     float loss, air, slope, hard, hard_both, hard_shear, yields_weft, yields_warp, gives, eases;
     uint ties;
+    float spacing;
 };
 #define SHEET_MIXED 0xffffu
 #define NO_POINT 0xffffffffu

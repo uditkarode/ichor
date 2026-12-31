@@ -26,7 +26,7 @@ priv const GIVES_LEAST: f32 = 0.25
 /// Times the area of an equilateral triangle this is so many times the bending stiffness, whatever the size.
 priv const BUCKLES: f32 = 4.2736
 
-pub const POINT_WORDS: u64 = 20
+pub const POINT_WORDS: u64 = 21
 /// So many neighbours go around a point in one ring, and with each of them the stiffness of the triangle up to the next one.
 pub const RING: u64 = 8
 pub const STIFF_WORDS: u64 = 4
@@ -600,6 +600,9 @@ priv fn Layout.put(mut l: Layout, around: [Around], order: [u32], owner: u32, pl
         l.points.push(l.put_rings(a, order, first, i.to_u32()))
         for v in [common.loss, a.air * share, common.slope, common.hard, common.hard_both, common.hard_shear, common.yields.x, common.yields.y, common.gives, common.eases] { l.points.push(v.to_bits()) }
         l.points.push(count_from(l.ties.len(), a.ties.len()))
+        // The spacing of a square grid with the same mean triangle area.
+        let spacing = std.f32.sqrt(2.0 * a.area / std.num.max(a.fans.len(), 1).to_f32())
+        l.points.push(spacing.to_bits())
         for t in a.ties { l.ties.push(t) }
         for b in a.bends {
             l.bends.push(first + order[b.0.to_u64()])
@@ -882,6 +885,17 @@ test "a step carries the stiffness that is left" {
     // Large triangles of the same cloth keep all of it.
     let coarse = grid(1.0, 1.0, 0.1, 0)
     assert carried(coarse.triangles[0].slopes(), f, limit).share == 1.0
+}
+
+test "contact spacing follows the bolt when the sheet stretches" {
+    let sheet = grid(0.05, 0.05, 0.05, 0)
+    for p in mut sheet.points { p.x *= 1.8 }
+    let cloth = Cloth { sheets: [move sheet], fabrics: [Fabric {}] }
+    let l = cloth.layout(1.0 / 7200.0)
+    assert l.points.len() == l.cloth_points.to_u64() * POINT_WORDS
+    for i in 0..l.cloth_points.to_u64() {
+        assert (f32.from_bits(l.points[i * POINT_WORDS + 20]) - 0.05).abs() < 1.0e-6
+    }
 }
 
 test "points weigh what the cloth weighs, and those of solids nothing" {
