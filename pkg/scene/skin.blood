@@ -1,0 +1,127 @@
+/// Fit the closed surface for cloth to the skin that is drawn.
+namespace ichor.scene
+
+/// The maximum distance in meters over which skin can affect a contact point.
+priv const SKIN_REACH: f32 = 0.03
+
+/// Keep the four strongest joints of a point on the skin, blending back to the
+/// solid's own weights at the edges of the visible mesh.
+priv fn RigSolid.follow_skin(mut r: RigSolid, i: u64, skin: RigSolid, t: [u32; 3], u: f32, v: f32, blend: f32) {
+    let shares: Vec<(u32, f32)> = []
+    for (joints, weights, part) in [
+        (r.joints[i], r.weights[i], 1.0 - blend)
+        (skin.joints[t[0].to_u64()], skin.weights[t[0].to_u64()], blend * (1.0 - u - v))
+        (skin.joints[t[1].to_u64()], skin.weights[t[1].to_u64()], blend * u)
+        (skin.joints[t[2].to_u64()], skin.weights[t[2].to_u64()], blend * v)
+    ] {
+        for shift in [0u32, 8, 16, 24] {
+            let w = ((weights >> shift) & 255).to_f32() * part
+            if w <= 0.0 { continue }
+            let j = (joints >> shift) & 255
+            let found = false
+            for x in mut shares { if x.0 == j { x.1 += w; found = true; break } }
+            if !found { shares.push((j, w)) }
+        }
+    }
+    if shares.len() == 0 { return }
+    shares.sort_by { a, b => if a.1 > b.1 { Ordering.Less } else if a.1 < b.1 { Ordering.Greater } else { Ordering.Equal } }
+    let count = std.num.min(shares.len(), 4)
+    let sum = 0.0f32
+    for k in 0..count { sum += shares[k].1 }
+    // Give the largest share the remainder after rounding the others.
+    let (joints, weights, left) = (shares[0].0, 0u32, 255u32)
+    for k in 1..count {
+        let byte = std.f32.round(255.0 * shares[k].1 / sum).to_u32()
+        joints |= shares[k].0 << (8 * k).to_u32()
+        weights |= byte << (8 * k).to_u32()
+        left -= byte
+    }
+    r.joints[i] = joints
+    r.weights[i] = weights | left
+}
+
+/// The skin can be open under clothes. Keep the solid closed and move its points
+/// only outwards, along their normals. Match skin weights in the bind pose so
+/// the same contact surface follows the visible joints in every subsequent pose.
+pub fn RigSolid.fit_skin(mut r: RigSolid, s: Scene, parts: [RigPart]) {
+    let skin = RigSolid { points: [], triangles: [], joints: [], weights: [] }
+    for part in parts {
+        let mesh = s.meshes[part.mesh.to_u64()]
+        let m = s.materials[mesh.material.to_u64()]
+        // Only a skin layer is entirely skin. A body or head layer can include clothes or hair.
+        if part.detail != 0 || m.head || m.flags & (MATERIAL_PERSON | MATERIAL_WORN) != MATERIAL_PERSON { continue }
+        let first = skin.points.len().to_u32()
+        for i in 0..mesh.vertices.to_u64() { skin.points.push(s.position(mesh.first_vertex.to_u64() + i)) }
+        skin.joints.append_copy(part.joints)
+        skin.weights.append_copy(part.weights)
+        for i in 0..mesh.triangles.to_u64() {
+            let at = mesh.first_index.to_u64() + 3 * i
+            skin.triangles.push([first + s.indices[at], first + s.indices[at + 1], first + s.indices[at + 2]])
+        }
+    }
+    if skin.triangles.len() == 0 { return }
+    let normals = std.Vec.filled(r.points.len(), math.Vec3.ZERO)
+    for t in r.triangles {
+        let a = r.points[t[0].to_u64()]
+        let face = r.points[t[1].to_u64()].sub(a).cross(r.points[t[2].to_u64()].sub(a))
+        for j in t { normals[j.to_u64()] = normals[j.to_u64()].add(face) }
+    }
+    let faces: Vec<math.Vec3> = Vec.with_capacity(skin.triangles.len())
+    for t in skin.triangles {
+        let a = skin.points[t[0].to_u64()]
+        faces.push(skin.points[t[1].to_u64()].sub(a).cross(skin.points[t[2].to_u64()].sub(a)).normalize_or_zero())
+    }
+    let grid = ichor.cloth.Grid.new(skin.points, skin.triangles, SKIN_REACH)
+    let reach = math.Vec3.splat(SKIN_REACH)
+    for i in 0..r.points.len() {
+        let (p, n) = (r.points[i], normals[i].normalize_or_zero())
+        let least = SKIN_REACH * SKIN_REACH
+        let hit: Option<([u32; 3], f32, f32, f32)> = .None
+        for j in grid.near(p.sub(reach), p.add(reach)) {
+            // The opposite side of a fold or another limb can be closer.
+            if faces[j.to_u64()].dot(n) < 0.5 { continue }
+            let t = skin.triangles[j.to_u64()]
+            let (a, b, c) = (skin.points[t[0].to_u64()], skin.points[t[1].to_u64()], skin.points[t[2].to_u64()])
+            let (u, v) = ichor.cloth.nearest_on(a, b, c, p)
+            let d = a.sub(p).add(b.sub(a).scale(u)).add(c.sub(a).scale(v))
+            let near = d.dot(d)
+            if near >= least { continue }
+            least = near
+            hit = .Some((t, u, v, d.dot(n)))
+        }
+        let .Some((t, u, v, height)) = hit else { continue }
+        let blend = smooth(SKIN_REACH, 0.5 * SKIN_REACH, std.f32.sqrt(least))
+        r.points[i] = p.add(n.scale(std.f32.max(0.0, height) * blend))
+        r.follow_skin(i, skin, t, u, v, blend)
+    }
+}
+
+test "cloth contact follows an open patch of skin across a joint" {
+    let s = Scene.new()
+    let skin = s.add_material("skin", Material { flags: MATERIAL_PERSON })
+    let cloth = s.add_material("cloth", Material { flags: MATERIAL_WORN })
+    let parts: Vec<RigPart> = []
+    // Only the last patch is near-detail skin facing the contact surface.
+    for (material, detail, height, back) in [(cloth, 0u32, 0.002f32, false), (skin, 1, 0.004, false), (skin, 0, 0.006, true), (skin, 0, 0.012, false)] {
+        let (first, at) = (s.vertex_count(), s.indices.len())
+        for p in [math.Vec3.new(-0.015, -0.015, height), math.Vec3.new(0.015, -0.015, height), math.Vec3.new(0.0, 0.015, height)] {
+            s.add_vertex(p, math.Vec3.Z, math.Vec3.X, 1.0, 0.0, 0.0)
+        }
+        s.indices.append_copy(if back { [0u32, 2, 1] } else { [0u32, 1, 2] })
+        parts.push(RigPart { mesh: s.add_mesh(first, at, material), detail, joints: [0, 0, 1], weights: [255, 255, 255] })
+    }
+    let body = RigSolid {
+        points: [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y], triangles: [[0, 1, 2]]
+        joints: [0, 0, 0], weights: [255, 255, 255]
+    }
+    body.fit_skin(s, parts)
+    assert (body.points[0].z - 0.012).abs() < 1.0e-6
+    // Half the first point's weight belongs to the moving bone. The other
+    // points are outside the skin patch and stay on the original solid.
+    let rig = Skeleton { inverse_bind: [math.Transform.IDENTITY, math.Transform.IDENTITY] }
+    let bones: Vec<u32> = []
+    rig.matrices([math.Transform.IDENTITY, math.Transform.from_translation(math.Vec3.Z.scale(0.02))], mut bones)
+    let posed = body.posed(bones, math.Transform.IDENTITY)
+    assert (posed[0].z - 0.022).abs() < 0.0001
+    assert posed[1] == math.Vec3.X && posed[2] == math.Vec3.Y
+}

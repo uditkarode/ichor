@@ -883,7 +883,12 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         for c in node.children { todo.push((c, world, index, below)) }
     }
     s.hear_objects(g, objects, places, chairs)
-    while (try solids.pop()).ok() is .Some(x) { for r in skins { if r.1 == x.0 { s.rigs[r.0].solid = .Some(x.1.clone()) } } }
+    while (try solids.pop()).ok() is .Some(x) { for r in skins {
+        if r.1 != x.0 { continue }
+        let solid = x.1.clone()
+        solid.fit_skin(s, s.rigs[r.0].parts)
+        s.rigs[r.0].solid = .Some(move solid)
+    } }
 }
 
 test "a matrix and its pose do the same" {
