@@ -5,9 +5,8 @@
   "eyes": 1.56756,
   "ball": 0.02326,
   "origin": [0, -0.014319, 0.005004],
-  "hide": ["Human.female_casualsuit02"],
   "materials": {
-    "Human.female_casualsuit02": {"layer": "cloth", "color_from_opacity": true},
+    "Human.female_casualsuit02": {"layer": "garment", "color_from_opacity": true},
     "Human.body": {"layer": "skin", "color_from_opacity": true, "alpha": "OPAQUE"},
     "Human.braid01": {"layer": "hair", "color_from_opacity": true},
     "Human.high-poly": {"layer": "eyes", "color_from_opacity": true, "roughness": 0.2},

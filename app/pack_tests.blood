@@ -262,7 +262,8 @@ test "a package has ready how all outfits lie that the game states, and no other
         let outfits: Vec<Vec<ichor.game.OutfitPart>> = [[part("plain_shirt", "")], [part("tube_skirt", "")], [part("tube_skirt", ""), part("plain_shirt", "coat")]]
         for k in 0u64..2 { filling.people[k].wardrobe = ichor.game.Wardrobe { garments: ["plain_shirt", "tube_skirt"], kinds: ["coat"], outfits: outfits.clone() } }
         let folders = ichor.game.Folders { engine: "/engine", game: "/game" }
-        let c = Closet.new(s, load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?, filling, [], folders, ["/people"])?
+        let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
+        let c = Closet.new(mut s, people, filling, [], folders, ["/people"])?
         // One that is left from before a garment or the game became another one.
         std.sys.Fs.make_dir_all("/game/out/drapes")?
         std.sys.Fs.write("/game/out/drapes/1.drape", std.bytes.of_str("x"))?

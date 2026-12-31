@@ -84,8 +84,13 @@ pub struct Fastening {
     pub flipped: bool = false
 }
 
+/// A cloth point in the bind pose and its four packed joint indices and weights.
+@derive(Copy) pub struct Binding { pub at: math.Vec3, pub joints: u32, pub weights: u32 }
+
 pub struct Sheet {
     pub name: str = ""
+    /// Optional targets from the figure, one per point. Only used while worn.
+    pub bindings: Vec<Binding> = []
     /// Where the points begin, in the world.
     pub points: Vec<math.Vec3> = []
     pub triangles: Vec<Triangle> = []

@@ -119,6 +119,7 @@ pub fn Sheet.fault(s: Sheet, fabrics: u64) -> Option<str> {
     let n = s.points.len()
     let who = if s.name == "" { "a sheet" } else { "the sheet ${s.name}" }
     if n == 0 || s.triangles.len() == 0 { return .Some("$who has no triangles") }
+    if s.bindings.len() > 0 && s.bindings.len() != n { return .Some("$who needs one binding per point") }
     for i in 0..n { if !s.points[i].is_finite() { return .Some("point $i of $who has no place") } }
     for i in 0..s.triangles.len() {
         let t = s.triangles[i]

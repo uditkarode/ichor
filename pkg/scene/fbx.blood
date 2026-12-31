@@ -156,7 +156,7 @@ priv fn with_materials(path: str, materials: Map<str, FigureMaterial>) -> Opened
     let o = read_fbx(path, rgba)?
     for (name, info) in materials.entries() {
         if !o.g.materials.any(|m| m.name == name) { fail BadFile { path: path.clone(), why: "no material $name in the FBX" } }
-        if !["skin", "body", "head", "hair", "strands", "eyes", "lashes", "mouth", "cloth", "thing"].any(|x| x == info.layer) {
+        if !["skin", "body", "head", "hair", "strands", "eyes", "lashes", "mouth", "cloth", "garment", "thing"].any(|x| x == info.layer) {
             fail BadFile { path: path.clone(), why: "unknown layer ${info.layer} for $name" }
         }
         if info.alpha is .Some(a) {
@@ -169,7 +169,7 @@ priv fn with_materials(path: str, materials: Map<str, FigureMaterial>) -> Opened
     for m in mut o.g.materials {
         let info = materials.lookup(m.name) ?? FigureMaterial {}
         let e = no_extras()
-        e.layer = info.layer.clone()
+        e.layer = if info.layer == "garment" { "cloth" } else { info.layer.clone() }
         if info.alpha is .Some(a) { m.alpha_mode = a.clone() }
         if info.two_sided is .Some(b) { m.two_sided = b }
         if info.cutoff is .Some(v) { m.cutoff = v }

@@ -18,6 +18,7 @@ const SKIRT = `{
 export const patternHelp = (): object => ({
   ok: true,
   about: "The file of a garment says which flat pieces of cloth it is cut out of and how they are sewn together, as patterns for tailors do. The engine cuts and sews them, fits them to the body of whoever wears them, and moves the cloth. assets/clothes/NAME/NAME.garment.json is such a file, and ichor check clothes FILE tells all that is wrong with it at once.",
+  mesh: "For clothing already fitted to a skinned FBX, use ichor check clothes NAME.fbx to list pieces. Mark its material with layer garment in figure.json. Give the garment ichor, title, source, license, order and fabric as usual and add mesh in place of the pattern. For example, `mesh: { material: \"Outfit\", pieces: [0], trim: [1] }` simulates piece 0 and carries piece 1 along as trim. Omit pieces to use all surfaces of the material except trim. The original geometry and textures follow the cloth. See script/new/BODIES.md.",
   units: "Places on a piece are in the units of the pattern, with y up: `units_in_meter` is 100 for centimeters. All other numbers are in meters, and angles in degrees.",
   garment: {
     weave_scale: "Spacing of the main fabric’s threads relative to the sample, from 0.25 to 4. A value of 0.5 doubles the thread count. The default is 1.",

@@ -21,7 +21,7 @@ test "clothes are on when a place opens, and come and go while the game goes on"
         let filling = guests(["Ann"])
         filling.people[0].wardrobe = ichor.game.Wardrobe { garments: ["plain_shirt", "tube_skirt"] }
         let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
-        let c = Closet.new(s, people, filling, [], ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
+        let c = Closet.new(mut s, people, filling, [], ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
         people.enter(mut s, false)
         let cloths: Vec<ichor.game.Cloth> = []
         c.hang(mut s, mut cloths)?
@@ -83,7 +83,7 @@ test "a garment that lies in the place is put on, goes on as it lies when it com
         let weave = ichor.game.Weave { name: "cloth of blouse", size: math.Vec2.ONE, upright: false, fabric: "jersey", color: math.Vec3.ONE, garment: "plain_shirt", figure: "Ann", own: true }
         let cloths: Vec<ichor.game.Cloth> = [ichor.game.Cloth.new(0, weave, math.Vec3.X.scale(2.0), math.Quat.IDENTITY)]
         let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
-        let c = Closet.new(s, people, filling, cloths, ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
+        let c = Closet.new(mut s, people, filling, cloths, ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
         people.enter(mut s, false)
         c.hang(mut s, mut cloths)?
         // Both are cut for her once, and she can be dressed in both.

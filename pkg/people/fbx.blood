@@ -128,20 +128,25 @@ priv fn Plane.inside(plane: Plane, p: math.Vec3) -> f32 {
 }
 
 /// Positions and offsets use the same coordinate frame as the contact segments.
+priv fn Casting.placed(c: Casting, name: str, at: math.Vec3) -> math.Vec3 {
+    let source = at.sub(xyz(c.origin))
+    let p = source
+    for x in c.offsets {
+        if x.material != name { continue }
+        let weight = 1.0f32
+        for plane in x.planes { weight *= plane.inside(source) }
+        p = p.add(xyz(x.by).scale(weight))
+    }
+    p
+}
+
 priv fn Casting.place(c: Casting, mut scene: ichor.scene.Scene, mesh: u32) {
     let m = scene.meshes[mesh.to_u64()]
     let name = scene.material_names[m.material.to_u64()].clone()
     let (lo, hi) = (math.Vec3.splat(std.f32.MAX), math.Vec3.splat(-std.f32.MAX))
     for i in 0..m.vertices.to_u64() {
         let v = m.first_vertex.to_u64() + i
-        let source = scene.position(v).sub(xyz(c.origin))
-        let p = source
-        for x in c.offsets {
-            if x.material != name { continue }
-            let weight = 1.0f32
-            for plane in x.planes { weight *= plane.inside(source) }
-            p = p.add(xyz(x.by).scale(weight))
-        }
+        let p = c.placed(name, scene.position(v))
         for k in 0..3u64 { scene.positions[v*3+k] = [p.x, p.y, p.z][k].to_bits() }
         lo = lo.min(p)
         hi = hi.max(p)
@@ -167,6 +172,7 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
     for b in c.bones { names.insert(b.node.clone(), b.role.clone()) }
     let joints: Map<str, math.Vec3> = Map.new()
     let visible: Vec<ichor.scene.RigPart> = []
+    let clothing: Vec<ichor.scene.GarmentMesh> = []
     for r in parts {
         let world = r.skeleton.places(r.skeleton.rest)
         let slot: Vec<u32> = []
@@ -182,7 +188,6 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
             joints.insert(name.clone(), p)
         }
         for p in r.parts {
-            c.place(mut s, p.mesh)
             let mapped: Vec<u32> = []
             for i in 0..p.joints.len() {
                 let w: u32 = 0
@@ -196,7 +201,19 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
                 }
                 mapped.push(w)
             }
-            visible.push(ichor.scene.RigPart { mesh: p.mesh, detail: 0, joints: move mapped, weights: p.weights.clone() })
+            let part = ichor.scene.RigPart { mesh: p.mesh, detail: 0, joints: move mapped, weights: p.weights.clone() }
+            let name = s.material_names[s.meshes[p.mesh.to_u64()].material.to_u64()]
+            if c.materials.get_view(name) is .Some(m) && m.layer == "garment" {
+                // Number surfaces in source coordinates, just as check clothes does.
+                let pieces = s.garment_meshes(part)
+                for piece in mut pieces {
+                    for point in mut piece.shape.points { point = c.placed(name, point) }
+                }
+                clothing.append_move(move pieces)
+            } else {
+                c.place(mut s, p.mesh)
+                visible.push(move part)
+            }
         }
     }
     for (node, _) in c.weights.entries() {
@@ -209,7 +226,7 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
     for patch in c.patches { patch.draw(mut s, mut visible, limbs, solid, path)? }
     solid.fit_skin(s, visible)
     bones.person = .Some(person)
-    s.rigs.push(ichor.scene.Rig { name: path.clone(), skeleton: bones, parts: move visible, solid: .Some(move solid) })
+    s.rigs.push(ichor.scene.Rig { name: path.clone(), skeleton: bones, parts: move visible, clothing: move clothing, solid: .Some(move solid) })
 }
 
 /// Retarget the library's local rotations to the pivots and frames given by the profile.

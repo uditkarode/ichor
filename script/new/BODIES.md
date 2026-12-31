@@ -13,6 +13,23 @@ When you load the FBX as a static model, Ichor reads only `materials` from the a
 
 The second command copies the FBX, the profile and the pictures it uses into `assets/figures/visitor/` in the game. You can also put them there yourself, with the model named `visitor.fbx`. Use `figure: "visitor"` and the same `wear` list as for other figures.
 
+### Wearing clothes from the FBX
+
+Run `ichor check clothes visitor.fbx` to list the connected surfaces of each skinned material. Each material's piece numbers start at zero. The bounds are in meters. The command reads the FBX without changing it or requiring a profile.
+
+Set the clothing material's `layer` to `"garment"` in `figure.json` and leave it out of `hide`. This reserves its geometry for the wardrobe. Static models still show all the original clothes. Use a separate material for skin. A shirt painted on skin has no independent surface to simulate.
+
+For example, put this file in `assets/clothes/tee/tee.garment.json` and add `"tee"` to the figure's `wear` list. Use the material name and piece numbers reported for your model.
+
+    {
+      "ichor": "garment 1", "title": "T-shirt", "source": "Example", "license": "CC0",
+      "order": 20, "fabric": "jersey", "mesh": { "material": "Outfit", "pieces": [2] }
+    }
+
+Omit `pieces` to use the whole material. List attached details such as buttons in `mesh.trim`, for example `"trim": [1]`. They follow the fabric without adding simulation points. Each piece can belong to only one of the two lists. Use a separate garment file for each item in a shared material. See the [shirt](../../games/wardrobe_alley/assets/clothes/fbx_jersey/fbx_jersey.garment.json) and [shorts](../../games/wardrobe_alley/assets/clothes/fbx_shorts/fbx_shorts.garment.json).
+
+The engine keeps the original triangles, UVs and textures for drawing and builds a lighter cloth surface for motion and contact. A mesh garment uses the fit of its source figure. Use a sewing pattern for clothing that needs to resize to different bodies.
+
 ### Writing figure.json
 
 See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.json) for a complete profile. Use the names in the FBX exactly. The reader converts the file's axes and units to meters with +Y up. The person should face +Z in the bind pose.
@@ -25,7 +42,7 @@ See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.
 These fields are optional.
 
 - Set `start_in_bind` to `true` to show the original FBX pose until the first movement or action. Normal animation continues from then on.
-- `hide` lists nodes to leave out, such as the original outfit. In `materials`, each key is a material name. Its `layer` can be `skin`, `body`, `head`, `hair`, `strands`, `eyes`, `lashes`, `mouth`, `cloth` or `thing`. Set `color_from_opacity` to true if the exporter connected its RGBA picture to opacity alone. You can also set `two_sided`, `alpha` (`OPAQUE`, `MASK` or `BLEND`), `cutoff` and `roughness`.
+- `hide` lists nodes to leave out, such as the original outfit. In `materials`, each key is a material name. Its `layer` can be `skin`, `body`, `head`, `hair`, `strands`, `eyes`, `lashes`, `mouth`, `cloth`, `garment` or `thing`. Set `color_from_opacity` to true if the exporter connected its RGBA picture to opacity alone. You can also set `two_sided`, `alpha` (`OPAQUE`, `MASK` or `BLEND`), `cutoff` and `roughness`.
 - `hems` lists garments whose opening spans both legs. Give the `garment` name and the `hip` and `knee` contact points on the positive X side in the fitting pose. The other side mirrors them. `front` gives the last three control values of a cubic curve for extra room down the front, starting at zero at the hips and ending at the knee. These distances are in meters at full stride. They scale with how far the leading knee advances from the fitting pose, as a fraction of the hip-to-knee length.
 - `offsets` displaces vertices of a `material` by a vector `by`. `patches` fills gaps left by hidden clothing using a named `material` on the contact surface. Its `inset` moves the patch inward, with extra depth `border` at the edges. Each of `u` and `v` gives three coefficients to multiply by x, y, z and a fourth to add to the sum.
 - Both use `planes` to select a region. For each plane, the dot product of the position and `normal` must be at most `limit`. An optional `fade` softens the boundary on the inside.

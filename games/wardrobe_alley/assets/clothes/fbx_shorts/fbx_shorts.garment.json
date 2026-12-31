@@ -1,0 +1,9 @@
+{
+  "ichor": "garment 1",
+  "title": "Shorts from the figure",
+  "source": "Ichor",
+  "license": "MIT",
+  "order": 10,
+  "fabric": "denim",
+  "mesh": { "material": "Human.female_casualsuit02", "pieces": [0], "trim": [1] }
+}

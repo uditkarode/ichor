@@ -38,6 +38,7 @@ struct Hanging { meshes: Vec<u32>, dyed: Vec<(u32, ichor.scene.Material)>, sheet
 
 priv fn material_of(stuff: ichor.clothes.Stuff, atlas: ichor.clothes.Atlas, t: Trims) -> ichor.scene.Material {
     match stuff {
+        .Figure { look } => look
         .Cloth { fabric, dye, weave_scale, .. } => ichor.scene.Material {
             threads: .Bolt { wide: atlas.size.x / weave_scale, high: atlas.size.y / weave_scale },
             ..ichor.scene.cloth_material(ichor.scene.fabric_number(fabric), dye)
@@ -66,11 +67,13 @@ fn add_garment(mut s: ichor.scene.Scene, t: Trims, d: ichor.clothes.Details, she
         if p.stuff is .Cloth { .. } { if worn is .Some(picture) { look = ichor.scene.Material { base: math.Vec3.ONE, base_texture: picture, ..look } } }
         let material = s.add_material_like("$name ${out.meshes.len()}", look, "fabric")
         if p.stuff is .Cloth { own, .. } { if !own && worn is .None { out.dyed.push((material, look)) } }
+        if p.stuff is .Figure { .. } { out.dyed.push((material, look)) }
         out.sheet.wraps = p.wraps.clone()
         let (first_vertex, first_index) = (s.vertex_count(), s.indices.len())
         let places = out.sheet.hung()
         for i in 0..places.len() {
             let uv = match p.stuff {
+                .Figure { .. } => p.uv[i]
                 .Cloth { .. } => math.Vec2.new(p.uv[i].x / d.atlas.size.x, 1.0 - p.uv[i].y / d.atlas.size.y)
                 .Thread { .. } => math.Vec2.new(p.uv[i].x * 2.0, p.uv[i].y / ichor.clothes.TURNS.to_f32())
                 .Metal { .. } => p.uv[i].scale(1.0 / ichor.clothes.TARNISH).add(math.Vec2.splat(0.5))

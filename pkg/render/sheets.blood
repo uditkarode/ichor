@@ -81,6 +81,8 @@ priv const SHEET_WAKES: u32 = 1
 priv const SHEET_AWAY: u32 = 2
 priv const SHEET_FOLLOWS: u32 = 4
 priv const SHEET_WORN: u32 = 8
+priv const SHEET_FITTED: u32 = 16
+priv const SHEET_SLIDING: u32 = 32
 
 /// The steps, by the names of their shaders.
 priv const SHEET_KERNELS: [str; 44] = [
@@ -92,6 +94,7 @@ priv const SHEET_KERNELS: [str; 44] = [
 /// Where drawn vertices go: the buffers of the renderer, and for each sheet where it begins in `positions` and `vertices`, and in `positions_before`. Without
 /// them nothing is drawn.
 pub struct SheetOut {
+    pub bones: ichor.gpu.Buffer = ichor.gpu.Buffer {}
     pub positions: ichor.gpu.Buffer = ichor.gpu.Buffer {}
     pub positions_before: ichor.gpu.Buffer = ichor.gpu.Buffer {}
     pub vertices: ichor.gpu.Buffer = ichor.gpu.Buffer {}
@@ -112,6 +115,8 @@ pub struct SheetOut {
 
 /// A sheet, and what the graphics card told about it a few frames ago.
 struct Lying {
+    /// First of the skinning targets, or none for a sheet cut from a pattern.
+    binding: Option<u32> = .None
     name: str
     first: u32, count: u32, bundles: u32, windy: f32, wearer: u32, order: u32
     first_wrap: u32, wraps: u32
@@ -128,6 +133,8 @@ struct Lying {
     /// The solid that it follows, and whether it has just begun.
     follows: Option<u32> = .None
     worn: bool = false
+    /// Keep normal contact as the fabric slips off, with no pull toward the body.
+    sliding: bool = false
     tight: bool = false
     skirt: f32 = 0.0
     hip: math.Vec3 = math.Vec3.ZERO
@@ -141,7 +148,7 @@ struct Lying {
     anew: bool = true
 }
 
-struct Standing { solid: ichor.cloth.Solid, before: math.Transform, first: u32, points: u32, bends: bool, size: f32, fresh: bool = true }
+struct Standing { solid: ichor.cloth.Solid, before: math.Transform, first: u32, points: u32, bends: bool, size: f32, fresh: bool = true, poses: Option<(u32, u32)> = .None }
 
 struct Nail { sheet: u32, point: u32, grip: u32, now: math.Vec3, before: math.Vec3, news: u32 = 2 }
 
@@ -267,6 +274,8 @@ priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_
     for (kind, name) in lists { b.buffer(kind, name, all_.lookup(name) ?? ichor.gpu.Buffer {}) }
     b.buffer("packed_float3", "solid_shapes", all_.lookup("solid_shapes") ?? ichor.gpu.Buffer {})
     b.buffer("SolidPoint", "solid_points", solid_points)
+    b.buffer("SolidRest", "bindings", all_.lookup("bindings") ?? ichor.gpu.Buffer {})
+    b.buffer("Placement", "bones", out.bones)
     b.buffer("packed_float3", "positions", out.positions)
     b.buffer("packed_float3", "positions_before", out.positions_before)
     b.directions(out.vertices, out.coordinates)
@@ -380,6 +389,7 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
     let (bundles, bundle_of) = bundles_of(l.members, cloth_bundles, n)
 
     let wraps: Vec<u32> = []
+    let bindings: Vec<u32> = []
     let button_words: Vec<u32> = []
     let sheets: Vec<Lying> = []
     let nails: Vec<Nail> = []
@@ -393,8 +403,20 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
             low = low.min(p)
             high = high.max(p)
         }
+        let binding: Option<u32> = .None
+        if s.bindings.len() > 0 {
+            binding = .Some((bindings.len() / SOLID_REST_WORDS).to_u32())
+            let by_point = std.Vec.filled(s.bindings.len(), 0u64)
+            for k in 0..s.bindings.len() { by_point[(l.order[i][k] - l.sheets[i].0).to_u64()] = k }
+            for k in by_point {
+                let target = s.bindings[k]
+                push_vec(mut bindings, target.at)
+                bindings.push(target.joints)
+                bindings.push(target.weights)
+            }
+        }
         sheets.push(Lying {
-            name: s.name.clone()
+            name: s.name.clone(), binding
             first: l.sheets[i].0, count: l.sheets[i].1 - l.sheets[i].0, bundles: [b for b in bundles if b >> 24 > 0 && (b & 0xff_ffff) >= l.sheets[i].0 && (b & 0xff_ffff) < l.sheets[i].1].len().to_u32(), windy: s.windy, wearer: s.wearer, order: s.order
             first_wrap, wraps: (wraps.len() / WRAP_WORDS).to_u32() - first_wrap
             anchor: anchor_near(low.add(high).scale(0.5)), low, high
@@ -426,6 +448,7 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
     buffers.insert("bundle_of", upload_some(dev, bundle_of)?)
     buffers.insert("wraps", upload_some(dev, wraps)?)
     buffers.insert("buttons", upload_some(dev, button_words)?)
+    buffers.insert("bindings", upload_some(dev, bindings)?)
     let shapes: Vec<u32> = []
     for i in n..all_ { push_vec(mut shapes, l.places[i]) }
     buffers.insert("solid_shapes", upload_some(dev, shapes)?)
@@ -528,6 +551,9 @@ pub fn Sheets.free(s: Sheets, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
 }
 
 fn Sheets.buffer(s: Sheets, name: str) -> ichor.gpu.Buffer { s.buffers.lookup(name) ?? ichor.gpu.Buffer {} }
+
+/// Bone ranges already uploaded for this solid in the current frame.
+fn Sheets.pose_solid(mut s: Sheets, solid: u32, now: u32, before: u32) { s.solids[solid.to_u64()].poses = .Some((now, before)) }
 
 /// The first point of a solid mesh in `solid_points`. Those of a mesh that bends follow it in the order that they have in the mesh.
 pub fn Sheets.first_point(s: Sheets, solid: u32) -> u32 { s.solids[solid.to_u64()].first }
@@ -714,11 +740,13 @@ pub fn Sheets.put_away(mut s: Sheets, sheet: u32, away: bool) {
 /// Has each point of a sheet keep its place over the nearest triangle of a solid mesh from the coming step on, without being solved, or go on from where it is. What
 /// touches the sheet does not move it for so long.
 pub fn Sheets.follow(mut s: Sheets, sheet: u32, solid: u32, yes: bool) {
-    s.sheets[sheet.to_u64()].follows = if yes && s.solids[solid.to_u64()].points > 0 { .Some(solid) } else { .None }
+    let i = sheet.to_u64()
+    s.sheets[i].sliding = !yes && s.sheets[i].worn && !s.sheets[i].away && !s.sheets[i].begins
+    s.sheets[i].follows = if (yes || s.sheets[i].sliding) && s.solids[solid.to_u64()].points > 0 { .Some(solid) } else { .None }
     s.layers_changed = true
-    s.sheets[sheet.to_u64()].worn = false
-    s.sheets[sheet.to_u64()].begins = yes
-    s.rise(sheet.to_u64())
+    s.sheets[i].worn = false
+    s.sheets[i].begins = yes
+    s.rise(i)
 }
 
 /// Bind in the fitted pose. Changing how far away the wearer is never changes the binding.
@@ -730,9 +758,16 @@ pub fn Sheets.wear(mut s: Sheets, sheet: u32, solid: u32, tight: bool) {
     s.rise(i)
 }
 
+priv fn Sheets.separated(mut s: Sheets, i: u64) {
+    s.sheets[i].sliding = false
+    s.sheets[i].follows = .None
+    s.set_order(i.to_u32(), 0, 0)
+}
+
 /// Puts the points of a sheet somewhere, at rest, in the order of `Sheet.points`.
 pub fn Sheets.put(mut s: Sheets, sheet: u32, points: [math.Vec3]) needs { ichor.gpu.Gpu } {
     let i = sheet.to_u64()
+    if s.sheets[i].sliding { s.separated(i) }
     if s.sheets[i].worn { s.sheets[i].begins = true }
     let there = std.Vec.filled(points.len(), math.Vec3.ZERO)
     let (low, high) = (points[0], points[0])
@@ -833,6 +868,12 @@ priv fn Sheets.rouse(mut s: Sheets) {
     }
     for h in s.holders { if h.state == .Begins || (h.state == .Goes && h.before != h.grip.place) { s.stir_all() } }
     for a in 0..s.sheets.len() {
+        if s.sheets[a].sliding {
+            if s.sheets[a].follows is .Some(k) {
+                let b: view Standing = s.solids[k.to_u64()]
+                if !b.solid.there || !near_box(s.sheets[a].low, s.sheets[a].high, b.solid.place.translation, b.size) { s.separated(a) }
+            }
+        }
         if s.sheets[a].still || s.sheets[a].away { continue }
         for b in 0..s.sheets.len() {
             let (low, high) = (s.sheets[b].low.sub(math.Vec3.splat(0.02)), s.sheets[b].high.add(math.Vec3.splat(0.02)))
@@ -1100,8 +1141,8 @@ priv fn Sheets.told_to_card(s: Sheets) -> Vec<u32> {
         push_anchor(mut w, l.anchor)
         push_anchor(mut w, if l.jump is .Some(j) { j.1 } else { l.anchor })
         w.push(l.windy.to_bits())
-        let following = if l.worn { SHEET_WORN | ((l.follows ?? 0) << 8) } else if l.follows is .Some { SHEET_FOLLOWS } else { 0 }
-        w.push((if l.wakes { SHEET_WAKES } else { 0 }) | (if l.away { SHEET_AWAY } else { 0 }) | following)
+        let following = if l.worn { SHEET_WORN | ((l.follows ?? 0) << 8) } else if l.sliding { SHEET_SLIDING } else if l.follows is .Some { SHEET_FOLLOWS } else { 0 }
+        w.push((if l.wakes { SHEET_WAKES } else { 0 }) | (if l.away { SHEET_AWAY } else { 0 }) | (if l.binding is .Some { SHEET_FITTED } else { 0 }) | following)
         for v in [l.wearer, l.order, l.first, l.count] { w.push(v) }
         push_place(mut w, if l.jump is .Some(j) { math.Transform { translation: j.0.transform_point3(j.1).sub(l.anchor), ..j.0 } } else { math.Transform {} })
         push_vec(mut w, l.goes)
@@ -1213,7 +1254,13 @@ priv fn Sheets.begin(mut s: Sheets, g: Going, asks: u32) needs { ichor.gpu.Gpu }
                 s.go(g, "sheet_cling", [l.first, s.side, b, l.skirt.to_bits()], l.count)
                 ichor.gpu.Gpu.shader_barrier(g.pass)
             }
-            if !l.away { s.go(g, "sheet_follow", [l.first, s.side, if l.worn { 1u32 } else { 0 }, if l.tight { 1u32 } else { 0 }], l.count) }
+            if !l.away {
+                let poses = s.solids[b.to_u64()].poses
+                let targets = if poses is .Some && l.binding is .Some(start) { start + 1 } else { 0 }
+                let (now, before) = poses ?? (0, 0)
+                let flags = s.side | (if l.tight { 2u32 } else { 0 }) | (targets << 2)
+                s.go(g, "sheet_follow", [l.first, flags, now, before], l.count)
+            }
             s.sheets[i].begins = false
         }
     }

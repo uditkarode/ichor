@@ -2,7 +2,7 @@
 namespace ichor.render
 
 /// Words of a point before it is bent: its place, four joints and their weights. See `SolidRest` in shaders/passes/figures.h.
-priv const SOLID_REST_WORDS: u64 = 5
+const SOLID_REST_WORDS: u64 = 5
 /// Words and bytes of a `SolidPoint` in shaders/core/sheets.h.
 priv const SOLID_POINT_WORDS: u64 = 6
 const SOLID_POINT_BYTES: u64 = 24
@@ -227,7 +227,8 @@ pub fn World.let_loose(mut w: World, figure: u64, sheets: [u32]) {
     for i in 0..w.bodies.all.len() {
         if w.bodies.all[i].figure != figure { continue }
         for n in sheets {
-            w.sheets[0].set_order(n, 0, 0)
+            // The garment still touches the other layers. Keep their order
+            // for contact while the person slides out of it.
             w.sheets[0].follow(n, w.bodies.all[i].solid, false)
             for (k, m) in w.sheet_movers { if k == n { w.movers[m].own = false } }
             w.show_sheet(n, true)
@@ -262,6 +263,7 @@ fn World.give_bodies(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, be
     if bent.len() == 0 { return }
     let copies = [ichor.gpu.BufferCopy { from_: w.bodies.points, from_at: b.first.to_u64() * SOLID_POINT_BYTES, to: w.sheets[0].solid_points, to_at: w.sheets[0].first_point(b.solid).to_u64() * SOLID_POINT_BYTES, size: b.points.to_u64() * SOLID_POINT_BYTES } for b in bent]
     for b in bent {
+        w.sheets[0].pose_solid(b.solid, b.pose, b.before)
         if b.put { w.sheets[0].put_solid(b.solid, b.at) }
         else { w.sheets[0].move_solid(b.solid, b.at) }
     }

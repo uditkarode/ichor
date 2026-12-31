@@ -51,7 +51,11 @@ pub fn Skeleton.size(s: Skeleton) -> f32 { if s.fit is .Some(f) { f.size } else 
 /// A mesh with a skeleton, to make figures from. `joints` and `weights` hold four bytes for each vertex.
 ///
 /// Parts of detail 0 are for a figure that is near, and those of higher numbers for one farther away.
-pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart>, pub details: u32 = 1, pub solid: Option<RigSolid> = .None }
+pub struct Rig {
+    pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart>, pub details: u32 = 1, pub solid: Option<RigSolid> = .None
+    /// Clothing in the bind pose, separate from the parts that bend with the bones.
+    pub clothing: Vec<GarmentMesh> = []
+}
 /// The skin of a figure as one closed surface, for cloth to lie on. It is never drawn, and is the same at all levels of detail, so that cloth
 /// stays where it is when the figure is drawn with another one. `joints` and `weights` are as in a part.
 pub struct RigSolid { pub points: Vec<math.Vec3>, pub triangles: Vec<[u32; 3]>, pub joints: Vec<u32>, pub weights: Vec<u32> }

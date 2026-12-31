@@ -4,6 +4,8 @@ namespace ichor.clothes
 
 /// What a part of the drawn mesh is made of.
 pub enum Stuff {
+    /// A figure's original material, with its own texture coordinates.
+    Figure { look: ichor.scene.Material }
     /// `own` tells that the pieces keep this color when the garment is dyed.
     Cloth { fabric: str, dye: math.Vec3, own: bool, weave_scale: f32 = 1.0 }
     Thread { color: math.Vec3 }

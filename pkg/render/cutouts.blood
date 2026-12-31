@@ -244,11 +244,14 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
 fn Bake.add_proxies(mut bake: Bake, dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let pieces: Vec<Piece> = []
     let count = s.meshes.len()
+    // A drape has a fixed instance transform, but its vertices move every
+    // frame. A static stand-in would cast a shadow at its initial position.
+    let draped: Set<u32> = Set.new()
+    for d in s.drapes { draped.insert(s.instances[d.instance.to_u64()].mesh) }
     for m in 0..count {
         let mesh = s.meshes[m]
-        // Figures have no stand-ins.
         let bends = s.figures.len() > 0 && mesh.first_vertex >= s.first_bent
-        if bends || !has_holes(s.materials[mesh.material.to_u64()]) { continue }
+        if bends || !has_holes(s.materials[mesh.material.to_u64()]) || draped.contains(m.to_u32()) { continue }
         for t in 0..mesh.triangles.to_u64() {
             let at = mesh.first_index.to_u64() + t * 3
             pieces.push(Piece {

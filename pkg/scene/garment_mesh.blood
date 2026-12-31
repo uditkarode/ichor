@@ -1,0 +1,43 @@
+/// Parts of a figure that the wardrobe can put on as cloth.
+namespace ichor.scene
+
+/// A connected surface in the figure's bind pose. Keep the original indexed
+/// vertices here, including the distinct UVs and normals on either side of a seam.
+pub struct GarmentMesh {
+    pub material: str, pub look: Material, pub shape: RigSolid
+    pub attributes: Vec<u32>, pub source_bounds: math.Aabb
+}
+
+/// A material can cover more than one garment. Number the pieces in order of
+/// their first vertex in the source mesh, independent of the pose and textures.
+pub fn Scene.garment_meshes(s: Scene, part: RigPart) -> Vec<GarmentMesh> {
+    let m = s.meshes[part.mesh.to_u64()]
+    let positions = [s.position(m.first_vertex.to_u64() + i) for i in 0..m.vertices.to_u64()]
+    let pieces = s.pieces(m, positions)
+    let owner = std.Vec.filled(positions.len(), 0u64)
+    let local = std.Vec.filled(positions.len(), 0u32)
+    let out: Vec<GarmentMesh> = []
+    for k in 0..pieces.len() {
+        let shape = RigSolid { points: [], triangles: [], joints: [], weights: [] }
+        let attributes: Vec<u32> = []
+        for v in pieces[k].vertices {
+            let i = v.to_u64()
+            owner[i] = k
+            local[i] = shape.points.len().to_u32()
+            shape.points.push(positions[i])
+            shape.joints.push(part.joints[i])
+            shape.weights.push(part.weights[i])
+            let at = (m.first_vertex.to_u64() + i) * ATTRIBUTE_WORDS
+            for j in 0..ATTRIBUTE_WORDS { attributes.push(s.attributes[at + j]) }
+        }
+        out.push(GarmentMesh { material: s.material_names[m.material.to_u64()].clone(), look: s.materials[m.material.to_u64()],
+            shape: move shape, attributes: move attributes, source_bounds: math.Aabb.new(pieces[k].low, pieces[k].high) })
+    }
+    for i in 0..m.triangles.to_u64() {
+        let at = m.first_index.to_u64() + 3 * i
+        let (a, b, c) = (s.indices[at].to_u64(), s.indices[at + 1].to_u64(), s.indices[at + 2].to_u64())
+        out[owner[a]].shape.triangles.push([local[a], local[b], local[c]])
+    }
+    out.retain({ x => x.shape.triangles.len() > 0 })
+    out
+}

@@ -1,0 +1,9 @@
+{
+  "ichor": "garment 1",
+  "title": "Crew neck from the figure",
+  "source": "Ichor",
+  "license": "MIT",
+  "order": 20,
+  "fabric": "jersey",
+  "mesh": { "material": "Human.female_casualsuit02", "pieces": [2] }
+}

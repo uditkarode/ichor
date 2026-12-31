@@ -167,6 +167,21 @@ fn Near.find(n: Near, s: Sheet, p: math.Vec3, reach: f32) -> Option<Spot> {
     best
 }
 
+/// A single spatial index and smooth surface for all the pieces drawn on a fitted sheet.
+pub struct WrapMap { priv near: Near, priv smooth: Vec<math.Vec3> }
+
+pub fn WrapMap.new(s: Sheet) -> WrapMap { WrapMap { near: Near.new(s), smooth: s.normals() } }
+
+/// Keep the full offset from the simplified mesh, including at hems and trim
+/// that extend past a boundary. Extrapolating across a fold can invert it.
+pub fn WrapMap.bind(m: WrapMap, s: Sheet, at: math.Vec3, normal: math.Vec3, tangent: math.Vec3, flipped: bool, reach: f32) -> Option<Wrap> {
+    let .Some(spot) = m.near.find(s, at, reach) else { return .None }
+    let f = s.surface_at(m.smooth, spot)
+    let delta = f.into(at.sub(f.at))
+    .Some(Wrap { spot, beside: math.Vec2.new(delta.x, delta.y), out: delta.z,
+        normal: f.into(normal), tangent: f.into(tangent), flipped })
+}
+
 /// Hangs the vertices of a drawn mesh on the sheet as it is now, each on the triangle that is nearest to it. `flipped` says for which vertices the bitangent
 /// is on the other side. Fails with the number of a vertex that is farther than `reach` from the sheet.
 pub fn Sheet.wrap(mut s: Sheet, positions: [math.Vec3], normals: [math.Vec3], tangents: [math.Vec3], flipped: [bool], reach: f32) fails { TooFar } {

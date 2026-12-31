@@ -13,17 +13,30 @@ const DRAPES: str = "out/drapes"
 priv const LONGEST_DRAPE: u64 = 120_000_000_000
 
 /// What a figure has that garments are put on. A dummy read outside the scene keeps the names of its pictures for packing.
-struct Dummy { file: str, library: str, skeleton: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, pictures: Vec<str> = [] }
+struct Dummy {
+    file: str, library: str, skeleton: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, pictures: Vec<str> = []
+    /// Index in the scene for a wearer. The rig holds the source meshes once for all its copies.
+    rig: u64
+}
 
 priv fn dummy_in(path: str, library: str) -> Dummy needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+    let (dummy, _) = read_fitting(path, library)?
+    dummy
+}
+
+priv fn read_fitting(path: str, library: str) -> (Dummy, Vec<ichor.scene.GarmentMesh>) needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let s = ichor.scene.Scene.new()
     if ichor.scene.is_fbx(path) { ichor.people.add_fbx_person(mut s, path, library)? } else { s.add_gltf(path)? }
     if s.rigs.len() == 0 { fail Refused { why: "the figure in $path has no skeleton", example: "ichor help clothes" } }
-    let .Some(solid) = s.rigs[0].solid.clone() else { fail Refused { why: "the figure in $path has no solid for cloth to lie on", example: "ichor help clothes" } }
+    let dummy = dummy_on(s, 0, path, library)?
+    for t in s.textures { dummy.pictures.append_move(t.paths()) }
+    (move dummy, std.mem.replace(mut s.rigs[0].clothing, []))
+}
+
+priv fn dummy_on(s: ichor.scene.Scene, rig: u64, path: str, library: str) -> Dummy fails { Refused } {
+    let .Some(solid) = s.rigs[rig].solid.clone() else { fail Refused { why: "the figure in $path has no solid for cloth to lie on", example: "ichor help clothes" } }
     if solid.fault() is .Some(why) { fail Refused { why: "cloth can't lie on the solid of the figure in $path, since $why", example: "ichor help clothes" } }
-    let pictures: Vec<str> = []
-    for t in s.textures { pictures.append_move(t.paths()) }
-    Dummy { file: path.clone(), library: library.clone(), skeleton: s.rigs[0].skeleton.clone(), solid, pictures }
+    Dummy { file: path.clone(), library: library.clone(), skeleton: s.rigs[rig].skeleton.clone(), solid, rig }
 }
 
 /// Where the reason stands why an outfit can't be put on.
@@ -149,7 +162,7 @@ fn Closet.work_out(mut c: Closet, mut told: Vec<str>) -> (Vec<str>, u64) needs {
         let (later, rests): (Vec<(u64, Vec<On>)>, Vec<(u64, Vec<On>)>) = ([], [])
         for (k, on) in left {
             let (name, asked) = c.wearers[k].asks(on)
-            if names.contains(name) { continue }
+            if asked.clothes.len() == 0 || names.contains(name) { continue }
             names.push(name.clone())
             let answer = c.drapes.ask(name, asked)?
             if answer is .Later { later.push((k, on.clone())) } else { c.wearers[k].tell_never(on, answer, mut told, k, mut rests) }
@@ -177,8 +190,11 @@ priv fn Wearer.tell_never(w: Wearer, on: [On], answer: DrapeAnswer, mut told: Ve
 /// The files that tell how the outfits of these people and the garments that are things lie, and where garments are worn, as far as they are there.
 fn Closet.kept(c: Closet) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let names: Vec<str> = [x.garment.worn_name(WORN_WIDE) for x in c.worn]
-    for l in c.loose { names.push(ichor.clothes.kept_name(l.dummy.skeleton, l.dummy.solid, [(l.garment.clone(), false)])) }
-    for w in c.wearers { for on in w.outfits { names.push(w.asks(on).0.clone()) } }
+    for l in c.loose { if l.garment.mesh is .None { names.push(ichor.clothes.kept_name(l.dummy.skeleton, l.dummy.solid, [(l.garment.clone(), false)])) } }
+    for w in c.wearers { for on in w.outfits {
+        let (name, asked) = w.asks(on)
+        if asked.clothes.len() > 0 { names.push(name) }
+    } }
     let out: Vec<str> = []
     for n in names {
         let path = std.path.join(c.drapes.keep, n)

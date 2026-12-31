@@ -11,6 +11,7 @@ priv const WIDEST: f32 = 6.0
 /// Reads a garment and looks it over.
 pub fn check_garment(text: str) -> Reading {
     let r = read_garment(text)
+    if r.garment.mesh is .Some(_) { return r }
     let more: Vec<Fault> = []
     let g = r.garment
     let whole = [g.piece(i).is_whole(place_of(g, i), mut more) for i in 0..g.pieces().to_u32()]

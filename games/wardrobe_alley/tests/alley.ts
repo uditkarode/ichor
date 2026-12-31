@@ -8,7 +8,7 @@ export default test({
     const [x, , z] = reference.at
     const { camera } = world
     expect(world.isIn(player, "court") && reference.shown && player.at[0] < x, "the static original stands to the right")
-    expect(player.wears.map(w => w.garment).join(" ") === "shorts jersey", "both garments are worn separately")
+    expect(player.wears.map(w => w.garment).join(" ") === "fbx_shorts fbx_jersey", "both imported garments are worn separately")
     bot.wait(0.3)
     const far = camera.far
     expect(far > 3 && Math.abs(camera.at[0] - (x + player.at[0]) / 2) < 0.06, "both figures are framed")

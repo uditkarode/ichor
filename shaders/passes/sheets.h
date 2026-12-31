@@ -425,14 +425,25 @@ float3 skirt_at(float3 a, float3 b, float3 c, float3 d, SheetCling k, float clea
     return p + front * (clearance * stride * max(dot(n, front), 0.0f));
 }
 
+#include "core/skinning.h"
+
 // Points that follow a solid get the speed that takes them along with it in this frame.
+// The low bits of push.b select the state side and tight fit. The high bits
+// give the first binding plus one. push.c and push.d are the two pose offsets.
 KERNEL_LINE(sheet_follow) {
     uint i = push.a + px.x;
     SheetCling k = F.clings[i];
     SolidPoint a = F.solid_points[k.a - F.cloth_points], b = F.solid_points[k.b - F.cloth_points], c = F.solid_points[k.c - F.cloth_points];
     SheetInfo sheet = F.sheets[F.points[i].owner];
     float3 before, now;
-    if (k.hips > 0.0f) {
+    // Use the garment's own bone weights for its target. A nearby triangle
+    // of the body supplies contact normals but may belong to another limb.
+    uint binding = push.b >> 2;
+    if (binding != 0u) {
+        SolidRest r = F.bindings[binding - 1u + px.x];
+        now = on_bones(F, r, push.c);
+        before = on_bones(F, r, push.d);
+    } else if (k.hips > 0.0f) {
         SolidPoint d = F.solid_points[k.d - F.cloth_points];
         // The profile's cubic curve starts flush at the hips. Its other
         // three control values give forward clearance down to the knee.
@@ -446,8 +457,8 @@ KERNEL_LINE(sheet_follow) {
         before = cling_at(a.before, b.before, c.before, k);
         now = cling_at(a.now, b.now, c.now, k);
     }
-    SheetState s = F.states[sheet_side(F, push.b) + i];
-    if (push.c != 0u) {
+    SheetState s = F.states[sheet_side(F, push.b & 1u) + i];
+    if ((sheet.state & (SHEET_WORN | SHEET_SLIDING)) != 0u) {
         // The fourth state holds the point on the moving skin for both solvers.
         // Its normal, clearance and mobility take the places of speed, share and inverse mass.
         float3 at = now - float3(sheet.anchor.at);
@@ -461,10 +472,12 @@ KERNEL_LINE(sheet_follow) {
         s.y = sheet.anchor.y + sheet_units(at.y);
         s.z = sheet.anchor.z + sheet_units(at.z);
         s.v = packed_float3(n / max(length(n), 1e-12f));
-        s.shared = k.high;
+        // The closed body can extend into an authored garment where the
+        // underlying skin was omitted. Preserve the fitted surface there.
+        s.shared = (sheet.state & SHEET_FITTED) != 0u ? max(k.high, 0.004f) : k.high;
         // Keep the opening free to catch without letting the entire hem fly out.
         float mobility = k.hips > 0.0f ? 0.49f : max(open_ring(F, i) ? 1.0f : 0.0f, smoothstep(0.004f, 0.026f, k.high));
-        s.light = push.d != 0u ? 0.0f : mobility * (1.0f - F.coverage[i].x);
+        s.light = (push.b & 2u) != 0u ? 0.0f : mobility * (1.0f - F.coverage[i].x);
         F.states[3u * F.cloth_points + i] = s;
         // Pair the last good position with the motion of its patch of skin.
         F.states[2u * F.cloth_points + i].v = packed_float3((now - before) / F.seconds);
@@ -477,7 +490,7 @@ KERNEL_LINE(sheet_follow) {
     s.v = packed_float3((now - before) / F.seconds);
     s.light = 0.0f;
     s.shared = 0.0f;
-    F.states[sheet_side(F, push.b) + i] = s;
+    F.states[sheet_side(F, push.b & 1u) + i] = s;
     F.rests[F.bundle_of[i]].calm = 0.0f;
     F.rests[F.bundle_of[i]].rests = 0u;
 }
@@ -2399,9 +2412,17 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
     F.holds[i] = h;
 }
 
+#define LAYER_GAP 0.009f
+
+// A panel can move farther over the body where the fit is loose.
+float fit_room(SheetState skin) { return 0.035f + skin.light * 0.04f; }
+float contact_share(SheetState skin, float3 off) {
+    float room = fit_room(skin);
+    return 1.0f - smoothstep(room * 0.5f, room, length(off));
+}
+
 // One small step. `push.a` has the side of the states that is read in bit 0, and says in bits 1 and 2 whether the step is the first or the last of its turn. `push.b` is
 // the share of the frame that has passed when it is over, and `push.c` the half of `pulls` for this turn. `push.d` counts the steps of the turn before this one.
-//
 KERNEL_LINE(sheet_move) {
     uint i = listed_point(F, px.x), from_ = sheet_side(F, push.a & 1u), to = F.cloth_points - from_;
     if (i == NO_POINT) return;
@@ -2504,15 +2525,26 @@ KERNEL_LINE(sheet_move) {
         v += n * max(0.0f, dot(with_ - v, n) + min(length(back), EDGE_BACK));
         s.light = t.light;
     }
-    if ((F.sheets[F.points[i].owner].state & SHEET_WORN) != 0u) {
+    uint state = F.sheets[F.points[i].owner].state;
+    // A moving joint must not pull a taut edge farther apart. Let the
+    // stretch constraint above move it back before applying the fit again.
+    if ((state & (SHEET_WORN | SHEET_SLIDING)) != 0u && goes.longs == 0.0f) {
         SheetState skin = F.states[3u * F.cloth_points + i];
-        float3 to = way_to(s, skin), along = to / max(F.seconds * (1.0f - share) + dt, dt);
-        float free_ = skin.light;
-        if ((t.about & TURN_HELD) != 0u) free_ = 1.0f;
-        v = mix(along, v, free_);
-        float3 n = skin.v;
-        float room = skin.shared - dot(n, to);
-        v += n * max(0.0f, (min(skin.shared, 0.002f) - room) / max(dt, F.seconds * (1.0f - share)) - dot(n, v));
+        float3 body = F.states[2u * F.cloth_points + i].v, n = skin.v;
+        float3 delta = way_to(skin, s) + body * (F.seconds * (1.0f - share) + dt);
+        float room = max(skin.shared - 0.002f, 0.0f);
+        if ((state & SHEET_WORN) != 0u) {
+            // Distribute drift over a whole frame, including on the last substep.
+            float3 along = body - delta / F.seconds;
+            if ((t.about & TURN_HELD) == 0u) v = mix(along, v, skin.light);
+            v += n * max(0.0f, dot(n, along - v) - room / F.seconds);
+        } else {
+            // A released patch can slide or lift off freely. Only oppose
+            // inward motion while it is still over the same patch of skin.
+            float gap = dot(delta, n) + min(0.0f, room - F.coverage[i].y * LAYER_GAP);
+            float closing = dot(n, body - v) - gap / (gap > 0.0f ? dt : F.seconds);
+            v += n * (contact_share(skin, delta) * max(0.0f, closing));
+        }
     }
     // A hand may slide along a solid but cannot carry its points through it.
     v = off_solids(F, i, s, t, since, share, v);
@@ -2913,6 +2945,9 @@ KERNEL_LINE(sheet_wear) {
                     // room for the thickness of the drawn seam on either side.
                     float gap = dot(normal, float3(skin.v)) < 0.0f ? 0.005f : 0.0005f;
                     float into = dot(off, normal) + min(patch.shared, gap);
+                    // A plane on the other side of a fitted crease may cross
+                    // the garment even at rest. Resist only new penetration.
+                    if ((sheet.state & SHEET_FITTED) != 0u) into = min(into, dot(way_to(s, skin), normal));
                     float weight = 1.0f - smoothstep(1.4f * rest, 2.0f * rest, length(off));
                     if (into * weight > depth * influence) {
                         support = normal;
@@ -2948,7 +2983,7 @@ KERNEL_LINE(sheet_wear) {
     if (project) {
         // A snag can use the slack in a panel. It cannot pull a taut seam
         // farther from the wearer when a limb passes through an obstacle.
-        float room = 0.035f + skin.light * 0.04f;
+        float room = fit_room(skin);
         if (!fit) room = max(room, length(away));
         if (F.near_shapes[i] != 0u || (F.meet_counts[i] & 0xff00u) != 0u) {
             SheetTurn t = F.at_turn[i];
@@ -3046,13 +3081,15 @@ float2 wrap_halves(uint v) { return clamp(float2(float(int(v << 16) >> 16), floa
 
 // Covered points draw just above the skin, while the visible surface has room
 // for the difference between the body used for contact and the drawn one.
-float3 layer_offset(FRAME, uint from_, uint i) {
+float3 layer_offset(FRAME, uint from_, uint i, bool released) {
     SheetState skin = F.states[3u * F.cloth_points + i];
     float3 n = skin.v;
-    float height = skin.shared + dot(way_to(skin, F.states[from_ + i]), n);
+    float3 offset = way_to(skin, F.states[from_ + i]);
+    float height = skin.shared + dot(offset, n);
+    if (released) n *= contact_share(skin, offset);
     // Keep the order at a three-layer overlap, including where the top one ends.
     float2 layers = F.coverage[i];
-    float base = 0.005f + layers.y * 0.009f;
+    float base = 0.005f + layers.y * LAYER_GAP;
     // Extra clearance between tight folds would push a loose inseam into the other leg.
     float extra = 0.005f * (1.0f - smoothstep(0.015f, 0.03f, height));
     return n * mix(max(extra, base + 0.005f - height), base - height, layers.x);
@@ -3076,7 +3113,11 @@ KERNEL_LINE(sheet_drape) {
     float high = dot(at - flat_, n);
     if (sheet.wearer != 0u && high < 0.0f) at += n * (high / sqrt(1.0f + sq(high / (0.75f * F.least_gap))) - high);
     at += n * w.out_;
-    if ((sheet.state & SHEET_WORN) != 0u) at += layer_offset(F, from_, w.a) * k.x + layer_offset(F, from_, w.b) * k.y + layer_offset(F, from_, w.c) * k.z;
+    if ((sheet.state & (SHEET_WORN | SHEET_SLIDING)) != 0u) {
+        bool released = (sheet.state & SHEET_SLIDING) != 0u;
+        float3 lift = layer_offset(F, from_, w.a, released) * k.x + layer_offset(F, from_, w.b, released) * k.y + layer_offset(F, from_, w.c, released) * k.z;
+        at += (sheet.state & SHEET_FITTED) != 0u ? n * dot(n, lift) : lift;
+    }
     float3 weft = b * weft_shares.x + c * weft_shares.y;
     weft = normalize(weft - n * dot(weft, n));
     float3 warp = cross(n, weft);

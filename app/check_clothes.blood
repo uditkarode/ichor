@@ -2,20 +2,63 @@
 namespace ichor
 
 /// Runs `ichor check`. All that is wrong with a file is told at once.
-fn check_file(args: [str]) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+fn check_file(args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError } {
     let example = "ichor check clothes assets/clothes/tube_skirt/tube_skirt.garment.json"
     if args.len() == 0 || args[0] != "clothes" { fail Refused { why: "check looks over a body or a garment", valid: ["body", "clothes"], example } }
     if args.len() != 2 { fail Refused { why: "check clothes needs one file", example } }
     let path = args[1]
+    if ichor.scene.is_fbx(path) { return list_meshes(path)? }
     if !path.ends_with(ichor.clothes.ENDING) { fail Refused { why: "garments are in files called NAME${ichor.clothes.ENDING}, and this is $path", example } }
     if !std.sys.Fs.exists(path)? { fail Refused { why: "there is no file $path", example } }
     let text = try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => fail Refused { why: "$path is no text in UTF-8", example }, _ => ? }
     tell_garment(text)
 }
 
+/// Report source geometry without assigning a role to anything in the file.
+priv fn list_meshes(path: str) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let s = ichor.scene.Scene.new()
+    let parts = try { s.fbx_parts(path, [], Map.new())? } catch {
+        ichor.scene.BadFile { why, .. } => fail Refused { why: "$path: $why" }
+        _ => ?
+    }
+    let counts: Map<str, u64> = Map.new()
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    j.key("pieces")
+    j.begin_array()
+    for rig in parts { for part in rig.parts { for mesh in s.garment_meshes(part) {
+        let number = counts.lookup(mesh.material) ?? 0
+        counts.insert(mesh.material.clone(), number + 1)
+        j.begin_object()
+        j.field_str("material", mesh.material)
+        j.field_u64("piece", number)
+        j.field_u64("triangles", mesh.shape.triangles.len())
+        for (key, p) in [("min", mesh.source_bounds.min), ("max", mesh.source_bounds.max)] {
+            j.key(key)
+            j.begin_array()
+            for x in [p.x, p.y, p.z] { j.f64(round_to(x.to_f64(), 10000.0)) }
+            j.end_array()
+        }
+        j.end_object()
+    } } }
+    j.end_array()
+    j.end_object()
+    j.finish()
+}
+
 /// The answer to `ichor check clothes` for the text of a file.
 fn tell_garment(text: str) -> str {
     let read = ichor.clothes.check_garment(text)
+    if read.faults.len() == 0 && read.garment.mesh is .Some(mesh) {
+        let j = std.json.Writer.new()
+        j.begin_object()
+        j.field_bool("ok", true)
+        j.field_str("title", read.garment.title)
+        j.field_str("material", mesh.material)
+        j.end_object()
+        return j.finish()
+    }
     let made: Option<ichor.clothes.Made> = .None
     if read.faults.len() == 0 { made = try { .Some(ichor.clothes.make(read.garment, ichor.clothes.SIZE)?) } catch { f => { read.faults.push(f); .None } } }
     let j = std.json.Writer.new()
