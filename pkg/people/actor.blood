@@ -359,6 +359,15 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         a.falls = 0.0
     }
 
+    if a.doing is .None && k.skeleton.initial.len() > 0 {
+        if a.now.doing == .Stand && a.now.speed == 0.0 && a.now.side == 0.0 && !a.now.aloft && !a.now.low && a.seat is .None
+            && a.now.act is .None && a.now.stance is .None && a.now.aim is .None && a.now.load is .None && a.now.left is .None {
+            a.eyes = a.origin().add(math.Vec3.Y.scale(k.high))
+            return a.show_pose(k.skeleton.initial.clone())
+        }
+        // Fade from the opening pose into the first clip.
+        a.last = a.worn.poses.clone()
+    }
     a.choose(c, dt)
     if a.now.stance is .Some(s) { if s.way == .Low { a.now.low = true } } else { a.now.stance = a.stance_of_aim(c) }
     let poses = a.stride(c, dt)
@@ -400,6 +409,10 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     }
     a.shut *= 1.0 - part(3.0, dt)
     if a.shut > 0.01 { k.face.close(k.skeleton.rest, a.shut, mut poses) }
+    a.show_pose(move poses)
+}
+
+priv fn Actor.show_pose(mut a: Actor, move poses: Vec<ichor.scene.Pose>) -> Vec<ichor.scene.Pose> {
     std.mem.swap(mut a.worn, mut a.worn_before)
     a.worn = Worn { poses: [p for p in poses], turn: a.turn(), at: a.origin() }
     poses

@@ -109,7 +109,11 @@ float lamp_near(LampSpot l, float3 p, float size) { return l.strength / (dot(flo
 // Finds the lamps that matter to a cell, `push.a` cells further on in the grid. What rays found out stays with a cell for as
 // long as it is around the camera, unless `push.b` says to begin anew.
 KERNEL_LINE(weigh_lamps) {
-    if (!lamps_matter(F) && push.b == 0u) return;
+    bool steady = F.steady_light != 0u;
+    // A relight can switch on lamps that the old cells never listed. Reweigh them
+    // together, even if the exposure still belongs to daylight.
+    bool reweigh = steady && (F.relight != 0u || F.changes[0].arrived > 0u);
+    if (!lamps_matter(F) && push.b == 0u && !reweigh) return;
     uint at = push.a + px.x, level = at / LAMP_CELLS;
     float size = LAMP_CELL * float(1u << level);
     int3 corner = lamp_corner(F, size), way = int3(int(at & 31u), int((at >> 10) & 15u), int((at >> 5) & 31u)) - corner;
@@ -117,20 +121,18 @@ KERNEL_LINE(weigh_lamps) {
     float3 p = (float3(c) + 0.5f) * size;
     bool known = push.b == 0u && F.lamp_cells[at].place == lamp_place(c);
     uint rng = random_seed(px, F.frame, 34u);
-    bool steady = F.steady_light != 0u;
     // For paths an untouched cell with the same lamps has exactly the same
     // distribution. Still visit cells with hidden lamps for their random
     // retries, and cells with new observations to update their probabilities.
     uint revision = steady ? 0u : F.changes[0].revision;
     // note_lamp invalidates the revision on the first new observation.
     if (known && revision != 0u && F.lamp_cells[at].found == revision) return;
-    if (known && steady) {
-        // Only cells that rays found out more about, in turns, or all of them at once when a lamp goes on.
-        bool arrived = F.changes[0].arrived > 0u;
-        if (!arrived && ((at + F.frame) & 3u) != 0u) return;
+    if (known && steady && !reweigh) {
+        // In turns, only cells that rays found out more about.
+        if (((at + F.frame) & 3u) != 0u) return;
         uint tries = 0u;
         for (uint i = 0u; i < F.slots_per_cell; i++) tries += F.cell_tried[lamp_at(F, at, i)] & 0xffffu;
-        if (!arrived && F.lamp_cells[at].found == 0u && tries < (lamps_changed(F) ? 1u : LAMP_TRIES)) return;
+        if (F.lamp_cells[at].found == 0u && tries < (lamps_changed(F) ? 1u : LAMP_TRIES)) return;
     }
     if (!known) {
         // A cell begins with what the larger one around it found out, or with what a few rays find.

@@ -71,3 +71,35 @@ test "a figure follows named joints and its closed contact surface has full skin
     assert solid.fault() is .None && solid.points.len() == solid.weights.len()
     for w in solid.weights { assert (w & 255) + ((w >> 8) & 255) + ((w >> 16) & 255) + (w >> 24) == 255 }
 } }
+
+test "an FBX can start in its bind pose and switch to normal animation on the first step" {
+    let s = someone()
+    let .Some(person) = s.person.clone() else { assert false }
+    let c = test_profile()
+    c.start_in_bind = true
+    let rest = s.bones(s.rest)
+    let joints: Map<str, math.Vec3> = Map.new()
+    for b in mut c.bones {
+        joints.insert(b.node.clone(), rest[person.joint(b.role)].at)
+        if b.role == "head" || b.role == "leftShoulder" { b.turn = [0.0, 0.6, 0.0, 0.8] }
+    }
+    bind_profile(c, mut s, person, joints, "visitor.fbx")?
+    let cast = Cast.new(s.still_movements(1.2))
+    cast.add("visitor", s, Outline {})?
+    let a = Actor.new(cast, 0, 1)
+    let eye = math.Vec3.new(1.0, 1.7, 2.0)
+    for (speed, frames, opening) in [(0.0f32, 2u64, true), (1.2, 30, false), (0.0, 90, false)] {
+        a.now.speed = speed
+        for _ in 0..frames { let _ = a.step(cast, eye, 1.0 / 60.0, { _ => Option.Some(0.0) }) }
+        let places = s.places(a.worn.poses)
+        let head = person.joint("head")
+        if !opening {
+            assert places[head].mul(s.inverse_bind[head]).z_axis.distance(math.Vec3.Z) > 0.1
+        } else {
+            for i in 0..places.len() {
+                let m = places[i].mul(s.inverse_bind[i])
+                assert m.translation.length() < 1.0e-5 && m.x_axis.distance(math.Vec3.X) < 1.0e-5 && m.y_axis.distance(math.Vec3.Y) < 1.0e-5
+            }
+        }
+    }
+}

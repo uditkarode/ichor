@@ -86,6 +86,16 @@ test "an FBX file has meters, y up, and its picture upright" { provide { std.sys
     }
 } }
 
+test "a static FBX uses the figure's materials and keeps the original meshes" { provide { std.sys.MemFs, Fbx } {
+    write_wall("wall.tga", true)?
+    let profile = "{'hide':['Wall'],'materials':{'Wall':{'roughness':0.25,'alpha':'MASK'}}}"
+    std.sys.Fs.write("a/figure.json", std.bytes.of_str(profile.replace("'", "\"")))?
+    let o = read_model(WALL_FILE)?
+    assert o.g.nodes.any(|n| n.name == "Wall" && n.mesh is .Some(_))
+    assert o.g.materials[0].alpha_mode == "MASK"
+    assert o.g.materials[0].metal_rough is .Some(p) && p.roughness == 0.25 && p.base_texture is .Some(_)
+} }
+
 test "an FBX with every mesh hidden stays hidden" { provide { std.sys.MemFs, Fbx } {
     write_wall("wall.tga", true)?
     let wall = std.sys.Fs.read_text(WALL_FILE)?

@@ -142,6 +142,7 @@ pub fn Things.give(t: Things, mut s: ichor.scene.Scene, rig: u64) {
         s.rigs[rig].skeleton.names.push(name.clone())
         s.rigs[rig].skeleton.parents.push(hand.to_u32())
         s.rigs[rig].skeleton.rest.push(pose)
+        if s.rigs[rig].skeleton.initial.len() > 0 { s.rigs[rig].skeleton.initial.push(ichor.scene.Pose { scale: math.Vec3.ZERO, ..pose }) }
         s.rigs[rig].skeleton.inverse_bind.push(math.Transform.IDENTITY)
         for m in meshes {
             let count = s.meshes[m.to_u64()].vertices.to_u64()

@@ -28,6 +28,7 @@ namespace ichor.people
     eyes: f64
     ball: f64
     origin: Vec<f64>
+    start_in_bind: bool = false
     hide: Vec<str> = []
     materials: Map<str, ichor.scene.FigureMaterial> = Map.new()
     bones: Vec<BoneLink>
@@ -241,6 +242,7 @@ priv fn bind_profile(c: Casting, mut s: ichor.scene.Skeleton, person: ichor.scen
     let shift = math.Vec3.Y.scale(person.ball - 0.5 * (rest[l].at.y + rest[r].at.y) * size)
     s.rest[0].at = reference[0].at.scale(size).add(shift)
     s.fit = .Some(ichor.scene.Fit { size, shifts: [s.rest[i].at.sub(reference[i].at.scale(size)) for i in 0..s.rest.len()] })
+    if c.start_in_bind { s.initial = s.bind_pose() }
 }
 
 priv fn collision_skin(limbs: [PlainLimb], person: ichor.scene.Person, step: f32, path: str) -> ichor.scene.RigSolid fails { ichor.scene.BadFile } {

@@ -1,5 +1,2 @@
-import { FULL } from "./camera.js"
-
-export const FRONT = { ...FULL, far: 3.25 }
-export const BASE = ["leggings", "tee"] as const
-export const COATED = [...BASE, "overcoat"] as const
+export const FRONT = { far: 4.05, height: 0.86, down: 2 }
+export const OUTFIT = ["shorts", "jersey"] as const

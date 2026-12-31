@@ -1,7 +1,11 @@
-import { place } from "ichor"
+import { place, put } from "ichor"
 import { moveCamera, reframe } from "../shared/camera.js"
 import { HOURS } from "../shared/hours.js"
-import { BASE, COATED, FRONT } from "../shared/visitor.js"
+import { FRONT } from "../shared/visitor.js"
+
+// Face both figures toward the opening camera.
+const SIDE = 0.6
+const ANGLE = Math.atan(SIDE / FRONT.far) * 180 / Math.PI
 
 export default place({
   base: "alley",
@@ -28,18 +32,20 @@ export default place({
     { at: [3.815, 0.715, -12.67], size: [0.21, 0.21, 1.16] },
   ],
   look: HOURS[0]!.look,
-  things: {},
-  start: { at: [1.1, 0, -8.8], facing: 180 },
+  // Align the file's origin with the point between the feet in the figure profile.
+  things: { original: put("original", { at: [1.1 + SIDE, 0, -8.805], height: -0.033, facing: 180 + ANGLE }) },
+  start: { at: [1.1 - SIDE, 0, -8.8], facing: 180 - ANGLE },
   on: {
-    start({ world, player }) {
-      world.camera.orbit(0, 0, FRONT)
-      player.act("phone", { seconds: 86400 })
+    start({ world }) {
+      world.camera.orbit(0, 0, { ...FRONT, right: SIDE })
     },
-    tick(e) { moveCamera(e, 0) },
+    tick(e) { moveCamera(e, SIDE) },
     press(e) {
-      const { key, world, player } = e
-      if (key === "view" || key === "reset") return reframe(e, key === "reset", FRONT, FRONT)
-      if (key === "coat") player.wear(player.wears.some(w => w.garment === "overcoat") ? BASE : COATED)
+      const { key, world } = e
+      if (key === "view" || key === "reset") {
+        reframe(e, key === "reset", FRONT, FRONT)
+        if (key === "reset") world.state.aim.turn += ANGLE
+      }
       if (key === "hour") {
         world.state.hour = (world.state.hour + 1) % HOURS.length
         world.look(HOURS[world.state.hour]!.look)

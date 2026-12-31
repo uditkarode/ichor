@@ -6,6 +6,8 @@ Use `ichor check body FILE` to check a person before adding them to a game.
 
 The engine reads FBX directly, including embedded pictures. Keep external pictures under the model's folder at their original relative paths. A prop only needs the model and its pictures. To use the human animation library and wear clothes, put a `figure.json` beside the skinned model. Keep one figure per folder.
 
+When you load the FBX as a static model, Ichor reads only `materials` from the adjacent `figure.json`. This keeps the original pose and outfit visible even when the playable figure hides those clothes.
+
     ichor check body visitor.fbx
     ichor add character visitor.fbx game=games/example name=visitor
 
@@ -22,6 +24,7 @@ See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.
 
 These fields are optional.
 
+- Set `start_in_bind` to `true` to show the original FBX pose until the first movement or action. Normal animation continues from then on.
 - `hide` lists nodes to leave out, such as the original outfit. In `materials`, each key is a material name. Its `layer` can be `skin`, `body`, `head`, `hair`, `strands`, `eyes`, `lashes`, `mouth`, `cloth` or `thing`. Set `color_from_opacity` to true if the exporter connected its RGBA picture to opacity alone. You can also set `two_sided`, `alpha` (`OPAQUE`, `MASK` or `BLEND`), `cutoff` and `roughness`.
 - `hems` lists garments whose opening spans both legs. Give the `garment` name and the `hip` and `knee` contact points on the positive X side in the fitting pose. The other side mirrors them. `front` gives the last three control values of a cubic curve for extra room down the front, starting at zero at the hips and ending at the knee. These distances are in meters at full stride. They scale with how far the leading knee advances from the fitting pose, as a fraction of the hip-to-knee length.
 - `offsets` displaces vertices of a `material` by a vector `by`. `patches` fills gaps left by hidden clothing using a named `material` on the contact surface. Its `inset` moves the patch inward, with extra depth `border` at the edges. Each of `u` and `v` gives three coefficients to multiply by x, y, z and a fourth to add to the sum.

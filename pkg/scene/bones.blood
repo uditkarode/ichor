@@ -24,6 +24,8 @@ pub struct Skeleton {
     /// A parent comes before its children.
     pub parents: Vec<u32> = []
     pub rest: Vec<Pose> = []
+    /// Optional opening pose before the first movement or action.
+    pub initial: Vec<Pose> = []
     /// From where the mesh was made to the bone.
     pub inverse_bind: Vec<math.Transform> = []
     /// The bone that each joint of the file is, for what else counts them as the file does. Without a file it is empty.
@@ -224,6 +226,15 @@ pub fn Clip.at(c: Clip, s: Skeleton, tracks: [u32], seconds: f32) -> Vec<Pose> {
 /// The poses for which `matrices` wrote these bones. When there are fewer than the skeleton has, the ones after them are at rest.
 pub fn Skeleton.poses_of(s: Skeleton, bones: [u32]) -> Vec<Pose> {
     let places: Vec<math.Transform> = [bone_in(bones, i).mul(s.inverse_bind[i].inverse()) for i in 0..bones.len() / BONE_WORDS]
+    s.local_poses(places)
+}
+
+/// The original mesh pose. Every skinning transform is the identity in this pose.
+pub fn Skeleton.bind_pose(s: Skeleton) -> Vec<Pose> {
+    s.local_poses([m.inverse() for m in s.inverse_bind])
+}
+
+priv fn Skeleton.local_poses(s: Skeleton, places: [math.Transform]) -> Vec<Pose> {
     let out: Vec<Pose> = Vec.with_capacity(s.rest.len())
     for i in 0..places.len() {
         let own = if s.parents[i] == NO_BONE { places[i] } else { places[s.parents[i].to_u64()].inverse().mul(places[i]) }
