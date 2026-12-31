@@ -208,11 +208,16 @@ pub fn Skeleton.tracks(s: Skeleton, c: Clip) -> Vec<u32> {
     [match where_.get_view(n) { .Some(v) => v, .None => NO_BONE } for n in s.names]
 }
 
-/// The pose of a skeleton at a moment of a clip, which begins again at its end.
+/// The same clock drives the pose and contacts. Only a loop wraps at the last key.
+fn Clip.moment(c: Clip, seconds: f32) -> f32 {
+    if c.loops { seconds - std.f32.floor(seconds / c.seconds) * c.seconds } else { std.f32.clamp(seconds, 0.0, c.seconds) }
+}
+
+/// The pose of a skeleton at a moment of a clip.
 pub fn Clip.at(c: Clip, s: Skeleton, tracks: [u32], seconds: f32) -> Vec<Pose> {
     let bones = c.names.len()
     let last = c.poses.len() / bones - 1
-    let t = std.f32.clamp((seconds - std.f32.floor(seconds / c.seconds) * c.seconds) / c.seconds, 0.0, 1.0) * last.to_f32()
+    let t = std.f32.clamp(c.moment(seconds) / c.seconds, 0.0, 1.0) * last.to_f32()
     let k = std.num.min(t.to_u64(), if last > 0 { last - 1 } else { 0 })
     let next = std.num.min(k + 1, last)
     let part = t - k.to_f32()
@@ -418,13 +423,19 @@ test "a large part on one bone keeps its shape" {
     assert small.stiff() is .None
 }
 
-test "a clip starts again at its end and finds bones by name" {
+test "only a loop starts again at its end and each track finds a bone by name" {
     let c = Clip { name: "c", seconds: 2.0, names: ["b", "a"], poses: [beside(0.0), beside(10.0), beside(1.0), beside(11.0), beside(2.0), beside(12.0)] }
     let s = Skeleton { names: ["a", "other"], parents: [NO_BONE, NO_BONE], rest: [beside(5.0), beside(7.0)] }
     let t = s.tracks(c)
     let q = c.at(s, t, 2.5)
     assert (q[0].at.x - 10.5).abs() < 1.0e-5
     assert q[1].at.x == 7.0
+    c.loops = false
+    assert c.at(s, t, -0.25)[0].at.x == 10.0
+    assert c.at(s, t, 2.0)[0].at.x == 12.0
+    assert c.at(s, t, 2.5)[0].at.x == 12.0
+    let step = Movement { clip: c, contacts: [[(1.0, 2.0)], []] }
+    assert !step.stands(0, -0.25) && step.stands(0, 2.0)
 }
 
 test "a clip keeps the lengths of other bones" {

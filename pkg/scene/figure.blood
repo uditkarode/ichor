@@ -91,8 +91,7 @@ priv const ROUNDING: f32 = 0.001
 
 /// Whether the left foot (0) or the right one (1) is on the ground at a moment of the clip.
 pub fn Movement.stands(m: Movement, foot: u64, seconds: f32) -> bool {
-    let long = m.clip.seconds
-    let t = seconds - std.f32.floor(seconds / long) * long
+    let t = m.clip.moment(seconds)
     m.contacts[foot].any(|x| t >= x.0 - ROUNDING && t <= x.1 + ROUNDING)
 }
 
@@ -105,7 +104,7 @@ pub fn Movement.hanging(m: Movement, hand: u64, seconds: f32) -> f32 {
     let long = m.clip.seconds
     let spans = m.hangs[hand]
     if spans.len() == 0 { return 0.0 }
-    let t = if m.clip.loops { seconds - std.f32.floor(seconds / long) * long } else { std.f32.clamp(seconds, 0.0, long) }
+    let t = m.clip.moment(seconds)
     let (from_start, to_end) = (spans[0].0 <= ROUNDING, spans[spans.len() - 1].1 >= long - ROUNDING)
     let goes_on = !m.clip.loops || (from_start && to_end)
     let most = 0.0f32
