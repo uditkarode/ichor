@@ -30,6 +30,15 @@ Omit `pieces` to use the whole material. List attached details such as buttons i
 
 The engine keeps the original triangles, UVs and textures for drawing and builds a lighter cloth surface for motion and contact. A mesh garment uses the fit of its source figure. Use a sewing pattern for clothing that needs to resize to different bodies.
 
+Name a grip on the mesh when an action must catch a particular patch, for example the other sleeve when the wrists cross. Each point is in meters on the garment in the figure's bind pose, in the same space as the contact segments. The importer binds each grip to a triangle once. Its three corners follow the cloth as it folds.
+
+    "mesh": {
+      "material": "Canvas",
+      "grips": { "left_cuff": [0.65, 1.43, -0.08] }
+    }
+
+Use `at: "left_cuff"` in a grip or a cloth cue. The hand must still reach the patch. `ichor do cloths seconds=0` reports the world positions of named grips under `handles`. Compare those with `hands` from `ichor do wears 0` to time the contact for person 0.
+
 ### Moving clothes with an animation
 
 Use `cloth` on an existing gesture or a clip you import. Each cue names a cloth thing in the scene. For example, with a scarf hanging from a grip called `top` and the right hand touching it at the start of the wave

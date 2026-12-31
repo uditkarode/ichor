@@ -247,8 +247,9 @@ priv fn Closet.cut(mut c: Closet, mut s: ichor.scene.Scene, mut made: Vec<Cut>, 
         for t in mut fitted.sheet.triangles { t.fabric = fabric }
         let binding = c.bindings.len()
         c.bindings.push(move fitted.binding)
+        let places = [ichor.game.GarmentPlace { name: m.grips[j].name.clone(), points: fitted.grips[j].to_vec() } for j in 0..m.grips.len()]
         made[k].sewn.push(Sewn { file: files[i].clone(), sheet: move fitted.sheet, details: move fitted.details,
-            binding: .Some(binding), pieces: [], places: [], fit: ichor.cloth.Fit {} })
+            binding: .Some(binding), pieces: [], places: move places, fit: ichor.cloth.Fit {} })
     }
     if which.len() == 0 { return k }
     let d = try { ichor.clothes.sewn_for(dummy.skeleton, dummy.solid, [garments[i].clone() for i in which])? } catch { f => fail misfit(name, f) }
@@ -600,6 +601,18 @@ fn Session.tell_clothes(s: Session, who: u64, out: Option<str>, mut j: std.json.
     for i in 0..w.racks.len() { if on.contains(w.racks[i].sheet) { j.str(w.wardrobe[i]) } }
     j.end_array()
     let .Some((now, before, bones)) = s.r.world.body_of(s.r.dev, who)? else { return }
+    // These are the same contact points that a gesture uses for a grip.
+    j.key("hands")
+    j.begin_object()
+    for hand in ["left_hand", "right_hand"] {
+        if s.people.all[who].part(s.people.cast, hand) is .Some(p) {
+            j.key(hand)
+            j.begin_object()
+            put_place(mut j, p.at)
+            j.end_object()
+        }
+    }
+    j.end_object()
     j.key("stretch")
     j.begin_object()
     for i in 0..w.racks.len() {

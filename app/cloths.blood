@@ -273,6 +273,18 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
                 low = low.min(p)
                 high = high.max(p)
             }
+            if c.places.len() > 0 {
+                j.key("handles")
+                j.begin_object()
+                for h in c.places {
+                    if h.points.len() == 0 { continue }
+                    j.key(h.name)
+                    j.begin_object()
+                    put_place(mut j, c.middle_of(h.points))
+                    j.end_object()
+                }
+                j.end_object()
+            }
             if w.text("x") is .Some { j.field_f64("nearest", round_to(nearest.to_f64(), 10000.0)) }
             j.field_f64("bottom", round_to(low.y.to_f64(), 1000.0))
             j.field_f64("top", round_to(high.y.to_f64(), 1000.0))

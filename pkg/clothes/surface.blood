@@ -4,7 +4,13 @@ namespace ichor.clothes
 
 /// The remaining vertices are a subset of the original ones, so their bone
 /// weights are still exact when the outfit is put on in a different pose.
-pub struct FittedMesh { pub binding: ichor.scene.RigSolid, pub sheet: ichor.cloth.Sheet, pub details: Details }
+pub struct FittedMesh {
+    pub binding: ichor.scene.RigSolid
+    pub sheet: ichor.cloth.Sheet
+    pub details: Details
+    /// Corners of the sheet triangle held at each named grip, in file order.
+    pub grips: Vec<[u32; 3]>
+}
 
 /// Whether removing an end of a short edge would join banks of a hole,
 /// pinch a fold or turn a triangle inside out.
@@ -159,5 +165,12 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
             details.parts.push(on_surface(sheet, map, clothing[which[i]], if m.trim.contains(i) { 0 } else { cloth })?)
         }
     }
-    FittedMesh { binding: move binding, sheet: move sheet, details: move details }
+    let grips: Vec<[u32; 3]> = []
+    for grip in m.grips {
+        let .Some(patch) = map.find(sheet, grip.at, 3.0 * SIZE) else {
+            fail Fault { at: "mesh.grips.${grip.name}", why: "the point is too far from the cloth", right: "a point in meters on the chosen fabric in the bind pose" }
+        }
+        grips.push(sheet.triangles[patch.triangle.to_u64()].points)
+    }
+    FittedMesh { binding: move binding, sheet: move sheet, details: move details, grips: move grips }
 }

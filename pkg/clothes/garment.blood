@@ -1058,7 +1058,33 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
 
 /// Connected pieces under one material, as listed by `check clothes FILE.fbx`.
 /// With no selection, all pieces except the trim are simulated.
-pub struct MeshSource { pub material: str, pub pieces: Vec<u64>, pub trim: Vec<u64> }
+pub struct MeshSource { pub material: str, pub pieces: Vec<u64>, pub trim: Vec<u64>, pub grips: Vec<MeshGrip> = [] }
+
+/// A position on a fitted garment in the bind pose, in meters.
+pub struct MeshGrip { pub name: str, pub at: math.Vec3 }
+
+priv fn Reader.mesh_grips(mut r: Reader, mesh: std.json.Value) -> Vec<MeshGrip> {
+    let .Some(v) = mesh.get_view("grips") else { return [] }
+    let .Object { keys, values } = v else {
+        r.wrong("mesh.grips", "it is ${told(v)}", "an object with a point for each name")
+        return []
+    }
+    let out: Vec<MeshGrip> = []
+    for i in 0..keys.len() {
+        let path = "mesh.grips.${keys[i]}"
+        if !is_plain(keys[i]) { r.wrong(path, "invalid grip name", "letters, digits, _ and -") }
+        if out.any(|h| h.name == keys[i]) { r.wrong(path, "there are two of that name", "a name of its own for each place") }
+        let p = values[i]
+        if !p.is_array() || p.len() != 3 {
+            r.wrong(path, "it is ${told(p)}", "[x, y, z] in meters on the figure at rest")
+            continue
+        }
+        let a = [0.0f32; 3]
+        for k in 0..3u64 { a[k] = r.number_in(p.at_view(k) ?? std.json.Value.Null, "$path[$k]", -1.0e6, 1.0e6).to_f32() }
+        out.push(MeshGrip { name: keys[i].clone(), at: math.Vec3.new(a[0], a[1], a[2]) })
+    }
+    out
+}
 
 priv fn Reader.components(mut r: Reader, mesh: std.json.Value, key: str) -> Vec<u64> {
     let .Some(v) = mesh.get_view(key) else { return [] }
@@ -1086,12 +1112,12 @@ pub fn read_garment(text: str) -> Reading {
     if v.get_view("mesh") is .Some(mesh) {
         if r.object(v, "", ["ichor", "title", "source", "license", "order", "fabric", "mesh"]) {
             r.head(v, mut g)
-            if r.object(mesh, "mesh", ["material", "pieces", "trim"]) {
+            if r.object(mesh, "mesh", ["material", "pieces", "trim", "grips"]) {
                 let material = r.text(mesh, "mesh", "material", "a garment material on the figure")
                 let pieces = r.components(mesh, "pieces")
                 let trim = r.components(mesh, "trim")
                 if pieces.any(|p| trim.contains(p)) { r.wrong("mesh.trim", "a piece is also in mesh.pieces", "separate pieces for the trim") }
-                g.mesh = .Some(MeshSource { material, pieces, trim })
+                g.mesh = .Some(MeshSource { material, pieces, trim, grips: r.mesh_grips(mesh) })
             }
         }
         return Reading { garment: g, faults: r.faults }

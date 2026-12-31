@@ -14,6 +14,18 @@ test "a figure garment selects fabric and trim separately" {
     }
 }
 
+test "a fitted garment specifies named grips in bind coordinates" {
+    let source = check_garment(mesh_file("""
+        {"material":"sleeve","grips":{"cuff":[-0.21,0.83,0.1]}}
+        """))
+    let .Some(m) = source.garment.mesh else { assert false }
+    assert source.faults == [] && m.grips.len() == 1 && m.grips[0].name == "cuff"
+    assert m.grips[0].at == math.Vec3.new(-0.21, 0.83, 0.1)
+    for bad in ["[0,1]", "[0,1,2,3]", "[0,true,1]", "null"] {
+        assert check_garment(mesh_file("{\"material\":\"coat\",\"grips\":{\"hem\":$bad}}")).faults.len() > 0
+    }
+}
+
 test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let s = ichor.scene.Scene.new()
     let original = ichor.scene.Material { base_texture: 7, normal_texture: 4, base: math.Vec3.splat(0.65), flags: ichor.scene.MATERIAL_METAL_ROUGH | ichor.scene.MATERIAL_WORN }
@@ -37,7 +49,7 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let mesh = s.add_mesh(0, 0, material)
     let pieces = s.garment_meshes(ichor.scene.RigPart { mesh, detail: 0, joints: std.Vec.filled(35, 1u32), weights: std.Vec.filled(35, 255u32) })
     assert pieces.len() == 2
-    let source = MeshSource { material: "outfit", pieces: [0], trim: [1] }
+    let source = MeshSource { material: "outfit", pieces: [0], trim: [1], grips: [MeshGrip { name: "corner", at: math.Vec3.ZERO }] }
     let fitted = source.fit(pieces, "jersey", "shirt")?
     let sheet = fitted.sheet
     assert sheet.points.len() < 28 && sheet.triangles.len() < 36 && sheet.folds.len() > 0
@@ -47,6 +59,12 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
         let b = sheet.bindings[i]
         assert b.at == sheet.points[i] && b.joints == 1 && b.weights == 255
     }
+    // A grip names a patch of the simulation surface even after welding and reduction.
+    assert fitted.grips.len() == 1 && sheet.triangles.any(|t| t.points == fitted.grips[0])
+    for p in fitted.grips[0] { assert sheet.points[p.to_u64()].x < 0.04 }
+    let missed = MeshSource { grips: [MeshGrip { name: "far", at: math.Vec3.Y }], ..source.clone() }
+    let why = try { let _ = missed.fit(pieces, "jersey", "shirt")?; "" } catch { Fault { at, .. } => at }
+    assert why == "mesh.grips.far"
     let front = fitted.details.parts[0]
     assert front.indices.len() == 108 && front.uv[3].x == 1.0 && front.uv[16].x == 0.0
     let .Figure { look } = front.stuff else { assert false }
