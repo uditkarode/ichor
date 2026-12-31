@@ -2381,11 +2381,15 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
     float3 goal = mix(before, end, share), off = from_place(sheet, s, float3(g.now.at)), want = (goal - off) / dt;
     float fast = length(want), given = 1.0f;
     float limit = h.grip <= GRIPS_MOST ? HAND_SPEED : HOLD_FASTEST;
-    // If a finite grip outruns the cloth and the point has left the fingers,
-    // release it instead of pulling it across the rest of the sheet.
-    if (fast * dt > g.size && distance(before, end) > limit * F.seconds && asuint(g.most) != 0x7f800000u) {
-        F.holds[i].grip = 0u;
-        return;
+    // Count only the gap the point cannot close this step. A taut edge
+    // or a solid can hold it back even when the hand is moving slowly.
+    float room = 0.0f;
+    if (h.grip <= GRIPS_MOST && asuint(g.most) != 0x7f800000u) {
+        room = 1.2f * max(g.size, F.catches[h.grip - 1u].size);
+        if (fast * dt > room + limit * dt) {
+            F.holds[i].grip = 0u;
+            return;
+        }
     }
     if (fast > limit) want *= limit / fast;
     float3 need = want - v;
@@ -2408,7 +2412,7 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
     // grip's motion for the remaining steps of the frame.
     h.now = packed_float3(float3(h.now) - turned_back(g.now, left * (1.0f - HOLD_GIVES / far_)));
     h.before = h.now;
-    if (distance(float3(h.now), float3(h.from_)) > 1.2f * max(g.size, F.catches[h.grip - 1u].size)) h.grip = 0u;
+    if (distance(float3(h.now), float3(h.from_)) > room) h.grip = 0u;
     F.holds[i] = h;
 }
 
@@ -2510,7 +2514,9 @@ KERNEL_LINE(sheet_move) {
     float fast = length(against), most = RING_MOST / (goes.steep * dt);
     if (!(fast < most)) v = with_ + (fast < 1e9f ? against * (most / fast) : float3(0.0f));
     // What holds a point says how far apart it is from others that are held.
-    if (goes.longs > 0.0f && (t.about & TURN_HELD) == 0u) {
+    // Include tension in the load the grip must carry. Above its force
+    // limit the same slip calculation applies as for any other pull.
+    if (goes.longs > 0.0f) {
         v += goes.back / goes.longs;
         atomic_add(F.held[HELD_DRAWN], 1u);
     }
@@ -2518,13 +2524,6 @@ KERNEL_LINE(sheet_move) {
     if (!(fast < SHEET_FASTEST)) v = fast < 1e9f ? v * (SHEET_FASTEST / fast) : float3(0.0f);
 
     if ((t.about & TURN_HELD) != 0u) hold_point(F, i, F.sheets[F.points[i].owner], t.light, share, push.c, last, s, v);
-    if ((t.about & TURN_HELD) != 0u && goes.longs > 0.0f && in_hand(F, i)) {
-        // A grip can give when the next ring catches, just as a free point does.
-        float3 back = goes.back / goes.longs;
-        float3 n = back / max(length(back), 1e-9f);
-        v += n * max(0.0f, dot(with_ - v, n) + min(length(back), EDGE_BACK));
-        s.light = t.light;
-    }
     uint state = F.sheets[F.points[i].owner].state;
     // A moving joint must not pull a taut edge farther apart. Let the
     // stretch constraint above move it back before applying the fit again.
