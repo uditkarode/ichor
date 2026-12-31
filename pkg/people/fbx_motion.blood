@@ -71,13 +71,14 @@ priv fn transfer_pose(mut d: Destination, frame: [ichor.scene.Place], travel: ma
 priv fn destination(rig: ichor.scene.Skeleton, casting: Casting, indices: [u64], rest: [ichor.scene.Place], height: f32, path: str) -> Destination fails { ichor.scene.BadFile } {
     let .Some(person) = rig.person else { fail ichor.scene.BadFile { path: path.clone(), why: "the reference rig has no joint roles" } }
     let base = rig.bones(rig.rest)
+    let origin = xyz(casting.origin)
+    let points = [p.at.sub(origin) for p in rest]
+    let bind = bind_frames(casting, person, base, points, path)?
     let links: Vec<Option<Retarget>> = std.Vec.filled(base.len(), .None)
     for k in 0..casting.bones.len() {
         let b = casting.bones[k]
         let i = person.joint(b.role)
-        let q = b.turn
-        let bind = math.Quat.from_xyzw(q[0].to_f32(), q[1].to_f32(), q[2].to_f32(), q[3].to_f32()).normalize_or_identity()
-        links[i] = .Some(Retarget { node: indices[k], offset: rest[k].turn.conjugate().mul(bind).mul(base[i].turn) })
+        links[i] = .Some(Retarget { node: indices[k], offset: rest[k].turn.conjugate().mul(bind[i].turn) })
     }
     let root = person.joint("root")
     let rise = base[person.joint("hips")].at.y - 0.5 * (base[person.joint("leftToes")].at.y + base[person.joint("rightToes")].at.y)

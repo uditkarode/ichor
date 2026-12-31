@@ -29,6 +29,10 @@ test "an FBX figure needs explicit roles and contact geometry" { provide { std.s
     assert profile_problem().contains("solid")
     write_profile(Casting { bones: [], ..c.clone() })?
     assert profile_problem().contains("missing role")
+    c.bones[0].aim = "missing"
+    write_profile(c)?
+    assert profile_problem().contains("aim")
+    c.bones[0].aim = ""
     c.solid[0].start = [0.0]
     write_profile(c)?
     assert profile_problem().contains("hips")
@@ -102,6 +106,49 @@ test "an FBX can start in its bind pose and switch to normal animation on the fi
             }
         }
     }
+}
+
+test "an explicit elbow and wrist direction aligns a T pose for the figure and its animations" {
+    let s = someone()
+    let .Some(person) = s.person.clone() else { assert false }
+    let c = test_profile()
+    c.start_in_bind = true
+    let rest = s.bones(s.rest)
+    let upper = person.joint("leftUpperArm")
+    let lower = person.joint("leftLowerArm")
+    let hand = person.joint("leftHand")
+    let elbow = rest[upper].at.add(math.Vec3.X.scale(rest[upper].at.distance(rest[lower].at)))
+    let wrist = elbow.add(math.Vec3.X.scale(rest[lower].at.distance(rest[hand].at)))
+    c.origin = [1.5, 0.0, -0.5]
+    let joints: Map<str, math.Vec3> = Map.new()
+    let source: Vec<ichor.scene.Place> = []
+    for b in mut c.bones {
+        if b.role == "leftUpperArm" { b.aim = "leftLowerArm" }
+        if b.role == "leftLowerArm" {
+            b.aim = "leftHand"
+            b.pivot = .Some([elbow.x.to_f64(), elbow.y.to_f64(), elbow.z.to_f64()])
+        }
+        let p = rest[person.joint(b.role)]
+        if b.role == "leftLowerArm" { p.at = elbow }
+        if b.role == "leftHand" { p.at = wrist }
+        joints.insert(b.node.clone(), p.at)
+        p.at = p.at.add(xyz(c.origin))
+        source.push(p)
+    }
+    let d = destination(s, c, [i for i in 0..source.len()], source, 1.0, "arm.fbx")?
+    transfer_pose(mut d, source, math.Vec3.ZERO)
+    bind_profile(c, mut s, person, joints, "arm.fbx")?
+    let idle = s.bones(s.rest)
+    assert idle[hand].at.sub(idle[upper].at).distance(rest[hand].at.sub(rest[upper].at)) < 1.0e-4
+    let poses = s.rest.clone()
+    for i in 0..d.indices.len() { poses[d.indices[i]].turn = d.poses[i].turn }
+    let shown = s.bones(poses)
+    assert shown[hand].at.sub(shown[upper].at).distance(wrist.sub(rest[upper].at)) < 1.0e-4
+    assert s.bones(s.initial)[hand].at.distance(wrist) < 1.0e-4
+    let index = role_index(c, "leftHand", "arm.fbx")?
+    source[index].at = elbow.add(xyz(c.origin))
+    let why = try { let _ = destination(s, c, [i for i in 0..source.len()], source, 1.0, "arm.fbx")?; "" } catch { ichor.scene.BadFile { why, .. } => why }
+    assert why.contains("coincident")
 }
 
 test "an action keeps its last hand pose on both rigs despite different source axes" { provide { std.sys.MemFs } {

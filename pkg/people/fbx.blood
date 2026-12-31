@@ -5,6 +5,7 @@ namespace ichor.people
     role: str
     node: str
     pivot: Option<Vec<f64>> = .None
+    aim: str = ""
     turn: Vec<f64> = [0.0, 0.0, 0.0, 1.0]
 }
 /// A tapered segment in the figure's bind space. The fourth number at each end is the radius.
@@ -97,6 +98,11 @@ priv fn casting_of(path: str) -> Casting needs { std.sys.Fs } fails { ichor.scen
     }
     for role in ["root", "hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes"] {
         if !roles.contains(role) { fail ichor.scene.BadFile { path: file, why: "missing role $role in bones" } }
+    }
+    for b in c.bones {
+        if b.aim != "" && (b.aim == b.role || !roles.contains(b.aim)) {
+            fail ichor.scene.BadFile { path: file, why: "aim for ${b.role} needs another mapped role, got ${b.aim}" }
+        }
     }
     for (node, role) in c.weights.entries() {
         if node == "" || names.contains(node) { fail ichor.scene.BadFile { path: file, why: "weights needs a separate node for $role" } }
@@ -229,26 +235,51 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
     s.rigs.push(ichor.scene.Rig { name: path.clone(), skeleton: bones, parts: move visible, clothing: move clothing, solid: .Some(move solid) })
 }
 
+/// Figures and their clips must agree on the bind frame. An explicit
+/// target role can supply the direction of a limb in a different rest
+/// pose. Resolve all pivots first so the order in the profile is immaterial.
+priv fn bind_frames(c: Casting, person: ichor.scene.Person, rest: [ichor.scene.Place], joints: [math.Vec3], path: str) -> Vec<ichor.scene.Place> fails { ichor.scene.BadFile } {
+    let bind = [p for p in rest]
+    for k in 0..c.bones.len() {
+        let b = c.bones[k]
+        bind[person.joint(b.role)].at = if b.pivot is .Some(p) { xyz(p) } else { joints[k] }
+    }
+    for b in c.bones {
+        let i = person.joint(b.role)
+        let q = b.turn
+        let turn = math.Quat.from_xyzw(q[0].to_f32(), q[1].to_f32(), q[2].to_f32(), q[3].to_f32()).normalize_or_identity()
+        if b.aim != "" {
+            let end = person.joint(b.aim)
+            let was = turn.mul_vec3(rest[end].at.sub(rest[i].at))
+            let now = bind[end].at.sub(bind[i].at)
+            if was.length_sq() < 1.0e-10 || now.length_sq() < 1.0e-10 {
+                fail ichor.scene.BadFile { path: path.clone(), why: "cannot aim ${b.role} at ${b.aim} with coincident pivots" }
+            }
+            turn = math.Quat.from_rotation_arc(was.normalize_or_zero(), now.normalize_or_zero()).mul(turn)
+        }
+        bind[i].turn = turn.mul(rest[i].turn).normalize_or_identity()
+    }
+    bind
+}
+
 /// Retarget the library's local rotations to the pivots and frames given by the profile.
 /// Unbound animation channels retain their library rest pose.
 priv fn bind_profile(c: Casting, mut s: ichor.scene.Skeleton, person: ichor.scene.Person, joints: Map<str, math.Vec3>, path: str) fails { ichor.scene.BadFile } {
     let reference = s.rest.clone()
     let rest = s.bones(reference)
-    let (at, turns) = ([p.at for p in rest], [p.turn for p in rest])
+    let points: Vec<math.Vec3> = []
     let mapped = std.Vec.filled(rest.len(), false)
     for b in c.bones {
         let .Some(p) = joints.lookup(b.node) else { fail ichor.scene.BadFile { path: path.clone(), why: "figure.json names a missing FBX joint ${b.node} for ${b.role}" } }
-        let i = person.joint(b.role)
-        at[i] = if b.pivot is .Some(where_) { xyz(where_) } else { p }
-        let q = b.turn
-        turns[i] = math.Quat.from_xyzw(q[0].to_f32(), q[1].to_f32(), q[2].to_f32(), q[3].to_f32()).mul(rest[i].turn).normalize_or_identity()
-        mapped[i] = true
+        points.push(p)
+        mapped[person.joint(b.role)] = true
     }
+    let bind = bind_frames(c, person, rest, points, path)?
     for i in 0..s.names.len() {
         let parent = s.parents[i].to_u64()
         if mapped[i] {
-            s.inverse_bind[i] = math.Transform.from_rotation_translation(turns[i], at[i]).inverse()
-            if parent < i { s.rest[i].at = s.inverse_bind[parent].transform_point3(at[i]) }
+            s.inverse_bind[i] = math.Transform.from_rotation_translation(bind[i].turn, bind[i].at).inverse()
+            if parent < i { s.rest[i].at = s.inverse_bind[parent].transform_point3(bind[i].at) }
         } else if parent < i {
             s.inverse_bind[i] = math.Transform.from_rotation_translation(reference[i].turn, reference[i].at).inverse().mul(s.inverse_bind[parent])
         }

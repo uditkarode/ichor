@@ -90,6 +90,7 @@ See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.
 
 - `person` selects the `woman` or `man` clip library. `origin` is the point on the ground between the feet, subtracted from the converted positions. Measure `height`, `eyes` and `ball` (the ball of the foot) up from there.
 - `bones` binds each animation `role` to an FBX joint by `node`. Include root, hips, spine, chest, upperChest, neck, head and the shoulder, upper arm, lower arm, hand, upper leg, lower leg, foot and toes on each side. Use names such as `leftUpperArm`. A link can set a `pivot` relative to the origin and a unit quaternion `turn` in x, y, z, w order to rotate the library's bind axes.
+- When the bind pose differs from the library pose, a link can name another mapped role as its `aim`. For instance, `{ "node": "UpperArm.L", "role": "leftUpperArm", "aim": "leftLowerArm" }` aligns the upper arm with the direction from the shoulder to the elbow. Set the lower arm's aim to `leftHand` to align the forearm too. The importer uses both pivots in the bind pose and applies any explicit `turn` before aligning the direction. Import the figure's actions with the same profile.
 - `weights` maps extra weighted nodes to bound roles. Every joint with a nonzero weight on a visible part needs a link or a weight mapping.
 - `solid` describes skin for clothing contact. Each segment follows a `role`. Its `start` and `end` give x, y, z and radius in meters in the bind pose relative to the origin. `step` is the spacing in meters at which the engine samples the joined surface.
 
