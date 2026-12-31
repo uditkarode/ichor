@@ -238,6 +238,41 @@ test "buttons and zips of a garment open and close by the names in its file, wor
     }
 }
 
+test "a gesture can open a fastener in steps without moving other fasteners" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let actions = """
+            bea.wear([...bea.wears, coat])
+            bea.act("hands_up", { seconds: 1, cloth: [
+              { time: 0.1, thing: "coat", fastened: { chest: false } },
+              { time: 0.3, thing: "coat", fastened: { front: 0.25 } },
+              { time: 0.7, thing: "coat", fastened: { front: false } },
+              { time: 0.7, thing: "coat", take_off: true }
+            ] })
+            const open = (front: number) => {
+              const { closed } = world.thing("coat")
+              return closed["chest"] === 0 && closed["front"] === front
+            }
+            bot.wait(0.2)
+            expect(open(0.5), "just the button")
+            bot.wait(0.3)
+            expect(open(0.25), "zip partway")
+            world.save("open")
+            bot.wait(0.6)
+            expect(!coat.holder && open(0), "off and open")
+            world.load("open")
+            bot.wait(0.05)
+            const restored = world.thing("coat")
+            expect(!!restored.holder && open(0.25), "button and zip kept")
+            bot.wait(0.6)
+            expect(!restored.holder && open(0), "the remaining cues ran")
+            """
+        says(with_coat(COAT, actions)?, "\"ok\":true,\"passed\":1")
+        says(with_coat(COAT, actions.replace("chest: false", "chest: 0.5"))?, "chest of jacket is a button")
+        let posed = COAT.replace("  on: {", "  pose: () => ({ fastened: { chest: true } }),\n  on: {")
+        says(with_coat(posed, actions.replace("closed[\"chest\"] === 0", "closed[\"chest\"] === 1"))?, "\"ok\":true,\"passed\":1")
+    }
+}
+
 test "without a picture nobody knows what of a garment is not on, and only who it is cut for is asked" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         says(with_coat(COAT, "expect(coat.pieces_off(bea) === null, \"not known\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"on\")")?, "\"ok\":true,\"passed\":1")

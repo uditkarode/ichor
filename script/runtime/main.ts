@@ -936,6 +936,10 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
     if (!was) return t
     keepState(was.state, t.state)
     const { state, slot, placed, model } = t
+    if (t.cloth && was.cloth?.adjusted) {
+      const known = t.cloth.closed
+      t.cloth.adjusted = Object.fromEntries(Object.entries(was.cloth.adjusted).filter(([name]) => Object.hasOwn(known, name)))
+    }
     // What moved since the place put it stays there, unless the place puts it elsewhere now.
     const stays = exact || (kept ? kept.moved.includes(t.name) : !was.track && same(was.placed, placed))
     return { ...t, ...was, state, slot, placed, cloth: t.cloth, home: stays ? was.home : t.home, ...(exact ? {} : { model, lit: true, shown: true }) }

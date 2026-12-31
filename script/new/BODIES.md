@@ -82,7 +82,9 @@ A garment that stays on follows the actor automatically. To pull one off, make i
 
 Place a thing called `coat` in the scene. For a character starting in `wear: ["tee"]`, add `wardrobe: [["tee", { kind: "coat" }]]`. Put the coat on with `self.wear([...self.wears, world.thing("coat")])`. Use the same setup for an imported mesh garment by replacing `"jacket"` with its name.
 
-A hand can straighten a collar or tug on a sleeve while the garment is worn. Grip the fabric as the hand reaches it and release it after the adjustment. To remove the garment, open any fastenings in its pose and use `take_off` when the hand starts pulling. The hand keeps its grip.
+A hand can straighten a collar or tug on a sleeve while the garment is worn. Grip the fabric as the hand reaches it and release it after the adjustment. To remove the garment, open any fastenings before the hand starts pulling. A `fastened` cue changes only the named fastenings. For a coat with a button called `chest` and a zip called `front`, use `{ time: 0.1, thing: "coat", fastened: { chest: false, front: 0.5 } }` to undo the button and open the zip halfway. Follow it with `{ time: 0.3, thing: "coat", fastened: { front: false } }` to finish opening it. The changes last after the gesture ends. A fastening driven by the coat's `pose` still follows that pose.
+
+Use `take_off` to free the garment while the hand keeps its grip.
 
     self.act("remove_coat", { cloth: [
       { time: 0.4, thing: "coat", grip: "cuff", bone: "right_hand", at: "left_cuff", reach: 0.1 },

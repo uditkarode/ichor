@@ -56,7 +56,15 @@ const NEAREST = 0.15
 const WHEEL = 0.0012
 
 /** How a cloth looks and how much of each fastening its pose wants closed. `shut` is how much of it is, once the picture has told. */
-export interface ClothState { fabric: string; color: string; closed: Record<string, number>; shut: Record<string, number>; rests: boolean }
+export interface ClothState {
+  fabric: string
+  color: string
+  closed: Record<string, number>
+  shut: Record<string, number>
+  rests: boolean
+  /** A gesture can set individual fastenings that the pose leaves to the wearer. */
+  adjusted?: Record<string, number | boolean>
+}
 /** What holds a cloth. `by` is a thing, or someone with one of BONES, a point, or a line, and nothing for what stays where it is. */
 export interface GripState {
   id: number
@@ -179,13 +187,22 @@ export function showCloth(w: World, t: ThingState, want: { fabric?: string; colo
   if (!c || !was) return
   const own = looksOf(c, w.files.garments)
   if (isGarment(c) && want.fabric !== undefined && want.fabric !== own.fabric) throw new Refusal(`${t.name} is a garment, whose fabric is that of its file`, { valid: [own.fabric], example: 'pose: ({ self }) => ({ color: "#8a2f3c" })' })
-  const closed = fastenedIn(c, w.files.garments, want.fastened), names = Object.keys(closed)
+  const asked = was.adjusted ? { ...was.adjusted, ...want.fastened } : want.fastened
+  const closed = fastenedIn(c, w.files.garments, asked), names = Object.keys(closed)
   const now = { ...was, fabric: want.fabric ?? own.fabric, color: want.color ?? own.color, closed }
   if (!isGarment(c) && now.fabric !== c.fabric && !c.fabrics?.includes(now.fabric)) throw new Refusal(`${t.name} can't be of ${now.fabric}, since the file of its kind does not say that it can`, { at: `kinds/${t.kind}.ts`, example: `fabrics: ${JSON.stringify([...c.fabrics ?? [], now.fabric])}` })
   if (!always && now.fabric === was.fabric && now.color === was.color && names.every(n => closed[n] === was.closed[n])) return
   t.cloth = now
   if (!host.dress(t.slot, now.fabric, now.color, names.map(n => closed[n]!))) throw new Refusal(`${t.name} can't be of ${now.fabric} in ${now.color}`, { example: 'pose: ({ self }) => ({ fabric: "silk", color: "#8a2f3c" })' })
 }
+
+/** Change only the named fastenings, keeping any dye and material set by the pose. */
+export function adjust(w: World, t: ThingState, changes: Record<string, number | boolean>): void {
+  const was = t.cloth!
+  showCloth(w, t, { fabric: was.fabric, color: was.color, fastened: { ...was.closed, ...changes } })
+  t.cloth!.adjusted = { ...was.adjusted, ...changes }
+}
+
 /** What of a pose is only for a cloth, and what one can't have. */
 export function posed(t: ThingState, want: object): void {
   const mine = ["fabric", "color", "fastened"].filter(k => k in want), others = ["turn", "tilt", "slide", "seconds", "model", "lit", "play"].filter(k => k in want)

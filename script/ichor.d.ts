@@ -854,6 +854,8 @@ declare module "ichor" {
    * A grip takes hold when the hand reaches the fabric. Omit `at` to catch the part touching the hand.
    * To adjust a worn garment, grip it and release it. A later `take_off` keeps any active grips.
    * A grip continues until released or pulled loose. Replacing the gesture cancels its remaining cues.
+   * Use `fastened` to change a button or the closed fraction of a zip. It changes only the named
+   * fastenings and lasts beyond the gesture. A pose can still drive the fastenings it sets explicitly.
    *
    *     self.act("wave", { cloth: [
    *       { time: 0, thing: "scarf", grip: "corner", bone: "right_hand" },
@@ -861,10 +863,11 @@ declare module "ichor" {
    *     ] })
    */
   export type ClothCue = { readonly time: number; readonly thing: ThingName } & (
-    | { readonly put_on: true; readonly take_off?: never; readonly grip?: never; readonly release?: never }
-    | { readonly take_off: true; readonly put_on?: never; readonly grip?: never; readonly release?: never }
-    | ({ readonly take_off?: true; readonly grip: string; readonly put_on?: never; readonly release?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength" | "reach">)
-    | { readonly release: string; readonly grip?: never; readonly take_off?: never; readonly put_on?: never }
+    | { readonly fastened: Fastened; readonly put_on?: never; readonly take_off?: never; readonly grip?: never; readonly release?: never }
+    | { readonly put_on: true; readonly take_off?: never; readonly grip?: never; readonly release?: never; readonly fastened?: never }
+    | { readonly take_off: true; readonly put_on?: never; readonly grip?: never; readonly release?: never; readonly fastened?: never }
+    | ({ readonly take_off?: true; readonly grip: string; readonly put_on?: never; readonly release?: never; readonly fastened?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength" | "reach">)
+    | { readonly release: string; readonly grip?: never; readonly take_off?: never; readonly put_on?: never; readonly fastened?: never }
   )
 
   /** The player or a character. */

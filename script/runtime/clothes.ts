@@ -6,7 +6,7 @@
  * cloth that someone wears.
  */
 import { host } from "./host.js"
-import { fastenedIn, grip, isGarment, loosen, release } from "./cloth.js"
+import { adjust, clothOf, fastenedIn, grip, isGarment, loosen, release } from "./cloth.js"
 import type { GripDef } from "./cloth.js"
 import type { Files, OutfitDef, WardrobeDef, WearDef } from "./defs.js"
 import { Refusal, unknown } from "./refusal.js"
@@ -202,6 +202,7 @@ export interface ClothCue extends Pick<GripDef, "at" | "bone" | "shift" | "stren
   thing: string
   take_off?: true
   put_on?: true
+  fastened?: Record<string, number | boolean>
   grip?: string
   release?: string
 }
@@ -214,9 +215,10 @@ export function clothTrack(w: World, cues: readonly ClothCue[], seconds: number)
     const t = w.thingOf(c.thing)
     if (!t.cloth) throw new Refusal(`${t.name} is no cloth`)
     if ((c.take_off || c.put_on) && !isGarment(w.kindOf(t).model)) throw new Refusal(`${t.name} is no garment to ${c.take_off ? "take off" : "put on"}`)
-    if ([c.grip || c.take_off, c.release, c.put_on].filter(Boolean).length !== 1) throw new Refusal("a cloth cue puts on a garment, takes it off, grips cloth, or releases a grip")
+    if ([c.grip || c.take_off, c.release, c.put_on, c.fastened].filter(Boolean).length !== 1) throw new Refusal("a cloth cue dresses, undresses, adjusts a fastening, takes hold or lets go")
+    if (c.fastened) fastenedIn(clothOf(w, t)!, w.files.garments, c.fastened)
     previous = c.time
-    return { ...c, thing: t.name }
+    return { ...c, thing: t.name, ...(c.fastened && { fastened: { ...c.fastened } }) }
   })
 }
 
@@ -235,6 +237,7 @@ export function moveCloth(w: World, p: PersonState, cues: ClothCue[], begun: num
       if (t.holder !== p.name) throw new Refusal(`${p.name} is not wearing ${t.name}`)
       putOn(w, p, p.clothes!.worn.filter(x => x.thing !== t.name))
     }
+    if (c.fastened) adjust(w, t, c.fastened)
     if (c.grip) grip(w, t, c.grip, { ...c, by: p.name }, true)
     if (c.release) release(w, t.name, c.release)
   }
