@@ -60,6 +60,7 @@ struct ToNetwork {
     reset: bool
     read_stream: bool
     stats: GameQueueStats
+    conditions: Option<(u64, ichor.multiplayer.Emulation)>
 }
 
 struct NetworkQueue {
@@ -76,10 +77,14 @@ struct NetworkQueue {
     quality: Option<ichor.multiplayer.Event> = .None
     max_age: f64 = 0.0
     stats: GameQueueStats = GameQueueStats {}
+    conditions: Option<(u64, ichor.multiplayer.Emulation)> = .None
+    applied: u64 = 0
+    simulated: ichor.multiplayer.EmulationStats = ichor.multiplayer.EmulationStats {}
 }
 
 fn NetworkQueue.begin(mut q: NetworkQueue, reset: bool) {
-    q = NetworkQueue { generation: q.generation + 1, reset: reset || q.reset }
+    let conditions = q.conditions.take()
+    q = NetworkQueue { generation: q.generation + 1, reset: reset || q.reset, conditions, applied: q.applied }
 }
 
 fn NetworkQueue.work(mut q: NetworkQueue) -> ToNetwork {
@@ -92,7 +97,7 @@ fn NetworkQueue.work(mut q: NetworkQueue) -> ToNetwork {
     q.stats.events = q.reliable.len() + q.updates.len()
     ToNetwork {
         generation: q.generation, reset: std.mem.replace(mut q.reset, false),
-        commands: move commands, read_stream: read, stats: q.stats.clone()
+        commands: move commands, read_stream: read, stats: q.stats.clone(), conditions: q.conditions.take()
     }
 }
 

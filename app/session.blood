@@ -17,6 +17,8 @@ pub struct Session {
     pub player: Player = Player {}
     /// The game that runs, or none.
     pub plays: Vec<Play> = []
+    /// Local development controls, outside the game and its recordings.
+    emulation: EmulationControl = EmulationControl {}
     /// Whether time runs by itself.
     pub playing: bool = false
     /// Seconds since the world began.
@@ -742,6 +744,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
     }
     match w.command {
         "help" => if w.plain.len() > 0 { explain(w.plain[0], mut j)? } else { put_names(mut j, "commands", ["${c.name}: ${c.what}" for c in commands()]) }
+        "emulate" => {
+            if s.plays.is_empty() || s.plays[0].folders.packed { fail Refused { why: "emulate needs a development game session" } }
+            s.emulation.command(w, mut j)?
+        }
         "state" => {
             s.put_state(mut j)
             let card = ichor.gpu.Gpu.info(s.r.dev)

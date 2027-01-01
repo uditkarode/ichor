@@ -13,6 +13,8 @@ struct Transport {
     drain: bool = false
     read_bytes: u64 = 0
     written_bytes: u64 = 0
+    /// At most one, allocated only when a client opts in.
+    simulation: Vec<Simulation> = []
 }
 
 priv fn transmit(fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net } fails { Error } {
@@ -34,6 +36,42 @@ priv fn receive(fd: std.os.Fd, mut into: std.bytes.Bytes, limit: u64) -> u64 nee
     n
 }
 
+priv fn upload(mut link: Vec<Simulation>, fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net } fails { Error } {
+    if link.is_empty() { return transmit(fd, bytes)? }
+    link[0].up.queue_stream(bytes, now())
+}
+
+fn Transport.flush_stream(mut t: Transport, fd: std.os.Fd, at: f64) needs { std.sys.Net } fails { Error } {
+    if t.simulation.is_empty() { return }
+    let total: u64 = 0
+    while total < 65536 {
+        let .Some(chunk) = t.simulation[0].up.stream.front() else { break }
+        if chunk.at > at { break }
+        let start = t.simulation[0].up.offset
+        let end = chunk.bytes.len()
+        let n = transmit(fd, chunk.bytes.view_range(start, end))?
+        t.simulation[0].up.consumed(n, end)
+        if start + n < end { break }
+        total += n
+    }
+}
+
+priv fn download(mut link: Vec<Simulation>, fd: std.os.Fd, mut into: std.bytes.Bytes, limit: u64) -> u64 needs { std.sys.Net } fails { Error } {
+    if link.is_empty() { return receive(fd, mut into, limit)? }
+    let t = now()
+    let room = std.num.min(limit, link[0].down.stream_room(t))
+    if room != 0 && link[0].closed.is_none() {
+        link[0].input.clear()
+        try {
+            let n = receive(fd, mut link[0].input, room)?
+            if n != 0 { let _ = link[0].down.queue_stream(link[0].input.view_of(), t) }
+        } catch { Error { why } => link[0].closed = .Some(move why) }
+    }
+    // EOF must follow the last buffered bytes, including a rejection.
+    if link[0].down.stream.is_empty() && link[0].closed is .Some(why) { fail Error { why: why.clone() } }
+    link[0].down.read_stream(mut into, limit, t)
+}
+
 priv fn tls_error(code: i32) -> Error {
     Error { why: match code {
         -2 => "TLS connection closed"
@@ -49,7 +87,7 @@ priv fn tls_error(code: i32) -> Error {
 /// record twice, even when the socket accepts only part of the output.
 fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8], budget: u64) -> u64 needs { std.sys.Net, Native } fails { Error } {
     let .Some(c) = t.conn else {
-        let n = transmit(fd, bytes)?
+        let n = upload(mut t.simulation, fd, bytes)?
         t.written_bytes += n
         return n
     }
@@ -74,7 +112,7 @@ fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8], budget: u64) ->
     // Count bytes on the socket, including TLS framing, handshake output
     // and ciphertext that a previous poll could not write.
     let end = t.sent + std.num.min(budget, t.outgoing.len() - t.sent)
-    let wrote = transmit(fd, t.outgoing.view_range(t.sent, end))?
+    let wrote = upload(mut t.simulation, fd, t.outgoing.view_range(t.sent, end))?
     t.sent += wrote
     t.written_bytes += wrote
     if t.sent == t.outgoing.len() { t.outgoing.clear(); t.sent = 0 }
@@ -82,9 +120,9 @@ fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8], budget: u64) ->
 }
 
 fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes, limit: u64) needs { std.sys.Net, Native } fails { Error } {
-    let .Some(c) = t.conn else { t.read_bytes += receive(fd, mut plain, limit)?; return }
+    let .Some(c) = t.conn else { t.read_bytes += download(mut t.simulation, fd, mut plain, limit)?; return }
     if !t.drain {
-        let n = receive(fd, mut t.incoming, limit)?
+        let n = download(mut t.simulation, fd, mut t.incoming, limit)?
         if n == 0 { return }
         t.read_bytes += n
     }
@@ -101,9 +139,10 @@ fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes, l
 }
 
 fn Transport.close(move t: Transport, fd: std.os.Fd) needs { std.sys.Net, Native } {
-    let Transport { conn, outgoing, sent, .. } = move t
+    let Transport { conn, outgoing, sent, simulation, .. } = move t
     if move conn is .Some(c) {
         defer c.close()
+        if !simulation.is_empty() && !simulation[0].up.stream.is_empty() { return }
         Native.shutdown(c.id)
         // A final alert is best effort. Never wait for a slow reader.
         let remaining = outgoing.view_range(sent, outgoing.len())

@@ -23,6 +23,7 @@ fn NetworkPipe.run(p: NetworkPipe)
     defer net.close()
     let invite = ""
     let active = false
+    let applied: u64 = 0
     let _ = p.started.try_send(true)
     loop {
         if active {
@@ -36,10 +37,22 @@ fn NetworkPipe.run(p: NetworkPipe)
         if work.reset { net.reset() }
         net.queue = work.stats.clone()
         let events: Vec<ichor.multiplayer.Event> = []
+        if work.conditions is .Some((revision, settings)) {
+            try {
+                net.emulate(settings)?
+                applied = revision
+            } catch { ichor.multiplayer.Error { why } => events.push(problem(why, false)) }
+        }
         net.service(work.commands, mut events, mut invite, work.read_stream)
         active = net.host.is_some() || net.child.is_some() || (net.client is .Some(c) && c.active())
         let prepared = prepare_events(move events)
         p.state.with { mut q =>
+            if applied != 0 {
+                q.applied = applied
+                if work.generation == q.generation {
+                    q.simulated = if net.client is .Some(c) { c.emulation_stats() } else { ichor.multiplayer.EmulationStats {} }
+                }
+            }
             q.publish(work.generation, std.mem.replace(mut prepared, []), active, invite, net.max_age)
         }
     }

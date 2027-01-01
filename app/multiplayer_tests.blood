@@ -45,6 +45,13 @@ test "live multiplayer callbacks can host with TLS, read independent controls, r
         let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?
         let pipe = NetworkPipe { executable: std.sys.Env.var("ICHOR_TEST_PLAYER_HOST") ?? "" }
         defer pipe.close()
+        let control = EmulationControl {}
+        let command = words_of("emulate direction=upload latency=0.003 seed=4294967295")
+        let _ = check(command, commands())?
+        control.change(command)?
+        assert control.settings.seed == 4294967295 && control.settings.download.latency == 0.0
+        assert (try control.change(words_of("emulate loss=1.1"))) is .Err(_) && control.revision == 1
+        pipe.emulate(mut control)
         scope {
             let task = fork { pipe.run() }
             defer { pipe.wake.close(); task.join_ok() }
@@ -59,6 +66,8 @@ test "live multiplayer callbacks can host with TLS, read independent controls, r
                 assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
                 if events.any(|e| e.kind == "ready") {
                     ready += 1
+                    pipe.emulate(mut control)
+                    assert control.applied == 1 && control.stats.upload.stream_bytes > 0
                     // sync and quality samples may precede the first playable tick.
                     if ready == 1 {
                         h.take([ichor.gpu.Pad { id: 3, buttons: 1 }, ichor.gpu.Pad { id: 9 }])

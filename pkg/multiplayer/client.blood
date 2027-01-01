@@ -23,6 +23,8 @@ pub struct Client {
     priv confirming: bool = false
     priv trust: Option<Context> = .None
     priv wire: Option<Wire> = .None
+    priv conditions: Emulation = Emulation {}
+    priv final_emulation: EmulationStats = EmulationStats {}
     priv final_stats: Stats = Stats {}
     priv final_streams: Vec<StreamStats> = []
     priv welcomed: bool = false
@@ -55,6 +57,7 @@ fn Client.begin(endpoint: Endpoint, protocol: str, move trust: Option<Context>, 
 pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
     c.detach(false)
     c.final_stats = Stats {}
+    c.final_emulation = EmulationStats {}
     c.final_streams = []
     c.started = now()
     let dial = Dial.start(c.endpoint)?
@@ -79,6 +82,7 @@ priv fn Client.save_stats(mut c: Client, w: Wire) {
     stats.mtu = 0
     if w.live { stats.state_checkpoint = c.cache.token }
     c.final_stats = move stats
+    c.final_emulation = w.transport.emulation_stats()
     c.final_streams = [item.clone() for item in w.traffic.streams.values_view()]
 }
 
@@ -213,6 +217,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
     // be ready. Avoid adding another poll interval to each exchange.
     if handshake_write && !c.welcomed { w.flush() }
     if w.broken { fail Error { why: w.problem.clone() } }
+    if !w.transport.simulation.is_empty() { w.transport.flush_stream(w.fd, now())? }
     c.service_udp(mut w, mut out)
 }
 

@@ -1,0 +1,109 @@
+namespace ichor.multiplayer
+
+test "a shared bandwidth budget delays both transports and preserves partial stream reads" {
+    let p = Pipe { config: Conditions { bandwidth: 1000, latency: 0.125, stream_stall: 1.0, stall_delay: 0.25 } }
+    assert p.queue_stream([1, 2, 3], 1.0) == 3
+    p.config.stream_stall = 0.0
+    p.queue_packet([4, 5], 1.0)
+    assert p.queue_stream([6], 1.0) == 1
+    assert p.packet(1.129).is_none() && p.packet(1.131) == .Some([4, 5])
+    let into = std.bytes.Bytes.new()
+    assert p.read_stream(mut into, 128, 1.377) == 0
+    assert p.read_stream(mut into, 2, 1.379) == 2
+    assert p.read_stream(mut into, 3, 1.379) == 2
+    assert into.view_of() == [1, 2, 3, 6] && p.stats.stalls == 1 && p.stats.queued_bytes == 0
+    // A burst cannot push a low-rate link's deadlines indefinitely
+    // into the future. A full stream must backpressure its writer.
+    let burst = Vec.filled<u8>(1000, 0)
+    assert p.queue_stream(burst, 2.0) == 250 && p.queue_stream(burst, 2.0) == 0
+    for _ in 0..20 { p.queue_packet(burst, 2.0) }
+    assert p.stats.overflow == 19 && p.stats.queued_packets == 1 && p.stream_room(3.5) > 0
+}
+
+test "emulated packet delivery is repeatable and independent of ordered stream segmentation" {
+    let conditions = Conditions { loss: 0.25, duplicate: 0.5, jitter: 0.02, latency: 0.04, reorder: 0.25 }
+    let a = Pipe { config: conditions.clone(), packets_rng: 137 }
+    let b = Pipe { config: conditions.clone(), packets_rng: 137 }
+    for n in 0..48 {
+        let t = 10.0 + n.to_f64() * 0.002
+        a.queue_packet([n.to_u8()], t)
+        let _ = b.queue_stream([0], t)
+        b.queue_packet([n.to_u8()], t)
+    }
+    assert a.stats.lost > 0 && a.stats.duplicated > 0 && a.stats.delayed > 0
+    let reordered = false
+    let last: u8 = 0
+    for i in 0..250 {
+        let at = 10.0 + i.to_f64() * 0.001
+        loop {
+            let next = a.packet(at)
+            assert next == b.packet(at)
+            let .Some(data) = next else { break }
+            if data[0] < last { reordered = true }
+            last = data[0]
+        }
+    }
+    assert reordered && a.stats.queued_bytes == 0 && b.stats.queued_packets == 0
+    assert (try Conditions { loss: 1.01 }.validate()) is .Err(_)
+    assert (try Conditions { jitter: -1.0 }.validate()) is .Err(_)
+}
+
+test "emulation across TLS and DTLS drops one client's download without affecting its upload or another peer" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "test")?
+        defer s.close()
+        s.enable_datagrams()?
+        let c = Client.connect_invite(s.address, "test", s.invite)?
+        defer c.close()
+        c.datagrams = true
+        let config = Emulation {
+            upload: Conditions { latency: 0.003, bandwidth: 2400000 }
+            download: Conditions { latency: 0.002 }
+        }
+        c.emulate(config)?
+        wait_udp(mut s, mut c)?
+        assert c.emulation_stats().upload.stream_bytes > 0 && c.stats().secure
+        let other = Client.connect_invite(s.address, "test", s.invite)?
+        defer other.close()
+        other.datagrams = true
+        wait_udp(mut s, mut other)?
+        config.download.loss = 1.0
+        c.emulate(config)?
+        let payload = Vec.filled<u8>(31337, 17)
+        s.send_bytes(c.peer, payload)?
+        assert s.update(.All, Message { bytes: .Some([1, 2]) }, 1.0)?.queued == 2
+        c.update(Message { bytes: .Some([3]) }, 1.0)?
+        let until = now() + 3.0
+        let first = false
+        let second = false
+        let third = false
+        while now() < until && !(first && second && third && c.emulation_stats().download.lost > 0) {
+            for e in move s.poll()? {
+                if e.kind == "update" && e.bytes == [3] && e.peer == c.peer { first = true }
+            }
+            for e in move c.poll() {
+                assert e.kind != "update" && e.kind != "disconnected"
+                if e.kind == "message" { assert e.bytes == payload; second = true }
+            }
+            for e in move other.poll() { if e.kind == "update" && e.bytes == [1, 2] { third = true } }
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+        assert first && second && third && c.emulation_stats().download.lost > 0
+        assert other.emulation_stats().download.packets == 0
+        config.download.loss = 0.0
+        config.download.duplicate = 1.0
+        c.emulate(config)?
+        assert s.update(.Only { peers: [c.peer] }, Message { bytes: .Some([4]) }, 1.0)?.queued == 1
+        let seen: u64 = 0
+        while now() < until && seen == 0 {
+            let _ = s.poll()?
+            for e in move c.poll() { if e.kind == "update" { assert e.bytes == [4]; seen += 1 } }
+        }
+        assert seen == 1 && c.emulation_stats().download.duplicated > 0
+        let id = c.peer
+        c.reconnect()?
+        assert c.emulation_stats().download.packets == 0
+        wait_udp(mut s, mut c)?
+        assert c.peer == id && c.emulation_stats().download.duplicated > 0
+    }
+}

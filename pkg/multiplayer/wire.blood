@@ -155,6 +155,8 @@ fn Wire.terminal(mut w: Wire, e: Event) needs { std.sys.Net, Native } {
     w.control(e)
     w.flush()
     if !w.controls.is_empty() && w.tx.is_empty() && w.transport.outgoing.is_empty() { w.flush() }
+    // Closing is best effort. Preserve order and never wait on a timer.
+    if !w.transport.simulation.is_empty() { let _ = try w.transport.flush_stream(w.fd, std.f64.MAX) }
 }
 
 fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {

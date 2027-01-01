@@ -187,6 +187,31 @@ Before the first measurement, allow [one second for feedback](https://www.rfc-ed
 
 **Security.** A TLS connection uses [TLS 1.3 exporter keying material](https://www.rfc-editor.org/rfc/rfc8446#section-7.5) with a fresh session binding as the pre-shared key for AWS-LC's DTLS 1.2 handshake. The only enabled DTLS cipher is ECDHE-PSK with ChaCha20-Poly1305. AWS-LC provides record authentication and replay protection. Ichor checks the return path and stream sequences. Plain UDP uses a random connection tag and a return-path challenge. These provide no protection against an observer or active attacker. Use plain mode only on trusted links.
 
+## Reproducing network conditions
+
+Use `client.emulate` before the first poll to include the TLS connection and datagram handshake, or change it while connected. The simulator is disabled by default. It runs at one client's socket boundary, so a standalone server needs no changes. Live development games expose [the same controls](../../script/README.md#network-emulation).
+
+```blood
+let settings = ichor.multiplayer.Emulation {
+    seed: 41
+    upload: ichor.multiplayer.Conditions { latency: 0.03, bandwidth: 64000 }
+    download: ichor.multiplayer.Conditions { latency: 0.08, jitter: 0.02, loss: 0.05 }
+}
+client.emulate(settings)?
+// After polling, inspect client.emulation_stats().download.lost.
+settings.download.loss = 1.0
+client.emulate(settings)?
+// Restore both directions for new traffic.
+client.emulate(ichor.multiplayer.Emulation {})?
+```
+
+- `latency` is a one-way delay in seconds. `jitter` adds a uniform variation in either direction, with a floor of zero. `bandwidth` limits the combined stream and datagram bytes per second in that direction. Zero means unlimited.
+- Each datagram has a `loss` probability. For a surviving packet, `duplicate` adds a second copy and `reorder` adds `reorder_delay` seconds (default 0.05) so later packets can overtake it. Jitter alone can also change arrival order. This includes probes, handshake packets and acknowledgements.
+- TCP delivers one ordered byte stream. To model a retransmission stall, use `stream_stall` as the chance per chunk of up to 1,200 bytes of waiting an extra `stall_delay` seconds (default 0.1). Later bytes wait behind it. The simulator leaves the OS connection attempt, DNS and kernel congestion algorithm alone.
+- Probabilities run from 0 to 1 and delays from 0 to 60 seconds. Separate seeded sequences for each direction and transport repeat the same choices given the same traffic. Actual arrivals also depend on poll timing, socket chunking and the underlying network. Changing settings preserves queued deadlines. Reconnecting drops old queues and restarts the seed.
+
+Normal traffic counters measure handoff to and from the simulated link. `emulation_stats()` reports the link's own counters in each direction, including packet losses, duplicates, extra delays, stream stalls and queued bytes. Each direction can buffer 2,048 packets and 2,048 stream chunks. Saturation applies stream backpressure and counts excess datagrams under `overflow`. Data above the configured rate can hit these limits earlier. The simulator handles the actual wire bytes, including TLS and DTLS when enabled. It never changes the connection's security mode.
+
 ## Service operation
 
 `--capacity N` sets membership capacity. `--health` writes a JSON status line to stdout every five seconds. The traffic counters include departed connections. Stderr carries startup and shutdown messages. On an interrupt or termination signal the standalone host drains until no connections remain or thirty seconds elapse. A second signal requests an immediate stop.

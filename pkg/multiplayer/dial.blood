@@ -152,6 +152,7 @@ fn Client.advance(mut c: Client) needs { std.sys.Net, std.sys.Poll, Native } fai
     let transport = try {
         if c.trust is .Some(t) { t.open()? } else { Transport {} }
     } catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
+    transport.configure(c.conditions)
     let wire = Wire { fd: move fd, transport: move transport }
     if std.mem.replace(mut c.wire, .Some(move wire)) is .Some(old) { old.close() }
 }

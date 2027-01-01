@@ -138,6 +138,21 @@ On `disconnected`, call `multiplayer.reconnect()` during the grace period to rec
 
 After `ready`, check `multiplayer.stats` for the negotiated frame, state batch and transfer limits. `state_checkpoint` tracks the network worker's installed view. Your callbacks can still be draining older batches. The [counter reference](../pkg/multiplayer/README.md#reading-the-counters) covers traffic, datagram feedback, queue age and replication. A network disconnect leaves a final sample available until the next attempt or leave.
 
+### Network emulation
+
+Apply network conditions to a named development client without modifying the game. For example, with a running `ichor play name=second game=FOLDER` session, use these commands from another terminal.
+
+```sh
+ichor do name=second emulate direction=download latency=0.08 jitter=0.02 loss=0.05 seed=41
+ichor do name=second emulate direction=upload bandwidth=64000
+ichor do name=second emulate
+ichor do name=second emulate reset=1
+```
+
+Settings persist across reconnects and affect only this client. With no arguments, read the settings, counters, requested `revision` and worker's `applied` revision. Fields omitted from an update retain their values. The default direction is both. Use `run=FILE` with a line like `emulate latency=0.05` at launch to include initial setup.
+
+Times are seconds, bandwidth is bytes per second, and chances are fractions from 0 to 1. Loss, duplication and reordering affect UDP and DTLS. Use `stream_stall` and `stall_delay` to simulate a delayed reliable stream without corrupting it. See `ichor do help emulate` and [how the simulator works](../pkg/multiplayer/README.md#reproducing-network-conditions).
+
 ### Timing and recording
 
 A background task runs the live client and the default forwarding host. A custom player host runs in its own process. Only the game loop calls scripts. The command queue accepts up to 4,096 requests, 4 MiB of ordinary data and 16 MiB of transfers per handoff. Session switches discard obsolete commands and events. The task sleeps without opening sockets during offline play.

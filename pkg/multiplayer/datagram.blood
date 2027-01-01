@@ -105,19 +105,22 @@ fn Path.accepted(mut d: Path, at: f64) {
 
 /// Emit a single packet. Before a client proves it receives replies,
 /// limit server output to three times the bytes received from that endpoint.
-priv fn Path.transmit(mut d: Path, fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
+priv fn Path.transmit(mut d: Path, fd: std.os.Fd, data: [u8], mut link: Vec<Simulation>) -> bool needs { std.sys.Net } {
     let .Some(to) = d.remote else { return false }
     let size = data.len + 16
     if size > PACKET || (d.server && !d.up && d.sent_bytes + size > d.received_bytes * 3) { return false }
     let packet = std.bytes.Bytes.with_capacity(size)
     packet.push_bytes(d.binding)
     packet.push_bytes(data)
-    let n = std.sys.Net.send_to(fd, to, packet.view_of()) ?? 0
+    let n = if link.is_empty() { std.sys.Net.send_to(fd, to, packet.view_of()) ?? 0 } else {
+        link[0].up.queue_packet(packet.view_of(), now())
+        size
+    }
     d.sent_bytes += n
     n == size
 }
 
-priv fn Path.drain(mut d: Path, fd: std.os.Fd, budget: u64) -> bool needs { std.sys.Net, Native } {
+priv fn Path.drain(mut d: Path, fd: std.os.Fd, budget: u64, mut link: Vec<Simulation>) -> bool needs { std.sys.Net, Native } {
     let .Some(c) = d.cipher else { return false }
     let id = c.id
     let ok = true
@@ -130,17 +133,17 @@ priv fn Path.drain(mut d: Path, fd: std.os.Fd, budget: u64) -> bool needs { std.
         let n = Native.dtls_take(id, mut packet)
         if n < 0 { d.fail_path(); return false }
         if n == 0 { break }
-        if !d.transmit(fd, packet[0..n.to_u64()]) { ok = false }
+        if !d.transmit(fd, packet[0..n.to_u64()], mut link) { ok = false }
     }
     ok
 }
 
-priv fn Path.send(mut d: Path, fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net, Native } {
+priv fn Path.send(mut d: Path, fd: std.os.Fd, data: [u8], mut link: Vec<Simulation>) -> bool needs { std.sys.Net, Native } {
     if !d.established || d.failed { return false }
-    if !d.encrypted { return d.transmit(fd, data) }
+    if !d.encrypted { return d.transmit(fd, data, mut link) }
     let .Some(c) = d.cipher else { return false }
     if Native.dtls_write(c.id, data) != data.len.to_i32() { d.fail_path(); return false }
-    d.drain(fd, PACKET)
+    d.drain(fd, PACKET, mut link)
 }
 
 fn Path.header(d: Path, opcode: u8, number: u64) -> std.bytes.Bytes {
@@ -153,7 +156,7 @@ fn Path.header(d: Path, opcode: u8, number: u64) -> std.bytes.Bytes {
     packet
 }
 
-priv fn Path.probe(mut d: Path, fd: std.os.Fd, t: f64, budget: u64) -> bool needs { std.sys.Net, Native } {
+priv fn Path.probe(mut d: Path, fd: std.os.Fd, t: f64, budget: u64, mut link: Vec<Simulation>) -> bool needs { std.sys.Net, Native } {
     if d.remote.is_none() || d.failed { return false }
     let before = d.sent_bytes
     if d.cipher is .Some(c) {
@@ -165,7 +168,7 @@ priv fn Path.probe(mut d: Path, fd: std.os.Fd, t: f64, budget: u64) -> bool need
         }
         // The read path never writes directly to the socket. Handshake
         // packets and retransmissions spend the same credit as updates.
-        if (Native.dtls_size(c.id) != 0 && !d.drain(fd, budget)) || !d.established { return false }
+        if (Native.dtls_size(c.id) != 0 && !d.drain(fd, budget, mut link)) || !d.established { return false }
     }
     let opcode = d.answer
     if opcode == 0 && !d.server && t >= d.retry { opcode = PROBE }
@@ -174,7 +177,7 @@ priv fn Path.probe(mut d: Path, fd: std.os.Fd, t: f64, budget: u64) -> bool need
         let overhead: u64 = if d.encrypted { 48 } else { 16 }
         if d.sent_bytes - before + FEEDBACK + overhead > budget { return false }
         let data = d.header(opcode, 0)
-        if d.send(fd, data.view_of()) {
+        if d.send(fd, data.view_of(), mut link) {
             // Path validation packets are handled before the receiver
             // consumes feedback. They cannot discharge an ACK.
             if opcode == ACK { d.feedback.ack_due = 0.0 }
@@ -275,7 +278,7 @@ fn Path.dispatched(mut d: Path, count: u64, t: f64, mut traffic: Traffic) {
     }
 }
 
-fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffic: Traffic) needs { std.sys.Net, Native } {
+fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffic: Traffic, mut link: Vec<Simulation>) needs { std.sys.Net, Native } {
     if d.binding.is_empty() || d.failed { return }
     let t = now()
     if !d.blocked && t - std.f64.max(d.born, d.heard) > 3.0 {
@@ -287,7 +290,7 @@ fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffi
         d.queued = 0
     }
     let before = d.sent_bytes
-    let usable = d.probe(fd, t, budget)
+    let usable = d.probe(fd, t, budget, mut link)
     if !d.up { return }
     let i: u64 = 0
     while i < d.pending.len() {
@@ -305,7 +308,7 @@ fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffi
         let (packet, count) = d.batch(max)
         if count == 0 { break }
         let base = d.sent_bytes
-        if !d.send(fd, packet.view_of()) {
+        if !d.send(fd, packet.view_of(), mut link) {
             traffic.totals.throttled += count
             break
         }
@@ -463,7 +466,7 @@ fn Path.sending(d: Path, t: f64) -> bool needs { Native } {
 fn Wire.datagrams(mut w: Wire, fd: std.os.Fd, budget: u64) needs { std.sys.Net, Native } {
     if w.broken { return }
     let before = w.path.sent_bytes
-    w.path.flush(fd, w.limits, std.num.min(budget, w.output.available()), mut w.traffic)
+    w.path.flush(fd, w.limits, std.num.min(budget, w.output.available()), mut w.traffic, mut w.transport.simulation)
     w.output.packet(w.path.sent_bytes - before)
 }
 
@@ -478,10 +481,33 @@ fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { st
             packet.clear()
             let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
             w.input.packet(packet.len())
+            if !w.transport.simulation.is_empty() {
+                if info.addr != c.address || packet.len() > PACKET { w.traffic.totals.invalid += 1; continue }
+                w.transport.simulation[0].down.queue_packet(packet.view_of(), now())
+                continue
+            }
             let available = if c.ready { w.limits.events - w.traffic.processed } else { 0 }
             w.path.receive(info.addr, packet.view_of(), c.peer, mut w.traffic, mut events, available)
         }
+        if !w.transport.simulation.is_empty() {
+            let t = now()
+            for _ in 0..w.limits.events {
+                if w.traffic.processed >= w.limits.events { break }
+                let .Some(raw) = w.transport.simulation[0].down.packet(t) else { break }
+                let available = if c.ready { w.limits.events - w.traffic.processed } else { 0 }
+                w.path.receive(c.address, raw, c.peer, mut w.traffic, mut events, available)
+            }
+        }
         w.datagrams(fd, w.limits.burst)
+        if !w.transport.simulation.is_empty() {
+            let t = now()
+            for _ in 0..w.limits.events {
+                let .Some(raw) = w.transport.simulation[0].up.packet(t) else { break }
+                if (std.sys.Net.send_to(fd, c.address, raw) ?? 0) != raw.len() {
+                    w.transport.simulation[0].up.stats.overflow += 1
+                }
+            }
+        }
     }
     if c.ready && w.path.notice(c.peer) is .Some(e) { events.push(move e) }
 }

@@ -1,0 +1,254 @@
+/// Optional network emulation at the client's socket boundary. The
+/// scheduler sees the same bytes a network would, including TLS and DTLS.
+/// Each direction shares a serialization budget across the two transports.
+namespace ichor.multiplayer
+
+/// Times in seconds. Bandwidth in bytes per second, zero for unlimited.
+/// Loss, duplication and reordering are probabilities for datagrams.
+/// A stream stall delays an ordered chunk and everything behind it.
+@derive(std.Json) pub struct Conditions {
+    pub latency: f64 = 0.0
+    pub jitter: f64 = 0.0
+    pub bandwidth: u64 = 0
+    pub loss: f64 = 0.0
+    pub duplicate: f64 = 0.0
+    pub reorder: f64 = 0.0
+    pub reorder_delay: f64 = 0.05
+    pub stream_stall: f64 = 0.0
+    pub stall_delay: f64 = 0.1
+}
+
+@derive(std.Json) pub struct Emulation {
+    pub seed: u32 = 1
+    pub upload: Conditions = Conditions {}
+    pub download: Conditions = Conditions {}
+}
+
+@derive(std.Json) pub struct DirectionStats {
+    pub stream_bytes: u64 = 0
+    pub stalls: u64 = 0
+    pub packets: u64 = 0
+    pub lost: u64 = 0
+    pub duplicated: u64 = 0
+    pub delayed: u64 = 0
+    pub overflow: u64 = 0
+    pub queued_bytes: u64 = 0
+    pub queued_packets: u64 = 0
+}
+
+@derive(std.Json) pub struct EmulationStats {
+    pub upload: DirectionStats = DirectionStats {}
+    pub download: DirectionStats = DirectionStats {}
+}
+
+pub fn Conditions.validate(c: Conditions) fails { Error } {
+    for delay in [c.latency, c.jitter, c.reorder_delay, c.stall_delay] {
+        if !std.f64.is_finite(delay) || delay < 0.0 || delay > 60.0 {
+            fail Error { why: "network emulation delays must be between 0 and 60 seconds" }
+        }
+    }
+    for probability in [c.loss, c.duplicate, c.reorder, c.stream_stall] {
+        if !std.f64.is_finite(probability) || probability < 0.0 || probability > 1.0 {
+            fail Error { why: "network emulation probabilities must be between 0 and 1" }
+        }
+    }
+}
+
+fn Conditions.active(c: Conditions) -> bool {
+    c.latency != 0.0 || c.jitter != 0.0 || c.bandwidth != 0 || c.loss != 0.0 ||
+        c.duplicate != 0.0 || c.reorder != 0.0 || c.stream_stall != 0.0
+}
+
+/// Configure before the first poll or change conditions during play.
+/// Existing traffic keeps its due times. Reconnect starts fresh queues
+/// with the same settings. A default Emulation restores a clear link.
+pub fn Client.emulate(mut c: Client, settings: Emulation) fails { Error } {
+    settings.upload.validate()?
+    settings.download.validate()?
+    c.conditions = settings.clone()
+    let .Some(w) = move c.wire else { c.wire = .None; return }
+    w.transport.configure(settings)
+    c.wire = .Some(move w)
+}
+
+pub fn Client.emulation_stats(c: Client) -> EmulationStats {
+    if c.wire is .Some(w) { return w.transport.emulation_stats() }
+    c.final_emulation.clone()
+}
+
+fn Transport.emulation_stats(t: Transport) -> EmulationStats {
+    if t.simulation.is_empty() { return EmulationStats {} }
+    EmulationStats { upload: t.simulation[0].up.stats.clone(), download: t.simulation[0].down.stats.clone() }
+}
+
+fn Transport.configure(mut t: Transport, settings: Emulation) {
+    let enabled = settings.upload.active() || settings.download.active()
+    if t.simulation.is_empty() {
+        if !enabled { return }
+        t.simulation.push(Simulation {})
+    }
+    if t.simulation[0].seed != .Some(settings.seed) {
+        t.simulation[0].up.packets_rng = settings.seed ^ 0xd4713025
+        t.simulation[0].up.stream_rng = settings.seed ^ 0x2c3a087b
+        t.simulation[0].down.packets_rng = settings.seed ^ 0xa5385b9d
+        t.simulation[0].down.stream_rng = settings.seed ^ 0x5981f337
+        t.simulation[0].seed = .Some(settings.seed)
+    }
+    t.simulation[0].up.config = settings.upload.clone()
+    t.simulation[0].down.config = settings.download.clone()
+}
+
+/// Bound each transport separately so datagrams cannot fill the stream
+/// buffer. The emulator never drops a byte from an ordered stream.
+priv const SEGMENTS: u64 = 2048
+priv const SEGMENT_SIZE: u64 = 1200
+priv const MAX_PENDING_PACKETS: u64 = 2048
+
+struct Simulation {
+    seed: Option<u32> = .None
+    up: Pipe = Pipe {}
+    down: Pipe = Pipe {}
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    closed: Option<str> = .None
+}
+
+struct Arrival { at: f64, order: u64, bytes: Vec<u8> }
+
+struct Pipe {
+    config: Conditions = Conditions {}
+    stats: DirectionStats = DirectionStats {}
+    packets_rng: u32 = 0
+    stream_rng: u32 = 0
+    available: f64 = 0.0
+    stream_due: f64 = 0.0
+    stream: std.VecDeque<Arrival> = std.VecDeque.new()
+    offset: u64 = 0
+    serial: u64 = 0
+    packets: Vec<Arrival> = []
+}
+
+/// The simulator's choices never use the OS entropy source or game RNG.
+/// Separate sequences keep stream chunk boundaries out of packet loss.
+priv fn draw(mut state: u32) -> f64 {
+    state = state.wrapping_mul(1664525).wrapping_add(1013904223)
+    state.to_f64() / 4294967296.0
+}
+
+priv fn Pipe.arrival(mut p: Pipe, bytes: u64, t: f64, jitter: f64) -> f64 {
+    p.available = std.f64.max(p.available, t)
+    if p.config.bandwidth != 0 { p.available += bytes.to_f64() / p.config.bandwidth.to_f64() }
+    p.available + std.f64.max(0.0, p.config.latency + p.config.jitter * (2.0 * jitter - 1.0))
+}
+
+/// Backpressure the stream before a low configured rate lets a busy
+/// publisher schedule minutes of traffic. Leave room for datagrams too.
+fn Pipe.stream_room(p: Pipe, t: f64) -> u64 {
+    let room = (SEGMENTS - p.stream.len()) * SEGMENT_SIZE
+    if p.config.bandwidth == 0 { return room }
+    let horizon = t + 0.25 - std.f64.max(t, p.available)
+    if horizon <= 0.0 { return 0 }
+    std.num.min(room, std.num.max(1, (horizon * p.config.bandwidth.to_f64()).to_u64()))
+}
+
+fn Pipe.queue_stream(mut p: Pipe, bytes: [u8], t: f64) -> u64 {
+    let accepted = std.num.min(p.stream_room(t), bytes.len)
+    let i: u64 = 0
+    while i < accepted {
+        let n = std.num.min(SEGMENT_SIZE, accepted - i)
+        let jitter = draw(mut p.stream_rng)
+        let at = p.arrival(n, t, jitter)
+        if draw(mut p.stream_rng) < p.config.stream_stall {
+            at += p.config.stall_delay
+            p.stats.stalls += 1
+        }
+        p.stream_due = std.f64.max(at, p.stream_due)
+        p.stream.push_back(Arrival { at: p.stream_due, order: 0, bytes: copy_bytes(bytes[i..i + n]) })
+        i += n
+    }
+    p.stats.stream_bytes += accepted
+    p.stats.queued_bytes += accepted
+    accepted
+}
+
+fn Pipe.consumed(mut p: Pipe, n: u64, size: u64) {
+    p.offset += n
+    p.stats.queued_bytes -= n
+    if p.offset == size {
+        let _ = p.stream.pop_front()
+        p.offset = 0
+    }
+}
+
+fn Pipe.read_stream(mut p: Pipe, mut into: std.bytes.Bytes, limit: u64, t: f64) -> u64 {
+    let count: u64 = 0
+    while count < limit {
+        let .Some(chunk) = p.stream.front() else { break }
+        if chunk.at > t { break }
+        let n = std.num.min(limit - count, chunk.bytes.len() - p.offset)
+        into.push_bytes(chunk.bytes.view_range(p.offset, p.offset + n))
+        p.consumed(n, chunk.bytes.len())
+        count += n
+    }
+    count
+}
+
+priv fn Arrival.before(a: Arrival, b: Arrival) -> bool {
+    a.at < b.at || (a.at == b.at && a.order < b.order)
+}
+
+/// Packet jitter may change the arrival order. Use a stable min-heap so
+/// identical deadlines preserve the order in which the packets were sent.
+priv fn Pipe.schedule(mut p: Pipe, at: f64, packet: [u8]) {
+    if p.packets.len() == MAX_PENDING_PACKETS { p.stats.overflow += 1; return }
+    p.serial += 1
+    p.stats.queued_bytes += packet.len
+    p.stats.queued_packets += 1
+    let i = p.packets.len()
+    p.packets.push(Arrival { at, order: p.serial, bytes: copy_bytes(packet) })
+    while i > 0 {
+        let parent = (i - 1) / 2
+        if !p.packets[i].before(p.packets[parent]) { break }
+        p.packets.swap(i, parent)
+        i = parent
+    }
+}
+
+fn Pipe.queue_packet(mut p: Pipe, bytes: [u8], t: f64) {
+    p.stats.packets += 1
+    if p.packets.len() >= MAX_PENDING_PACKETS || (p.config.bandwidth != 0 && p.available >= t + 0.5) {
+        p.stats.overflow += 1
+        return
+    }
+    let loss = draw(mut p.packets_rng)
+    let duplicate = draw(mut p.packets_rng)
+    let reorder = draw(mut p.packets_rng)
+    let jitter = draw(mut p.packets_rng)
+    let at = p.arrival(bytes.len, t, jitter)
+    if loss < p.config.loss { p.stats.lost += 1; return }
+    if reorder < p.config.reorder {
+        at += p.config.reorder_delay
+        p.stats.delayed += 1
+    }
+    p.schedule(at, bytes)
+    if duplicate < p.config.duplicate {
+        p.stats.duplicated += 1
+        p.schedule(at, bytes)
+    }
+}
+
+fn Pipe.packet(mut p: Pipe, t: f64) -> Option<Vec<u8>> {
+    if p.packets.is_empty() || p.packets[0].at > t { return .None }
+    let first = p.packets.swap_remove(0) ?? return .None
+    p.stats.queued_bytes -= first.bytes.len()
+    p.stats.queued_packets -= 1
+    let i: u64 = 0
+    loop {
+        let left = i * 2 + 1
+        if left >= p.packets.len() { break }
+        let child = if left + 1 < p.packets.len() && p.packets[left + 1].before(p.packets[left]) { left + 1 } else { left }
+        if !p.packets[child].before(p.packets[i]) { break }
+        p.packets.swap(i, child)
+        i = child
+    }
+    .Some(move first.bytes)
+}

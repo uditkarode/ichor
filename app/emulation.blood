@@ -1,0 +1,81 @@
+/// Development settings follow a named client through session changes.
+/// Only the worker touches live sockets. "applied" distinguishes a
+/// requested change from one the worker has already picked up.
+namespace ichor
+
+struct EmulationControl {
+    revision: u64 = 0
+    submitted: u64 = 0
+    applied: u64 = 0
+    settings: ichor.multiplayer.Emulation = ichor.multiplayer.Emulation {}
+    stats: ichor.multiplayer.EmulationStats = ichor.multiplayer.EmulationStats {}
+}
+
+priv fn emulated_number(w: Words, name: str, fallback: f64) -> f64 fails { Refused } {
+    let .Some(raw) = w.text(name) else { return fallback }
+    std.num.parse_f64(raw) ?? fail Refused { why: "expected a number for $name" }
+}
+
+priv fn direction(w: Words, before: ichor.multiplayer.Conditions) -> ichor.multiplayer.Conditions fails { Refused } {
+    let c = if w.text("reset") == .Some("1") { ichor.multiplayer.Conditions {} } else { before.clone() }
+    c.latency = emulated_number(w, "latency", c.latency)?
+    c.jitter = emulated_number(w, "jitter", c.jitter)?
+    c.loss = emulated_number(w, "loss", c.loss)?
+    c.duplicate = emulated_number(w, "duplicate", c.duplicate)?
+    c.reorder = emulated_number(w, "reorder", c.reorder)?
+    c.reorder_delay = emulated_number(w, "reorder_delay", c.reorder_delay)?
+    c.stream_stall = emulated_number(w, "stream_stall", c.stream_stall)?
+    c.stall_delay = emulated_number(w, "stall_delay", c.stall_delay)?
+    if w.text("bandwidth") is .Some(value) {
+        c.bandwidth = std.num.parse_u64(value) ?? fail Refused { why: "bandwidth must be a whole number of bytes per second" }
+    }
+    try { c.validate()? } catch { ichor.multiplayer.Error { why } => fail Refused { why } }
+    move c
+}
+
+fn EmulationControl.change(mut e: EmulationControl, w: Words) fails { Refused } {
+    if w.named.is_empty() { return }
+    let next = e.settings.clone()
+    if w.text("seed") is .Some(text) {
+        let seed = std.num.parse_u64(text) ?? fail Refused { why: "seed must be an unsigned integer" }
+        if seed > 4294967295 { fail Refused { why: "seed must fit in 32 bits" } }
+        next.seed = seed.to_u32()
+    }
+    let side = w.text("direction") ?? "both"
+    if side != "download" { next.upload = direction(w, next.upload)? }
+    if side != "upload" { next.download = direction(w, next.download)? }
+    e.settings = move next
+    e.revision += 1
+}
+
+fn EmulationControl.command(mut e: EmulationControl, w: Words, mut j: std.json.Writer) fails { Refused } {
+    e.change(w)?
+    j.field_u64("revision", e.revision)
+    j.field_u64("applied", e.applied)
+    try {
+        j.field_raw("settings", std.json.encode(e.settings))?
+        j.field_raw("counters", std.json.encode(e.stats))?
+    } catch { std.json.Bad { .. } => fail Refused { why: "could not encode network emulation data" } }
+}
+
+fn NetworkPipe.emulate(p: NetworkPipe, mut e: EmulationControl) {
+    let changed = e.submitted != e.revision
+    p.state.with { mut q =>
+        if changed {
+            q.conditions = .Some((e.revision, e.settings.clone()))
+            e.submitted = e.revision
+        }
+        e.stats = q.simulated.clone()
+        e.applied = q.applied
+    }
+    if changed { let _ = p.wake.try_send(true) }
+}
+
+fn Network.emulate(mut n: Network, settings: ichor.multiplayer.Emulation) fails { ichor.multiplayer.Error } {
+    settings.upload.validate()?
+    settings.download.validate()?
+    n.conditions = .Some(settings.clone())
+    let .Some(c) = move n.client else { n.client = .None; return }
+    defer n.client = .Some(move c)
+    c.emulate(settings)?
+}

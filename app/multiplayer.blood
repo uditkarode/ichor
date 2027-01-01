@@ -10,6 +10,7 @@ struct Network {
     report_at: f64 = 0.0
     max_age: f64 = 0.0
     queue: GameQueueStats = GameQueueStats {}
+    conditions: Option<ichor.multiplayer.Emulation> = .None
 }
 
 @derive(std.Json) struct Request {
@@ -44,7 +45,8 @@ fn Network.close(move n: Network) needs { std.sys.Process, std.sys.Net, ichor.mu
 
 fn Network.reset(mut n: Network) needs { std.sys.Process, std.sys.Net, ichor.multiplayer.Native } {
     let executable = n.executable.clone()
-    std.mem.replace(mut n, Network { executable }).close()
+    let conditions = n.conditions.take()
+    std.mem.replace(mut n, Network { executable, conditions }).close()
 }
 
 priv fn Network.open(mut n: Network, r: Request)
@@ -93,6 +95,8 @@ priv fn Network.dial(mut n: Network, r: Request, address: str, invite: str)
         else if invite == "" { ichor.multiplayer.Security.Tls { name: r.server_name.clone() } }
         else { fail ichor.multiplayer.Error { why: "use a server name or an invite" } }
     let c = ichor.multiplayer.Client.dial(address, r.protocol, security)?
+    errdefer c.close()
+    if n.conditions is .Some(settings) { c.emulate(settings)? }
     c.credentials = r.credentials.clone()
     c.datagrams = r.datagrams
     c.required = if r.required { ichor.multiplayer.DATAGRAMS } else { 0 }
