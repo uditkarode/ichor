@@ -461,6 +461,9 @@ def render(folder, mode, denoiser, args, run_number):
                        ("pinhole", 1, "set aperture=0 shutter=0"),
                        ("focus", 1, "set focus=1.5 aperture=2 shutter=0.008"),
                        ("track", 4, "go forward=0.2")])
+        if args.extended:
+            # Compare a newly visible wall with the same view after the lighting cells have accumulated samples.
+            frames.extend([("wall", 2, "look right=52"), ("wall-settled", 32, ""), ("return", 2, "look right=-52")])
     shots = []
 
     def capture(name, command, prefix=""):
@@ -497,7 +500,7 @@ def render(folder, mode, denoiser, args, run_number):
     env = driver_env(args, out)
     run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", f"people={2 if args.case in PEOPLE else 0}",
                           f"scene={folder}/scene.gltf", f"light={mode}", f"size={args.size}", "upscale=1",
-                          f"denoiser={denoiser}", f"detail={args.detail}", "without=window", f"run={script}"], env=env,
+                          f"denoiser={denoiser}", f"detail={args.detail}", "without=window", "dlss5=0", f"run={script}"], env=env,
                          stdout=subprocess.PIPE, text=True)
     if run.returncode:
         (out / "responses.log").write_text(run.stdout)

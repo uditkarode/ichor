@@ -148,8 +148,8 @@ PatchSum no_patch_sum() {
 // Adds what the rays of a frame brought to what a cell has, which then averages `most` rays.
 void patch_average(FRAME, INOUT(Patch) c, INOUT(uint) have, PatchSum s, uint most) {
     float3 fresh = float3(float(s.r), float(s.g), float(s.b)) * (1.0f / (PATCH_UNIT * float(s.count) * max(F.state[0].exposure, 1e-9f)));
-    float before = luminance(float3(c.light));
-    float now = luminance(fresh), rays = float(s.count), all = float(have) + rays, least = 1e-3f / max(F.state[0].exposure, 1e-9f);
+    float now = luminance(fresh), before = have == 0u ? now : luminance(float3(c.light));
+    float rays = float(s.count), all = float(have) + rays, least = 1e-3f / max(F.state[0].exposure, 1e-9f);
     c.quick = mix(c.quick, now, clamp(rays / PATCH_QUICK, rays / all, 1.0f));
     c.middle = mix(c.middle, now, clamp(rays / PATCH_MIDDLE, rays / all, 1.0f));
     // How much single rays differ from the mean, squared. Where only a small part of the sky lights a wall, that is a lot.
@@ -251,10 +251,12 @@ KERNEL_LINE(patch_resolve) {
         uint most = light_spreads(F) ? PATCH_STIRRED : F.cache_memory < 1024u ? max(F.cache_memory * 2u, PATCH_STIRRED) : PATCH_LONGEST;
         if (age > PATCH_STALE) most = min(most, 64u);
         if (F.state[0].fading > 0.01f) most = min(most, PATCH_STIRRED);
+        // Only a cell with a history can ease from its old brightness. An empty slot may have lit another surface.
+        bool first = have == 0u;
         patch_average(F, c, have, F.patch_sums[at], most);
-        age = 0u;
         F.patch_sums[at] = no_patch_sum();
-        c.shown = patch_shown(shown, luminance(float3(c.light)), age, have);
+        c.shown = first ? 1.0f : patch_shown(shown, luminance(float3(c.light)), age, have);
+        age = 0u;
         c.count = min(have, 0xffffu);
         F.patches[at] = c;
     }
@@ -264,8 +266,7 @@ KERNEL_LINE(patch_resolve) {
 KERNEL_LINE(clear_patches) {
     F.patch_keys[px.x] = 0u;
     F.patch_sums[px.x] = no_patch_sum();
-    // The first average uses the old luminance to estimate the spread, and
-    // multiplying undefined floats by zero does not necessarily give zero.
+    // Multiplying undefined floats by zero does not necessarily give zero.
     Patch p;
     p.light = p.way = float3(0.0f);
     p.count = p.taken = p.n = 0u;
