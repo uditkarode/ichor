@@ -16,3 +16,5 @@ __pycache__
 /assets/animals
 /assets/fabrics
 /games/wardrobe/assets/figures
+/*.fbx
+/*.blend
