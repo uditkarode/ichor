@@ -160,6 +160,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("stride") { c.stride()? }
     if c.wants("knee") { c.knee()? }
     if c.wants("snag") { c.snag()? }
+    if c.wants("finger") { c.finger()? }
     if c.wants("tug") { c.tug()? }
     if c.wants("restore") { c.restore()? }
     if c.wants("rests") { c.rests()? }
@@ -1534,6 +1535,48 @@ priv fn Checks.jacket(mut c: Checks, path: str) needs { ichor.gpu.Gpu, std.sys.F
     c.outside("jacket", holes)?
     c.within("jacket: meters a second of its fastest point 2 s after the arms are down", fastest(a, b, r.pace), 0.0, 0.02)?
     r.close()
+}
+
+/// A rounded fingertip pushes into a panel, slides along it and withdraws.
+/// A point of contact can lie in the middle of a triangle.
+priv fn Checks.finger(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for spacing in [0.015f32, 0.03, 0.04] {
+        let panel = ichor.cloth.grid(0.24, 0.3, spacing, 0)
+        for i in 0..panel.points.len() {
+            if panel.points[i].z < -0.149 { panel.pins.push(ichor.cloth.Pin { point: i.to_u32(), at: panel.points[i] }) }
+        }
+        let radius: f32 = 0.009
+        let finger = pipe([math.Vec3.ZERO, at(0.0, -0.12, 0.0)], radius, 0.009)
+        finger.bends = true
+        finger.clearance = 0.004
+        let cloth = ichor.cloth.Cloth { sheets: [panel.clone()], fabrics: [ichor.cloth.Fabric {}], meshes: [finger.clone()] }
+        cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
+        let r = Room.new(c.dev, move cloth, c.shaders, ichor.render.SheetPace.play())?
+        defer r.close()
+        r.gravity = math.Vec3.ZERO
+        let (gap, cuts): (f32, u32) = (1.0, 0)
+        let sides = corners(panel)
+        let last: Vec<math.Vec3> = []
+        for k in 0..=20 {
+            let lift = std.num.min(5, std.num.min(k, 20 - k)).to_f32()
+            let slide = std.f32.clamp(k.to_f32() - 10.0, -5.0, 5.0)
+            let tip = at(0.013 * slide, -0.095 + 0.032 * lift, 0.008)
+            let now = [tip.add(p) for p in finger.points]
+            if k == 0 { last = now.clone() }
+            r.sheets.move_solid(0, r.bend(0, now, last)?)
+            r.frame()?
+            let v = r.points(0)
+            for t in sides {
+                let q = nearest_on(tip, v[t[0].to_u64()], v[t[1].to_u64()], v[t[2].to_u64()])
+                gap = std.f32.min(gap, tip.distance(q) - radius)
+            }
+            cuts = std.num.max(cuts, ichor.cloth.cuts(v, sides, now, finger.triangles, false) + ichor.cloth.cuts(now, finger.triangles, v, sides, false))
+            last = move now
+        }
+        c.within("finger at $spacing m: millimeters clear of the tip", gap * 1000.0, 0.0, 4.1)?
+        c.within("finger at $spacing m: places through the cloth", cuts.to_f32(), 0.0, 0.0)?
+        c.within("finger at $spacing m: rejected frames", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+    }
 }
 
 /// Pull a patch away from a fixed hem. A hand should lose its grip before

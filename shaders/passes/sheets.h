@@ -697,8 +697,10 @@ KERNEL_LINE(sheet_sort) {
     SheetNode n = { s.x, s.y, s.z, 0.0f, s.v, 0u, 0u };
     bool there = true;
     if (i >= F.cloth_points) {
-        float3 at = F.solid_points[i - F.cloth_points].now;
-        there = F.solids[p.owner].there != 0u && all(at > F.low) && all(at < F.high);
+        // A solid can push the cloth beyond its last reported bounds within this frame.
+        SolidPoint q = F.solid_points[i - F.cloth_points];
+        float3 a = q.before, b = q.now;
+        there = F.solids[p.owner].there != 0u && all(max(a, b) > F.low) && all(min(a, b) < F.high);
     }
     if (there) {
         RingShape shape = ring_shape(F, sheet_side(F, push.a), i, s, p.more);

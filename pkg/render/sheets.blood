@@ -868,20 +868,34 @@ priv fn Sheets.hear(mut s: Sheets, slot: u64, wind: math.Vec3) needs { ichor.gpu
     }
 }
 
-priv fn near_box(low: math.Vec3, high: math.Vec3, at: math.Vec3, size: f32) -> bool { at.max(low).min(high).distance(at) <= size }
+/// Distance from the sheet bounds to the box swept by the solid's center.
+priv fn Standing.near(b: Standing, low: math.Vec3, high: math.Vec3, extra: f32 = 0.0) -> bool {
+    let (a, z) = (b.before.translation, b.solid.place.translation)
+    let gap = low.sub(a.max(z)).max(a.min(z).sub(high)).max(math.Vec3.ZERO)
+    gap.length() <= b.size + extra
+}
+
+test "a solid can cross a sleeping sheet between frames" {
+    let b = Standing { solid: ichor.cloth.Solid { shape: .Ball { radius: 0.01 }, place: math.Transform.from_translation(math.Vec3.Y) }, before: math.Transform.from_translation(math.Vec3.Y.scale(-1.0)), first: 0, points: 0, bends: false, size: 0.01 }
+    assert b.near(math.Vec3.ZERO, math.Vec3.X)
+    assert !b.near(math.Vec3.X, math.Vec3.X)
+    b.before = b.solid.place
+    assert !b.near(math.Vec3.ZERO, math.Vec3.X)
+    assert b.near(math.Vec3.ZERO, math.Vec3.Y)
+}
 
 /// Has the card look again at the sheets that something comes near to: solids and grips that move, and other sheets that are not still. It decides what of them that wakes.
 priv fn Sheets.rouse(mut s: Sheets) {
     for b in s.solids {
         if !b.solid.there || (b.solid.place == b.before && !b.bends) { continue }
-        for i in 0..s.sheets.len() { if near_box(s.sheets[i].low, s.sheets[i].high, b.solid.place.translation, b.size + 0.03) { s.stir(i) } }
+        for i in 0..s.sheets.len() { if b.near(s.sheets[i].low, s.sheets[i].high, 0.03) { s.stir(i) } }
     }
     for h in s.holders { if h.state == .Begins || (h.state == .Goes && h.before != h.grip.place) { s.stir_all() } }
     for a in 0..s.sheets.len() {
         if s.sheets[a].sliding {
             if s.sheets[a].follows is .Some(k) {
                 let b: view Standing = s.solids[k.to_u64()]
-                if !b.solid.there || !near_box(s.sheets[a].low, s.sheets[a].high, b.solid.place.translation, b.size) { s.separated(a) }
+                if !b.solid.there || !b.near(s.sheets[a].low, s.sheets[a].high) { s.separated(a) }
             }
         }
         if s.sheets[a].still || s.sheets[a].away { continue }
@@ -973,7 +987,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     high = high.add(slack)
     let solid_fast = s.solid_fast
     for b in s.solids {
-        if b.solid.there && b.solid.place != b.before && near_box(low, high, b.solid.place.translation, b.size) { solid_fast = std.f32.max(solid_fast, speed_between(b.before, b.solid.place, b.size, seconds)) }
+        if b.solid.there && b.solid.place != b.before && b.near(low, high) { solid_fast = std.f32.max(solid_fast, speed_between(b.before, b.solid.place, b.size, seconds)) }
     }
 
     // A grip may reverse in one frame. Cover the travel of hands and
@@ -998,7 +1012,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     let shape_count: u32 = 0
     for i in 0..s.solids.len() {
         let b: view Standing = s.solids[i]
-        if b.solid.there && !(b.solid.shape is .Mesh) && shape_count.to_u64() < SHAPES && near_box(low, high, b.solid.place.translation, b.size) {
+        if b.solid.there && !(b.solid.shape is .Mesh) && shape_count.to_u64() < SHAPES && b.near(low, high) {
             b.words(mut shapes, i.to_u32())
             shape_count += 1
         }
