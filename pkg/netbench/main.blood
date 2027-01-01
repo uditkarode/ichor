@@ -7,20 +7,24 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.TlsRoo
             if args.len() == 4 && args[0] == "probe" {
                 let pem = std.sys.Fs.read(args[3]) ?? fail ichor.multiplayer.Error { why: "cannot read certificate" }
                 probe(args[1], args[2], .Pem { bytes: std.bytes.Bytes.from_vec(move pem) })?
-            } else if args.len() >= 3 && args.len() <= 6 && args[0] == "load" {
-                if args.len() == 6 && args[5] != "secure" && args[5] != "plain" {
+            } else if args.len() >= 3 && args.len() <= 7 && args[0] == "load" {
+                if args.len() >= 6 && args[5] != "secure" && args[5] != "plain" {
                     fail ichor.multiplayer.Error { why: "expected secure or plain" }
+                }
+                let mode = if args.len() == 7 { args[6].clone() } else { "stream" }
+                if mode != "stream" && mode != "datagram" && mode != "impaired" {
+                    fail ichor.multiplayer.Error { why: "expected stream, datagram or impaired" }
                 }
                 let workload = Workload {
                     records: std.num.parse_u64(args[1]) ?? 0, seconds: std.num.parse_u64(args[2]) ?? 0,
                     changes: if args.len() > 3 { std.num.parse_u64(args[3]) ?? 0 } else { 16 },
                     clients: if args.len() > 4 { std.num.parse_u64(args[4]) ?? 0 } else { 64 },
-                    secure: args.len() < 6 || args[5] == "secure"
+                    secure: args.len() < 6 || args[5] == "secure", datagram_state: mode != "stream", impaired: mode == "impaired"
                 }
                 let result = load_run(workload)?
                 let _ = try std.sys.Stdio.write_out("${std.json.encode(result)}\n")
             } else {
-                std.sys.Stdio.eprintln("usage: netbench probe HOST:PORT NAME ROOT.pem\n       netbench load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain]]]")
+                std.sys.Stdio.eprintln("usage: netbench probe HOST:PORT NAME ROOT.pem\n       netbench load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain [stream|datagram|impaired]]]]")
                 return 1
             }
             0

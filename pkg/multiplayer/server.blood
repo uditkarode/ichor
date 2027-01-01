@@ -345,6 +345,8 @@ pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
     pub written: u64 = 0
     pub updates_in: u64 = 0
     pub updates_out: u64 = 0
+    pub state_datagrams: u64 = 0
+    pub state_repairs: u64 = 0
     pub dropped: u64 = 0
     pub refused: u64 = 0
     pub unadmitted: u64 = 0
@@ -358,6 +360,8 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
     totals.written += wire.path.sent_bytes + wire.transport.written_bytes
     totals.updates_in += t.received
     totals.updates_out += t.sent
+    totals.state_datagrams += t.state_datagrams
+    totals.state_repairs += t.state_repairs
     totals.dropped += t.expired + t.stale + t.invalid + t.throttled + t.replaced
     totals.refused += t.refused
 }

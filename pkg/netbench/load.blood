@@ -9,6 +9,8 @@ namespace ichor.netbench
     changes: u64
     clients: u64
     secure: bool
+    datagram_state: bool = false
+    impaired: bool = false
 }
 
 struct Bench {
@@ -83,7 +85,7 @@ fn Bench.start(mut b: Bench, group: u64)
     b.server.enable_datagrams()?
     b.records.seed(mut b.server, b.config)?
     for i in 0..(b.config.clients - group) {
-        b.players.push(player(b.server, b.config, i < b.config.clients - 3 * group, 0)?)
+        b.players.push(player(b.server, b.config, i, i < b.config.clients - 3 * group, 0)?)
     }
     let stop = ichor.multiplayer.now() + 15.0
     loop {
@@ -113,7 +115,7 @@ fn Bench.run(mut b: Bench, group: u64) -> Result
         previous = now
         let slot = 1 + (age * 60.0).to_u64()
         if age >= 0.75 && b.players.len() < n {
-            for _ in 0..group { b.players.push(player(b.server, b.config, false, slot)?) }
+            for _ in 0..group { b.players.push(player(b.server, b.config, b.players.len(), false, slot)?) }
         }
         if age >= churn {
             for i in (n - 2 * group)..(n - group) { b.players[i].resume(mut b.m)? }
@@ -133,8 +135,8 @@ fn Bench.run(mut b: Bench, group: u64) -> Result
     let live = b.take_phase()?
     let barrier = false
     loop {
-        // Commit a final marker only after the last eligible state batch
-        // entered the stream. No cross-lane ordering is assumed before that.
+        // Wait for packet acknowledgements and any repairs. Only then
+        // can a final stream marker bound all the outstanding changes.
         b.server_step(0, false)?
         for p in mut b.players { p.step(0, mut b.m)? }
         if !barrier && b.players.all(|p| p.online && p.path) {
@@ -152,7 +154,7 @@ fn Bench.run(mut b: Bench, group: u64) -> Result
     b.sample()
     for p in b.players {
         p.verify(b.records)?
-        b.m.account(p.client.stats())
+        b.m.account(p.client)
     }
     let result = report(b.players.view_of(), b.server, b.config, b.m, end - start, before, after)?
     result.startup_queue = startup

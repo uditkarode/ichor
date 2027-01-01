@@ -90,6 +90,10 @@ struct Measures {
     expired: u64 = 0
     inferred_lost: u64 = 0
     state_events: u64 = 0
+    state_via_datagram: u64 = 0
+    emulated_lost: u64 = 0
+    emulated_delayed: u64 = 0
+    emulated_duplicated: u64 = 0
     written: u64 = 0
     samples: Vec<u64> = []
     peak_queue: u64 = 0
@@ -97,7 +101,12 @@ struct Measures {
     latest_tick: u64 = 0
 }
 
-fn Measures.account(mut m: Measures, stats: ichor.multiplayer.Stats) {
+fn Measures.account(mut m: Measures, client: ichor.multiplayer.Client) {
+    let stats = client.stats()
+    let em = client.emulation_stats()
+    m.emulated_lost += em.upload.lost + em.download.lost
+    m.emulated_delayed += em.upload.delayed + em.download.delayed
+    m.emulated_duplicated += em.upload.duplicated + em.download.duplicated
     m.sent += stats.sent
     m.replaced += stats.replaced
     m.expired += stats.expired
@@ -131,6 +140,10 @@ fn Measures.account(mut m: Measures, stats: ichor.multiplayer.Stats) {
     state_age: Distribution
     state_dispatch: Distribution
     state_delivered: u64
+    state_via_datagram: u64
+    emulated_lost: u64
+    emulated_delayed: u64
+    emulated_duplicated: u64
     socket_up_bytes_per_client_sec: f64
     socket_down_bytes_per_client_sec: f64
     healthy: u64

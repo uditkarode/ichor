@@ -12,7 +12,7 @@ struct Player {
     next: u64 = 1
 }
 
-fn player(server: ichor.multiplayer.Server, config: Workload, healthy: bool, slot: u64) -> Player
+fn player(server: ichor.multiplayer.Server, config: Workload, index: u64, healthy: bool, slot: u64) -> Player
     needs { std.sys.Net, std.sys.Random, std.sys.Clock, ichor.multiplayer.Native }
     fails { ichor.multiplayer.Error } {
     let started = ichor.multiplayer.now()
@@ -20,14 +20,22 @@ fn player(server: ichor.multiplayer.Server, config: Workload, healthy: bool, slo
         else { ichor.multiplayer.Client.connect(server.address, "load")? }
     c.incremental = true
     c.datagrams = true
-    c.required = ichor.multiplayer.DATAGRAMS
+    c.required = if config.datagram_state { ichor.multiplayer.DATAGRAM_STATE } else { ichor.multiplayer.DATAGRAMS }
+    if !healthy && config.impaired {
+        let path = ichor.multiplayer.Conditions {
+            latency: 0.020, jitter: 0.010, loss: 0.05, duplicate: 0.02, reorder: 0.10,
+            reorder_delay: 0.04, bandwidth: 256000
+        }
+        try { c.emulate(ichor.multiplayer.Emulation { seed: index.to_u32() + 1, upload: path.clone(), download: move path })? }
+        catch { problem => { c.close(); fail problem } }
+    }
     Player { client: move c, healthy, started, next: slot + 1 }
 }
 
 fn Player.resume(mut p: Player, mut m: Measures)
     needs { std.sys.Net, std.sys.Random, std.sys.Clock, ichor.multiplayer.Native }
     fails { ichor.multiplayer.Error } {
-    m.account(p.client.stats())
+    m.account(p.client)
     p.returning = true
     p.online = false
     p.path = false
@@ -83,6 +91,7 @@ fn Player.step(mut p: Player, slot: u64, mut m: Measures)
             "state" => {
                 let id = record_id(e, p.client.peer)?
                 m.state_events += 1
+                if e.datagram { m.state_via_datagram += 1 }
                 if p.healthy && p.online && std.bytes.load_u64_le(e.bytes, 24) != 0 {
                     m.downstream.add(dispatch - e.server)
                     m.state_dispatch.add(dispatch - e.received)
@@ -157,7 +166,9 @@ fn report(players: [Player], server: ichor.multiplayer.Server, config: Workload,
         input_age: m.upstream.report(), healthy_input_age: m.healthy_upstream.report(), input_dispatch: m.input_dispatch.report(),
         input_to_socket: m.to_socket.report(), socket_to_decode: m.socket_to_decode.report(),
         state_age: m.downstream.report(), state_dispatch: m.state_dispatch.report(),
-        state_delivered: m.state_events, socket_up_bytes_per_client_sec: (after.read - before.read).to_f64() / busy,
+        state_delivered: m.state_events, state_via_datagram: m.state_via_datagram,
+        emulated_lost: m.emulated_lost, emulated_delayed: m.emulated_delayed, emulated_duplicated: m.emulated_duplicated,
+        socket_up_bytes_per_client_sec: (after.read - before.read).to_f64() / busy,
         socket_down_bytes_per_client_sec: (after.written - before.written).to_f64() / busy,
         healthy: 0, max_client_queue_p99_ms: 0.0, max_server_queue_p99_ms: 0.0,
         max_client_queue_ms: 0.0, max_server_queue_ms: 0.0, healthy_deltas: 0, healthy_saved: 0,

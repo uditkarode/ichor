@@ -27,23 +27,25 @@ fn Expected.bytes(r: Expected, id: u64) -> Vec<u8> {
     b.into_vec()
 }
 
-fn Expected.send(r: Expected, mut s: ichor.multiplayer.Server, id: u64) fails { ichor.multiplayer.Error } {
+fn Expected.send(r: Expected, mut s: ichor.multiplayer.Server, id: u64, datagram: bool) fails { ichor.multiplayer.Error } {
     let recipients = if r.primary == 0 { ichor.multiplayer.Audience.All }
         else if r.primary == std.u64.MAX { ichor.multiplayer.Audience.Only { peers: [] } }
         else if r.second == 0 { ichor.multiplayer.Audience.Only { peers: [r.primary] } }
         else { ichor.multiplayer.Audience.Only { peers: [r.primary, r.second] } }
-    s.commit([ichor.multiplayer.Change { key: "$id", audience: move recipients, bytes: .Some(r.bytes(id)) }])?
+    s.commit([ichor.multiplayer.Change { key: "$id", datagram, audience: move recipients, bytes: .Some(r.bytes(id)) }])?
 }
 
 struct Records {
     values: Vec<Expected> = []
     members: u64 = 0
+    datagram: bool = false
 }
 
 fn Records.seed(mut w: Records, mut s: ichor.multiplayer.Server, config: Workload) fails { ichor.multiplayer.Error } {
+    w.datagram = config.datagram_state
     for id in 0..config.records {
         let value = Expected { primary: if id < PUBLIC { 0 } else { std.u64.MAX }, second: 0, tick: 0 }
-        value.send(mut s, id)?
+        value.send(mut s, id, w.datagram)?
         // Irrelevant records occupy real server storage but no client side
         // slot. Verification cost depends only on the potentially visible set.
         if id < PUBLIC + SLOTS * config.clients { w.values.push(move value) }
@@ -58,7 +60,7 @@ fn Records.join(mut w: Records, mut s: ichor.multiplayer.Server, peer: u64) fail
         let id = start + i
         let previous = if i == SHARED || peer == 1 { 0 } else { peer - 1 }
         w.values[id] = Expected { primary: peer, second: previous, tick: 0 }
-        w.values[id].send(mut s, id)?
+        w.values[id].send(mut s, id, w.datagram)?
     }
 }
 
@@ -73,18 +75,18 @@ fn Records.write(mut w: Records, mut s: ichor.multiplayer.Server, tick: u64, cha
             // may join while writes, revocations and catch-up are concurrent.
             if j == 0 && w.members > 1 {
                 w.values[id].second = 1 + (n + 1 + (tick / 3) % (w.members - 1)) % w.members
-                w.values[id].send(mut s, id)?
-            } else { s.publish_bytes(0, "$id", w.values[id].bytes(id))? }
+                w.values[id].send(mut s, id, w.datagram)?
+            } else { s.publish_bytes(0, "$id", w.values[id].bytes(id), w.datagram)? }
             written += 1
         }
         let id = start + SHARED
         w.values[id].tick = tick
-        s.publish_bytes(0, "$id", w.values[id].bytes(id))?
+        s.publish_bytes(0, "$id", w.values[id].bytes(id), w.datagram)?
         written += 1
     }
     let id = tick % PUBLIC
     w.values[id].tick = tick
-    s.publish_bytes(0, "$id", w.values[id].bytes(id))?
+    s.publish_bytes(0, "$id", w.values[id].bytes(id), w.datagram)?
     written + 1
 }
 

@@ -8,7 +8,15 @@ build/netbench load 10000 90
 build/netbench load 100000 90
 ```
 
-`load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain]]]` prints a JSON report after convergence. The defaults are 16 shared writes per member, 64 clients and TLS with DTLS. `plain` explicitly selects TCP with UDP. These parameter ranges keep the measurement repeatable and are specific to this tool. `probe HOST:PORT NAME ROOT.pem` tests a separate secure forwarding host as described in the [server guide](../multiplayer/README.md).
+`load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain [stream|datagram|impaired]]]]` prints a JSON report after convergence. The defaults are 16 shared writes per member, 64 clients and TLS with DTLS. `plain` explicitly selects TCP with UDP. These parameter ranges keep the measurement repeatable and are specific to this tool. `probe HOST:PORT NAME ROOT.pem` tests a separate secure forwarding host as described in the [server guide](../multiplayer/README.md).
+
+Use `stream` for default reliable replication or `datagram` to opt into datagrams on all independent writes. `impaired` also emulates both directions on the three groups that stall, reconnect or join late. Each of these clients gets a separate seed, 20 ms of one-way latency, up to 10 ms of jitter, 256,000 bytes/s per direction, 5% packet loss, 2% duplication and a 10% chance of an extra 40 ms delay. The healthy group uses an unmodified connection. Packet decisions are repeatable for a given packet sequence. Scheduling, packet boundaries and the number of packets can vary between runs.
+
+```sh
+build/netbench load 10000 90 16 64 secure impaired
+```
+
+The `state_via_datagram` count includes delivered values. `health.traffic.state_datagrams` counts transmitted packets and `health.traffic.state_repairs` counts records sent reliably after missing feedback. `emulated_lost`, `emulated_delayed` and `emulated_duplicated` count all affected packets across both directions, including connection setup and feedback. `input_to_socket` measures local handoff. On impaired clients this is handoff to the simulator, and its delays are part of `socket_to_decode`.
 
 ## What runs
 
@@ -18,7 +26,7 @@ A server and real clients share a single thread, process and monotonic clock on 
 - Every 50 ms the server updates the selected number of shared values per member, one private value per member and one public value. Each payload is 64 bytes. The server changes recipients for one shared record per member each publication.
 - Each member contributes 128 shared records with overlapping audiences and one private record. There are 32 public records. Excess records are real retained values with empty audiences. Increasing their number leaves the requested views and update load unchanged.
 - At 64 clients, 60 start together and four join after 750 ms. Every three seconds one group of four stops polling for 400 ms and another group of four reconnects. The remaining 52 continuously serviced clients form the healthy cohort. At other scales a group is one sixteenth of the client count, rounded down with a minimum of one.
-- The client checks each delivered value's encoded recipient set. Once writes stop, a reliable marker sent after pending state enters the stream bounds the final check. Each client compares its event-derived view and native cache with the independently tracked authorized records and current payloads. A failed check returns a nonzero exit status.
+- The client checks each delivered value's encoded recipient set. Once writes stop, the server waits for state receipts or reliable repairs, then sends a reliable marker to bound the final check. Each client compares its event-derived view and native cache with the independently tracked authorized records and current payloads. A failed check returns a nonzero exit status.
 
 ## Reading the report
 
