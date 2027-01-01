@@ -17,6 +17,10 @@ pub struct Client {
     priv dialing: Option<Dial> = .None
     priv protocol: str
     priv ticket: str = ""
+    // Keep the proposed ticket across an interrupted handoff. At most
+    // one of the two tickets can be active on the server.
+    priv proposal: str = ""
+    priv confirming: bool = false
     priv trust: Option<Context> = .None
     priv wire: Option<Wire> = .None
     priv welcomed: bool = false
@@ -68,6 +72,7 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
     c.ready = false
     if c.dialing.take() is .Some(d) { d.close() }
     c.started_hello = false
+    c.confirming = false
     c.features = 0
     c.welcomed = false
     c.progress = Progress {}
@@ -76,11 +81,11 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
 /// Leave permanently. If the final write cannot reach the server, the normal
 /// reconnect grace period bounds the lifetime of this peer's records.
 pub fn Client.close(move c: Client) needs { std.sys.Net, Native } {
-    let Client { wire, ready, trust, udp, dialing, .. } = move c
+    let Client { wire, welcomed, trust, udp, dialing, .. } = move c
     if move dialing is .Some(d) { d.close() }
     if move udp is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     if move wire is .Some(w) {
-        if ready { w.offer(Event { kind: "leave" }.frame()); w.flush() }
+        if welcomed { w.offer(Event { kind: "leave" }.frame()); w.flush() }
         w.close()
     }
     if move trust is .Some(t) { t.close() }
@@ -105,6 +110,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
     for e in move frames {
         if e.kind == "reject" || e.kind == "close" { fail Error { why: e.key.clone() } }
         if !c.welcomed {
+            if e.kind == "offer" { c.claim(mut w, e)?; continue }
             c.accept(mut w, e)?
             if c.incremental {
                 out.push(Event { kind: "sync", peer: c.peer, sequence: c.progress.total, batch: c.cache.token, received: e.received,

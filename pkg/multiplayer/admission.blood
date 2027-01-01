@@ -8,7 +8,7 @@ pub const DATAGRAMS: u64 = 1
 
 @derive(std.Json) struct Hello {
     ticket: str
-    credentials: std.json.Value
+    proposal: str = ""
     features: u64
     required: u64
     secure: bool
@@ -20,7 +20,6 @@ pub const DATAGRAMS: u64 = 1
 }
 
 @derive(std.Json) struct Welcome {
-    ticket: str
     features: u64
     epoch: u64 = 0
     token: u64 = 0
@@ -32,6 +31,9 @@ pub const DATAGRAMS: u64 = 1
 }
 
 struct Pending {
+    protocol: str
+    ticket: str
+    confirmed: bool = false
     peer: u64
     generation: u64
     features: u64
@@ -52,7 +54,7 @@ fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
     c.limits.valid()?
     w.limits = c.limits.clone()
     let opening = Hello {
-        epoch: c.cache.epoch, token: c.cache.token, ticket: c.ticket.clone(), credentials: c.credentials.clone(),
+        epoch: c.cache.epoch, token: c.cache.token, ticket: c.ticket.clone(), proposal: c.proposal.clone(),
         features: if c.datagrams { DATAGRAMS } else { 0 }, required: c.required,
         secure: c.trust.is_some(), message: c.limits.message, transfer: c.limits.transfer, transfers: c.limits.transfers
     }
@@ -62,20 +64,38 @@ fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
     c.started_hello = true
 }
 
+/// First learn which ticket survived the previous attempt. The client
+/// retains that ticket and its proposed successor until it sees welcome.
+/// A break before or after approval can then be retried without reviving
+/// any old credentials on the server.
+fn Client.claim(mut c: Client, mut w: Wire, e: Event) fails { Error } {
+    if c.confirming || e.sequence > 1 || (e.sequence == 1 && c.proposal == "") ||
+        e.key.len() != 48 || e.binary || !(e.data is .Null) {
+        fail Error { why: "invalid session ticket offer" }
+    }
+    if e.sequence == 1 { c.ticket = c.proposal.clone() }
+    c.proposal = e.key.clone()
+    let frame = Event { kind: "claim", key: e.key.clone(), data: c.credentials.clone() }.frame()
+    if frame.len() > 16384 || !w.push(0, URGENT, move frame) { fail Error { why: "join credentials too large" } }
+    c.confirming = true
+}
+
 fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Native } fails { Error } {
     if e.kind != "welcome" || !e.binary || e.sequence != VERSION { fail Error { why: "incompatible Ichor wire version" } }
     let result = std.json.decode_bytes<Welcome>(e.bytes) ?? fail Error { why: "invalid welcome" }
-    if e.peer == 0 || result.ticket.len() != 48 || result.message < 1024 ||
+    if !c.confirming || e.peer == 0 || result.message < 1024 ||
         result.transfer > c.limits.transfer || result.transfers > c.limits.transfers || result.message > c.limits.message { fail Error { why: "invalid peer, ticket or message limit" } }
     if c.peer != 0 && c.peer != e.peer { fail Error { why: "session identity changed" } }
-    if (result.features & c.required) != c.required || (result.features != 0 && !c.datagrams) {
+    let offered = if c.datagrams { DATAGRAMS } else { 0 }
+    if (result.features & c.required) != c.required || (result.features & offered) != result.features {
         fail Error { why: "incompatible transport features" }
     }
     c.cache.begin(result.epoch, result.token, result.progress)?
     c.progress = result.progress.clone()
     c.progress.applied = c.cache.records.len()
     c.peer = e.peer
-    c.ticket = result.ticket.clone()
+    c.ticket = std.mem.replace(mut c.proposal, "")
+    c.confirming = false
     c.features = result.features
     if (c.features & DATAGRAMS) != 0 { c.open_udp(mut w, result.binding) }
     w.limits.message = result.message
@@ -87,7 +107,8 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
 }
 
 fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
-    if s.links[i].pending.is_some() || e.kind != "hello" || !e.binary { fail Error { why: "expected a single join request" } }
+    if s.links[i].pending.is_some() { s.claim(i, e)?; return }
+    if e.kind != "hello" || !e.binary { fail Error { why: "expected a single join request" } }
     if e.sequence != VERSION { fail Error { why: "incompatible Ichor wire version, expected $VERSION" } }
     if e.key != s.protocol && !s.compatible.any(|p| p == e.key) {
         fail Error { why: "different game or protocol version" }
@@ -98,40 +119,65 @@ fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.s
     if (hello.required & features) != hello.required || (s.required & features) != s.required {
         fail Error { why: "required multiplayer feature unavailable" }
     }
+    if hello.proposal != "" && hello.proposal.len() != 48 { fail Error { why: "invalid session ticket" } }
     let peer: u64 = 0
     let generation: u64 = 0
-    if std.crypto.ct_eq(s.access, hello.ticket) {
-        if s.draining { fail Error { why: "server draining" } }
-        if s.members.len() >= s.capacity { fail Error { why: "server full" } }
-    } else {
-        if hello.ticket.len() != 48 { fail Error { why: "invalid session invite" } }
+    let selected: u64 = 0
+    let t = now()
+    // A retry can offer two candidates. Only the single current ticket
+    // matches, and a revoked member with an empty ticket never matches.
+    if hello.proposal != "" || hello.ticket.len() == 48 {
         for m in s.members {
-            if std.crypto.ct_eq(m.ticket, hello.ticket) && (m.expires == 0.0 || m.expires > now()) {
+            if m.ticket == "" || (m.expires != 0.0 && m.expires <= t) { continue }
+            let proposed = std.crypto.ct_eq(m.ticket, hello.proposal)
+            if proposed || std.crypto.ct_eq(m.ticket, hello.ticket) {
                 peer = m.peer
                 generation = m.generation
+                selected = if proposed { 1 } else { 0 }
                 break
             }
         }
-        if peer == 0 { fail Error { why: "session expired" } }
     }
-    let id = s.links[i].id
+    if peer == 0 {
+        if !std.crypto.ct_eq(s.access, hello.ticket) {
+            if hello.ticket.len() == 48 { fail Error { why: "session expired" } }
+            fail Error { why: "invalid session invite" }
+        }
+        if s.draining { fail Error { why: "server draining" } }
+        if s.members.len() >= s.capacity { fail Error { why: "server full" } }
+    }
+    let random = std.sys.Random.bytes(24) ?? fail Error { why: "could not start a session" }
+    defer random.zeroize()
+    let ticket = std.enc.hex_str(random)
     s.links[i].pending = .Some(Pending {
+        protocol: e.key.clone(), ticket: ticket.clone(),
         peer, generation, features, epoch: hello.epoch, token: hello.token, message: std.num.min(hello.message, s.limits.message),
         transfer: std.num.min(hello.transfer, s.limits.transfer), transfers: std.num.min(hello.transfers, s.limits.transfers)
     })
+    s.links[i].wire.control(Event { kind: "offer", sequence: selected, key: move ticket })
+}
+
+priv fn Server.claim(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
+    let .Some(p) = s.links[i].pending.take() else { fail Error { why: "unexpected session claim" } }
+    if p.confirmed || e.kind != "claim" || e.binary || !std.crypto.ct_eq(e.key, p.ticket) {
+        fail Error { why: "invalid session claim" }
+    }
+    p.confirmed = true
+    let peer = p.peer
+    let protocol = p.protocol.clone()
+    s.links[i].pending = .Some(move p)
     if s.approval {
-        // Only the application-provided credential reaches the authenticator.
-        // Invite secrets and reconnect tickets never enter a public event.
+        // Only application credentials and the protocol reach the game.
         s.notices.push(Event {
-            kind: "request", peer, sequence: id, key: e.key.clone(),
-            data: hello.credentials.clone(), received: e.received
+            kind: "request", peer, sequence: s.links[i].id, key: move protocol,
+            data: e.data.clone(), received: e.received
         })
     } else { let _ = s.admit(i)? }
 }
 
 priv fn Server.find_request(s: Server, request: u64) -> u64 fails { Error } {
     for i in 0..s.links.len() {
-        if s.links[i].id == request && s.links[i].pending.is_some() && !s.links[i].wire.broken { return i }
+        if s.links[i].id == request && s.links[i].pending is .Some(p) && p.confirmed && !s.links[i].wire.broken { return i }
     }
     fail Error { why: "join request no longer pending" }
 }
@@ -171,10 +217,8 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
         }
         if index == s.members.len() { fail Error { why: "session expired" } }
     }
-    let random = std.sys.Random.bytes(24) ?? fail Error { why: "could not start a session" }
-    defer random.zeroize()
-    let ticket = std.enc.hex_str(random)
-    let result = Welcome { ticket: ticket.clone(), features: p.features, message: p.message, transfer: p.transfer, transfers: p.transfers }
+    let ticket = p.ticket.clone()
+    let result = Welcome { features: p.features, message: p.message, transfer: p.transfer, transfers: p.transfers }
     if (p.features & DATAGRAMS) != 0 {
         let tag = std.sys.Random.bytes(24) ?? fail Error { why: "could not initialize datagram session" }
         let route = std.bytes.load_u64_le(tag, 0)

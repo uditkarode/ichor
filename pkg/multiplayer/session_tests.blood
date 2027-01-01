@@ -293,3 +293,56 @@ test "ordered streams preserve binary data and queue pressure leaves room for an
         assert other.any(|e| e.binary && e.bytes == [99])
     }
 }
+
+test "interrupting either side of ticket rotation restores just one identity and invalidation wins a pending approval" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "rotation")?
+        defer s.close()
+        s.approval = true
+        s.capacity = 1
+        let c = Client.connect_invite(s.address, "rotation", s.invite)?
+        defer c.close()
+        let join = await_admission(mut s, mut c)?
+        let id = s.approve(join.sequence)?
+        s.publish_bytes(id, "private", [37])?
+        // Approval committed, but no welcome or state reached the client.
+        assert c.peer == 0 && c.proposal != "" && s.members[0].ticket == c.proposal
+        c.reconnect()?
+        let recovered = await_admission(mut s, mut c)?
+        assert recovered.peer == id && s.approve(recovered.sequence)? == id
+        let view = admitted(mut s, mut c)?
+        assert c.ready && c.peer == id && c.proposal == "" && s.health().members == 1
+        assert view.any(|e| e.kind == "state" && e.key == "private" && e.bytes == [37])
+        let first = c.ticket.clone()
+
+        // Lose the connection after receiving the next offer and before
+        // flushing its claim. The server still accepts only the old ticket.
+        c.reconnect()?
+        let end = now() + 2.0
+        while !c.confirming && now() < end {
+            let _ = s.poll()?
+            let _ = c.poll()
+        }
+        assert c.confirming && c.proposal != "" && s.members[0].ticket == first
+        c.reconnect()?
+        let retry = await_admission(mut s, mut c)?
+        assert retry.peer == id && s.approve(retry.sequence)? == id
+        // Lose a second welcome, this time during a resume.
+        c.reconnect()?
+        let last = await_admission(mut s, mut c)?
+        assert last.peer == id && s.approve(last.sequence)? == id
+        let _ = admitted(mut s, mut c)?
+        assert c.ready && c.peer == id && c.ticket != first && s.health().connected == 1
+
+        let retired = Client.connect_invite(s.address, "rotation", s.invite)?
+        defer retired.close()
+        retired.ticket = first.clone()
+        assert admitted(mut s, mut retired)?[0].key == "session expired"
+        c.reconnect()?
+        let pending = await_admission(mut s, mut c)?
+        s.invalidate(id)
+        assert (s.approve(pending.sequence) ?? 0) == 0
+        let denied = admitted(mut s, mut c)?
+        assert !c.ready && denied.len() == 1 && denied[0].key == "session expired"
+    }
+}

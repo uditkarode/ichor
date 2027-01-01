@@ -126,11 +126,13 @@ Leaving, switching sessions or closing the game closes stdin. Check `host_runnin
 
 ## Admission
 
-Wire version 2 uses binary framing and checks the game protocol separately. Add other accepted protocol names to `server.compatible`. Both endpoints must upgrade from version 1.
+Wire version 3 uses binary framing and checks the game protocol separately. Add other accepted protocol names to `server.compatible`. Upgrade the server and clients together. Earlier wire versions lack the ticket confirmation exchange.
 
 Set `server.approval = true` and call `poll()`. An event of kind `request` carries a request ID in `sequence`, the proposed game protocol in `key`, and the client's `credentials` in `data`. Treat these credentials as private, untrusted input. Peer zero means a fresh join. A positive peer is a request to resume that identity. Later call `approve(request)` or `reject(request, reason)`. A request can expire while your authentication service is working. Polling continues independently for other peers.
 
-A successful reconnect replaces the old socket and rotates the ticket. Use `disconnect(peer, reason)` to interrupt a connection, `invalidate(peer)` to disable resumption or `revoke(peer, reason)` to remove it. Close reasons are best effort. Set `draining = true` to refuse new joins but allow reconnects. `health()` reports occupancy, pending connections, retained bytes and queue usage.
+A successful reconnect replaces the old socket and rotates the ticket. Before approval the server offers a random, inactive ticket. The client confirms receipt with its join credentials. This adds one round trip during setup. On approval only the new ticket becomes valid. If the connection breaks before the welcome arrives, the same client can retry with both candidates. The server checks them against the one active ticket and rechecks its generation at approval. A second connection cannot use the retired ticket.
+
+Use `disconnect(peer, reason)` to interrupt a connection, `invalidate(peer)` to disable resumption or `revoke(peer, reason)` to remove it. Close reasons are best effort. Set `draining = true` to refuse new joins but allow reconnects. `health()` reports occupancy, pending connections, retained bytes and queue usage.
 
 ## Sending and observing traffic
 

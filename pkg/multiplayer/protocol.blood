@@ -27,7 +27,7 @@ pub struct Error { pub why: str }
 
 pub fn now() -> f64 { std.perf.now_ns().to_f64() / 1.0e9 }
 
-const VERSION: u64 = 2
+const VERSION: u64 = 3
 const FRAME: u64 = 262144
 const QUEUE: u64 = 4194304
 const TIMEOUT: f64 = 30.0
@@ -38,10 +38,10 @@ fn validate_protocol(protocol: str) fails { Error } {
     if protocol.len() == 0 || protocol.len() > KEY { fail Error { why: "expected a protocol name of 1 to 256 bytes" } }
 }
 
-priv const KINDS: [str; 24] = [
+priv const KINDS: [str; 26] = [
     "", "hello", "welcome", "reject", "join", "resume", "disconnect", "leave",
     "ready", "message", "state", "remove", "error", "ping", "pong", "update",
-    "part", "cancel", "delta", "ack", "sync", "batch", "repair", "close"
+    "part", "cancel", "delta", "ack", "sync", "batch", "repair", "close", "offer", "claim"
 ]
 
 priv fn opcode(kind: str) -> u8 {
