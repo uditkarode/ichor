@@ -105,6 +105,7 @@ SheetNear meet_edges(float3 a, float3 b, float3 c, bool behind) {
 // Within a sheet in play, round contacts at the points can roll over one another.
 // Unlike two intersecting triangles they always have an unambiguous way apart.
 #define PAIR_ROUND 32u
+#define PAIR_HELD 64u
 SheetNear meet_pair(uint what, float3 a, float3 b, float3 c) {
     if ((what & PAIR_ROUND) != 0u) {
         float d = length(a);
@@ -1339,9 +1340,13 @@ KERNEL_LINE(sheet_corners) {
         float facing = dot(n, flat_normal(o.flat_));
         float3 speed = v * own + speed_of(F, corners.x) * at.x + speed_of(F, corners.y) * at.y - float3(o.v);
         high = dot(off, n) * (facing > 0.0f ? 1.0f : -1.0f);
+        // Collision clearance can exceed the thickness of the cloth.
+        // It must not extend the search through to the far side of a finger.
+        float depth = 4.0f * max(0.5f * p.thick, F.least_gap);
+        if (abs(facing) <= 0.3f || (high < 0.0f && near_ >= depth)) return;
         float gap = (high < 0.0f ? -near_ : near_) - thick;
         float3 way = off / max(near_, 1e-9f) * (high < 0.0f ? -1.0f : 1.0f);
-        if (abs(facing) > 0.3f && may_touch(F, gap, speed, way, spare) && (high >= 0.0f || near_ < 4.0f * thick)) add_find(F, i, PAIR_TRIANGLE | (facing > 0.0f ? PAIR_BEHIND : 0u), other, corners.x, corners.y, touch_soon(F, gap, speed, way));
+        if (may_touch(F, gap, speed, way, spare)) add_find(F, i, PAIR_TRIANGLE | (facing > 0.0f ? PAIR_BEHIND : 0u), other, corners.x, corners.y, touch_soon(F, gap, speed, way));
         return;
     }
     for (uint part = 0u; part <= q.more >> 24; part++) {
@@ -1757,6 +1762,7 @@ KERNEL_LINE(sheet_touch) {
         m.n = packed_float3(near_.n);
         m.grip = solid ? mix(p.slides, p.grips, F.solids[q.owner].rough) : 0.5f * (p.grips + q.grips);
         m.what = t.what | (k << 8);
+        if (solid && is_held(F, i) && F.holds[i].grip <= GRIPS_MOST) m.what |= PAIR_HELD;
         m.stop = crossed || (solid && (t.what & PAIR_KIND) == PAIR_POINT) ? 0.0f : t.stop;
         m.x = m.y = m.z = 0u;
         m.v = packed_float3(float3(0.0f));
@@ -2663,9 +2669,14 @@ KERNEL_LINE(sheet_check) {
         if ((m.what & PAIR_KIND) != PAIR_CROSSED && max(max(s.light, a.light), max(b.light, c.light)) > 0.0f) {
             SheetMeeting now = meeting_now(F, m, s, a, b, c, since);
             float way = now.gap + m.thick - now.along * F.dt;
-            // A point slipping between the corners opposite it can thread two folds together.
-            float nearest = (m.what & PAIR_ROUND) != 0u ? 0.85f : MEET_NEAREST;
-            need = clamp(-now.along - max(way - nearest * m.thick, 0.0f) * (MEET_FARTHEST / F.dt), m.stop > 0.0f ? -NEED_MOST : 0.0f, NEED_MOST);
+            // A grip can press on several edges at once. Each pair
+            // shares the correction, so the next step must still ask
+            // for the clearance the last step could not supply.
+            bool held = (m.what & PAIR_HELD) != 0u;
+            float nearest = held || (m.what & PAIR_ROUND) != 0u ? 0.85f : MEET_NEAREST;
+            float rate = MEET_FARTHEST / F.dt;
+            float left = max(way - nearest * m.thick, held ? -PART_FASTEST / rate : 0.0f);
+            need = clamp(-now.along - left * rate, m.stop > 0.0f ? -NEED_MOST : 0.0f, NEED_MOST);
             if (abs(need) < STOP_LEAST) need = 0.0f;
         }
         F.needs[slot] = need;
