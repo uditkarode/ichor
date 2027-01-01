@@ -1,7 +1,12 @@
 /// Checks a game without a picture: how it is written, its types, its places, and its tests.
 namespace ichor.game
 
-@derive(std.Json) struct About { title: str, names: str, first: str, places: Vec<str>, tests: Vec<TestName> }
+@derive(std.Json) struct About { title: str, names: str, first: str, places: Vec<str>, tests: Vec<TestName>, rendering: str = "" }
+
+pub fn Game.rendering(g: Game) -> str fails { Wrong } {
+    let about: About = decode(g.about, "the rendering plan")?
+    about.rendering
+}
 @derive(std.Json) priv struct TestName { name: str, place: str }
 /// A place without a picture, ready to run.
 pub struct Set { pub stage: Stage, pub motion: ichor.motion.Motion }

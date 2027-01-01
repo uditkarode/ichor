@@ -179,7 +179,8 @@ fn Renderer.draw_raster(mut r: Renderer, w: Work, aspect: f32) needs { ichor.gpu
         }
         r.step(w, "cull_clusters", n, 1)
     }
-    if r.world.visibility.shadow.refresh && r.world.visibility.has_fixed() {
+    // A game's vertex function may move an otherwise static caster each frame.
+    if (r.world.visibility.shadow.refresh || r.drawing.plan.vertex != "") && r.world.visibility.has_fixed() {
         let fixed = [ichor.gpu.Draw { args: r.world.visibility.commands, ..d } for d in r.world.visibility.fixed]
         if r.world.visibility.shadow.calm {
             for d in r.world.visibility.wind { fixed.push(ichor.gpu.Draw { args: r.world.visibility.commands, ..d }) }
@@ -195,6 +196,7 @@ fn Renderer.draw_raster(mut r: Renderer, w: Work, aspect: f32) needs { ichor.gpu
     }
     r.raster_pass(w, "raster", visible, .Main)
     r.step(w, "raster_picture", r.settings.width, r.settings.height)
+    r.draw_game(w)
     r.shrink(w)
     r.lay_interface(w)?
     r.latest = (r.frame % 2).to_u64()

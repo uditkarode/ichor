@@ -80,7 +80,7 @@ export function help(word: string, text: string, names: string): object {
     return {
       ok: true,
       files: {
-        "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing with rules or a state, character({ ... }) for someone. What only stands there needs no file: a place puts any model by its name", "places/NAME.ts": "place({ areas, things, start, goal })",
+        "game.ts": "game({ title, first, state })", "shaders/": "Optional native shaders in .h, .slang or .metal files. See ichor help rendering", "kinds/NAME.ts": "kind({ ... }) for a thing with rules or a state, character({ ... }) for someone. What only stands there needs no file: a place puts any model by its name", "places/NAME.ts": "place({ areas, things, start, goal })",
         "ui/NAME.tsx": "screen({ show, view }). See ichor help Theme for artwork, Control for custom input and motion for animation", "cutscenes/NAME.ts": "cutscene({ place, shots, end })", "dialogues/NAME.ts": "dialogue({ with, steps, end })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "shared/NAME.ts": "what several files import, as in import { x } from \"../shared/NAME.js\"",
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
@@ -96,7 +96,7 @@ export function help(word: string, text: string, names: string): object {
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.
-  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where") || (e.name === "cutscene" && ["FilmShot", "CameraPlace"].includes(x.name)) || (e.name === "dialogue" && ["Step", "Choice"].includes(x.name))))
+  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "rendering" && ["RenderPass", "RenderPlan"].includes(x.name)) || (e.name === "put" && x.name === "Where") || (e.name === "cutscene" && ["FilmShot", "CameraPlace"].includes(x.name)) || (e.name === "dialogue" && ["Step", "Choice"].includes(x.name))))
   const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
   const command = commandHelp(word)
   if (command || exact.length || members.length) return { ok: true, ...command, ...(exact.length || members.length ? { found: [...exact, ...near].map(told).concat(members).slice(0, 8) } : {}) }

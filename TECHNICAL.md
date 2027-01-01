@@ -291,6 +291,8 @@ uv run tools/check_round.py /tmp/round silk --samples 120 --frames 4
 
 ## Make a game
 
+Games can supply [native shaders and image passes](docs/game-rendering.md). The script runtime validates dependencies and plans storage. The renderer binds scene inputs and runs the passes before the interface.
+
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
 
 Run the commands under "How to run it" first. Then play the example game:

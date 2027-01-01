@@ -4,6 +4,7 @@ namespace ichor.game
 
 /// What `pack.json` has.
 @derive(std.Json) pub struct Pack {
+    pub rendering: str = ""
     pub title: str
     /// The title in the letters that file names can have everywhere.
     pub name: str
@@ -40,7 +41,7 @@ pub fn pack_scripts(folders: Folders, library: str, to: str) -> Pack needs { ich
         let _ = std.sys.Fs.copy_file(folders.out("kernels/kernels.wasm"), std.path.join(to, "game/out/kernels/kernels.wasm"))?
     }
     let about: About = decode(g.about, "what the game has")?
-    Pack { title: about.title, name: "", engine, scripts, kernels, library: library.clone() }
+    Pack { rendering: about.rendering, title: about.title, name: "", engine, scripts, kernels, library: library.clone() }
 }
 
 priv fn copy_scripts(from_: str, to: str, names: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {

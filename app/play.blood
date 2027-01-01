@@ -203,6 +203,7 @@ fn open_play(dev: ichor.gpu.Device, move opening: Opening, move settings: ichor.
         let settings_ = [(x.0.clone(), x.1) for x in scene.settings]
         told(0.25)
         let world = ichor.render.World.load_told(dev, move scene, settings.texture_limit, "shaders", |x| told(0.25 + x * 0.35))?
+        settings.rendering = game.rendering()?
         let session = Session.new(ichor.render.Renderer.new_told(dev, move world, view_, move settings, "shaders", |x| told(0.6 + x * 0.35))?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
         session.open_screens(folders, [])?
@@ -799,6 +800,13 @@ priv fn Session.renew(mut s: Session) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ic
         s.plays[0].devices.pictured = []
         if s.plays[0].drawn != drawn { s.hearing.mixer.load(ichor.game.recordings_of(s.plays[0].folders)?) }
         s.begin_play(how)?
+        try { s.r.rendering(s.plays[0].game.rendering()?)? } catch {
+            ichor.gpu.GpuError { what, lost } => {
+                if lost { fail ichor.gpu.GpuError { what, lost } }
+                fail Refused { why: what }
+            }
+            _ => ?
+        }
         old.close()
     } catch {
         e => {

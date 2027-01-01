@@ -10,6 +10,7 @@ import { clothMade, clothMistakes, freshCloth, heldShapes, isCloth, isGarment, s
 import type { ClothDef } from "./cloth.js"
 import { play as playCutscene, running as filmRunning } from "./cutscene.js"
 import { choose } from "./dialogue.js"
+import { renderingPlan } from "./rendering.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, MaterialDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
 import { isButton } from "./buttons.js"
@@ -195,7 +196,7 @@ const calls: Record<string, (text: string) => unknown> = {
   engine_call_again(text: string) { return plain(callAgain(text)) },
 
   /** Reads what the files export. Returns the names as types, and what is wrong. */
-  engine_load() {
+  engine_load(text: string) {
     const made = (globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game
     const library = readLibrary()
     const { files, problems } = sorted(made)
@@ -217,12 +218,13 @@ const calls: Record<string, (text: string) => unknown> = {
     problems.push(...takeVehicles(files))
     loaded = { files, library }
     problems.push(...wrongFigures(files, library), ...wrongClips(), ...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...wrongClothes(files, library), ...missingFigure(files, library), ...missingFacts(files))
+    const rendering = renderingPlan(files.game.rendering, text)
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
       names: declared(files, { ...known, spawned: [...files.kinds.keys(), ...files.characters.keys()].filter(k => !files.plain.has(k) && mostOf(files, k) !== undefined), models: Object.keys(library.models), figures: library.figures, garments: Object.keys(library.garments), grips: [...new Set(Object.values(library.garments).flatMap(g => g.grips ?? []))].sort(), clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
       problems: loadProblems,
-      title: files.game.title, first: files.game.first, places: [...files.places.keys()],
+      rendering, title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
     }
   },

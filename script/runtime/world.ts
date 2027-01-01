@@ -176,6 +176,7 @@ export interface PlayerState extends PersonState {
   settles: number
 }
 export interface WorldState {
+  shaderValues?: Record<string, number>
   place: string
   time: number
   tick: number
@@ -305,6 +306,7 @@ const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle", "climbs", "sw
 export class World {
   /** Copies from before a change of the files that a rule showed in each tick. They go when no rule does that any more. */
   flowing: { thing: ThingState; model: string }[] = []
+  readonly shaderNames: string[]
   readonly files: Files
   readonly def: PlaceDef
   readonly map: Level
@@ -375,6 +377,7 @@ export class World {
   constructor(files: Files, map: Level, state: WorldState, fresh: () => WorldState, spares: Spares) {
     this.spares = spares
     this.files = files
+    this.shaderNames = Object.keys(files.game.rendering?.parameters ?? {})
     this.map = map
     this.s = state
     this.fresh = fresh
@@ -849,6 +852,12 @@ export class World {
       ending: () => w.s.ending,
       message: () => { w.reads("message"); return w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null },
       prompt: () => { w.reads("prompt"); return w.prompt() },
+      render: () => Object.freeze({ set(name: string, value: number) {
+        if (!Object.hasOwn(w.files.game.rendering?.parameters ?? {}, name)) throw new Refusal("undeclared rendering parameter " + name)
+        if (typeof value !== "number" || !Number.isFinite(Math.fround(value))) throw new Refusal(name + " needs a finite float")
+        const values = w.s.shaderValues ??= {}
+        values[name] = value
+      } }),
       camera: () => w.camera,
       pointer: () => { const p = w.s.pointer; return p && { at: p.at && [...p.at], over: p.over && w.faceOf(p.over), moved: [...p.moved] } },
       cutscene: () => w.s.cutscene?.name ?? null,

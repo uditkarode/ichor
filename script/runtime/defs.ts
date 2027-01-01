@@ -70,6 +70,7 @@ export interface CharacterDef {
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
 export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: WardrobeDef; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
 export interface GameDef {
+  rendering?: import("ichor").Rendering
   title: string
   first: string
   state?: Record<string, Data>
@@ -120,6 +121,7 @@ export type Made =
   | { of: "model"; def: ModelDef } | { of: "material"; def: MaterialDef } | { of: "screen"; def: ScreenDef } | { of: "test"; def: TestDef } | { of: "texts"; def: TextsDef }
   | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef } | { of: "base"; def: Scene }
 
+export const rendering = (def: import("ichor").Rendering) => def
 export const game = (def: GameDef): Made => ({ of: "game", def })
 /** What is worn can be taken, too, and a cloth is in nobody's way. */
 export const kind = (def: KindDef): Made => ({ of: "kind", def: isCloth(def.model) ? { body: "thin", ...def } : def.worn && !def.carry ? { ...def, carry: true } : def })

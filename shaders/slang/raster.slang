@@ -184,6 +184,9 @@ Varying project_vertex(FRAME, uint vertex, uint instance, bool shadow) {
     Instance i = F.instances[instance];
     uint at = i.first_vertex + vertex;
     float3 p = instance_point(i, F.positions[at]);
+#ifdef GAME_VERTEX
+    p = game_vertex(F, instance, i.material, vertex, p);
+#endif
     Varying o;
     o.instance = instance;
     o.p = p;
@@ -208,6 +211,9 @@ float4 depth_vertex(uint vertex : SV_VulkanVertexID, uint copy : SV_InstanceID, 
     uint id = draw_instance(copy,draw);
     Instance i = the_frame.instances[id];
     float3 p = instance_point(i,the_frame.positions[i.first_vertex + vertex]);
+#ifdef GAME_VERTEX
+    p = game_vertex(the_frame, id, i.material, vertex, p);
+#endif
     return float4(shadow_position(the_frame,p,fixed_caster(the_frame,id)),1.0f);
 }
 
@@ -316,6 +322,9 @@ Shaded forward_shade(FRAME, Varying o, bool masked) {
     base *= m.bright;
     spec = saturate(spec * m.shine);
     rough = clamp(rough + m.rougher, 0.05f, 1.0f);
+#ifdef GAME_MATERIAL
+    game_material(F, o.instance, F.instances[o.instance].material, o.p, o.uv, n, base, spec, rough);
+#endif
     float day = daylight(F);
     float3 ambient = lerp(float3(0.063f,0.093f,0.170f), float3(0.31f,0.37f,0.47f), day);
     float3 c = base * ambient * (0.70f + 0.28f * n.y);
@@ -339,6 +348,9 @@ Shaded forward_shade(FRAME, Varying o, bool masked) {
         float3 power = a.radiance * lamp_power(F, lamp.flags) * falloff * lerp(2.3f, 0.04f, day);
         c += power * (base * (0.08f + saturate(dot(n,l))) + highlight(n,v,l,rough,spec) * saturate(dot(n,l)));
     }
+#ifdef GAME_LIGHTING
+    c = game_lighting(F, o.p, n, v, c);
+#endif
     float3 glow = m.emissive * lamp_power(F, m.flags);
     if (m.emissive_texture != NO_TEXTURE) glow *= F.textures[m.emissive_texture].t.Sample(s_repeat, placed_uv(F, m, PLACED_EMISSIVE, o.uv)).rgb;
     c += glow * lerp(2.0f,0.15f,day);
@@ -378,7 +390,11 @@ float3 display_color(FRAME, float2 uv, float3 sky) {
 KERNEL(raster_picture) {
     float2 at = float2(px) + 0.5f;
     float2 uv = at / F.size_out;
-    float3 sky = sky_color(F, camera_direction(F, at, F.size_out));
+    float3 dir = camera_direction(F, at, F.size_out);
+    float3 sky = sky_color(F, dir);
+#ifdef GAME_ENVIRONMENT
+    sky = game_environment(F, dir, sky);
+#endif
     float2 d = 1.0f / F.size_out;
     float3 c = display_color(F, uv, sky);
     float3 a = display_color(F, uv + float2(d.x,0), sky);

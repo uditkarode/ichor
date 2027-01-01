@@ -296,6 +296,16 @@ KERNEL(tonemap) {
         float target_ = max(now + step_, 0.3f * now);
         c *= target_ * target_ / max(now * now, 1e-6f);
     }
+#ifdef GAME_LIGHTING
+    // Every reconstruction path has now combined the light. Leave sky pixels to game_environment.
+    uint2 at = min(uint2(uv * F.size), uint2(F.size) - 1u);
+    float depth = tex_read(F.depth, at).x;
+    if (depth > 0.0f) {
+        float3 ray = F.camera_forward + F.camera_right * from_middle.x - F.camera_up * from_middle.y;
+        float3 p = F.camera_position + ray * (F.near / depth);
+        c = game_lighting(F, p, tex_read(F.normal, at).xyz, -normalize(ray), c);
+    }
+#endif
     if (F.rain > 0.0f) c = lay_rain(F, px, c);
     if (F.spark_count > 0u) {
         c += light_of_sparks(F, px, F.state[0].exposure_before);

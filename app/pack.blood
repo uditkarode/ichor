@@ -470,7 +470,9 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     let _ = copy_some(std.path.join(engine, "shaders"), std.path.join(data, "shaders"), [".h", ".bin", if system == "mac" { ".metal" } else { ".slang" }])?
     let _ = copy_some(std.path.join(engine, "script/fonts"), std.path.join(data, "script/fonts"), [".ttf"])?
     if system != "mac" {
-        for f in shaders_for_cards()? { copy_to(std.path.join(engine, "${ichor.vulkan.CACHE}/$f"), std.path.join(data, "${ichor.vulkan.CACHE}/$f"))? }
+        for f in shaders_for_cards(p.rendering)? { copy_to(std.path.join(engine, "${ichor.vulkan.CACHE}/$f"), std.path.join(data, "${ichor.vulkan.CACHE}/$f"))? }
+    } else if p.rendering != "" {
+        let _ = provide { ichor.gpu.NoCard } { shader_sources(p.rendering, "metal")? }
     }
     add_networks(system, built, data, networks)?
     let credits = credits_of(title, cargo.sources, used, cargo.said, own_words, cargo.license_texts(used, built, fonts)?)
@@ -577,14 +579,14 @@ fn newer_than(when: i64, engine: str, folders: [str]) -> Option<str> needs { std
 }
 
 /// The compiled shaders for the cards of Windows and Linux, by their names in `ichor.vulkan.CACHE`.
-priv fn shaders_for_cards() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn shaders_for_cards(rendering: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let out = ichor.vulkan.compiled(ichor.vulkan.PLACE_INSTANCES)?
-    for x in provide { ichor.gpu.NoCard } { shader_sources()? } { out.append_move(ichor.vulkan.compiled(x)?) }
+    for x in provide { ichor.gpu.NoCard } { shader_sources(rendering, "slang")? } { out.append_move(ichor.vulkan.compiled(x)?) }
     out
 }
 
 /// What these shaders are made of, which a small world tells.
-fn shader_sources() -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+fn shader_sources(rendering: str = "", language: str = "slang") -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let dev = ichor.gpu.Gpu.open(Set.new(), "")?
     defer ichor.gpu.Gpu.close(dev)
     let s = ichor.scene.Scene.new()
@@ -594,7 +596,7 @@ fn shader_sources() -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { icho
     s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
     let view_ = s.view
     let world = ichor.render.World.load(dev, move s, 64, "shaders")?
-    ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144, paints: false }, "shaders")?.all_sources("slang")?
+    ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144, paints: false }, "shaders")?.all_sources(language, rendering)?
 }
 
 /// NVIDIA's and Intel's networks for RTX cards: the folder below `build`, the name, and the files that it takes on Windows and on Linux.

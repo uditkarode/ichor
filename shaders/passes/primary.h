@@ -351,7 +351,13 @@ KERNEL_HOLES(primary) {
         base = base * clear_ + sky_radiance(F, normalize(float3(r.dir.x, max(r.dir.y, 0.0f) + 0.03f, r.dir.z))) * (1.0f - clear_);
         through *= clear_;
     }
-    if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
+    if (!found) {
+        float3 sky = sky_seen(F, r.dir);
+#ifdef GAME_ENVIRONMENT
+        sky = game_environment(F, r.dir, sky);
+#endif
+        base += through * min(sky, float3(brightest(F) * 4.0f));
+    }
     if (!found && wet) base += through * water_light(F, r.origin, liquid);
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.

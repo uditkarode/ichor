@@ -281,3 +281,28 @@ test "a package has ready how all outfits lie that the game states, and no other
         assert again.outfits.len() == 2 && again.worked_out == 0 && [l.to.clone() for l in again.files.values_view()].len() == 2
     }
 }
+
+test "a game's image graph produces the same bindings for both shader languages" {
+    provide { std.sys.Host, ichor.script.Js, ichor.gpu.NoCard } {
+        let game = std.path.resolve("out/rendering-${std.perf.now_ns()}")?
+        defer { let _ = try { std.sys.Fs.remove_tree(game)? } }
+        std.sys.Fs.make_dir_all(std.path.join(game, "shaders"))?
+        let text = "import { game } from 'ichor'\nexport default game({ title: 'T', first: 'hall', rendering: { parameters: { mixin: 1 }, passes: [
+            { name: 'show', inputs: ['small', 'previous_small'], shader: 'show', output: 'display' },
+            { name: 'small', inputs: ['color'], shader: 'reduce', scale: 0.5 }
+        ] } })"
+        std.sys.Fs.write("$game/game.ts", std.bytes.of_str(text))?
+        std.sys.Fs.write("$game/shaders/reduce.h", std.bytes.of_str("float4 paint(FRAME, float2 uv) { return tex_clamp(F.in_color, uv); }"))?
+        for lang in ["slang", "metal"] {
+            std.sys.Fs.write("$game/shaders/show.$lang", std.bytes.of_str("float4 paint(FRAME, float2 uv) { return tex_clamp(F.in_small, uv) * F.param_mixin; }"))?
+        }
+        let g = ichor.game.Game.open(ichor.game.Folders { engine: std.path.resolve(".")?, game: game.clone() }, "{}", .None)?
+        defer g.close()
+        let plan = g.rendering()?
+        for lang in ["slang", "metal"] {
+            let sources = shader_sources(plan, lang)?
+            assert sources.any(|s| s.contains("shaders/reduce.h") && s.contains("TEXTURE in_color"))
+            assert sources.any(|s| s.contains("shaders/show.$lang") && s.contains("TEXTURE in_previous_small") && s.contains("float param_mixin"))
+        }
+    }
+}

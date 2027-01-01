@@ -18,11 +18,12 @@ export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
 /** Angles are in degrees. `fov` is null for that of the scene, and `on` is what a view from outside looks at in place of the player. */
 export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null; on?: string | V3; height?: number; right?: number }
 /** Where a camera is and what it takes in. Angles are in radians. One that films someone is sharp at `sharp` meters, and all else is `soft` where they are close. */
-export interface Pose { eye: V3; yaw: number; pitch: number; fov: number; sharp?: number; soft?: boolean }
+export interface Pose { roll?: number; eye: V3; yaw: number; pitch: number; fov: number; sharp?: number; soft?: boolean }
 /** A number that goes from one value to another. */
 interface Glide { from: number; to: number; begun: number; seconds: number }
 
 export interface CameraState {
+  manual?: Pose
   /** Seconds since the place began on the clock of whoever plays, which slow motion does not slow down. */
   time: number
   view: ViewState
@@ -239,12 +240,13 @@ export const frontOf = (w: World, c: CameraDef): number => subject(w, c.look).fr
 
 /** Where a ray from the camera through a point of the picture goes, from the first place that is not cut off. */
 export function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
-  const { eye, yaw, pitch, fov } = w.s.camera.pose
+  const { eye, yaw, pitch, fov, roll = 0 } = w.s.camera.pose
   const [width, height] = w.size
   const half = Math.tan(fov / 2)
   const [u, v] = [((x / width) * 2 - 1) * half * (width / height), (1 - (y / height) * 2) * half]
   const forward = ahead(yaw, pitch), right = ahead(yaw + Math.PI / 2), up = ahead(yaw, pitch + Math.PI / 2)
-  const way = unit(add(forward, add(scale(right, u), scale(up, v))))
+  const cos = Math.cos(roll), sin = Math.sin(roll)
+  const way = unit(add(forward, add(scale(right, u * cos + v * sin), scale(up, v * cos - u * sin))))
   const s = section(w)
   const over = s ? s.way[0] * eye[0] + s.way[1] * eye[1] + s.way[2] * eye[2] - s.from : 0
   const down = s ? -(s.way[0] * way[0] + s.way[1] * way[1] + s.way[2] * way[2]) : 0
@@ -283,11 +285,13 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
 }
 /** The point of the picture that shows a place in the world, or null when that is out of view. */
 export function shownAt(w: World, at: V3): [number, number] | null {
-  const { eye, yaw, pitch, fov } = w.s.camera.pose
+  const { eye, yaw, pitch, fov, roll = 0 } = w.s.camera.pose
   const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
   const d = sub(at, eye), z = dot(d, ahead(yaw, pitch)), half = Math.tan(fov / 2), [width, height] = w.size
   if (z < 0.05) return null
-  const x = (dot(d, ahead(yaw + Math.PI / 2)) / z / half / (width / height) + 1) / 2, y = (1 - dot(d, ahead(yaw, pitch + Math.PI / 2)) / z / half) / 2
+  const u = dot(d, ahead(yaw + Math.PI / 2)), v = dot(d, ahead(yaw, pitch + Math.PI / 2))
+  const cos = Math.cos(roll), sin = Math.sin(roll)
+  const x = ((u * cos - v * sin) / z / half / (width / height) + 1) / 2, y = (1 - (v * cos + u * sin) / z / half) / 2
   return x < 0 || x > 1 || y < 0 || y > 1 ? null : [x * width, y * height]
 }
 /** How far along a ray it comes by an upright body, or infinity when it goes past it. */
@@ -311,7 +315,7 @@ interface Cut { way: V3; from: number; slope: V3; slope_from: number; least: num
 /** The planes that the world is cut off at, or null when all of it shows. */
 function section(w: World): Cut | null {
   const c = w.s.camera
-  if (c.cut === null || w.filming) return null
+  if (c.cut === null || w.filming || c.manual) return null
   const [feet, back] = [c.at, ahead(c.turned * RADIANS + Math.PI)]
   const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
   // On its way to another view a camera may still be in the room, below the cut.
@@ -377,7 +381,7 @@ export function direct(w: World, dt: number): void {
     if (put && !w.filming) c.jumps = true
   }
   if (!w.filming) open(w, dt)
-  let pose = w.filming ?? posed(w)
+  let pose = w.filming ?? c.manual ?? posed(w)
   if (c.blend) {
     const t = (c.time - c.blend.begun) / c.blend.seconds
     if (t >= 1) c.blend = null
@@ -386,7 +390,7 @@ export function direct(w: World, dt: number): void {
   const zoom = value(c.zoom, c.time)
   if (zoom !== 1) pose = { ...pose, fov: 2 * Math.atan(Math.tan(pose.fov / 2) / zoom) }
   c.pose = pose
-  const directed = w.filming !== null || c.blend !== null || looksOn(w)
+  const directed = w.filming !== null || !!c.manual || c.blend !== null || looksOn(w)
   // Whoever plays may have turned this off. The pointer goes by the camera at rest, so the world is the same either way.
   const seen = graphics.camera_shake ? shaken(w, pose) : pose
   const s = section(w)
@@ -395,12 +399,18 @@ export function direct(w: World, dt: number): void {
   // With all in the picture as far away as from above, a lens has nothing to blur.
   const aperture = blur > 0 ? 4 * (OPEN / 4) ** blur : w.filming && pose.soft ? PORTRAIT : directed && !w.filming && c.view.name !== "fixed" ? 0 : -1
   // Who looks on at a player from far away hears what that player hears. Without one there is only the camera.
-  const ear = w.filming || c.view.name === "fixed" || isBodiless(w) ? pose.eye : w.eyes(p)
+  const ear = w.filming || c.manual || c.view.name === "fixed" || isBodiless(w) ? pose.eye : w.eyes(p)
   const [back, right, up] = w.shoulder ?? [0, 0, 0]
-  host.film([
-    directed ? 1 : 0, ...pose.eye, ...(directed ? [seen.yaw, seen.pitch] : [seen.yaw - pose.yaw, seen.pitch - pose.pitch]), directed || zoom !== 1 || c.view.fov ? pose.fov : 0, 0, sharp, aperture, c.jumps ? 1 : 0, pace(w),
+  const film = [
+    directed ? 1 : 0, ...pose.eye, ...(directed ? [seen.yaw, seen.pitch] : [seen.yaw - pose.yaw, seen.pitch - pose.pitch]), directed || zoom !== 1 || c.view.fov ? pose.fov : 0, pose.roll ?? 0, sharp, aperture, c.jumps ? 1 : 0, pace(w),
     ...(s ? [...s.way, s.from, ...s.slope, s.slope_from, s.least] : [0, 1, 0, FAR, 0, 1, 0, FAR, FAR]), ...ear, c.view.name === "behind" ? 1 : 0, back, right, up,
-  ])
+  ]
+  const parameters = w.files.game.rendering?.parameters
+  if (parameters) {
+    const values = w.s.shaderValues
+    for (const name of w.shaderNames) film.push(values && Object.hasOwn(values, name) ? values[name]! : parameters[name]!)
+  }
+  host.film(film)
   c.jumps = false
 }
 
@@ -429,6 +439,16 @@ export function cameraFace(w: World): object {
   const c = (): CameraState => w.s.camera
   const seconds = (how: { seconds?: number } | undefined, usual: number): number => Math.max(how?.seconds ?? usual, 0)
   return Object.freeze({
+    frame(pose: { eye: V3; turn: number; down: number; roll?: number; fov: number } | null) {
+      const camera = c()
+      if (pose && (![...pose.eye, pose.turn, pose.down, pose.roll ?? 0, pose.fov].every(Number.isFinite) || !(pose.fov > 0 && pose.fov < 180) || Math.abs(pose.down) >= 90)) {
+        throw new Refusal("camera.frame needs finite angles with down between -90 and 90 and fov between 0 and 180 degrees")
+      }
+      if (!!camera.manual !== !!pose) camera.jumps = true
+      camera.blend = null
+      if (!pose) delete camera.manual
+      else camera.manual = { eye: [...pose.eye], yaw: pose.turn * RADIANS, pitch: -pose.down * RADIANS, roll: (pose.roll ?? 0) * RADIANS, fov: pose.fov * RADIANS }
+    },
     get view() { return c().view.name },
     get turn() { return c().view.turn },
     get down() { return c().view.down },
@@ -445,6 +465,7 @@ export function cameraFace(w: World): object {
         next.on = w.meant(at)?.name ?? (typeof at === "string" ? at : [...at] as V3)
       }
       if (name === "fixed" && !Object.keys(w.def.cameras ?? {}).length) throw new Refusal(`the place ${w.s.place} has no fixed cameras`, { example: 'cameras: { hall: { look: "player", from: "hall.north", up: 2.4 } }' })
+      delete c().manual
       turnFrom(w, seconds(how, 1))
       Object.assign(c(), { view: next, turned: next.turn, at: [...w.s.player.at], wheel: 1, lane: null })
       if (name !== "eyes" && name !== "behind") w.s.player.pitch = 0

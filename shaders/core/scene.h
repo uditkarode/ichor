@@ -593,5 +593,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.tint = float3(1.0f);
     }
     s.flags = (m.flags & ~SURFACE_BACK) | (thin ? MATERIAL_CLOTH : 0u) | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u) | (back ? SURFACE_BACK : 0u);
+#ifdef GAME_MATERIAL
+    game_material(F, h.instance, i.material, s.p, at.uv, s.n, s.diffuse, s.f0, s.roughness);
+#endif
     return s;
 }

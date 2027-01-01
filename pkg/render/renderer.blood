@@ -2,6 +2,7 @@
 namespace ichor.render
 
 pub struct Settings {
+    pub rendering: str = ""
     pub width: u32 = 1920
     pub height: u32 = 1080
     /// Output pixels for each rendered pixel, along one side. From 1 to 3.
@@ -472,6 +473,8 @@ priv fn cloud_shift(center: (f32, f32), blown: (f64, f64)) -> (f32, f32) {
 priv fn no_clouds() -> Clouds { Clouds { old: 0, new: 0, out: 0, part: 0, shift: [(0.0, 0.0); 3] } }
 
 pub struct Renderer {
+    pub shader_values: Vec<f32> = []
+    drawing: Drawing = Drawing {}
     pub dev: ichor.gpu.Device
     pub settings: Settings
     /// The size that is traced.
@@ -1100,7 +1103,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("vignette", look.vignette)
     b.float("grain", look.grain)
     write_land(mut b, w)
-    assert b.view_words().len() * 4 <= BLOCK_BYTES
+    // Leave room for the 64 floats available to game shaders.
+    assert (b.view_words().len() + 64) * 4 <= BLOCK_BYTES
 }
 
 /// The shine pass reads the previous mirror and writes the new one. Then
@@ -1532,6 +1536,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
 
 /// The same, and calls `told` now and then with how much of the work is done, from 0 to 1.
 pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str, told: f32 -> ()) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let drawing = drawing_for(settings.rendering, dev.raster, ichor.gpu.Gpu.language())?
     let info = ichor.gpu.Gpu.info(dev)
     settings.upscaler = info.upscaler
     if dev.raster {
@@ -1567,6 +1572,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
     let b = Block.new(true)
     write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: 0.0, blown: (0.0, 0.0), cache_memory: 1, tune: [0.0; 4], sky: no_clouds(), drift: (0.0, 0.0) })
     let blocks = ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
+    drawing.prepare(dev, settings, shaders)?
     let r = Renderer {
         dev
         input_width: width
@@ -1576,7 +1582,8 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
         speed: 3.0
         samples: 0
         steps: []
-        kernels: load_kernels(dev, settings, world.camera_omits, shaders, b.declaration(), blocks, told)?
+        kernels: load_kernels(dev, settings, world.camera_omits, shaders, drawing.scene(mut b), blocks, told)?
+        drawing: move drawing
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
         cleaner
@@ -1783,6 +1790,7 @@ priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs
     let b = Block.new(false)
     let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, indoors: r.indoors, photo: if !r.photo { 0 } else if r.photo_cleaner.raw != 0 { PHOTO_CLEANED } else { 1 }, sky: r.clouds, drift: r.drift(), settles: r.settles, pictures: r.between + 1 }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
+    if r.drawing.hooks != "" { r.drawing.parameters_into(mut b, r.shader_values, false) }
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
     r.steps.clear()
@@ -2766,6 +2774,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.averaging { r.step_with(w, "add_input", [if r.averaging_clean { 1 } else { 0 }, 0, 0, 0], r.settings.width, r.settings.height) }
     r.finish_picture(w, true)
     r.paint_over(w, r.reset || r.cut)
+    r.draw_game(w)
     r.made = 0
     if r.between > 0 { r.make_up_between(w, seconds) }
     r.shrink(w)
@@ -3264,6 +3273,7 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     r.finish_picture(w, false)
     r.paint_over(w, true)
     r.painted = .None
+    r.draw_game(w)
     r.lay_interface(w)?
     let _ = r.finish(w)?
     r.reset = reset
@@ -3334,17 +3344,24 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
 
 /// All shaders of a frame as one text in the language of a backend: "metal", or "slang" for Vulkan and Direct3D.
 pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    shader_source(r.shaders, if r.dev.raster { RASTER_SOURCE } else { "$language/all.$language" }, b.declaration())?
+    let b = r.frame_block()
+    shader_source(r.shaders, if r.dev.raster { RASTER_SOURCE } else { "$language/all.$language" }, r.drawing.scene(mut b))?
 }
 
-/// The sources of all shaders that a card can ask for, for one that compiles them ahead of time.
-pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    let sources = [shader_source(r.shaders, "$language/all.$language", b.declaration())?, shader_source(r.shaders, "$language/matrices.$language", b.declaration())?, bake_source(r.shaders, language)?]
-    if language == "slang" { sources.push(shader_source(r.shaders, RASTER_SOURCE, b.declaration())?) }
+/// The same game sources and frame layouts that each renderer will compile at run time.
+pub fn Renderer.all_sources(r: Renderer, language: str, rendering: str = "") -> Vec<str> needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let traced = drawing_for(rendering, false, language)?
+    let b = r.frame_block()
+    let declaration = traced.scene(mut b)
+    let sources = [shader_source(r.shaders, "$language/all.$language", declaration)?, bake_source(r.shaders, language)?]
+    sources.append_move(traced.sources(r.shaders, language)?)
+    if language == "slang" {
+        sources.push(shader_source(r.shaders, "slang/matrices.slang", declaration)?)
+        let raster = drawing_for(rendering, true, language)?
+        let f = r.frame_block()
+        sources.push(shader_source(r.shaders, RASTER_SOURCE, raster.scene(mut f))?)
+        for source in raster.sources(r.shaders, language)? { if !sources.contains(source) { sources.push(source.clone()) } }
+    }
     sources
 }
 
@@ -3392,10 +3409,15 @@ pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs {
 }
 
 /// What the shaders are told about the frame block.
-fn Renderer.declaration(r: Renderer) -> str {
+fn Renderer.frame_block(r: Renderer) -> Block {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    b.declaration()
+    b
+}
+
+fn Renderer.declaration(r: Renderer) -> str {
+    let b = r.frame_block()
+    r.drawing.scene(mut b)
 }
 
 /// Reads the shaders again. The scene stays as it is.

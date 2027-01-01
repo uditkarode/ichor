@@ -138,7 +138,53 @@ declare module "ichor" {
    */
   export function game<const S extends Record<string, Data> = {}>(def: GameDef<S>): Game<State<S>>
   export interface Game<S> { readonly game: S }
+  /**
+   * Game shaders run on the GPU before the interface. Use the file stem in shaders/ and supply .h for both backends,
+   * .slang for Vulkan or .metal for Metal. See docs/game-rendering.md for the full shader interface.
+   * @example
+   * import { game, rendering } from "ichor"
+   * const style = rendering({ passes: [{ name: "finish", shader: "finish", inputs: ["color"], output: "display" }] })
+   * export default game({ title: "Home", first: "home", rendering: style })
+   * // shaders/finish.h
+   * float4 paint(FRAME, float2 uv) { return tex_clamp(F.in_color, uv); }
+   */
+  export function rendering(def: Rendering): Rendering
+  export interface Rendering extends RenderPlan {
+    /** Up to 64 named float defaults. world.render.set updates F.param_name without compiling a shader. */
+    parameters?: Readonly<Record<string, number>>
+    /** Texture names mapped to PNG filenames in assets/. List the name among a pass's inputs. */
+    textures?: Readonly<Record<string, string>>
+    /** Complete replacement plans for the corresponding renderer. */
+    raster?: RenderPlan & { vertex?: string }
+    traced?: RenderPlan
+  }
+  export interface RenderPlan {
+    /** File defining game_material to edit the normal, diffuse, specular and roughness before lighting. */
+    material?: string
+    /** File defining game_lighting to style the combined surface light. */
+    lighting?: string
+    /** File defining game_environment for the visible sky. */
+    environment?: string
+    passes?: readonly RenderPass[]
+  }
+  export interface RenderPass {
+    name: string
+    /** File stem inside shaders/. Native code is trusted, just like engine shaders. */
+    shader: string
+    /** color, depth, world, instance, material, a pass name, or previous_name for history.
+     * Tracing also supplies normal, motion, hdr and albedo. */
+    inputs: readonly string[]
+    /** Define void compute(FRAME, uint2 px) and write F.target directly instead of returning a color. */
+    compute?: boolean
+    /** Optional uint buffer for a compute pass. Write F.words and read it in a later pass as F.words_name. */
+    words?: number
+    /** Fraction of display width and height, in (0,1]. Defaults to 1. */
+    scale?: number
+    /** Exactly one pass writes the full display before the interface. */
+    output?: "display"
+  }
   export interface GameDef<S> {
+    rendering?: Rendering
     title: string
     /** The place that the game begins in. */
     first: PlaceName
@@ -1018,6 +1064,8 @@ declare module "ichor" {
     rumble(much?: number, seconds?: number): void
   }
   export interface World {
+    /** Change a declared shader parameter. Place snapshots include the values. */
+    readonly render: { set(name: string, value: number): void }
     /** Seconds on the UI clock, independent of pauses and slow motion. */
     readonly uiTime: number
     /** Available width and height in layout pixels after interface scaling. */
@@ -1148,6 +1196,8 @@ declare module "ichor" {
    * world.camera.show("angle", { at: "lamp", far: 3 })       // looks at a thing and not at the player
    */
   export interface Camera {
+    /** Direct the perspective camera in meters and degrees. Vertical fov is between 0 and 180. Call each tick for animated shots. Pass null to return to the current view. */
+    frame(pose: { readonly eye: Vec3; readonly turn: number; readonly down: number; readonly roll?: number; readonly fov: number } | null): void
     readonly view: View
     /** With `view: "angle", pointer: false`, degrees the mouse or right stick looked right and up this tick, and wheel travel (negative for nearer). Otherwise null. */
     readonly input: { readonly right: number; readonly up: number; readonly wheel: number } | null

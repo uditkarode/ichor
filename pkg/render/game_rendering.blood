@@ -1,0 +1,249 @@
+/// A game's native shaders and its ordered image passes. The scripts resolve the graph once, before any GPU allocation.
+namespace ichor.render
+
+@derive(std.Json) struct GameProgram { name: str, slang: str, metal: str }
+@derive(std.Json) struct ImageSlot { scale: f32, words: u64 }
+@derive(std.Json) struct ImageInput { name: str, previous: bool, produced: bool, slot: u64, keep: bool }
+@derive(std.Json) struct ImageAsset { name: str, index: u64 }
+@derive(std.Json) struct ImageStep { name: str, shader: str, inputs: Vec<ImageInput>, slot: u64, keep: bool, display: bool, compute: bool }
+@derive(std.Json) struct ImagePlan {
+    programs: Vec<GameProgram> = []
+    steps: Vec<ImageStep> = []
+    slots: Vec<ImageSlot> = []
+    vertex: str = ""
+    material: str = ""
+    lighting: str = ""
+    environment: str = ""
+}
+@derive(std.Json) struct GamePlans { assets: Vec<ImageAsset>, parameters: Vec<str>, raster: ImagePlan, traced: ImagePlan }
+
+struct Drawing {
+    plan: ImagePlan = ImagePlan {}
+    parameters: Vec<str> = []
+    assets: Vec<ImageAsset> = []
+    hooks: str = ""
+    pipelines: Vec<ichor.gpu.Pipeline> = []
+    textures: Vec<ichor.gpu.Texture> = []
+    buffers: Vec<ichor.gpu.Buffer> = []
+    blocks: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    side: u64 = 0
+    history: bool = false
+}
+
+fn ImagePlan.code(p: ImagePlan, name: str, language: str) -> str fails { ichor.gpu.GpuError } {
+    for f in p.programs {
+        if f.name != name { continue }
+        let source = if language == "metal" { f.metal.clone() } else { f.slang.clone() }
+        if source != "" { return source }
+    }
+    fail ichor.gpu.GpuError { what: "missing shaders/$name.$language or shaders/$name.h for $language" }
+}
+
+fn drawing_for(text: str, raster: bool, language: str) -> Drawing fails { ichor.gpu.GpuError } {
+    if text == "" { return Drawing {} }
+    let plans = try { std.json.decode<GamePlans>(text)? } catch { std.json.Bad { .. } => fail ichor.gpu.GpuError { what: "unreadable game rendering plan" } }
+    let d = Drawing { assets: plans.assets, parameters: plans.parameters, plan: if raster { plans.raster } else { plans.traced } }
+    let seen: Vec<str> = []
+    for hook in [("VERTEX", d.plan.vertex.clone()), ("MATERIAL", d.plan.material.clone()), ("LIGHTING", d.plan.lighting.clone()), ("ENVIRONMENT", d.plan.environment.clone())] {
+        let name = hook.1
+        if name == "" { continue }
+        d.hooks.push("#define GAME_${hook.0}\n")
+        if !seen.contains(name) {
+            d.hooks.push(d.plan.code(name, language)?)
+            seen.push(name.clone())
+        }
+    }
+    if d.hooks != "" {
+        let names = ""
+        for a in d.assets { names.push("#define asset_${a.name} screen_pictures[${a.index}].t\n") }
+        d.hooks = "$names${d.hooks}"
+    }
+    d
+}
+
+/// Use the same fields and order for scene hooks and image passes.
+fn Drawing.parameters_into(d: Drawing, mut b: Block, values: [f32], describe: bool) {
+    for i in 0..d.parameters.len() {
+        b.float(if describe { "param_${d.parameters[i]}" } else { "" }, if i < values.len() { values[i] } else { 0.0 })
+    }
+    assert b.view_words().len() * 4 <= BLOCK_BYTES
+}
+
+fn Drawing.scene(d: Drawing, mut b: Block) -> str {
+    if d.hooks == "" { return b.declaration() }
+    d.parameters_into(mut b, [], true)
+    "${b.declaration()}${d.hooks}"
+}
+
+@derive(Copy) struct ImageFrame {
+    eye: math.Vec3 = math.Vec3.ZERO
+    forward: math.Vec3 = math.Vec3.ZERO
+    right: math.Vec3 = math.Vec3.ZERO
+    up: math.Vec3 = math.Vec3.ZERO
+    time: f32 = 0.0
+    raster: bool = false
+    history: bool = false
+    depth: ichor.gpu.Texture = ichor.gpu.Texture {}
+    color: ichor.gpu.Texture = ichor.gpu.Texture {}
+    normal: ichor.gpu.Texture = ichor.gpu.Texture {}
+    motion: ichor.gpu.Texture = ichor.gpu.Texture {}
+    hdr: ichor.gpu.Texture = ichor.gpu.Texture {}
+    albedo: ichor.gpu.Texture = ichor.gpu.Texture {}
+    pictures: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    hits: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    instances: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+}
+
+fn Drawing.output(d: Drawing, step: ImageStep, color: ichor.gpu.Texture) -> ichor.gpu.Texture {
+    if step.display || d.textures.len() == 0 { return color }
+    d.textures[step.slot + if step.keep { d.side } else { 0 }]
+}
+
+fn Drawing.bind_words(d: Drawing, mut b: Block, slot: u64, name: str, describe: bool) {
+    if d.plan.slots[slot].words > 0 {
+        b.buffer("uint", name, if describe { ichor.gpu.Buffer {} } else { d.buffers[slot] })
+    }
+}
+
+fn Drawing.image_block(d: Drawing, step: ImageStep, f: ImageFrame, values: [f32], describe: bool) -> Block {
+    let b = Block.new(describe)
+    let target_ = d.output(step, f.color)
+    b.image("target", target_)
+    if !step.display { d.bind_words(mut b, step.slot + if step.keep { d.side } else { 0 }, "words", describe) }
+    b.float2("size", target_.width.to_f32(), target_.height.to_f32())
+    b.float2("scene_size", f.depth.width.to_f32(), f.depth.height.to_f32())
+    b.float3("eye", f.eye)
+    b.float3("forward", f.forward)
+    b.float3("right", f.right)
+    b.float3("up", f.up)
+    b.float("time", f.time)
+    b.float("near_plane", NEAR)
+    b.uint("raster", if f.raster { 1 } else { 0 })
+    b.uint("history_valid", if f.history { 1 } else { 0 })
+    if step.inputs.any(|x| x.name == "depth" || x.name == "world") {
+        b.define_uint("GAME_DEPTH", 1)
+        b.texture("in_depth", f.depth)
+    }
+    if step.inputs.any(|x| x.name == "instance" || x.name == "material") {
+        b.define_uint("GAME_IDS", 1)
+        b.texture("ids", f.normal)
+        b.buffer("uint", "hits", f.hits)
+        b.buffer("Instance", "instances", f.instances)
+    }
+    if d.assets.len() > 0 { b.buffer("Tex", "pictures", f.pictures) }
+    for x in step.inputs {
+        let field = if describe { "in_${x.name}" } else { "" }
+        if x.produced {
+            let slot = x.slot + if !x.keep { 0 } else if x.previous { 1 - d.side } else { d.side }
+            b.texture(field, if describe { ichor.gpu.Texture {} } else { d.textures[slot] })
+            d.bind_words(mut b, slot, if describe { "words_${x.name}" } else { "" }, describe)
+        } else {
+            match x.name {
+                "color" => b.texture(field, f.color)
+                "normal" => b.texture(field, f.normal)
+                "motion" => b.texture(field, f.motion)
+                "hdr" => b.texture(field, f.hdr)
+                "albedo" => b.texture(field, f.albedo)
+                _ => {}
+            }
+        }
+    }
+    d.parameters_into(mut b, values, describe)
+    b
+}
+
+fn Drawing.sources(d: Drawing, shaders: str, language: str) -> Vec<str> needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let sources: Vec<str> = []
+    if d.plan.steps.len() == 0 { return sources }
+    let platform = shader_source(shaders, "$language/platform.h", "")?
+    let instance = shader_source(shaders, "core/instance.h", "")?
+    let helpers = shader_source(shaders, "passes/game.h", "")?
+    for step in d.plan.steps {
+        let fields = d.image_block(step, ImageFrame {}, [], true).declaration()
+        for a in d.assets {
+            if step.inputs.any(|x| x.name == a.name) { fields.push("#define in_${a.name} pictures[${a.index}].t\n") }
+        }
+        let code = if step.shader == "" { "" } else { d.plan.code(step.shader, language)? }
+        let call = if step.shader == "" { "tex_write(F.target, px, tex_read(F.in_${step.inputs[0].name}, px));" }
+            else if step.compute { "compute(F, px);" }
+            else { "tex_write(F.target, px, paint(F, (float2(px) + 0.5f) / F.size));" }
+        sources.push("$platform\n$instance\n$fields\n$helpers\n$code\n#line 1 \"ichor/image\"\nKERNEL(ichor_image) { if (any(px >= uint2(F.size))) return; $call }\n")
+    }
+    sources
+}
+
+fn Drawing.free(d: Drawing, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
+    for t in d.textures { ichor.gpu.Gpu.free_texture(dev, t) }
+    for b in d.buffers { if b.raw != 0 { ichor.gpu.Gpu.free_buffer(dev, b) } }
+    if d.blocks.raw != 0 { ichor.gpu.Gpu.free_buffer(dev, d.blocks) }
+}
+
+fn Drawing.prepare(mut d: Drawing, dev: ichor.gpu.Device, set: Settings, shaders: str) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for source in d.sources(shaders, ichor.gpu.Gpu.language())? {
+        let compiled = ichor.gpu.Gpu.compile(dev, source)?
+        d.pipelines.push(ichor.gpu.Gpu.new_pipelines(dev, compiled, ["ichor_image"])?[0])
+    }
+    if d.plan.steps.len() == 0 { return }
+    d.blocks = ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES * d.plan.steps.len(), .Shared)?
+    for slot in d.plan.slots {
+        let scale = slot.scale
+        d.buffers.push(if slot.words > 0 { ichor.gpu.Gpu.new_buffer(dev, slot.words * 4, .Scratch)? } else { ichor.gpu.Buffer {} })
+        let width = std.num.max(1u32, (set.width.to_f32() * scale).to_u32())
+        let height = std.num.max(1u32, (set.height.to_f32() * scale).to_u32())
+        d.textures.push(storage(dev, width, height, .RGBA16F)?)
+    }
+}
+
+fn Renderer.draw_game(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    if r.drawing.plan.steps.len() == 0 { return }
+    let (forward, right, up) = axes(r.camera, r.settings.width.to_f32() / r.settings.height.to_f32())
+    let (picture, _, _) = picture_slots(r.settings.own_denoiser, r.frame)
+    let f = ImageFrame {
+        eye: r.camera.eye, forward, right, up, time: r.time.to_f32(), raster: r.dev.raster
+        history: r.drawing.history && !r.reset && !r.cut && !r.resized
+        color: r.store.display[(r.frame % 2).to_u64()], depth: r.store.depth, normal: r.store.normal
+        motion: r.store.motion, hdr: r.store.linear[picture], albedo: r.store.diffuse
+        pictures: r.store.screens.picture_handles, hits: r.store.seen, instances: r.world.instances
+    }
+    let count = r.drawing.plan.steps.len()
+    for i in 0..count {
+        let step = r.drawing.plan.steps[i]
+        let b = r.drawing.image_block(step, f, r.shader_values, false)
+        let at = w.block * count + i * BLOCK_BYTES
+        ichor.gpu.Gpu.write(r.drawing.blocks, at, b.view_words())
+        let target_ = r.drawing.output(step, f.color)
+        let label = "game/${step.name}"
+        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, label, r.steps.len())
+        ichor.gpu.Gpu.dispatch(pass, r.drawing.pipelines[i], r.drawing.blocks, at, [0, 0, 0, 0], target_.width, target_.height)
+        ichor.gpu.Gpu.end_pass(pass, r.dev)
+        r.steps.push(label)
+    }
+    r.drawing.side = 1 - r.drawing.side
+    r.drawing.history = true
+}
+
+/// Replace a live game's passes only after all of its shaders and textures are ready.
+pub fn Renderer.rendering(mut r: Renderer, text: str) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    if r.settings.rendering == text { return }
+    let next = drawing_for(text, r.dev.raster, ichor.gpu.Gpu.language())?
+    try {
+        next.prepare(r.dev, r.settings, r.shaders)?
+        r.land(0)?
+        if next.hooks != r.drawing.hooks || (next.hooks != "" && next.parameters != r.drawing.parameters) {
+            r.count_rays(false)?
+            let b = r.frame_block()
+            r.kernels = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, next.scene(mut b), r.blocks, |_| {})?
+            r.counting.others = Kernels {}
+            r.world.visibility.shadow = ShadowView {}
+        }
+    } catch {
+        e => {
+            next.free(r.dev)
+            fail e
+        }
+    }
+    r.drawing.free(r.dev)
+    r.drawing = move next
+    r.settings.rendering = text.clone()
+    r.forget()
+}

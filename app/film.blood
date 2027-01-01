@@ -14,6 +14,8 @@ fn Session.direct(mut s: Session, seconds: f32) fails { ichor.motion.MotionError
         s.r.look.aperture = l.aperture
         s.aim()
     }
+    s.r.shader_values.clear()
+    for x in s.plays[0].stage.shader_values { s.r.shader_values.push(x) }
     // Someone who flies has the camera for themselves.
     s.player.filmed = false
     if !s.player.on { return }
