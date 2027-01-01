@@ -15,6 +15,7 @@ struct Wire {
     state_rx: Vec<u8> = []
     offset: u64 = 0
     staged: f64 = 0.0
+    blocked_since: f64 = 0.0
     outgoing: Scheduler = Scheduler {}
     input: Budget = Budget {}
     output: Budget = Budget {}
@@ -94,6 +95,7 @@ fn Wire.stats(w: Wire) -> Stats {
     s.queue_max = w.traffic.lifetime.maximum
     s.queue_samples = w.traffic.lifetime.samples
     s.waiting = w.outgoing.oldest(t)
+    if w.blocked_since != 0.0 { s.write_blocked = t - w.blocked_since }
     for u in w.path.pending { s.waiting = std.f64.max(s.waiting, t - u.since) }
     if w.staged != 0.0 { s.waiting = std.f64.max(s.waiting, t - w.staged) }
     if w.state_tx is .Some(part) { s.waiting = std.f64.max(s.waiting, t - part.since) }
@@ -172,7 +174,18 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     let count = try { w.transport.write(w.fd, w.tx.view_range(w.offset, end), budget)? } catch {
         Error { why } => { w.stop(why); return }
     }
-    w.output.spend(w.transport.written_bytes - before)
+    let written = w.transport.written_bytes - before
+    w.output.spend(written)
+    // A peer can keep sending probes after it stops reading. Only count
+    // actual socket backpressure, excluding waits for TLS input or credit.
+    if written != 0 { w.blocked_since = 0.0 }
+    else if w.transport.conn.is_none() || !w.transport.outgoing.is_empty() {
+        if w.blocked_since == 0.0 { w.blocked_since = t }
+        else if t - w.blocked_since >= w.limits.write_timeout {
+            w.discard = true
+            w.stop("stream write stalled")
+        }
+    }
     w.offset += count
     if w.offset == w.tx.len() {
         w.tx.clear()

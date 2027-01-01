@@ -295,6 +295,8 @@ declare module "ichor" {
     readonly queued: number
     readonly peak: number
     readonly waiting: number
+    /** Seconds since the stream socket stopped accepting writes, zero while progressing. */
+    readonly write_blocked: number
     readonly queue_p99: number
     readonly queue_max: number
     readonly queue_samples: number

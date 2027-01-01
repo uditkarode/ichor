@@ -17,6 +17,8 @@ pub struct Limits {
     pub events: u64 = 256
     pub handshake: f64 = 10.0
     pub idle: f64 = TIMEOUT
+    /// Consecutive blocked stream writes despite available send credit.
+    pub write_timeout: f64 = TIMEOUT
     pub transfer: u64 = 16777216
     pub transfers: u64 = 8
     /// The client's installed view, or on a server the records authored
@@ -98,7 +100,8 @@ fn Limits.valid(l: Limits, datagrams: bool = false) fails { Error } {
     if l.message < 1024 || l.message > 16777216 || l.queue < l.message + 4 || l.queue_count == 0 ||
         l.state_batch < 1024 || l.state_batch > 16777216 ||
         l.streams == 0 || l.read_rate == 0 || l.write_rate == 0 || l.burst == 0 || l.events == 0 ||
-        !std.f64.is_finite(l.handshake) || l.handshake <= 0.0 || !std.f64.is_finite(l.idle) || l.idle <= 0.0 {
+        !std.f64.is_finite(l.handshake) || l.handshake <= 0.0 || !std.f64.is_finite(l.idle) || l.idle <= 0.0 ||
+        !std.f64.is_finite(l.write_timeout) || l.write_timeout <= 0.0 {
         fail Error { why: "invalid multiplayer limits" }
     }
 }

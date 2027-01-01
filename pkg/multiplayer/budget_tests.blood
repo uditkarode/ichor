@@ -23,6 +23,7 @@ test "an encrypted stream shares exact socket credits across partial writes and 
         assert s.links[0].wire.transport.written_bytes - before == 9
         s.flush()
         assert s.links[0].wire.transport.written_bytes - before == 9
+        assert s.health().blocked_writers == 0 && s.links[0].wire.stats().write_blocked == 0.0
         s.links[0].wire.output.credit = 1024.0
         let reply = exchange(mut s, mut c, "message")?
         assert reply.any(|e| e.kind == "message" && e.bytes == [0, 1, 2, 3])
@@ -320,4 +321,51 @@ test "queue timing separates startup without losing the lifetime high tail" {
     assert first.samples == 1 && first.p99 == 0.210
     assert live.samples == 50 && live.p99 == 0.004 && live.maximum == 0.0032
     assert t.lifetime.p99() == 0.210 && t.take_interval().samples == 0
+}
+
+test "a reader that still sends can exhaust its own write timeout without retaining server buffers" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "reader")?
+        defer s.close()
+        let slow = Client.connect(s.address, "reader")?
+        defer slow.close()
+        let _ = exchange(mut s, mut slow, "ready")?
+        let healthy = Client.connect(s.address, "reader")?
+        defer healthy.close()
+        let _ = exchange(mut s, mut healthy, "ready")?
+        let payload = Vec.filled<u8>(32700, 33)
+        let end = now() + 3.0
+        let sent = false
+        let received = false
+        let closed = false
+        while !closed && now() < end {
+            // Remove the rate limit as a cause. Keep writing to a real
+            // non-reading socket until the OS applies backpressure.
+            s.output.credit = 65536.0
+            s.links[0].wire.output.credit = 65536.0
+            if s.links[0].wire.queued() == 0 { s.send_bytes(slow.peer, payload)? }
+            if s.links[0].wire.blocked_since != 0.0 {
+                if !sent {
+                    assert s.health().blocked_writers == 1
+                    slow.send_bytes(0, [75])?
+                    let _ = slow.poll_with_reads(false)
+                    sent = true
+                }
+                // Advance only the write deadline once inbound traffic
+                // proves the connection is still alive.
+                if received { s.links[0].wire.blocked_since = now() - 31.0 }
+            }
+            for e in move s.poll()? {
+                if e.kind == "message" && e.peer == slow.peer && e.bytes == [75] { received = true }
+                if e.kind == "disconnect" {
+                    assert e.peer == slow.peer && e.key == "stream write stalled"
+                    closed = true
+                }
+            }
+        }
+        assert received && closed && s.health().connected == 1
+        assert s.health().blocked_writers == 0 && s.health().queued == 0
+        s.send_bytes(healthy.peer, [13])?
+        assert exchange(mut s, mut healthy, "message")?.any(|e| e.bytes == [13])
+    }
 }

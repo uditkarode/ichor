@@ -44,6 +44,7 @@ pub const BACKGROUND: u8 = 2
     pub queued: u64 = 0
     pub peak: u64 = 0
     pub waiting: f64 = 0.0
+    pub write_blocked: f64 = 0.0
     pub queue_p99: f64 = 0.0
     pub queue_max: f64 = 0.0
     pub queue_samples: u64 = 0

@@ -370,6 +370,7 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
     pub state_in_flight: u64 = 0
     pub staged_state: u64 = 0
     pub waiting_for_staging: u64 = 0
+    pub blocked_writers: u64 = 0
     pub synchronizing: u64 = 0
     pub incoming_transfers: u64 = 0
     pub datagram_buffer: u64 = 0
@@ -394,6 +395,7 @@ pub fn Server.health(s: Server) -> Health {
         if !link.wire.broken {
             if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
             if link.wire.synchronizing { h.synchronizing += 1 }
+            if link.wire.blocked_since != 0.0 { h.blocked_writers += 1 }
         }
         h.state_in_flight += link.wire.in_flight.len()
         h.staged_state += link.wire.staged_state()
