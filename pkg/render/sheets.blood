@@ -1002,9 +1002,9 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     }
     solid_fast = std.f32.max(solid_fast, grip_speed)
 
-    // With only clothes, one sweep against the room and a position solve around the moving skin
-    // suffice. Grips, pins and loose sheets use the force solver with the same skin targets.
-    let dressed = s.pace.live && s.sheets.all(|l| l.away || l.worn) && s.nails.len() == 0 && s.holders.all(|h| h.state == .No)
+    // A loose sheet at rest need not change how worn clothes move.
+    // rouse has already woken sheets near moving solids, cloth and grips.
+    let dressed = s.pace.live && awake.all(|i| s.sheets[i].worn) && s.nails.len() == 0 && s.holders.all(|h| h.state == .No)
     let turns = std.num.max((seconds / (s.pace.step * s.pace.turn.to_f32()) - 0.01).ceil().to_u32(), 1)
     let dt = seconds / (turns * s.pace.turn).to_f32()
     let turn_seconds = dt * s.pace.turn.to_f32()

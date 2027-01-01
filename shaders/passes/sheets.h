@@ -2937,7 +2937,7 @@ KERNEL_LINE(sheet_wear) {
     uint i = px.x, from_ = sheet_side(F, push.a), to = F.cloth_points - from_;
     SheetPoint p = F.points[i];
     SheetInfo sheet = F.sheets[p.owner];
-    if ((sheet.state & SHEET_AWAY) != 0u) return;
+    if ((sheet.state & (SHEET_WORN | SHEET_AWAY)) != SHEET_WORN) return;
     SheetState skin = F.states[3u * F.cloth_points + i], before = F.states[2u * F.cloth_points + i], s = F.states[from_ + i];
     float dt = F.seconds;
     float3 shift = float3(0.0f);

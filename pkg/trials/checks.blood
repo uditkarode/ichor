@@ -1281,6 +1281,24 @@ priv fn Checks.outfit(mut c: Checks, fitted: bool) needs { ichor.gpu.Gpu, std.sy
             }
         }
         c.within("$label: millimeters under the edges at the bend", edge * 1000.0, 2.0, 35.0)?
+    } else {
+        // The loose patch is far from the wearer. Once it settles only
+        // the worn panel needs solving, until the patch is picked up.
+        r.gravity = math.Vec3.ZERO
+        r.sheets.follow(1, 0, false)
+        let far = [p.add(math.Vec3.X) for p in r.cloth.sheets[1].points]
+        r.sheets.put(1, far)
+        r.run(2.0)?
+        c.within("outfit: searches with a sleeping patch", r.sheets.searches.finds.to_f32(), 1.0, 1.0)?
+        let at = r.points(1)[0]
+        r.run(0.25)?
+        c.within("outfit: drift of the sleeping patch", r.points(1)[0].distance(at), 0.0, 0.0)?
+        let .Some(hand) = r.sheets.grip(move grip) else { fail ichor.gpu.GpuError { what: "missing grip" } }
+        for k in 1..=10 {
+            r.sheets.move_grip(hand, math.Transform.from_translation(math.Vec3.Y.scale(0.002 * k.to_f32())))
+            r.frame()?
+        }
+        c.within("outfit: millimeters lifted after waking", 1000.0 * (r.points(1)[0].y - at.y), 19.0, 21.0)?
     }
     c.within("$label: resets", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
 }
