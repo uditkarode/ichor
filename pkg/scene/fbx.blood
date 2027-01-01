@@ -34,6 +34,7 @@ pub shareable extern service Fbx {
 /// Overrides for a material named by the figure profile. Unset properties come from the file.
 @derive(std.Json) pub struct FigureMaterial {
     pub layer: str = "thing"
+    pub contact: bool = false
     pub color_from_opacity: bool = false
     pub alpha: Option<str> = .None
     pub cutoff: Option<f64> = .None
@@ -187,6 +188,9 @@ priv fn with_materials(path: str, materials: Map<str, FigureMaterial>, bind: boo
         if !o.g.materials.any(|m| m.name == name) { fail BadFile { path: path.clone(), why: "no material $name in the FBX" } }
         if !["skin", "body", "head", "hair", "strands", "eyes", "lashes", "mouth", "cloth", "garment", "thing"].any(|x| x == info.layer) {
             fail BadFile { path: path.clone(), why: "unknown layer ${info.layer} for $name" }
+        }
+        if info.contact && info.layer == "garment" {
+            fail BadFile { path: path.clone(), why: "$name cannot belong to both the contact surface and a removable garment" }
         }
         if info.alpha is .Some(a) {
             if a != "OPAQUE" && a != "MASK" && a != "BLEND" { fail BadFile { path: path.clone(), why: "unknown alpha mode $a for $name" } }

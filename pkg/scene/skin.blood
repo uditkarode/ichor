@@ -43,13 +43,14 @@ priv fn RigSolid.follow_skin(mut r: RigSolid, i: u64, skin: RigSolid, t: [u32; 3
 /// The skin can be open under clothes. Keep the solid closed and move its points
 /// only outwards, along their normals. Match skin weights in the bind pose so
 /// the same contact surface follows the visible joints in every subsequent pose.
-pub fn RigSolid.fit_skin(mut r: RigSolid, s: Scene, parts: [RigPart]) {
+pub fn RigSolid.fit_skin(mut r: RigSolid, s: Scene, parts: [RigPart], contact: Vec<str> = []) {
     let skin = RigSolid { points: [], triangles: [], joints: [], weights: [] }
     for part in parts {
         let mesh = s.meshes[part.mesh.to_u64()]
         let m = s.materials[mesh.material.to_u64()]
-        // Only a skin layer is entirely skin. A body or head layer can include clothes or hair.
-        if part.detail != 0 || m.head || m.flags & (MATERIAL_PERSON | MATERIAL_WORN) != MATERIAL_PERSON { continue }
+        // A fitted base layer can contribute to contact without changing its material.
+        let bare = !m.head && m.flags & (MATERIAL_PERSON | MATERIAL_WORN) == MATERIAL_PERSON
+        if part.detail != 0 || (!bare && !contact.contains(s.material_names[mesh.material.to_u64()])) { continue }
         let first = skin.points.len().to_u32()
         for i in 0..mesh.vertices.to_u64() { skin.points.push(s.position(mesh.first_vertex.to_u64() + i)) }
         skin.joints.append_copy(part.joints)
@@ -114,6 +115,10 @@ test "cloth contact follows an open patch of skin across a joint" {
         points: [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y], triangles: [[0, 1, 2]]
         joints: [0, 0, 0], weights: [255, 255, 255]
     }
+    let dressed = body.clone()
+    dressed.fit_skin(s, parts, ["cloth"])
+    assert (dressed.points[0].z - 0.002).abs() < 1.0e-6
+    assert s.materials[cloth.to_u64()].flags == MATERIAL_WORN
     body.fit_skin(s, parts)
     assert (body.points[0].z - 0.012).abs() < 1.0e-6
     // Half the first point's weight belongs to the moving bone. The other

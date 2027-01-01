@@ -138,6 +138,10 @@ test "an FBX skin normalizes the weights and leaves unweighted corners on the me
     }
     let why = try { let _ = s.fbx_parts(WALL_FILE, ["Wall"], materials)?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert why.contains("no visible skinned meshes")
+    materials.insert("Wall", FigureMaterial { layer: "garment", contact: true })
+    let conflict = try { let _ = s.fbx_parts(WALL_FILE, [], materials)?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert conflict.contains("contact surface")
+    materials.insert("Wall", FigureMaterial { layer: "cloth", contact: true })
     materials.insert("Missing", FigureMaterial { layer: "eyes" })
     let missing = try { let _ = s.fbx_parts(WALL_FILE, [], materials)?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert missing.contains("no material Missing")

@@ -230,7 +230,8 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
     let limbs = [PlainLimb { bone: x.role.clone(), a: xyz(x.start), b: xyz(x.end), from_: x.start[3].to_f32(), to: x.end[3].to_f32() } for x in c.solid]
     let solid = collision_skin(limbs, person, c.step.to_f32(), path)?
     for patch in c.patches { patch.draw(mut s, mut visible, limbs, solid, path)? }
-    solid.fit_skin(s, visible)
+    let contact = [name.clone() for (name, m) in c.materials.entries() if m.contact]
+    solid.fit_skin(s, visible, contact)
     bones.person = .Some(person)
     s.rigs.push(ichor.scene.Rig { name: path.clone(), skeleton: bones, parts: move visible, clothing: move clothing, solid: .Some(move solid) })
 }
