@@ -43,7 +43,7 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy clang zip libegl1 libgl1 libgles2 libglib2.0-0t64 libgomp1 libice6 libsm6 libusb-1.0-0 libx11-6 libxext6 libxfixes3 libxi6 libxkbcommon0 libxrender1 libxxf86vm1
+          sudo apt-get install -qy clang cmake ninja-build nasm zip libegl1 libgl1 libgles2 libglib2.0-0t64 libgomp1 libice6 libsm6 libusb-1.0-0 libx11-6 libxext6 libxfixes3 libxi6 libxkbcommon0 libxrender1 libxxf86vm1
           get() {
             mkdir -p "$HOME/tools/$1"
             curl -fsSL -o "$HOME/tools/$1.archive" "$2"

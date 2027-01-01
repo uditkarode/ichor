@@ -103,7 +103,7 @@ Ichor creates Vulkan pipelines one at a time because concurrent compilation on N
 
 ### On Windows
 
-You build the Windows version on a Mac or on Linux. Download [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the compiler, and give the script its folder:
+You build the Windows version on a Mac or on Linux. Install CMake, Ninja, Perl and NASM. The first link builds the pinned AWS-LC release for MinGW and caches it under `build/windows/awslc-5.19.0`. Download [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the compiler, and give the script its folder:
 
 ```sh
 tools/windows/fetch_dlss.sh     # downloads DLSS, DLSS 5 and Open Image Denoise, 0.8 GB
