@@ -3,7 +3,7 @@ import type { ModelDef } from "./defs.js"
 import type { V3, Q4 } from "./host.js"
 import { Copies } from "./kernels.js"
 import { Refusal } from "./refusal.js"
-import { add, RADIANS, sub, turned, unit } from "./vec.js"
+import { RADIANS, turned, unit } from "./vec.js"
 
 const { sin, cos, fround } = Math
 const finite = (x: number) => typeof x === "number" && Number.isFinite(fround(x))
@@ -121,15 +121,26 @@ export function vertices(positions: readonly Vec3[], indices: readonly number[],
     return n
   })
   if (!normals) for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i]!, b = indices[i + 1]!, c = indices[i + 2]!
-    const [x, y, z] = sub(points[b]!, points[a]!), [u, v, w] = sub(points[c]!, points[a]!)
-    const n: V3 = [y * w - z * v, z * u - x * w, x * v - y * u]
-    for (const k of [a, b, c]) ns[k] = add(ns[k]!, n)
+    const a = points[indices[i]!]!, b = points[indices[i + 1]!]!, c = points[indices[i + 2]!]!
+    const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2]
+    const u = c[0] - a[0], v = c[1] - a[1], w = c[2] - a[2]
+    const nx = y * w - z * v, ny = z * u - x * w, nz = x * v - y * u
+    for (let j = i; j < i + 3; j++) {
+      const n = ns[indices[j]!]!
+      n[0] += nx
+      n[1] += ny
+      n[2] += nz
+    }
   }
-  return { positions: points, normals: ns.map((n): V3 => {
-    const size = Math.hypot(...n)
-    return size ? [n[0] / size, n[1] / size, n[2] / size] : [0, 1, 0]
-  }) }
+  for (const n of ns) {
+    const size = Math.hypot(n[0], n[1], n[2])
+    if (size) {
+      n[0] /= size
+      n[1] /= size
+      n[2] /= size
+    } else n[1] = 1
+  }
+  return { positions: points, normals: ns }
 }
 
 type DynamicPart = { geometry: MeshDef; at?: V3; turn?: V3 }
@@ -142,9 +153,21 @@ export function dynamicPart(model?: ModelDef): DynamicPart | undefined {
 // Part.turn is heading, tilt, roll, unlike the XYZ order in a thing's pose.
 export function deformation(part: DynamicPart, positions: readonly Vec3[], normals?: readonly Vec3[]): number[] {
   const v = vertices(positions, part.geometry.indices, normals)
-  const [y, x, z] = part.turn ?? [0, 0, 0], q = rotation(x, y, z)
+  const [y, x, z] = part.turn ?? [0, 0, 0], q = x || y || z ? rotation(x, y, z) : null
   const at = part.at ?? [0, 0, 0]
-  return v.positions.flatMap((p, i) => [...add(at, turned(q, p)), ...turned(q, v.normals[i]!)])
+  const data = new Array<number>(positions.length * 6)
+  for (let i = 0; i < positions.length; i++) {
+    const p = q ? turned(q, v.positions[i]!) : v.positions[i]!
+    const n = q ? turned(q, v.normals[i]!) : v.normals[i]!
+    const k = i * 6
+    data[k] = at[0] + p[0]
+    data[k + 1] = at[1] + p[1]
+    data[k + 2] = at[2] + p[2]
+    data[k + 3] = n[0]
+    data[k + 4] = n[1]
+    data[k + 5] = n[2]
+  }
+  return data
 }
 
 export function mesh({ positions, indices, normals, uvs, material, dynamic }: MeshDef) {
