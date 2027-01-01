@@ -1,0 +1,110 @@
+/// Local clients use the normal play session and network worker. All
+/// control traffic stays on the child pipes. No editor socket is opened.
+namespace ichor
+
+const LOCAL_CLIENT: str = "--ichor-local-client"
+const LOCAL_REQUEST: u64 = 4096
+const LOCAL_REPLY: u64 = 2097152
+
+/// Only public launch settings may appear in the command line. The
+/// supervisor passes admission data and TLS invites after startup.
+@derive(std.Json) struct LocalLaunch {
+    name: str
+    folder: str
+    game: str
+    server: str
+    window: bool
+    capture: bool
+    size: str
+    place: str
+    light: str
+    focus: bool
+    prepared: bool
+}
+
+fn LocalLaunch.options(c: LocalLaunch) -> Vec<str> {
+    let args: Vec<str> = [if c.window { "play" } else { "serve" }, "game=${c.game}", "size=${c.size}"]
+    if !c.focus { args.push("focus=0") }
+    if c.place != "" { args.push("place=${c.place}") }
+    if c.light != "" { args.push("light=${c.light}") }
+    if c.server != "" { args.push("server=${c.server}") }
+    move args
+}
+
+struct LocalControl {
+    line: std.bytes.Bytes = std.bytes.Bytes.new()
+    waiting: bool = true
+    problem: str = ""
+}
+
+fn local_reply(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if text.len() > LOCAL_REPLY {
+        say(Refused { why: "observation exceeds 2 MiB, select a single record or field" }.answer())?
+    } else { std.sys.Stdio.write_out_no_sigpipe("$text\n")? }
+}
+
+priv fn Session.local_script(mut s: Session, text: str) -> str needs { ichor.script.Js, std.sys.Fs } {
+    try { s.ask_play("engine_local", text)? } catch {
+        Refused { why, .. } => Refused { why }.answer()
+        ichor.motion.MotionError { what } => Refused { why: what }.answer()
+    }
+}
+
+fn LocalControl.begin(mut control: LocalControl, mut s: Session, capture: bool)
+    needs { ichor.script.Js, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    control.waiting = true
+    local_reply(s.local_script("{\"setup\":{\"capture\":$capture}}"))?
+}
+
+fn LocalControl.service(mut control: LocalControl, mut s: Session, network: NetworkPipe)
+    needs { ichor.multiplayer.Native, ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process,
+            std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    if ichor.multiplayer.parent_idle() { return }
+    let n = std.sys.Stdio.read_in_max(mut control.line, LOCAL_REQUEST - control.line.len())?
+    if n == 0 { s.quit = true; return }
+    if control.line.view_of()[control.line.len() - 1] != 10 {
+        if control.line.len() >= LOCAL_REQUEST { s.quit = true }
+        return
+    }
+    let line = std.text.from_utf8_slice(control.line.view_of()) ?? { s.quit = true; return }
+    control.line.clear()
+    if control.problem != "" { local_reply(control.problem)?; return }
+    let request = std.json.decode<std.json.Value>(line) ?? { s.quit = true; return }
+    if request.get_view("endpoint").is_some() {
+        let (address, invite) = network.state.with { mut q => (q.endpoint.clone(), q.invite.clone()) }
+        let j = std.json.Writer.new()
+        j.begin_object()
+        j.field_bool("ok", true)
+        j.field_str("address", address)
+        j.field_str("invite", invite)
+        j.end_object()
+        local_reply(j.finish())?
+        return
+    }
+    if request.get_view("command") is .Some(item) {
+        let command = item.as_str_view() ?? ""
+        let verb = words_of(command).command
+        if !["press", "look", "click", "type", "drag", "emulate", "help"].any(|v| v == verb) {
+            local_reply(Refused { why: "use a local input, emulate or help command" }.answer())?
+            return
+        }
+        local_reply(s.run(command))?
+        return
+    }
+    if request.get_view("connect").is_some() { control.waiting = false }
+    local_reply(s.local_script(line))?
+}
+
+/// The default dedicated process uses the same startup handshake as
+/// custom Blood executables. Closing stdin shuts it down.
+fn local_server() -> u8 needs { std.sys.Stdio, std.sys.Net, std.sys.Random, std.sys.Clock, ichor.multiplayer.Native } {
+    try {
+        let server = ichor.multiplayer.Server.for_player()?
+        defer server.close()
+        while server.host_running() {
+            server.pump()?
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+        0
+    } catch { ichor.multiplayer.Error { why } => { std.sys.Stdio.eprintln(why); 1 } }
+}

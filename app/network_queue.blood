@@ -69,6 +69,7 @@ struct NetworkQueue {
     reset: bool = false
     commands: Vec<ichor.game.NetworkCommand> = []
     invite: str = ""
+    endpoint: str = ""
     ready: bool = false
     reliable: std.VecDeque<ForGame> = std.VecDeque.new()
     updates: Map<(u64, u16), ForGame> = Map.new()

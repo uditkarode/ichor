@@ -185,7 +185,7 @@ fn open_game(folders: ichor.game.Folders, place: Option<str>) -> Opening needs {
         let library = if folders.packed { ichor.game.read_pack(folders.engine)?.library.clone() } else { library_of(folders.engine, folders.game)? }
         let stamp = stamp_of(folders)?
         let g = ichor.game.Game.open(folders, library, .None)?
-        let mistakes = g.check_types()?
+        let mistakes = if folders.helps { "" } else { g.check_types()? }
         if g.tell("engine_runs", mistakes, library)? != "" { fail ichor.game.Wrong { json: g.tell("engine_answer", "", library)? } }
         let which = g.place_named(place)?
         let made = make_place(mut g, folders, library, which)?

@@ -1,0 +1,379 @@
+/// A local run owns a group of real engine processes. Admission and TLS
+/// use the normal player or standalone Blood server startup protocol.
+namespace ichor
+
+struct LocalOptions {
+    game: str
+    names: Vec<str>
+    server: str
+    dedicated: bool
+    window: bool
+    visible: Vec<str>
+    secure: bool
+    datagrams: bool
+    capture: bool
+    size: str
+    place: str
+    light: str
+    protocol: str
+    credentials: std.json.Value
+    run: Option<str>
+    startup: f64
+}
+
+priv fn local_toggle(args: [str], key: str, fallback: bool) -> bool fails { Refused } {
+    let .Some(value) = option(args, key) else { return fallback }
+    if value != "0" && value != "1" { fail Refused { why: "use $key=0 or $key=1" } }
+    value == "1"
+}
+
+priv fn LocalOptions.read(args: [str]) -> LocalOptions needs { std.sys.Fs } fails { Refused } {
+    let options = ["game", "clients", "server", "host", "mode", "windows", "secure", "datagrams", "capture",
+        "size", "place", "light", "protocol", "credentials", "run", "startup"]
+    let seen: Set<str> = Set.new()
+    for arg in args {
+        let key = arg.split("=")[0].clone()
+        if !options.any(|x| x == key) || !arg.starts_with("$key=") || arg.len() <= key.len() + 1 {
+            fail Refused { why: "unknown or empty option $key, see ichor local help" }
+        }
+        if !seen.insert(key.clone()) { fail Refused { why: "duplicate option $key" } }
+    }
+    let game = option(args, "game") ?? fail Refused { why: "use ichor local game=FOLDER or ichor local help" }
+    let names = (option(args, "clients") ?? "alice,bob").split(",")
+    let distinct: Set<str> = Set.new()
+    for name in names {
+        if name == "" || name.len() > 48 || !distinct.insert(name.clone()) {
+            fail Refused { why: "use unique client names of 1 to 48 characters" }
+        }
+        for b in std.bytes.of_str(name) {
+            if !(b >= 48 && b <= 57) && !(b >= 65 && b <= 90) && !(b >= 97 && b <= 122) && b != 45 && b != 95 {
+                fail Refused { why: "client names take ASCII letters, digits, - and _" }
+            }
+        }
+    }
+    if names.len() == 0 || names.len() > 64 { fail Refused { why: "choose 1 to 64 local clients" } }
+    let visible: Vec<str> = []
+    if option(args, "windows") is .Some(list) {
+        for n in list.split(",") {
+            if !distinct.contains(n) { fail Refused { why: "unknown window client $n" } }
+            visible.push(n.clone())
+        }
+    }
+    let run = option(args, "run")
+    let mode = option(args, "mode") ?? if run.is_some() || !visible.is_empty() { "headless" } else { "window" }
+    if mode != "window" && mode != "headless" { fail Refused { why: "choose mode=window or mode=headless" } }
+    if mode == "window" && !visible.is_empty() { fail Refused { why: "mode=window already opens every window" } }
+    let host = option(args, "host") ?? "player"
+    if host != "player" && host != "dedicated" { fail Refused { why: "choose host=player or host=dedicated" } }
+    let size = option(args, "size") ?? "960x540"
+    let _ = size_of(size)?
+    let light = option(args, "light") ?? ""
+    if light != "" { let _ = light_of(light)? }
+    let startup = std.num.parse_f64(option(args, "startup") ?? "60") ?? 0.0
+    if !(startup > 0.0 && startup <= 3600.0) { fail Refused { why: "startup must be in (0,3600] seconds" } }
+    let credentials: std.json.Value = .Null
+    if option(args, "credentials") is .Some(file) {
+        let bytes = std.sys.Fs.read(file) ?? fail Refused { why: "could not read client credentials" }
+        credentials = std.json.decode_bytes<std.json.Value>(bytes) ?? fail Refused { why: "invalid client credentials file" }
+        let .Object { keys, .. } = credentials else { fail Refused { why: "credentials must be an object keyed by client name" } }
+        for i in 0..keys.len() {
+            if !distinct.contains(keys[i]) { fail Refused { why: "credentials contain an unknown client name" } }
+        }
+    }
+    LocalOptions {
+        game, names, server: option(args, "server") ?? "", dedicated: host == "dedicated", window: mode == "window",
+        visible, secure: local_toggle(args, "secure", true)?, datagrams: local_toggle(args, "datagrams", true)?,
+        capture: local_toggle(args, "capture", false)?, size, place: option(args, "place") ?? "", light,
+        protocol: option(args, "protocol") ?? "", credentials: move credentials, run, startup
+    }
+}
+
+struct LocalMember {
+    name: str
+    process: std.sys.IoChild
+    peer: u64 = 0
+}
+
+struct LocalGroup {
+    signals: std.sys.SignalWatcher
+    members: Vec<LocalMember> = []
+    server: Option<PlayerHost> = .None
+    client: str = ""
+    step: u64 = 0
+    op: str = "start"
+    observed: std.json.Value = .Null
+    other: str = ""
+    compared: std.json.Value = .Null
+}
+
+fn LocalGroup.close(move g: LocalGroup) needs { std.sys.Process, std.sys.Signals } {
+    let LocalGroup { signals, members, server, .. } = move g
+    close_session(move members, move server)
+    let _ = try signals.close()
+}
+
+fn local_running(signals: std.sys.SignalWatcher) needs { std.sys.Signals } fails { Refused } {
+    if (std.sys.Signals.try_recv(signals) ?? .None).is_some() { fail Refused { why: "local session interrupted" } }
+}
+
+priv fn close_session(move members: Vec<LocalMember>, move server: Option<PlayerHost>) needs { std.sys.Process } {
+    // Close every command pipe first, so shutdown proceeds in parallel.
+    for member in mut members { member.process.close_stdin() }
+    let deadline = std.perf.now_ns() + 1500000000
+    Vec.drain_with(move members) { move member =>
+        let LocalMember { process, .. } = move member
+        let _ = try process.wait_within(std.u64.saturating_sub(deadline, std.perf.now_ns()))
+        process.abort()
+    }
+    if move server is .Some(host) { host.close() }
+}
+
+fn LocalMember.read(mut member: LocalMember, signals: std.sys.SignalWatcher, deadline: f64) -> std.json.Value needs { std.sys.Signals } fails { Refused } {
+    let bytes = std.bytes.Bytes.new()
+    let timeout = Refused { why: "client did not answer before the deadline" }
+    let exited = Refused { why: "client closed its control pipe" }
+    loop {
+        local_running(signals)?
+        let left = deadline - ichor.multiplayer.now()
+        if left <= 0.0 { fail timeout }
+        let n = try { member.process.read_stdout_within(mut bytes, (std.f64.min(left, 0.2) * 1.0e9).to_u64())? } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            _ => fail exited
+        }
+        if n == 0 { fail exited }
+        if bytes.len() > LOCAL_REPLY + 1 { fail Refused { why: "client observation exceeds 2 MiB" } }
+        if bytes.view_of()[bytes.len() - 1] == 10 { break }
+    }
+    let reply = std.json.decode_bytes<std.json.Value>(bytes.view_of()) ?? fail Refused { why: "invalid local client reply" }
+    if reply.get_view("ok") is .Some(ok) && ok.as_bool() == .Some(true) { return move reply }
+    for key in ["why", "error"] {
+        if reply.get_view(key) is .Some(value) && value.as_str() is .Some(why) { fail Refused { why } }
+    }
+    fail Refused { why: "local command failed" }
+}
+
+fn LocalMember.send(mut member: LocalMember, request: str) fails { Refused } {
+    // One bounded request at a time per child. There is no unbounded
+    // pipe backlog even if a simulation stalls.
+    if request.len() + 1 > LOCAL_REQUEST { fail Refused { why: "local command exceeds 4096 bytes including the envelope" } }
+    let line = "$request\n"
+    if (member.process.write_some(line) ?? 0) != line.len() { fail Refused { why: "cannot reach local client" } }
+}
+
+fn LocalMember.ask(mut member: LocalMember, signals: std.sys.SignalWatcher, request: str, deadline: f64) -> std.json.Value needs { std.sys.Signals } fails { Refused } {
+    member.send(request)?
+    member.read(signals, deadline)?
+}
+
+fn LocalGroup.peers(g: LocalGroup) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    for m in g.members { j.field_u64(m.name, m.peer) }
+    j.end_object()
+    j.finish()
+}
+
+priv fn LocalGroup.launch(mut g: LocalGroup, o: LocalOptions, program: str, root: str, deadline: f64) -> str
+    needs { std.sys.Signals, std.sys.Process, std.sys.Fs } fails { Refused } {
+    let protocol = o.protocol.clone()
+    for i in 0..o.names.len() {
+        g.client = o.names[i].clone()
+        let folder = std.path.join(root, "client-$i")
+        let _ = std.sys.Fs.make_dir_all(folder) ?? fail Refused { why: "cannot create local storage" }
+        let launch = LocalLaunch {
+            name: g.client.clone(), folder, game: o.game.clone(),
+            server: if i == 0 && !o.dedicated { o.server.clone() } else { "" },
+            window: o.window || o.visible.any(|n| n == g.client), capture: o.capture,
+            place: o.place.clone(), size: o.size.clone(), light: o.light.clone(), focus: i == 0, prepared: i > 0
+        }
+        let cmd = std.sys.command(program)
+        cmd.args = [LOCAL_CLIENT, std.json.encode(launch)]
+        let process = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+            stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true
+        }) ?? fail Refused { why: "could not start local client" }
+        g.members.push(LocalMember { name: g.client.clone(), process: move process })
+        if i == 0 {
+            // Compile and type-check once. The other processes read the
+            // completed build, just like helpers for try and bots.
+            let boot = g.members[0].read(g.signals, deadline)?
+            if protocol == "" { protocol = local_text(boot, "title") }
+        }
+    }
+    for i in 1..g.members.len() {
+        g.client = o.names[i].clone()
+        let _ = g.members[i].read(g.signals, deadline)?
+    }
+    if protocol == "" { fail Refused { why: "use protocol=NAME for a game with no title" } }
+    move protocol
+}
+
+@derive(std.Json) struct LocalConnect {
+    hosting: bool
+    address: str
+    protocol: str
+    secure: bool
+    datagrams: bool
+    invite: str
+    credentials: std.json.Value
+}
+
+priv fn local_connect(o: LocalOptions, name: str, protocol: str, address: str, invite: str, hosting: bool) -> str {
+    let settings = LocalConnect {
+        hosting, address: address.clone(), protocol: protocol.clone(), secure: o.secure, datagrams: o.datagrams,
+        invite: invite.clone(), credentials: o.credentials.get(name) ?? .Null
+    }
+    "{\"connect\":${std.json.encode(settings)}}"
+}
+
+const LOCAL_STATUS: str = "{\"action\":{\"op\":\"status\"}}"
+
+fn local_text(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(item) { return item.as_str() ?? "" }
+    ""
+}
+
+priv fn LocalGroup.listen(mut g: LocalGroup, o: LocalOptions, program: str, protocol: str, deadline: f64)
+    -> (str, str) needs { std.sys.Signals, std.sys.Process, std.sys.Clock } fails { Refused } {
+    let address = "127.0.0.1:0"
+    if o.dedicated {
+        g.client = ""
+        let selected = if o.server == "" { program.clone() } else { o.server.clone() }
+        let settings = ichor.multiplayer.HostOptions {
+            address: address.clone(), protocol: protocol.clone(), secure: o.secure, datagrams: o.datagrams
+        }
+        let r = Request { kind: "host", address: address.clone(), secure: o.secure }
+        let server = try { PlayerHost.launch(selected, settings, r)? }
+            catch { ichor.multiplayer.Error { why } => fail Refused { why } }
+        errdefer server.close()
+        while ichor.multiplayer.now() < deadline {
+            local_running(g.signals)?
+            let answer = try { server.poll()? } catch { ichor.multiplayer.Error { why } => fail Refused { why } }
+            if move answer is .Some((_, port)) {
+                let invite = server.invite.clone()
+                if std.mem.replace(mut g.server, .Some(move server)) is .Some(old) { old.close() }
+                return ("127.0.0.1:$port", move invite)
+            }
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+        fail Refused { why: "dedicated server startup timed out" }
+    }
+    g.client = g.members[0].name.clone()
+    let _ = g.members[0].ask(g.signals, local_connect(o, g.client, protocol, address, "", true), deadline)?
+    while ichor.multiplayer.now() < deadline {
+        let result = g.members[0].ask(g.signals, "{\"endpoint\":true}", deadline)?
+        let bound = local_text(result, "address")
+        let invite = local_text(result, "invite")
+        if bound != "" && (!o.secure || invite != "") { return (move bound, move invite) }
+        let state = g.members[0].ask(g.signals, LOCAL_STATUS, deadline)?
+        if local_text(state, "status") == "disconnected" {
+            g.observed = state.clone()
+            fail Refused { why: "player host failed to start" }
+        }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    fail Refused { why: "player host startup timed out" }
+}
+
+fn LocalGroup.start(mut g: LocalGroup, o: LocalOptions, root: str)
+    needs { std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let program = std.sys.Process.self_path() ?? fail Refused { why: "could not locate Ichor" }
+    let deadline = ichor.multiplayer.now() + o.startup
+    let protocol = g.launch(o, program, root, deadline)?
+    let (address, invite) = g.listen(o, program, protocol, deadline)?
+    let first: u64 = if o.dedicated { 0 } else { 1 }
+    for i in first..g.members.len() {
+        g.client = g.members[i].name.clone()
+        g.members[i].send(local_connect(o, g.client, protocol, address, invite, false))?
+    }
+    for i in first..g.members.len() {
+        g.client = g.members[i].name.clone()
+        let _ = g.members[i].read(g.signals, deadline)?
+    }
+    while g.members.any(|m| m.peer == 0) {
+        for member in mut g.members {
+            if member.peer != 0 { continue }
+            g.client = member.name.clone()
+            g.observed = member.ask(g.signals, LOCAL_STATUS, deadline)?
+            let status = local_text(g.observed, "status")
+            if status == "disconnected" || status == "offline" { fail Refused { why: "client could not join" } }
+            if status == "connected" && g.observed.get_view("peer") is .Some(id) { member.peer = id.as_u64() ?? 0 }
+        }
+        if ichor.multiplayer.now() >= deadline { fail Refused { why: "admission timed out" } }
+    }
+    g.client = ""
+    g.observed = .Null
+}
+
+fn LocalGroup.report(g: LocalGroup, problem: str) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", problem == "")
+    j.field_u64("step", g.step)
+    j.field_str("op", g.op)
+    if g.client != "" { j.field_str("client", g.client) }
+    if g.other != "" { j.field_str("other", g.other) }
+    if problem != "" { j.field_str("why", problem) }
+    if g.op == "start" && problem == "" {
+        j.key("peers")
+        j.begin_object()
+        for m in g.members { j.field_u64(m.name, m.peer) }
+        j.end_object()
+    }
+    if !g.observed.is_null() { j.key("observed"); j.value(g.observed) }
+    if !g.compared.is_null() { j.key("compared"); j.value(g.compared) }
+    j.end_object()
+    j.finish()
+}
+
+priv fn LocalGroup.run(mut g: LocalGroup, args: [str])
+    needs { std.sys.Signals, ichor.multiplayer.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Refused } {
+    let options = LocalOptions.read(args)?
+    let root = std.r#test.TempDir.with_prefix("ichor-local") ?? fail Refused { why: "cannot create temporary storage" }
+    // The run closes all children before removing their storage, including
+    // when a check fails or the scenario input reaches EOF.
+    defer root.close_quiet()
+    defer g.stop()
+    g.start(options, root.path())?
+    let _ = std.sys.Stdio.write_out_no_sigpipe("${g.report("")}\n") ?? fail Refused { why: "cannot write the local session report" }
+    if options.run is .Some(path) { g.scenario(path)? }
+    else if options.window || !options.visible.is_empty() {
+        loop {
+            local_running(g.signals)?
+            for member in mut g.members {
+                let status = member.process.try_wait() ?? fail Refused { why: "client process status unavailable" }
+                if status is .Some(exit) {
+                    if exit is .Code { code: 0 } { return }
+                    g.client = member.name.clone()
+                    fail Refused { why: "interactive client quit unexpectedly" }
+                }
+            }
+            std.sys.Clock.sleep(std.time.millis(60))
+        }
+    }
+}
+
+fn LocalGroup.stop(mut g: LocalGroup) needs { std.sys.Process } {
+    let members = std.mem.replace(mut g.members, [])
+    let server = g.server.take()
+    close_session(move members, move server)
+}
+
+fn local_session(args: [str]) -> u8
+    needs { std.sys.Signals, ichor.multiplayer.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if args.len == 1 && (args[0] == "help" || args[0] == "--help") {
+        let _ = try say(local_help())
+        return 0
+    }
+    let signals = std.sys.Signals.open([.Int, .Term]) ?? {
+        let _ = try say(Refused { why: "could not watch shutdown signals" }.answer())
+        return 1
+    }
+    let group = LocalGroup { signals: move signals }
+    defer group.close()
+    try {
+        group.run(args)?
+        0
+    } catch {
+        Refused { why, .. } => { let _ = try std.sys.Stdio.write_out_no_sigpipe("${group.report(why)}\n"); 1 }
+    }
+}

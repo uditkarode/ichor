@@ -184,6 +184,17 @@ fn Network.service(mut n: Network, commands: [ichor.game.NetworkCommand], mut in
     }
     for command in commands {
         let r = std.json.decode<Request>(command.text) ?? { inbox.push(problem("invalid multiplayer request", false)); continue }
+        if r.kind == "interrupt" {
+            if move n.client is .Some(c) {
+                c.disconnect()
+                inbox.push(link_quality(c, n.queue))
+                let e = problem("connection interrupted locally", true)
+                e.peer = c.peer
+                inbox.push(move e)
+                n.client = .Some(move c)
+            } else { n.client = .None; inbox.push(problem("no session", false)) }
+            continue
+        }
         let opening = r.kind == "host" || r.kind == "join" || r.kind == "reconnect"
         if opening || r.kind == "leave" { inbox.clear(); n.report_at = 0.0 }
         try { n.request(r, command)? } catch {

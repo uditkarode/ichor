@@ -175,7 +175,7 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, player_host: str) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, player_host: str, local: Option<LocalLaunch> = .None) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let network = NetworkPipe { executable: player_host.clone() }
     defer network.close()
     scope {
@@ -184,11 +184,11 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
         // Let a pool worker enter its receive loop before rendering can
         // start parallel jobs on the caller's thread.
         let _ = network.started.recv() ?? return
-        serve_loop(mut s, path, claimed, parent, window, mut speakers, network)?
+        serve_loop(mut s, path, claimed, parent, window, mut speakers, network, local)?
     }
 }
 
-priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, network: NetworkPipe) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, network: NetworkPipe, local: Option<LocalLaunch>) needs { ichor.multiplayer.Native, ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)
@@ -203,13 +203,26 @@ priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent
     let samples: Vec<f32> = []
     // Whether the speaker has a reason for not playing.
     let silent = false
+    let control = LocalControl {}
+    if local is .Some(client) {
+        s.playing = true
+        control.begin(mut s, client.capture)?
+    }
     while !s.quit {
+        if local.is_some() {
+            control.service(mut s, network)?
+            if s.quit { break }
+            if control.waiting { std.sys.Clock.sleep(std.time.millis(1)); continue }
+        }
         if s.plays.len() > 0 {
-            s.follow_files()?
+            if local.is_none() { s.follow_files()? }
             if s.emulation.revision != 0 { network.emulate(mut s.emulation) }
             s.plays[0].network(network, false)
             if std.mem.replace(mut s.plays[0].marking, .None) is .Some(key) { s.keep_mark(key)? }
-            for line in std.mem.replace(mut s.plays[0].tells, []) { std.sys.Stdio.write_out("$line\n")? }
+            for line in std.mem.replace(mut s.plays[0].tells, []) {
+                if local.is_none() { std.sys.Stdio.write_out("$line\n")? }
+                else if is_refusal(line) { control.problem = line.clone() }
+            }
         }
         let torn = s.torn_cloth() ?? ""
         if torn != s.told_cloth {
@@ -260,7 +273,10 @@ priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent
                     s.shown += 1
                 }
             }
-            .None => if s.playing { s.advance(seconds)? }
+            .None => if s.playing {
+                if local.is_some() { s.pass(seconds)? }
+                else { s.advance(seconds)? }
+            }
         }
         for o in mut speakers {
             let .Some(ready) = ichor.sound.Speaker.waiting(mut o) else {

@@ -192,6 +192,7 @@ declare module "ichor" {
    * Use bitWriter and bitReader to pack binary fields compatible with Blood.
    * Build the dedicated Blood host with `blood build ichor.host.main --release -o build/ichor-host`.
    * To use a custom Blood server for host and hostTLS, pass server=PROGRAM to ichor play or ichor pack.
+   * Use `ichor local help` to launch independent clients, inspect their views and run a headless scenario.
    * During development use `ichor do help emulate` to simulate network conditions on one client without changing game code.
    * Use hostTLS and joinTLS for encrypted play. See pkg/multiplayer/README.md for server code and limits.
    * @example

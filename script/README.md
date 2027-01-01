@@ -158,6 +158,53 @@ Use the same widths, order and ranges on each end. The [Blood example and format
 
 The optional argument to `bitWriter` is a byte budget. `writer.bitLength` reports the number of data bits. `bitReader` borrows a byte array or buffer. Specify the exact bit length when possible to exclude padding. Always call `reader.finish()` to check for extra data. Catch `RangeError` and discard malformed input before it affects the game.
 
+### Local multiplayer playtesting
+
+Launch the actual game with named clients in separate processes. Each has its own game VM, controls, network worker and temporary save directory. The first client hosts by default. `host=dedicated` starts a separate Blood process. Both modes accept [a custom Blood server](../pkg/multiplayer/README.md#reuse-a-server-while-playing) with `server=PROGRAM`. Omit it to use the built-in forwarding host.
+
+```sh
+ichor local help
+ichor local game=FOLDER clients=alice,bob
+ichor local game=FOLDER clients=alice,bob,cy host=dedicated run=steps.jsonl
+ichor local game=FOLDER clients=alice,bob windows=alice run=-
+```
+
+Without a scenario, the default is a window per client. Close a window to end that interactive session. `mode=headless` without a scenario starts and connects the clients once, reports the result and exits. With `run`, the default is headless. Set `mode=window` for all windows or `windows=alice,bob` for selected ones. Headless clients use the normal simulation with a no-op graphics device and need no display. They still load the game assets. Use `size=960x540`, `place=NAME` or `light=raster` as needed.
+
+The launcher calls the same host and join APIs as game code before the first live tick. They replace any startup connection request. The default protocol is the game title. Select another with `protocol=NAME`. Connections use a loopback port chosen by the OS, TLS and optional DTLS. Use `secure=0` for explicit plain connections, `datagrams=0` to disable datagrams, and `credentials=FILE` for a private JSON object mapping client names to game-defined admission data. Keep it outside the game and the scenario. Invites and credentials go through private pipes. The default startup timeout is 60 seconds. Set `startup=SECONDS` for large games.
+
+#### Driving a session from an agent
+
+Use one JSON object per line. With `run=-`, read the initial report, write one line to stdin, flush, and read one reply from stdout. The initial reply maps names to peer numbers. Use names in later commands even when peer numbers vary between runs. EOF ends the session. To repeat a scenario, save its input lines and use `run=FILE`. The clients run in real time during checks. Wait for observations rather than assuming a tick count or connection order.
+
+Here is a scenario for three clients named `alice`, `bob` and `cy` on the forwarding host.
+
+```jsonl
+{"op":"publish","client":"alice","target":"bob","key":"one","data":7}
+{"op":"wait","client":"bob","record":"one","owner":"alice","target":"bob","equals":7}
+{"op":"wait","client":"cy","record":"one","owner":"alice","target":"bob","exists":false,"stable":0.2}
+{"op":"interrupt","client":"bob"}
+{"op":"publish","client":"alice","target":"bob","key":"one","data":8}
+{"op":"reconnect","client":"bob"}
+{"op":"wait","client":"bob","record":"one","owner":"alice","target":"bob","equals":8}
+{"op":"check","client":"cy","record":"one","owner":"alice","target":"bob","exists":false}
+{"op":"do","client":"bob","command":"emulate direction=download loss=0.05 seed=17"}
+{"op":"publish","client":"alice","key":"shared","data":true}
+{"op":"compare","client":"alice","other":"bob","record":"shared","owner":"alice"}
+```
+
+- `do` accepts `press`, `look`, `click`, `type`, `drag`, `emulate` and `help` commands, for example `{"op":"do","client":"alice","command":"press f seconds=0.1"}`. A successful input command can precede the game tick that consumes it.
+- `send`, `update`, `publish` and `remove` submit ordinary client requests. Supply JSON `data`, a state `key`, and optionally a named `target`. Use `stream` for messages or updates and `datagram:true` for state. Custom servers still decide what to accept. Use normal game inputs to exercise the game's own sending code.
+- `interrupt` closes one connection and waits for its disconnected status. `reconnect` waits for the same peer to be ready. An automatic game reconnect can race a manual interruption. The worker keeps serving a player-hosted session during a local interruption.
+- `inspect` returns connection information. Select a dotted `path` such as `game.score` for a field of `world.state`, `stats.queue_p99`, `peers`, `datagrams`, `states` or `events`. For a single record, specify `record`, optional `owner` and `target`, and an optional path inside its value. Owner defaults to the server. Target defaults to public. Binary observations use a hex string under `hex`. The inspection limit for one binary value is 256 KiB.
+- `mark` moves the named client's event cursor to the present. Then use `{"op":"wait","client":"bob","event":{"kind":"message","peer":"alice","stream":7}}`. An explicit `after` cursor overrides the mark. The log contains up to 256 callbacks observed by that client's script. Use `capture=1` for event bodies and `path` to select a field such as `data.amount`. Oversized bodies are marked `omitted`. Record and game inspections are explicit and can reveal game data. Keep their output private.
+- `check` tests an observation immediately. `wait` retries for up to `timeout` seconds (default 5). Supply `equals` or `exists`. Event filters default to `exists:true`. Use `stable` seconds for repeated matching samples. A disconnected view cannot pass a missing-record check.
+- `compare` checks the selected values on two named clients. Both values need to exist. Omit the selector for all visible records ordered by owner, target and key. Use `same:false` to require different values. Comparisons support the same `timeout` and `stable` options. Clients sample independently, so wait for comparable game states when they change continuously.
+
+Every step returns JSON with `ok`, its one-based `step`, `op`, the addressed client and its `observed` reply. A comparison also has `other` and `compared`. The first failure ends the run with a reason and a nonzero exit. On completion or failure the runner closes its clients and host, then removes the save directories. The game build cache is shared. Control requests including client names are limited to 4096 bytes and individual replies to 2 MiB. Select a smaller field for large views.
+
+Run `python3 tools/check_multiplayer.py` from the repository root after building Ichor to check this workflow headlessly.
+
 ### Network emulation
 
 Apply network conditions to a named development client without modifying the game. For example, with a running `ichor play name=second game=FOLDER` session, use these commands from another terminal.

@@ -53,6 +53,9 @@ fn NetworkPipe.run(p: NetworkPipe)
                     q.simulated = if net.client is .Some(c) { c.emulation_stats() } else { ichor.multiplayer.EmulationStats {} }
                 }
             }
+            // A local launcher may need the listening port before
+            // admission finishes, including when all clients must apply.
+            if work.generation == q.generation && q.endpoint != net.address { q.endpoint = net.address.clone() }
             q.publish(work.generation, std.mem.replace(mut prepared, []), active, invite, net.max_age)
         }
     }

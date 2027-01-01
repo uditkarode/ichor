@@ -46,8 +46,12 @@ pub fn Server.for_player() -> Server
     move s
 }
 
+/// Nonblocking check for a supervisor's control pipe. False means
+/// the parent sent a command or closed its end of the pipe.
+pub fn parent_idle() -> bool needs { Native } { Native.parent_open() != 0 }
+
 /// A dedicated listener stays open until the game closes it. A player host
 /// should leave its loop on EOF, including when the player process crashes.
 pub fn Server.host_running(s: Server) -> bool needs { Native } {
-    !s.playing || Native.parent_open() != 0
+    !s.playing || parent_idle()
 }

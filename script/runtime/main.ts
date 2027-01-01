@@ -45,6 +45,7 @@ import type { Kept } from "./snapshot.js"
 import { NO_PAD } from "./pads.js"
 import { useStorage } from "./storage.js"
 import { receive, useMultiplayer, type NetworkInput } from "./multiplayer.js"
+import { localControl, noteLocal } from "./playtest.js"
 import { flushDevices, keyboardKeys, ownKeys, readDevices, rejectUpscaling, setDevice, takenKeys, useDevices } from "./devices.js"
 import type { Hardware } from "./devices.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
@@ -354,6 +355,10 @@ const calls: Record<string, (text: string) => unknown> = {
     return shown(running(), false)
   },
 
+  engine_local(text: string) {
+    return localControl(text, game().files.game.title, running().s.shared)
+  },
+
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
@@ -391,7 +396,10 @@ const calls: Record<string, (text: string) => unknown> = {
     }
     const { files } = game(), own = keyboardKeys(files), taken = takenKeys(files)
     readDevices(i)
-    if (i.network || i.networkNow !== undefined) receive(i.network ?? [], i.networkNow ?? 0, event => w.call("game.network", files.game.network, { event }))
+    if (i.network || i.networkNow !== undefined) receive(i.network ?? [], i.networkNow ?? 0, event => {
+      noteLocal(event)
+      w.call("game.network", files.game.network, { event })
+    })
     /** The game's own actions that are on some of these keys. */
     const actionsOn = (keys: readonly string[]): string[] => (keys.length ? Object.keys(own).filter(name => own[name]!.some(k => keys.includes(k))) : [])
     const pressed = i.keys

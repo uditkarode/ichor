@@ -1,0 +1,235 @@
+/// JSON lines make a run equally usable from a file and an agent's
+/// live stdin. All observations come from the named game client.
+namespace ichor
+
+fn local_help() -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    j.field_str("usage", "ichor local game=FOLDER [clients=alice,bob] [host=player|dedicated] [server=PROGRAM] [mode=window|headless] [run=FILE|-]")
+    j.field_str("launch", "Without run, windows stay open until one closes. With run, headless is the default. windows=alice,bob selects just those windows. Headless without run connects once and exits. Use startup=60 seconds, size=960x540, place=NAME or light=raster.")
+    j.field_str("network", "The first client hosts by default. Dedicated starts another process. Both accept a Blood server implementing Server.for_player. TLS and datagrams default on. Use secure=0 for plain local connections or datagrams=0 for stream only. protocol defaults to the game title. credentials=FILE reads a private JSON object keyed by client name.")
+    j.field_str("scenario", "One JSON object per line. run=- reads stdin until EOF. The first reply maps names to peers. Each further reply includes step, op, client and observed results. Failure stops the run and exits nonzero. All children and temporary saves are cleaned up.")
+    j.field_str("actions", "do takes an ichor command in command. Use press, look, click, type, drag, emulate or help. interrupt and reconnect affect one client. send, update, publish and remove use that client's normal multiplayer calls with optional named target. Pass key for state, data for JSON, stream for messages or datagram for published state.")
+    j.field_str("observations", "inspect defaults to connection status. Select a dotted path under game, status, peer, peers, hosting, mtu, datagrams, stats, queue, progress, streams, events, cursor or states. game reads world.state. record selects a key, with optional owner and target client names. The default is public server data.")
+    j.field_str("events", "Filter a recent callback with event, e.g. {\"kind\":\"state\",\"peer\":\"alice\",\"key\":\"x\"}. mark advances this client's event cursor. An explicit after overrides the mark. Use capture=1 for bodies. At most 256 callbacks are retained. A binary value is represented by an object with hex.")
+    j.field_str("checks", "check tests immediately. wait retries for timeout seconds (default 5), with optional stable seconds. Supply equals or exists. An event defaults to exists=true. compare waits for equality with other, by default all visible states. Use same=false to require different values. A missing value cannot pass compare.")
+    j.key("steps")
+    j.begin_array()
+    for line in [
+        "{\"op\":\"do\",\"client\":\"alice\",\"command\":\"press f seconds=0.1\"}",
+        "{\"op\":\"publish\",\"client\":\"alice\",\"key\":\"x\",\"data\":7}",
+        "{\"op\":\"wait\",\"client\":\"bob\",\"record\":\"x\",\"owner\":\"alice\",\"equals\":7}",
+        "{\"op\":\"compare\",\"client\":\"alice\",\"other\":\"bob\",\"record\":\"x\",\"owner\":\"alice\"}",
+        "{\"op\":\"do\",\"client\":\"bob\",\"command\":\"emulate direction=download loss=0.1 seed=17\"}",
+        "{\"op\":\"interrupt\",\"client\":\"bob\"}",
+        "{\"op\":\"reconnect\",\"client\":\"bob\"}",
+        "{\"op\":\"inspect\",\"client\":\"bob\",\"path\":\"events\"}"
+    ] { j.str(line) }
+    j.end_array()
+    j.end_object()
+    j.finish()
+}
+
+priv fn same_observation(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.len() != b.len() { return false }
+    match a {
+        .Object { keys, values } => {
+            if !b.is_object() { return false }
+            for i in 0..keys.len() {
+                let .Some(other) = b.get_view(keys[i]) else { return false }
+                if !same_observation(values[i], other) { return false }
+            }
+            true
+        }
+        .List { items } => {
+            if !b.is_array() { return false }
+            for i in 0..items.len() {
+                let .Some(other) = b.at_view(i) else { return false }
+                if !same_observation(items[i], other) { return false }
+            }
+            true
+        }
+        .Number { .. } => b.is_number() && a.as_f64() == b.as_f64()
+        _ => a == b
+    }
+}
+
+priv fn matches_view(step: std.json.Value, observed: std.json.Value, compared: std.json.Value) -> bool {
+    if observed.get_view("available") is .Some(ready) && ready.as_bool() == .Some(false) { return false }
+    let found = observed.get_view("found") is .Some(item) && item.as_bool() == .Some(true)
+    if step.get_view("exists") is .Some(expected) { return expected.as_bool() == .Some(found) }
+    if !found { return false }
+    if !compared.is_null() {
+        if compared.get_view("available") is .Some(ready) && ready.as_bool() == .Some(false) { return false }
+        let .Some(a) = observed.get_view("value") else { return false }
+        let .Some(b) = compared.get_view("value") else { return false }
+        let same = same_observation(a, b) && observed.get_view("binary") == compared.get_view("binary")
+        return if step.get_view("same") is .Some(expected) { expected.as_bool() == .Some(same) } else { same }
+    }
+    if step.get_view("equals") is .Some(expected) {
+        return observed.get_view("value") is .Some(value) && same_observation(value, expected)
+    }
+    step.get_view("event").is_some()
+}
+
+priv fn seconds_field(step: std.json.Value, key: str, fallback: f64) -> f64 fails { Refused } {
+    let .Some(field) = step.get_view(key) else { return fallback }
+    if field.as_f64() is .Some(value) && value >= 0.0 && value <= 3600.0 { return value }
+    fail Refused { why: "expected $key in seconds from 0 to 3600" }
+}
+
+priv fn allowed_field(op: str, key: str) -> bool {
+    if key == "op" || key == "client" { return true }
+    if op == "do" { return key == "command" }
+    if op == "send" || op == "update" { return key == "data" || key == "target" || key == "stream" }
+    if op == "publish" { return key == "data" || key == "target" || key == "key" || key == "datagram" }
+    if op == "remove" { return key == "key" || key == "target" }
+    if op == "reconnect" || op == "interrupt" { return key == "timeout" }
+    if op == "mark" { return false }
+    if op == "compare" && (key == "other" || key == "same") { return true }
+    if (op == "wait" || op == "compare") && (key == "timeout" || key == "stable") { return true }
+    if (op == "wait" || op == "check") && (key == "exists" || key == "equals") { return true }
+    key == "path" || key == "record" || key == "owner" || key == "target" || key == "event" || key == "after"
+}
+
+priv fn validate_step(step: std.json.Value, op: str) fails { Refused } {
+    let .Object { keys, values } = step else { fail Refused { why: "expected a JSON object" } }
+    if !["do", "send", "update", "publish", "remove", "reconnect", "interrupt", "mark", "inspect",
+         "check", "compare", "wait"].any(|name| name == op) { fail Refused { why: "unknown local action, see ichor local help" } }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        let value = values[i]
+        if !allowed_field(op, key) || !seen.insert(key.clone()) { fail Refused { why: "unexpected or duplicate $key for $op" } }
+        let valid = match key {
+            "after" | "stream" => value.as_u64().is_some()
+            "same" | "exists" | "datagram" => value.is_bool()
+            "event" => value.is_object() && value.len() != 0
+            "timeout" | "stable" | "equals" | "data" => true
+            _ => value.is_str() && value.as_str_view() != .Some("")
+        }
+        if !valid { fail Refused { why: "invalid $key for $op" } }
+    }
+    if op == "do" && !seen.contains("command") { fail Refused { why: "do requires command" } }
+    if op == "compare" && !seen.contains("other") { fail Refused { why: "compare requires another client in other" } }
+    if (op == "wait" || op == "check") && !seen.contains("event") && !seen.contains("exists") && !seen.contains("equals") {
+        fail Refused { why: "specify equals, exists or an event filter" }
+    }
+    if seen.contains("exists") && seen.contains("equals") { fail Refused { why: "choose exists or equals" } }
+    if seen.contains("record") && seen.contains("event") { fail Refused { why: "choose a record or an event" } }
+    if seen.contains("after") && !seen.contains("event") && local_text(step, "path") != "events" {
+        fail Refused { why: "after requires an event observation" }
+    }
+    if ["inspect", "wait", "check", "compare"].any(|v| v == op) && !seen.contains("record") &&
+        (seen.contains("owner") || seen.contains("target")) { fail Refused { why: "select a record for owner or target" } }
+}
+
+priv fn LocalGroup.index(g: LocalGroup, name: str) -> u64 fails { Refused } {
+    for i in 0..g.members.len() { if g.members[i].name == name { return i } }
+    fail Refused { why: "expected the name of a local client" }
+}
+
+priv fn LocalGroup.act(mut g: LocalGroup, step: std.json.Value)
+    needs { std.sys.Signals, std.sys.Clock } fails { Refused } {
+    g.op = local_text(step, "op")
+    g.client = local_text(step, "client")
+    g.other = local_text(step, "other")
+    validate_step(step, g.op)?
+    let i = g.index(g.client)?
+    let compare = g.op == "compare"
+    let other = if compare { g.index(g.other)? } else { i }
+    if compare && i == other { fail Refused { why: "compare requires two different clients" } }
+    let check_now = g.op == "check"
+    let condition = g.op == "wait" || compare || check_now
+    let connection = g.op == "interrupt" || g.op == "reconnect"
+    let timeout = seconds_field(step, "timeout", if check_now { 0.0 } else { 5.0 })?
+    let stable = seconds_field(step, "stable", 0.0)?
+    if stable > timeout { fail Refused { why: "stable exceeds timeout" } }
+    let start = ichor.multiplayer.now()
+    let end = start + timeout
+    let deadline = if timeout == 0.0 { start + 5.0 } else { end }
+    let request = if g.op == "do" { "{\"command\":${std.json.encode(local_text(step, "command"))}}" }
+        else { "{\"action\":${step.encode()},\"peers\":${g.peers()}}" }
+    let since: f64 = 0.0
+    let waiting = false
+    loop {
+        if waiting && ichor.multiplayer.now() >= end { break }
+        let until = if waiting { std.f64.max(deadline, ichor.multiplayer.now() + 0.05) } else { deadline }
+        if compare { g.members[other].send(request)? }
+        g.observed = g.members[i].ask(g.signals, if waiting && connection { LOCAL_STATUS } else { request }, until)?
+        if compare { g.compared = g.members[other].read(g.signals, until)? }
+        if !condition && !connection { return }
+        let satisfied = false
+        if connection {
+            let state = local_text(g.observed, "status")
+            if g.op == "interrupt" { satisfied = state == "disconnected" }
+            else {
+                if state == "disconnected" { fail Refused { why: "reconnect failed" } }
+                if state == "connected" && g.observed.get_view("peer") is .Some(peer) {
+                    if peer.as_u64() != .Some(g.members[i].peer) { fail Refused { why: "reconnect changed client identity" } }
+                    satisfied = true
+                }
+            }
+        } else { satisfied = matches_view(step, g.observed, g.compared) }
+        let now = ichor.multiplayer.now()
+        if satisfied {
+            if since == 0.0 { since = now }
+            if now - since >= stable { return }
+        } else { since = 0.0 }
+        if now >= end { break }
+        waiting = true
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    fail Refused { why: if timeout == 0.0 { "condition failed" } else { "timed out waiting for ${g.op}" } }
+}
+
+priv fn LocalGroup.next(mut g: LocalGroup, line: str) needs { std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Refused } {
+    if line.trim() == "" { return }
+    g.step += 1
+    g.op = "parse"
+    g.client = ""
+    g.other = ""
+    g.observed = .Null
+    g.compared = .Null
+    if line.len() > LONGEST_LINE { fail Refused { why: "scenario line exceeds 64 KiB" } }
+    let step = std.json.decode<std.json.Value>(line) ?? fail Refused { why: "expected one JSON object per line" }
+    g.act(step)?
+    let _ = std.sys.Stdio.write_out_no_sigpipe("${g.report("")}\n") ?? fail Refused { why: "cannot write local step report" }
+}
+
+fn LocalGroup.scenario(mut g: LocalGroup, path: str) needs { std.sys.Signals, ichor.multiplayer.Native, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Refused } {
+    g.op = "read"
+    if path != "-" {
+        let text = std.sys.Fs.read_text(path) ?? fail Refused { why: "cannot read local scenario" }
+        for line in text.split("\n") { g.next(line)? }
+        return
+    }
+    let buffer = std.bytes.Bytes.new()
+    loop {
+        local_running(g.signals)?
+        if ichor.multiplayer.parent_idle() {
+            std.sys.Clock.sleep(std.time.millis(10))
+            continue
+        }
+        let n = std.sys.Stdio.read_in_max(mut buffer, 8192) ?? fail Refused { why: "cannot read scenario input" }
+        let data = buffer.view_of()
+        let start: u64 = 0
+        for i in 0..data.len {
+            if data[i] == 10 {
+                g.next(std.text.from_utf8_slice(data[start..i]) ?? fail Refused { why: "scenario is not UTF-8" })?
+                start = i + 1
+            }
+        }
+        if data.len - start > LONGEST_LINE { fail Refused { why: "scenario line exceeds 64 KiB" } }
+        if n == 0 {
+            g.next(std.text.from_utf8_slice(data[start..]) ?? fail Refused { why: "scenario is not UTF-8" })?
+            return
+        }
+        if start != 0 {
+            let next = std.bytes.Bytes.new()
+            next.push_bytes(data[start..])
+            buffer = move next
+        }
+    }
+}

@@ -210,6 +210,10 @@ Before the first measurement, allow [one second for feedback](https://www.rfc-ed
 
 **Security.** A TLS connection uses [TLS 1.3 exporter keying material](https://www.rfc-editor.org/rfc/rfc8446#section-7.5) with a fresh session binding as the pre-shared key for AWS-LC's DTLS 1.2 handshake. The only enabled DTLS cipher is ECDHE-PSK with ChaCha20-Poly1305. AWS-LC provides record authentication and replay protection. Ichor checks the return path and stream sequences. Plain UDP uses a random connection tag and a return-path challenge. These provide no protection against an observer or active attacker. Use plain mode only on trusted links.
 
+## Running local sessions
+
+`ichor local game=FOLDER clients=alice,bob host=dedicated server=PROGRAM run=steps.jsonl` starts a server and independent clients of the actual game. The dedicated process uses the `Server.for_player()` startup protocol so the supervisor can learn the ephemeral port and stop the server at the end. With `host=player` the first client owns its lifetime. Both use real sockets, normal admission and the same Blood executable. Omit `server` for the trusted forwarding policy. See the [agent workflow and checks](../../script/README.md#local-multiplayer-playtesting) or `ichor local help`.
+
 ## Reproducing network conditions
 
 Use `client.emulate` before the first poll to include the TLS connection and datagram handshake, or change it while connected. The simulator is disabled by default. It runs at one client's socket boundary, so a standalone server needs no changes. Live development games expose [the same controls](../../script/README.md#network-emulation).
