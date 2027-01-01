@@ -40,7 +40,7 @@ struct Wire {
     problem: str = "connection lost"
 }
 
-fn Wire.close(move w: Wire) needs { std.sys.Net, tls.Tls } {
+fn Wire.close(move w: Wire) needs { std.sys.Net, Native } {
     let Wire { fd, transport, .. } = move w
     transport.close(fd)
     std.sys.Net.close_quiet(move fd)
@@ -62,12 +62,12 @@ fn Wire.offer(mut w: Wire, text: str) {
     if !w.queue(text) { w.broken = true }
 }
 
-fn Wire.flush(mut w: Wire) needs { std.sys.Net, tls.Tls } {
+fn Wire.flush(mut w: Wire) needs { std.sys.Net, Native } {
     if w.broken { return }
     if w.tx.is_empty() && now() - w.wrote >= 5.0 {
         w.offer(std.json.encode(Event { kind: "ping" }))
     }
-    if w.tx.is_empty() && w.transport.outgoing.is_empty() { return }
+    if w.tx.is_empty() && w.transport.outgoing.is_empty() && !w.transport.pending { return }
     let count = try { w.transport.write(w.fd, w.tx.view_range(w.offset, w.tx.len()))? } catch {
         Error { why } => { w.broken = true; w.problem = why; return }
     }
@@ -79,7 +79,7 @@ fn Wire.flush(mut w: Wire) needs { std.sys.Net, tls.Tls } {
 
 /// Limit the bytes and events processed per connection on each poll. Leave
 /// incomplete frames in place, including a length split across reads.
-fn Wire.read(mut w: Wire) -> Vec<Event> needs { std.sys.Net, tls.Tls } {
+fn Wire.read(mut w: Wire) -> Vec<Event> needs { std.sys.Net, Native } {
     let out: Vec<Event> = []
     if now() - w.heard > TIMEOUT { w.broken = true }
     if w.broken { return out }

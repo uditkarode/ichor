@@ -1,9 +1,9 @@
-/// Exercise the real provider at the application boundary. The multiplayer
-/// package itself can be built and tested without a native TLS dependency.
+/// Exercise the deployed provider with independent test certificates.
 namespace ichor.host
 
+
 priv fn handshake(mut server: ichor.multiplayer.Server, mut client: ichor.multiplayer.Client) -> ichor.multiplayer.Event
-    needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } fails { ichor.multiplayer.Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, ichor.multiplayer.Native } fails { ichor.multiplayer.Error } {
     let end = ichor.multiplayer.now() + 3.0
     while ichor.multiplayer.now() < end {
         server.pump()?
@@ -15,7 +15,7 @@ priv fn handshake(mut server: ichor.multiplayer.Server, mut client: ichor.multip
 }
 
 test "a TLS listener rejects plaintext and an altered invite, then serves an invited peer" {
-    provide { std.sys.Host, tls.awslc.Sys, tls.awslc.Live } {
+    provide { std.sys.Host, ichor.multiplayer.Native } {
         let s = ichor.multiplayer.Server.listen_invite(std.sys.SocketAddr.localhost(0), "private")?
         defer s.close()
         let plain = ichor.multiplayer.Client.connect(s.address, "private")?
@@ -34,7 +34,7 @@ test "a TLS listener rejects plaintext and an altered invite, then serves an inv
 }
 
 test "a dedicated TLS connection checks the issuer and name before transferring a large snapshot" {
-    provide { std.sys.Host, tls.awslc.Sys, tls.awslc.Live } {
+    provide { std.sys.Host, ichor.multiplayer.Native } {
         provide { std.sys.TlsRoots.Test } {
             let tmp = std.r#test.TempDir.with_prefix("ichor-tls")?
             defer tmp.close_quiet()
@@ -49,11 +49,16 @@ test "a dedicated TLS connection checks the issuer and name before transferring 
             let key = tmp.join("key.pem")?
             std.sys.Fs.write(cert, tls.cert_pem(leaf.view_of()))?
             std.sys.Fs.write(key, tls.p256_pkcs8_pem([2; 32])?)?
-            let s = ichor.multiplayer.Server.listen_tls(std.sys.SocketAddr.localhost(0), "public", identity(cert, key)?)?
+            let s = secure_server(std.sys.SocketAddr.localhost(0), "public", cert, key)?
             defer s.close()
             let untrusted = ichor.multiplayer.Client.connect_tls(s.address, "public", "server.test")?
             defer untrusted.close()
             assert handshake(mut s, mut untrusted)?.key.contains("UnknownIssuer") && untrusted.peer == 0
+            // The OS can explicitly distrust a leaf even when its issuer is trusted.
+            let denied = ichor.multiplayer.Client.connect_trusted(s.address, "public", "server.test",
+                .Der { certs: [ca.clone()], denied: [leaf.clone()] })?
+            defer denied.close()
+            assert handshake(mut s, mut denied)?.kind == "disconnected" && denied.peer == 0
             std.sys.TlsRoots.Test.set_der([move ca])
             let wrong = ichor.multiplayer.Client.connect_tls(s.address, "public", "other.test")?
             defer wrong.close()

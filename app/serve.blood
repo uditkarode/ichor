@@ -175,7 +175,7 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)

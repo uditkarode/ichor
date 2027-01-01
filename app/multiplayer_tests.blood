@@ -2,7 +2,7 @@
 namespace ichor
 
 test "live multiplayer callbacks can host with TLS, read independent controls, reconnect and leave" {
-    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx, tls.awslc.Sys, tls.awslc.Live } {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx, ichor.multiplayer.Native } {
         let tmp = std.r#test.TempDir.with_prefix("ichor-network")?
         defer tmp.close_quiet()
         let files = ichor.game.Folders { engine: std.path.resolve(".")?, game: tmp.path().clone(), user: tmp.path().clone() }

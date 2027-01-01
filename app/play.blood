@@ -350,7 +350,7 @@ fn Play.put_pointer(mut p: Play, at: math.Vec2) {
 }
 
 /// Only live play may open sockets. A new script has its own client session.
-fn Play.network(mut p: Play, mut n: Network) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.sys.Poll } {
+fn Play.network(mut p: Play, mut n: Network) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Poll } {
     let commands = p.game.take_outbound()
     let live = p.source is .Player && p.stage.keeps.user != ""
     if std.mem.replace(mut p.replaced, false) || !live {

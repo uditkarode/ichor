@@ -147,7 +147,7 @@ priv fn Loading.show(mut l: Loading, dev: ichor.gpu.Device, share: f32) -> bool 
 }
 
 /// Starts the game in `folder` for a player, and returns when they end it. `args` are options such as `size=1280x720`.
-fn start_packed(folder: str, args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+fn start_packed(folder: str, args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let title = "This game"
     let log = ""
     let told: (str, str) = try {
@@ -182,7 +182,7 @@ priv const NEEDS_CARD: str = if std.os.target() is .MacOs { "This game needs a M
 /// Writes a line into the log, with the time since the start.
 priv fn note(began: u64, what: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${(std.perf.now_ns() - began) / 1000000} ms: $what") }
 
-priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.game.Broken, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.game.Broken, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let began = std.perf.now_ns()
     let given = packed_options(args, pack.options)
     let without = without_parts(given)?

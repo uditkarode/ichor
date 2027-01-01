@@ -1,13 +1,11 @@
 namespace ichor.host
 
-priv fn identity(chain_path: str, key_path: str) -> tls.ServerConfig needs { std.sys.Fs } fails { ichor.multiplayer.Error } {
+fn secure_server(address: std.sys.SocketAddr, protocol: str, chain_path: str, key_path: str) -> ichor.multiplayer.Server
+    needs { std.sys.Net, std.sys.Fs, ichor.multiplayer.Native } fails { ichor.multiplayer.Error } {
     let chain = std.sys.Fs.read(chain_path) ?? fail ichor.multiplayer.Error { why: "could not read TLS certificate chain" }
     let key = std.sys.Fs.read(key_path) ?? fail ichor.multiplayer.Error { why: "could not read TLS private key" }
     defer key.zeroize()
-    let id = try { tls.ServerIdentity.from_pem(chain.view_of(), key.view_of(), [])? } catch {
-        e => fail ichor.multiplayer.Error { why: "invalid TLS certificate or private key: $e" }
-    }
-    tls.ServerConfig { identities: [move id], fallback: .Some(0) }
+    ichor.multiplayer.Server.listen_tls(address, protocol, chain.view_of(), key.view_of())?
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
@@ -20,11 +18,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random
         std.sys.Stdio.eprintln("expected an address like 0.0.0.0:9000 or [::1]:9000")
         return 1
     }
-    provide { tls.awslc.Sys, tls.awslc.Live } {
+    provide { ichor.multiplayer.Native } {
         try {
             let secure = args.len() == 5
             let server = if secure {
-                ichor.multiplayer.Server.listen_tls(address, args[1], identity(args[3], args[4])?)?
+                secure_server(address, args[1], args[3], args[4])?
             } else {
                 ichor.multiplayer.Server.listen(address, args[1])?
             }

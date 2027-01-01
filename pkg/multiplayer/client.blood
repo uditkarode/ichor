@@ -7,7 +7,7 @@ pub struct Client {
     priv address: std.sys.SocketAddr
     priv protocol: str
     priv ticket: str = ""
-    priv trust: Option<Trust> = .None
+    priv trust: Option<Context> = .None
     priv wire: Option<Wire> = .None
     priv connecting: bool = false
     priv welcomed: bool = false
@@ -17,19 +17,19 @@ pub struct Client {
 }
 
 /// Begin a connection. Poll until ready or disconnected.
-pub fn Client.connect(address: std.sys.SocketAddr, protocol: str) -> Client needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
+pub fn Client.connect(address: std.sys.SocketAddr, protocol: str) -> Client needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
     Client.start(address, protocol, .None, "")?
 }
 
-fn Client.start(address: std.sys.SocketAddr, protocol: str, move trust: Option<Trust>, access: str) -> Client
-    needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
+fn Client.start(address: std.sys.SocketAddr, protocol: str, move trust: Option<Context>, access: str) -> Client
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
     let c = Client { address, protocol: "$VERSION$protocol", trust: move trust, ticket: access.clone() }
     try { validate_protocol(protocol)?; c.reconnect()? } catch { e => { c.close(); fail e } }
     move c
 }
 
 /// Drop any pending traffic. Only the native client holds the reconnect ticket.
-pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
+pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
     c.disconnect()
     c.started = now()
     let start = std.sys.Net.connect_start(c.address) ?? fail Error { why: "could not connect to ${c.address.text()}" }
@@ -46,7 +46,7 @@ pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.
 }
 
 /// Interrupt the connection without relinquishing the session.
-pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, tls.Tls } {
+pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
     if c.wire.take() is .Some(w) { w.close() }
     c.ready = false
     c.connecting = false
@@ -57,13 +57,13 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, tls.Tls } {
 
 /// Leave permanently. If the final write cannot reach the server, the normal
 /// reconnect grace period bounds the lifetime of this peer's records.
-pub fn Client.close(move c: Client) needs { std.sys.Net, tls.Tls } {
+pub fn Client.close(move c: Client) needs { std.sys.Net, Native } {
     let Client { wire, ready, trust, .. } = move c
-    if move trust is .Some(t) { t.close() }
     if move wire is .Some(w) {
         if ready { w.offer(std.json.encode(Event { kind: "leave" })); w.flush() }
         w.close()
     }
+    if move trust is .Some(t) { t.close() }
 }
 
 priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
@@ -76,7 +76,7 @@ priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fai
     true
 }
 
-priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
+priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { std.sys.Net, std.sys.Poll, Native } fails { Error } {
     if !c.ready && now() - c.started > TIMEOUT { fail Error { why: "connection timed out" } }
     if c.connecting {
         if !(connected(w.fd) ?? fail Error { why: "could not connect to ${c.address.text()}" }) { return }
@@ -120,7 +120,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
 
 /// A new snapshot arrives in a single batch ending in ready. Disconnected
 /// means this connection has ended. The client can still reconnect.
-pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, Native } {
     let .Some(w) = c.wire.take() else { return [] }
     let out: Vec<Event> = []
     try { c.receive(mut w, mut out)? } catch {

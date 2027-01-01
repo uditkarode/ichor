@@ -29,7 +29,7 @@ Clients use `multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.o
 
 **Player host.** Call `multiplayer.hostTLS(address, protocol)`. After `ready`, share the host's reachable address and `multiplayer.invite` over a private, trusted channel. Clients call `multiplayer.joinTLS(address, { invite }, protocol)`. The invite holds a fresh public trust anchor and a random admission secret. The client sends the secret only after authenticating the host. Anyone with the invite can join. Each host generates a new identity in memory, valid for seven days. Restarting the host invalidates existing invites. The engine keeps the private keys and reconnect tickets out of scripts and the invite out of replay input.
 
-The engine and host use Blood's [`tls.awslc`](https://github.com/anomalyco/blood/tree/v0.0.30/pkg/tls/awslc) provider for TLS 1.3. Blood downloads the pinned static AWS-LC libraries at build time. Blood labels this binding early and its TLS package unaudited. Neither endpoint automatically falls back to plaintext.
+Both endpoints use the same [native adapter](secure.c) to AWS-LC for TLS 1.3. Blood downloads the [pinned static archives](package.blood) at build time. This path bypasses [Blood 0.0.30's experimental TLS implementation and bindings](https://github.com/anomalyco/blood/releases/tag/v0.0.30). Only a test uses its certificate generator. The adapter and Ichor's session protocol still need independent review. Neither endpoint automatically falls back to plaintext.
 
 ## Built-in session behavior
 
@@ -43,11 +43,10 @@ The built-in host trusts peers to supply their own data. Account authentication 
 
 ## Write a server
 
-[The host manifest](../host/package.blood) shows how to use AWS-LC. Use `provide { tls.awslc.Sys, tls.awslc.Live }` in `main` around the entire lifetime of the server and its connections. For a plain-only server, use `provide { tls.Disabled }` and omit the native package. A plain server needs these dependencies.
+[The host manifest](../host/package.blood) shows the single dependency. In `main`, wrap the lifetime of the server and its connections in `provide { ichor.multiplayer.Native }`. Both modes link the same library. Only the TLS listeners enable encryption.
 
 ```blood
-Dep { name: "ichor_multiplayer", caps: [.Net, .Random, .Fs, .Clock] }
-Dep { name: "tls", source: .Blood, caps: [.Fs] }
+Dep { name: "ichor_multiplayer", caps: [.Net, .Random, .Fs, .Clock], allow_ffi: true }
 ```
 
 Choose a listener and the matching native client. The types below live in `ichor.multiplayer`.
@@ -55,13 +54,13 @@ Choose a listener and the matching native client. The types below live in `ichor
 | Listener | Client |
 |---|---|
 | `Server.listen(address, protocol)` | `Client.connect(address, protocol)` |
-| `Server.listen_tls(address, protocol, move config)` with a `tls.ServerConfig` | `Client.connect_tls(address, protocol, name)` or `Client.connect_trusted(address, protocol, name, move roots)` with a private `tls.TrustStore` |
+| `Server.listen_tls(address, protocol, chain, key)` with PEM byte slices | `Client.connect_tls(address, protocol, name)` or `Client.connect_trusted(address, protocol, name, roots)` with a private `std.sys.RootSource` |
 | `Server.listen_invite(address, protocol)` | `Client.connect_invite(address, protocol, server.invite)` |
 
 Use a `std.sys.SocketAddr`. Port zero requests a free port. Read `server.address` for the bound address and `defer server.close()` to release sockets and TLS resources. For a custom server, replace `pump` in the host loop with your own tick, for instance
 
 ```blood
-fn tick(mut server: ichor.multiplayer.Server) needs { std.sys.Net, std.sys.Random, tls.Tls } fails { ichor.multiplayer.Error } {
+fn tick(mut server: ichor.multiplayer.Server) needs { std.sys.Net, std.sys.Random, ichor.multiplayer.Native } fails { ichor.multiplayer.Error } {
     for event in server.poll()? {
         if event.kind == "message" && event.data.as_str() == .Some("ping") {
             let _ = try server.send(event.peer, .Str { value: "pong" })

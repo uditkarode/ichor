@@ -20,15 +20,15 @@ struct Network {
     data: std.json.Value = .Null
 }
 
-fn Network.close(move n: Network) needs { std.sys.Net, tls.Tls } {
+fn Network.close(move n: Network) needs { std.sys.Net, ichor.multiplayer.Native } {
     let Network { client, host, .. } = move n
     if move client is .Some(c) { c.close() }
     if move host is .Some(s) { s.close() }
 }
 
-fn Network.reset(mut n: Network) needs { std.sys.Net, tls.Tls } { std.mem.replace(mut n, Network {}).close() }
+fn Network.reset(mut n: Network) needs { std.sys.Net, ichor.multiplayer.Native } { std.mem.replace(mut n, Network {}).close() }
 
-priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
+priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
     let address = std.sys.SocketAddr.parse(r.address) ?? fail ichor.multiplayer.Error { why: "expected an address like 127.0.0.1:9000 or [::1]:9000" }
     let invite = r.invite.clone()
     if r.kind == "host" {
@@ -57,7 +57,7 @@ priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net, std.sys.Tl
     if std.mem.replace(mut n.client, .Some(move c)) is .Some(old) { old.close() }
 }
 
-priv fn Network.request(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
+priv fn Network.request(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
     if r.kind == "host" || r.kind == "join" || r.kind == "leave" {
         n.reset()
         if r.kind != "leave" {
@@ -86,7 +86,7 @@ priv fn problem(why: str, lost: bool) -> ichor.multiplayer.Event {
 
 /// Commands are drained in order. Switching sessions discards pending notices
 /// from the previous connection, including those queued before a failed dial.
-fn Network.step(mut n: Network, commands: [str], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+fn Network.step(mut n: Network, commands: [str], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
     // The host's private invite is available to the live script only. Keep
     // it out of network events, which are part of a development recording.
     defer {

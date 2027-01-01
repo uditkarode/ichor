@@ -1,109 +1,121 @@
-/// A dedicated server has a normal TLS identity. A player host issues a
-/// temporary identity and shares its public trust anchor with invited clients.
+/// The native interface is private. A program grants it once at its entry
+/// point. Only linear owners can free a context or connection.
 namespace ichor.multiplayer
 
-struct Trust {
-    name: tls.ServerName
-    roots: std.sync.Shared<tls.TrustStore>
+@derive(Copy) @repr(transparent) struct ContextId { priv raw: u64 }
+@derive(Copy) @repr(transparent) struct ConnId { priv raw: u64 }
+linear struct Context { id: ContextId }
+linear struct Cipher { id: ConnId }
+
+pub shareable extern service Native {
+    priv fn server(chain: [u8], key: [u8]) -> Option<ContextId> = "ichor_net_server"
+    priv fn invite(mut der: [u8], mut length: u32) -> Option<ContextId> = "ichor_net_invite"
+    priv fn client(name: [u8]) -> Option<ContextId> = "ichor_net_client"
+    priv fn roots(ctx: ContextId, pem: [u8]) -> i32 = "ichor_net_roots"
+    priv fn root(ctx: ContextId, der: [u8], policy: i32) -> i32 = "ichor_net_root"
+    priv fn free_context(ctx: ContextId) = "ichor_net_context_free"
+    priv fn begin(ctx: ContextId) -> Option<ConnId> = "ichor_net_begin"
+    priv fn read(conn: ConnId, data: [u8], mut into: [u8], mut established: bool) -> i32 = "ichor_net_read"
+    priv fn write(conn: ConnId, data: [u8], rotate: bool) -> i32 = "ichor_net_write"
+    priv fn pending(conn: ConnId) -> u32 = "ichor_net_pending"
+    priv fn take(conn: ConnId, mut out: [u8]) -> i32 = "ichor_net_take"
+    priv fn shutdown(conn: ConnId) = "ichor_net_shutdown"
+    priv fn free(conn: ConnId) = "ichor_net_free"
 }
 
-fn Trust.close(move t: Trust) {
-    let Trust { roots, .. } = move t
-    std.sync.Shared.release<tls.TrustStore>(move roots)
+fn Context.close(move c: Context) needs { Native } {
+    let Context { id } = move c
+    Native.free_context(id)
 }
 
-/// The native AWS-LC layer uses its own OS randomness. Supply fresh seeds
-/// too so another tls.Tls provider never gets a predictable handshake seed.
-fn seed() -> [u8; 32] needs { std.sys.Random } fails { Error } {
-    let bytes = std.sys.Random.bytes(32) ?? fail Error { why: "could not obtain TLS randomness" }
-    defer bytes.zeroize()
-    let out: [u8; 32] = [0; 32]
-    let _ = std.slice.copy_bytes(mut out, bytes.view_of())
-    out
+fn Cipher.close(move c: Cipher) needs { Native } {
+    let Cipher { id } = move c
+    Native.free(id)
 }
 
-fn Trust.open(t: Trust) -> Transport needs { tls.Tls, std.sys.Random, std.sys.Clock } fails { Error } {
-    let random = seed()?
-    defer std.mem.volatile_zero(mut random)
-    let conn = try { tls.Tls.open_client(t.name, t.roots, [], [], [], random, std.sys.Clock.wall())? } catch {
-        e => fail Error { why: "could not start TLS: $e" }
+fn Context.open(c: Context) -> Transport needs { Native } fails { Error } {
+    let .Some(id) = Native.begin(c.id) else { fail Error { why: "could not start TLS" } }
+    let scratch: [u8; 1] = [0]
+    let ready = false
+    if Native.read(id, [], mut scratch, mut ready) < 0 {
+        Native.free(id)
+        fail Error { why: "could not start TLS handshake" }
     }
-    Transport.client(move conn)?
+    Transport { conn: .Some(Cipher { id }), pending: Native.pending(id) > 0 }
 }
 
-/// Verify the server's DNS or IP name and certificate against system trust.
+/// Verify the server's DNS or IP name against the system's trust roots.
 pub fn Client.connect_tls(address: std.sys.SocketAddr, protocol: str, name: str) -> Client
-    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, tls.Tls } fails { Error } {
-    let roots = tls.TrustStore.system() ?? fail Error { why: "could not load system TLS trust roots" }
-    Client.connect_trusted(address, protocol, name, move roots)?
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, Native } fails { Error } {
+    let roots = std.sys.TlsRoots.system_roots() ?? fail Error { why: "could not load system TLS trust roots" }
+    Client.connect_trusted(address, protocol, name, roots)?
 }
 
-/// Use only the specified roots, for example a private CA.
-pub fn Client.connect_trusted(address: std.sys.SocketAddr, protocol: str, name: str, move roots: tls.TrustStore) -> Client
-    needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
-    let server = tls.ServerName.parse(name) ?? fail Error { why: "invalid TLS server name" }
-    let trust = Trust { name: server, roots: std.sync.Shared.new<tls.TrustStore>(move roots) }
-    Client.start(address, protocol, .Some(move trust), "")?
-}
-
-/// The listener consumes the configuration once and reuses the native
-/// context for each new connection. TLS and raw sockets never share a port.
-pub fn Server.listen_tls(address: std.sys.SocketAddr, protocol: str, move config: tls.ServerConfig) -> Server
-    needs { std.sys.Net, tls.Tls } fails { Error } {
-    let listener = try { tls.Tls.open_server(move config)? } catch {
-        _ => fail Error { why: "could not configure the TLS server identity" }
+priv fn trusted(name: str, roots: std.sys.RootSource) -> Context needs { Native } fails { Error } {
+    let .Some(id) = Native.client(std.bytes.of_str(name)) else { fail Error { why: "invalid TLS server name" } }
+    match roots {
+        .Pem { bytes } => { let _ = Native.roots(id, bytes.view_of()) }
+        .Der { certs, ca_only, denied } => {
+            for der in denied {
+                if Native.root(id, der, -1) != 1 {
+                    Native.free_context(id)
+                    fail Error { why: "could not load distrusted certificates" }
+                }
+            }
+            for der in certs { let _ = Native.root(id, der, if ca_only { 1 } else { 0 }) }
+        }
     }
+    Context { id }
+}
+
+/// Use only the supplied trust anchors, for example a private CA.
+pub fn Client.connect_trusted(address: std.sys.SocketAddr, protocol: str, name: str, roots: std.sys.RootSource) -> Client
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
+    Client.start(address, protocol, .Some(trusted(name, roots)?), "")?
+}
+
+priv fn listener(address: std.sys.SocketAddr, protocol: str, id: ContextId) -> Server
+    needs { std.sys.Net, Native } fails { Error } {
     let s = try { Server.listen(address, protocol)? } catch {
-        e => { tls.Tls.close_server(move listener); fail e }
+        e => { Native.free_context(id); fail e }
     }
-    if std.mem.replace(mut s.secure, .Some(move listener)) is .Some(old) { tls.Tls.close_server(move old) }
+    if std.mem.replace(mut s.secure, .Some(Context { id })) is .Some(old) { old.close() }
     move s
 }
 
-const INVITE_HOST: str = "host.ichor.invalid"
+/// Serve TLS 1.3 with a PEM chain (leaf first) and its unencrypted PEM key.
+pub fn Server.listen_tls(address: std.sys.SocketAddr, protocol: str, chain: [u8], key: [u8]) -> Server
+    needs { std.sys.Net, Native } fails { Error } {
+    let .Some(id) = Native.server(chain, key) else { fail Error { why: "invalid TLS certificate or private key" } }
+    listener(address, protocol, id)?
+}
 
-/// The invite contains a random admission secret and a public CA certificate.
-/// Neither private key leaves the host. A new listener gets a fresh identity.
+/// Seven-day identity. The invite carries a random admission secret and
+/// the host's self-signed certificate. No private key leaves the server.
 pub fn Server.listen_invite(address: std.sys.SocketAddr, protocol: str) -> Server
-    needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
-    let time = std.sys.Clock.wall()
-    let validity = tls.CertValidity {
-        not_before: std.time.add(time, std.time.seconds(-300)) ?? fail Error { why: "invalid system clock" }
-        not_after: std.time.add(time, std.time.seconds(604800)) ?? fail Error { why: "invalid system clock" }
-    }
-    let ca = seed()?
-    defer std.mem.volatile_zero(mut ca)
-    let key = seed()?
-    defer std.mem.volatile_zero(mut key)
-    // Each CA signs exactly one leaf, so serials are unique within each CA.
-    let root = tls.cert_ca_p256(tls.CertAuthority {
-        common_name: "Ichor local host", key: ca, serial: [1; 16], validity
-    }) ?? fail Error { why: "could not create host authority" }
-    let leaf = tls.cert_leaf_p256(INVITE_HOST, validity, root.view_of(), ca, key, [2; 16]) ??
-        fail Error { why: "could not create host certificate" }
+    needs { std.sys.Net, std.sys.Random, Native } fails { Error } {
     let invite = std.sys.Random.bytes(32) ?? fail Error { why: "could not create an invite" }
     defer invite.zeroize()
-    let access = std.enc.hex_str(invite)
-    invite.append_move(move root)
-    let private_key = tls.ServerKey.p256(key) ?? fail Error { why: "invalid TLS key" }
-    let id = tls.ServerIdentity { chain: [move leaf], key: move private_key }
-    let config = tls.ServerConfig { identities: [move id], fallback: .Some(0) }
-    let s = Server.listen_tls(address, protocol, move config)?
-    s.access = access
+    let der: [u8; 1024] = [0; 1024]
+    let n: u32 = 0
+    let .Some(id) = Native.invite(mut der, mut n) else { fail Error { why: "could not create host certificate" } }
+    let s = listener(address, protocol, id)?
+    s.access = std.enc.hex_str(invite)
+    invite.push_bytes(der[0..n.to_u64()])
     s.invite = std.enc.base64_str(invite.view_of(), .UrlNoPad)
     move s
 }
 
-/// Connect using the host's invite. System roots do not participate.
 pub fn Client.connect_invite(address: std.sys.SocketAddr, protocol: str, invite: str) -> Client
-    needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
     if invite.len() > 2048 { fail Error { why: "invalid TLS invite" } }
     let raw = std.enc.base64_decode_vec(std.bytes.of_str(invite), .UrlNoPad) ?? fail Error { why: "invalid TLS invite" }
     defer raw.zeroize()
     if raw.len() <= 32 { fail Error { why: "invalid TLS invite" } }
-    let roots = tls.TrustStore.new()
-    roots.insert_der(raw.view_range(32, raw.len())) ?? fail Error { why: "invalid TLS invite" }
-    let name = tls.ServerName.parse(INVITE_HOST) ?? fail Error { why: "invalid TLS name" }
-    let trust = Trust { name, roots: std.sync.Shared.new<tls.TrustStore>(move roots) }
-    Client.start(address, protocol, .Some(move trust), std.enc.hex_str(raw.view_range(0, 32)))?
+    let .Some(id) = Native.client(std.bytes.of_str("host.ichor.invalid")) else { fail Error { why: "could not start TLS" } }
+    if Native.root(id, raw.view_range(32, raw.len()), 2) != 1 {
+        Native.free_context(id)
+        fail Error { why: "invalid TLS invite" }
+    }
+    Client.start(address, protocol, .Some(Context { id }), std.enc.hex_str(raw.view_range(0, 32)))?
 }

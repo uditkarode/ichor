@@ -15,7 +15,7 @@ pub struct Server {
     /// Share privately with joining players. Empty on other kinds of listener.
     pub invite: str = ""
     priv access: str = ""
-    priv secure: Option<tls.Server> = .None
+    priv secure: Option<Context> = .None
     priv listener: std.os.Fd
     priv protocol: str
     priv links: Vec<Link> = []
@@ -41,14 +41,14 @@ pub fn Server.listen(address: std.sys.SocketAddr, protocol: str) -> Server needs
     Server { listener: move fd, address: address.with_port(port), protocol: "$VERSION$protocol" }
 }
 
-pub fn Server.close(move s: Server) needs { std.sys.Net, tls.Tls } {
+pub fn Server.close(move s: Server) needs { std.sys.Net, Native } {
     let Server { listener, links, secure, .. } = move s
     std.sys.Net.close_quiet(move listener)
-    if move secure is .Some(server) { tls.Tls.close_server(move server) }
     Vec.drain_with(move links) { move link =>
         let Link { wire, .. } = move link
         wire.close()
     }
+    if move secure is .Some(server) { server.close() }
 }
 
 priv fn Server.deliver(mut s: Server, text: str, target: u64, except: u64) {
@@ -175,16 +175,16 @@ priv fn Server.welcome(mut s: Server, i: u64, e: Event, mut events: Vec<Event>) 
 
 /// Service connections without waiting. A game server gets requests here, before
 /// anything is relayed or retained. Commands carry the connection's peer number.
-pub fn Server.poll(mut s: Server) -> Vec<Event> needs { std.sys.Net, std.sys.Random, tls.Tls } fails { Error } {
+pub fn Server.poll(mut s: Server) -> Vec<Event> needs { std.sys.Net, std.sys.Random, Native } fails { Error } {
     s.service(false)?
 }
 
 /// Run the built-in host policy. Forward messages and retain peer-owned state.
-pub fn Server.pump(mut s: Server) needs { std.sys.Net, std.sys.Random, tls.Tls } fails { Error } {
+pub fn Server.pump(mut s: Server) needs { std.sys.Net, std.sys.Random, Native } fails { Error } {
     let _ = s.service(true)?
 }
 
-priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.sys.Net, std.sys.Random, tls.Tls } fails { Error } {
+priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.sys.Net, std.sys.Random, Native } fails { Error } {
     let out: Vec<Event> = []
     let expired = [m.peer for m in s.members if m.expires != 0.0 && now() >= m.expires]
     for peer in expired { s.forget(peer, mut out) }
@@ -197,7 +197,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
             std.sys.IoError { kind, .. } => fail Error { why: "accept: $kind" }
         }
         let transport = try {
-            if s.secure is .Some(server) { Transport.accept(server)? } else { Transport {} }
+            if s.secure is .Some(server) { server.open()? } else { Transport {} }
         } catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
         s.links.push(Link { wire: Wire { fd: move fd, transport: move transport } })
     }
@@ -249,6 +249,6 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
 }
 
 /// Flush queued replies now or let the next poll do it.
-pub fn Server.flush(mut s: Server) needs { std.sys.Net, tls.Tls } {
+pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
     for link in mut s.links { link.wire.flush() }
 }

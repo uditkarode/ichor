@@ -3,9 +3,10 @@
 namespace ichor.multiplayer
 
 struct Transport {
-    conn: Option<tls.Conn> = .None
+    conn: Option<Cipher> = .None
     established: bool = false
-    incoming: Vec<u8> = []
+    incoming: std.bytes.Bytes = std.bytes.Bytes.new()
+    pending: bool = false
     outgoing: Vec<u8> = []
     sent: u64 = 0
     records: u64 = 0
@@ -31,81 +32,71 @@ priv fn receive(fd: std.os.Fd, mut into: std.bytes.Bytes) -> bool needs { std.sy
     true
 }
 
-/// Return the number of application bytes consumed. Keep a partial write as
-/// ciphertext, so a busy socket cannot cause a record to be sealed twice.
-fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net, tls.Tls } fails { Error } {
+priv fn tls_error(code: i32) -> Error {
+    Error { why: match code {
+        -2 => "TLS connection closed"
+        -3 => "TLS certificate rejected: NameMismatch"
+        -4 => "TLS certificate rejected: expired or not yet valid"
+        -5 => "TLS certificate rejected: UnknownIssuer or distrusted chain"
+        -6 => "TLS buffer limit exceeded"
+        _ => "TLS connection failed"
+    } }
+}
+
+/// Retain partial ciphertext writes. Never ask the provider to seal a
+/// record twice, even when the socket accepts only part of the output.
+fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net, Native } fails { Error } {
     let .Some(c) = t.conn else { return transmit(fd, bytes)? }
     let n: u64 = 0
-    if t.established && t.outgoing.is_empty() && bytes.len != 0 {
-        // Rotate before 2^23 records even on a very long-lived connection.
-        if t.records >= 4194304 {
-            tls.Tls.update_keys(c, .NotRequested, mut t.outgoing) ?? fail Error { why: "TLS key update failed" }
-            t.records = 0
+    if t.outgoing.is_empty() {
+        if t.established && bytes.len != 0 {
+            let take = if bytes.len < 65536 { bytes.len } else { 65536 }
+            let rotate = t.records >= 4194304
+            let r = Native.write(c.id, bytes[0..take], rotate)
+            if r < 0 { fail tls_error(r) }
+            n = r.to_u64()
+            if rotate { t.records = 0 }
+            t.records += (n + 16383) / 16384
         }
-        n = if bytes.len < 65536 { bytes.len } else { 65536 }
-        tls.Tls.seal(c, bytes[0..n], mut t.outgoing) ?? fail Error { why: "TLS write failed" }
-        t.records += (n + 16383) / 16384
+        let pending = Native.pending(c.id).to_u64()
+        t.outgoing.resize_u8(pending, 0)
+        let r = Native.take(c.id, mut t.outgoing)
+        if r < 0 { fail tls_error(r) }
+        t.pending = r.to_u64() < pending
+        t.outgoing.truncate(r.to_u64())
     }
     t.sent += transmit(fd, t.outgoing.view_range(t.sent, t.outgoing.len()))?
     if t.sent == t.outgoing.len() { t.outgoing.clear(); t.sent = 0 }
     n
 }
 
-priv fn failure(e: tls.Error) -> Error {
-    if e is .Cert { fault, .. } { return Error { why: "TLS certificate rejected: $fault" } }
-    Error { why: "TLS connection failed: $e" }
-}
-
-fn Transport.accept(server: tls.Server) -> Transport needs { std.sys.Random, tls.Tls } fails { Error } {
-    let random = seed()?
-    defer std.mem.volatile_zero(mut random)
-    let conn = try { tls.Tls.accept(server, random)? } catch { e => fail failure(e) }
-    Transport { conn: .Some(move conn) }
-}
-
-/// Start the client flight before the first write. No application bytes,
-/// including an invite or reconnect ticket, can be sent until step succeeds.
-fn Transport.client(move conn: tls.Conn) -> Transport needs { tls.Tls } fails { Error } {
-    let outgoing: Vec<u8> = []
-    let incoming: Vec<u8> = []
-    try { let _ = tls.Tls.step(conn, mut incoming, mut outgoing)? } catch {
-        e => { tls.Tls.close(move conn); fail failure(e) }
-    }
-    Transport { conn: .Some(move conn), outgoing: move outgoing }
-}
-
-/// Complete records can remain after a handshake flight or the per-poll
-/// record limit. Drain those before asking the socket for another batch.
-fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes) -> bool needs { std.sys.Net, tls.Tls } fails { Error } {
+fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes) -> bool needs { std.sys.Net, Native } fails { Error } {
     let .Some(c) = t.conn else { let _ = receive(fd, mut plain)?; return true }
-    if !t.drain {
-        let bytes = std.bytes.Bytes.from_vec(std.mem.replace(mut t.incoming, []))
-        let arrived = receive(fd, mut bytes)?
-        t.incoming = bytes.into_vec()
-        if !arrived { return true }
-    }
-    t.drain = false
-    if !t.established {
-        let step = try { tls.Tls.step(c, mut t.incoming, mut t.outgoing)? } catch { e => fail failure(e) }
-        if step is .NeedMore { return true }
-        t.established = true
-    }
+    if !t.drain && !receive(fd, mut t.incoming)? { return true }
     let data = std.mem.replace(mut plain, std.bytes.Bytes.new()).into_vec()
-    defer { plain = std.bytes.Bytes.from_vec(move data) }
-    for _ in 0..256 {
-        let opened = try { tls.Tls.open_record(c, mut t.incoming, mut data, mut t.outgoing)? } catch { e => fail failure(e) }
-        if opened is .NeedMore { return true }
-        if opened is .PeerClosed { return false }
-    }
-    t.drain = true
+    let base = data.len()
+    data.resize_u8(base + 65536, 0)
+    let r = Native.read(c.id, t.incoming.view_of(), mut data.slice_mut(base, data.len()), mut t.established)
+    t.incoming.clear()
+    if r < 0 { fail tls_error(r) }
+    data.truncate(base + r.to_u64())
+    plain = std.bytes.Bytes.from_vec(move data)
+    t.drain = r == 65536
+    t.pending = Native.pending(c.id) > 0
     true
 }
 
-fn Transport.close(move t: Transport, fd: std.os.Fd) needs { std.sys.Net, tls.Tls } {
+fn Transport.close(move t: Transport, fd: std.os.Fd) needs { std.sys.Net, Native } {
     let Transport { conn, outgoing, sent, .. } = move t
     if move conn is .Some(c) {
-        let _ = tls.Tls.close_notify(move c, mut outgoing)
-        // A final alert is best effort. Closing never waits for a slow peer.
-        let _ = transmit(fd, outgoing.view_range(sent, outgoing.len())) ?? 0
+        defer c.close()
+        Native.shutdown(c.id)
+        // A final alert is best effort. Never wait for a slow reader.
+        let remaining = outgoing.view_range(sent, outgoing.len())
+        if (transmit(fd, remaining) ?? 0) == remaining.len {
+            let tail: [u8; 4096] = [0; 4096]
+            let n = Native.take(c.id, mut tail)
+            if n > 0 { let _ = transmit(fd, tail[0..n.to_u64()]) ?? 0 }
+        }
     }
 }
