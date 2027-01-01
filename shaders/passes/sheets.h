@@ -424,6 +424,22 @@ float3 skirt_at(float3 a, float3 b, float3 c, float3 d, SheetCling k, float clea
 
 #include "core/skinning.h"
 
+// Travel in meters allowed while a panel still follows the same skin.
+#define FIT_TIGHT 0.035f
+#define FIT_LOOSE 0.075f
+
+// Blending different rotations can collapse the volume at a bent joint.
+// Keep the garment's clearance while it still lies over the same patch.
+float3 fitted_target(float3 p, float3 a, float3 b, float3 c, SheetCling k) {
+    if (k.hips > 0.0f || k.high <= 0.0f) return p;
+    float3 n = cross(b - a, c - a);
+    n /= max(length(n), 1e-12f);
+    float3 shift = cling_at(a, b, c, k) - p;
+    float gap = dot(shift, n);
+    float share = 1.0f - smoothstep(FIT_TIGHT, FIT_LOOSE, length(shift - n * gap));
+    return p + n * (share * clamp(gap, 0.0f, k.high));
+}
+
 // Points that follow a solid get the speed that takes them along with it in this frame.
 // The low bits of push.b select the state side and tight fit. The high bits
 // give the first binding plus one. push.c and push.d are the two pose offsets.
@@ -438,8 +454,8 @@ KERNEL_LINE(sheet_follow) {
     uint binding = push.b >> 2;
     if (binding != 0u) {
         SolidRest r = F.bindings[binding - 1u + px.x];
-        now = on_bones(F, r, push.c);
-        before = on_bones(F, r, push.d);
+        now = fitted_target(on_bones(F, r, push.c), a.now, b.now, c.now, k);
+        before = fitted_target(on_bones(F, r, push.d), a.before, b.before, c.before, k);
     } else if (k.hips > 0.0f) {
         SolidPoint d = F.solid_points[k.d - F.cloth_points];
         // The profile's cubic curve starts flush at the hips. Its other
@@ -2430,7 +2446,7 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
 #define LAYER_GAP 0.009f
 
 // A panel can move farther over the body where the fit is loose.
-float fit_room(SheetState skin) { return 0.035f + skin.light * 0.04f; }
+float fit_room(SheetState skin) { return mix(FIT_TIGHT, FIT_LOOSE, skin.light); }
 float contact_share(SheetState skin, float3 off) {
     float room = fit_room(skin);
     return 1.0f - smoothstep(room * 0.5f, room, length(off));

@@ -563,7 +563,7 @@ pub fn Sheets.free(s: Sheets, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
 fn Sheets.buffer(s: Sheets, name: str) -> ichor.gpu.Buffer { s.buffers.lookup(name) ?? ichor.gpu.Buffer {} }
 
 /// Bone ranges already uploaded for this solid in the current frame.
-fn Sheets.pose_solid(mut s: Sheets, solid: u32, now: u32, before: u32) { s.solids[solid.to_u64()].poses = .Some((now, before)) }
+pub fn Sheets.pose_solid(mut s: Sheets, solid: u32, now: u32, before: u32) { s.solids[solid.to_u64()].poses = .Some((now, before)) }
 
 /// The first point of a solid mesh in `solid_points`. Those of a mesh that bends follow it in the order that they have in the mesh.
 pub fn Sheets.first_point(s: Sheets, solid: u32) -> u32 { s.solids[solid.to_u64()].first }
