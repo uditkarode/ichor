@@ -14,7 +14,7 @@ priv fn jobs() -> Vec<Job> {
         }
         Job {
             command: "add", what: "clip", tool: "tools/add_clip.py", example: "ichor add clip downloads/salute.glb game=games/heist name=salute does=\"salutes with the right hand\" speed=0 loops=no", needs: []
-            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("blend_in", "--blend_in"), ("blend_out", "--blend_out"), ("rest", "--rest"), ("figure", "--figure")]
+            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("blend_in", "--blend_in"), ("blend_out", "--blend_out"), ("rest", "--rest"), ("figure", "--figure"), ("bones", "--bones")]
         }
         Job { command: "check", what: "body", tool: "tools/check_body.py", example: "ichor check body downloads/thief.glb", options: [("height", "--height")], needs: [] }
     ]
@@ -105,7 +105,9 @@ fn run_tool(engine: str, command: str, args: [str]) -> str needs { ichor.scene.F
             std.sys.IoError { path, kind } => not_added("$path: $kind", [], "")
         }
     }
-    if option(given, "--figure") is .Some(_) { return not_added("figure= maps the bones of an FBX take", [], "ichor help clips") }
+    if option(given, "--figure") is .Some(_) || option(given, "--bones") is .Some(_) {
+        return not_added("figure= and bones= map the joints of an FBX take", [], "ichor help clips")
+    }
     let c = std.sys.command("uv")
     c.args = ["run", "--quiet"]
     c.args.push(std.path.join(engine, given[0]))

@@ -1,4 +1,4 @@
-/// Import Blender actions with the bone mapping of an FBX figure.
+/// Import Blender actions with an explicit joint map or a figure profile.
 namespace ichor
 
 priv fn list_takes(file: str, source: ichor.scene.FbxMotion) -> str {
@@ -15,6 +15,10 @@ priv fn list_takes(file: str, source: ichor.scene.FbxMotion) -> str {
         j.field_u64("tracks", c.names.len())
         j.end_object()
     }
+    j.end_array()
+    j.key("nodes")
+    j.begin_array()
+    for node in source.rig.names { if node != "" { j.str(node) } }
     j.end_array()
     j.field_str("next", "ichor add clip ${quote(file)} figure=FIGURE game=FOLDER name=NAME clip=TAKE does=\"WHAT IT DOES\"")
     j.end_object()
@@ -52,7 +56,9 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
     if std.sys.Fs.exists(out)? || std.sys.Fs.exists(data)? { fail Refused { why: "$folder already has $name. Give name= another name" } }
     if clip_taken(engine, library, name)? { fail Refused { why: "the library has $name already. Give name= another name" } }
     let figure = file.clone()
+    let bones = option(args, "--bones")
     if option(args, "--figure") is .Some(n) {
+        if bones is .Some(_) { fail Refused { why: "give either figure=NAME or bones=FILE for the FBX joint map" } }
         if !figure_name(n) { fail Refused { why: "figure= needs the name of an FBX figure of this game" } }
         let .Some(path) = figure_in(std.path.join(game, OWN_FIGURES), n)? else { fail Refused { why: "$game has no figure $n" } }
         if !ichor.scene.is_fbx(path) { fail Refused { why: "$n is no FBX figure" } }
@@ -83,7 +89,7 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
     if !(begin >= 0.0 && end <= source.clips[clip].seconds && end - begin >= 0.1) { fail Refused { why: "begin= and end= need at least 0.1 seconds within the ${source.clips[clip].seconds} second take" } }
     if end - begin > 120.0 { fail Refused { why: "use begin= and end= to select up to 120 seconds" } }
     let take = ichor.people.Take {
-        clip, name: name.clone(), loops: loops == "yes", speed, begin, end, rest: clip_number(args, "rest")?, does, way, hangs
+        clip, bones, name: name.clone(), loops: loops == "yes", speed, begin, end, rest: clip_number(args, "rest")?, does, way, hangs
         blend_in: clip_number(args, "blend_in")?, blend_out: clip_number(args, "blend_out")?
     }
     let made = ichor.people.fbx_take(source, file, figure, library, take)?

@@ -59,10 +59,11 @@ const USAGE: str = """
         answer has a picture of the figure in poses. With moves=animal it is an animal. ichor help bodies tells more.
     ichor check body FILE [height=METERS]
         Tells whether add character would take a model of a person, and all that is missing or wrong. It changes nothing.
-    ichor add clip FILE.fbx [game=.] [figure=NAME] [name=NAME] [clip=TAKE] [begin=SECONDS] [end=SECONDS] [rest=SECONDS] [blend_in=SECONDS] [blend_out=SECONDS]
+    ichor add clip FILE.fbx [game=.] [figure=NAME|bones=FILE] [name=NAME] [clip=TAKE] [begin=SECONDS] [end=SECONDS] [rest=SECONDS] [blend_in=SECONDS] [blend_out=SECONDS]
             [speed=METERS_A_SECOND] [loops=yes|no] [way=WAY] [hangs=HANDS]
-        Lists takes without name=. With name=, imports an action for self.act("NAME"). Give figure= for the
-        rest pose and bone mapping of an installed FBX. Otherwise put figure.json beside the animated file.
+        Lists takes and node names without name=. With name=, imports an action for self.act("NAME").
+        Use figure= for an installed FBX's rest pose and joints, or bones= for an armature's joint map.
+        The default reads figure.json beside the animated file. Use rest=SECONDS for a reference frame.
         For a walking cycle, give the speed of the source figure, loops=yes and way=walks. Use self.stance("NAME").
         The default is speed=0 loops=no height=file hangs=none. See ichor help ClothCue for timed grips and releases.
     ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [height=ground|seat|water|file] [stands=FROM,TO] [hangs=HANDS] [clip=CLIP]

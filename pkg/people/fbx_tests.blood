@@ -101,7 +101,8 @@ test "an FBX armature can start at the hips and still provide root motion" { pro
     assert bind[hips].at.distance(bind[root].at) < 0.0001
 
     let height = rest[hips].at.y - rest[person.joint("leftToes")].at.y
-    let d = destination(s, c, [i for i in 0..frame.len()], frame, height * 0.8, "walk.fbx")?
+    let map = motion_map("/a/figure.json")?
+    let d = destination(s, map, [i for i in 0..frame.len()], frame, .Some(height * 0.8), "walk.fbx")?
     let angle = math.Quat.from_rotation_y(0.4)
     for p in mut frame { p.turn = angle }
     transfer_pose(mut d, frame, math.Vec3.X.scale(0.4))
@@ -113,6 +114,38 @@ test "an FBX armature can start at the hips and still provide root motion" { pro
     assert now[root].turn.dot(rest[root].turn).abs() > 0.9999
     assert now[hips].turn.dot(angle.mul(rest[hips].turn)).abs() > 0.9999
 } }
+
+test "a mapped FBX gesture needs no figure or leg tracks and includes the motion of its controls" {
+    provide { std.sys.MemFs, ichor.scene.Fbx } {
+        for name in ["Male_Adult_02", "Female_Adult_01"] { write_plain_body("/library/$name", name)? }
+        let path = "/arms.json"
+        std.sys.Fs.write(path, std.bytes.of_str("{\"bones\":[{\"role\":\"leftHand\",\"node\":\"wrist.A\"}]}"))?
+        let pose = ichor.scene.Pose {}
+        let turn = math.Quat.from_rotation_z(0.8)
+        let rig = ichor.scene.Skeleton { names: ["control", "wrist.A"], parents: [ichor.scene.NO_BONE, 0], rest: [pose, pose] }
+        let clip = ichor.scene.Clip { name: "turn", names: ["control"], loops: false, seconds: 1.0, poses: [pose, ichor.scene.Pose { turn }] }
+        let source = ichor.scene.FbxMotion { tracks: [rig.tracks(clip)], clips: [move clip], rig: move rig }
+        let take = Take { clip: 0, name: "turn", does: "turns a hand", begin: 0.0, end: 1.0, loops: false, bones: .Some(path) }
+        let file = fbx_take(source, "arm.fbx", "arm.fbx", "/library", take)?
+        std.sys.Fs.write("/turn.gltf", std.bytes.of_str(file.text))?
+        std.sys.Fs.write("/turn.bin", file.data)?
+        let s = ichor.scene.figure_skeleton(fbx_standard("/library", .Man))?
+        let .Some(person) = s.person.clone() else { assert false }
+        let hand = person.joint("leftHand")
+        let rest = s.bones(s.rest)
+        let moves = ichor.scene.load_moves("/turn.gltf")?
+        assert moves.len() == 2
+        for m in moves {
+            let tracks = s.tracks(m.clip)
+            assert tracks[person.joint("hips")] == ichor.scene.NO_BONE
+            let end = s.bones(m.clip.at(s, tracks, 1.0))
+            assert end[hand].turn.dot(turn.mul(rest[hand].turn)).abs() > 0.9999
+        }
+        take.speed = 0.9
+        let why = try { let _ = fbx_take(source, "arm.fbx", "arm.fbx", "/library", take)?; "" } catch { ichor.scene.BadFile { why, .. } => why, _ => ? }
+        assert why.contains("hips")
+    }
+}
 
 test "an FBX can start in its bind pose and switch to normal animation on the first step" {
     let s = someone()
@@ -173,7 +206,8 @@ test "an explicit elbow and wrist direction aligns a T pose for the figure and i
         p.at = p.at.add(xyz(c.origin))
         source.push(p)
     }
-    let d = destination(s, c, [i for i in 0..source.len()], source, 1.0, "arm.fbx")?
+    let map = BoneMap { bones: c.bones.clone(), origin: c.origin.clone() }
+    let d = destination(s, map, [i for i in 0..source.len()], source, .Some(1.0), "arm.fbx")?
     transfer_pose(mut d, source, math.Vec3.ZERO)
     bind_profile(c, mut s, person, joints, "arm.fbx")?
     let idle = s.bones(s.rest)
@@ -183,9 +217,9 @@ test "an explicit elbow and wrist direction aligns a T pose for the figure and i
     let shown = s.bones(poses)
     assert shown[hand].at.sub(shown[upper].at).distance(wrist.sub(rest[upper].at)) < 1.0e-4
     assert s.bones(s.initial)[hand].at.distance(wrist) < 1.0e-4
-    let index = role_index(c, "leftHand", "arm.fbx")?
+    let index = role_index(map, "leftHand", "arm.fbx")?
     source[index].at = elbow.add(xyz(c.origin))
-    let why = try { let _ = destination(s, c, [i for i in 0..source.len()], source, 1.0, "arm.fbx")?; "" } catch { ichor.scene.BadFile { why, .. } => why }
+    let why = try { let _ = destination(s, map, [i for i in 0..source.len()], source, .Some(1.0), "arm.fbx")?; "" } catch { ichor.scene.BadFile { why, .. } => why }
     assert why.contains("coincident")
 }
 
@@ -193,7 +227,7 @@ test "an action keeps its last hand pose on both rigs despite different source a
     write_plain_body("/plain", "plain")?
     let s = ichor.scene.figure_skeleton("/plain/plain.gltf")?
     let .Some(person) = s.person.clone() else { assert false }
-    let profile = test_profile()
+    let profile = BoneMap { bones: test_profile().bones }
     let bind = s.bones(s.rest)
     let hand = person.joint("leftHand")
     let root = person.joint("root")
@@ -208,7 +242,7 @@ test "an action keeps its last hand pose on both rigs despite different source a
     let bodies: Vec<Destination> = []
     for whose in [ichor.scene.Whose.Man, ichor.scene.Whose.Woman] {
         s.person = .Some(ichor.scene.Person { moves: whose, ..person.clone() })
-        let d = destination(s, profile, indices, rest, height * 2.0, "arm.fbx")?
+        let d = destination(s, profile, indices, rest, .Some(height * 2.0), "arm.fbx")?
         transfer_pose(mut d, rest, math.Vec3.ZERO)
         transfer_pose(mut d, frame, math.Vec3.X)
         bodies.push(move d)

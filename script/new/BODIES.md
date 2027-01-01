@@ -267,12 +267,26 @@ The answer names a picture of the figure in poses. Look at it: elbows and knees 
 
 ## Movements
 
-For an FBX, export the armature with **Bake Animation** in Blender. Include every joint named in the figure profile, including any mapped controls. List the takes before picking one.
+For an FBX, export the armature with **Bake Animation** in Blender. Include every joint in the source mapping. The first command below lists takes and node names.
 
     ichor add clip gestures.fbx
     ichor add clip gestures.fbx game=games/example figure=visitor name=greet clip="Armature|Greeting"
 
-`figure=visitor` uses the installed FBX and its `figure.json` for the rest pose and joint roles. Without `figure=`, the importer reads the profile next to the motion file. In either case, the importer uses the bind pose for joints that have one and the file's default transform for other nodes. To use a frame of the take as the reference, give its time in `rest=` seconds. The mesh is optional in the motion file.
+Use `figure=visitor` when the action uses the same joints as the installed FBX. Ichor takes the rest pose and roles from that figure. For an independent armature, use `bones=FILE` with its own joint map. If you omit both options, the importer reads `figure.json` next to the motion file.
+
+An action can use just part of the skeleton. For instance, an arm motion can use this `arm.json` with no mesh or body measurements.
+
+    {"bones":[
+      {"role":"leftUpperArm", "node":"arm.L", "aim":"leftLowerArm"},
+      {"role":"leftLowerArm", "node":"forearm.L", "aim":"leftHand"},
+      {"role":"leftHand", "node":"hand.L"}
+    ]}
+
+    ichor add clip reach.fbx game=games/example bones=arm.json name=reach rest=0 begin=0.2
+
+The names in `node` must match the source FBX. Unmapped parent controls still contribute to the rotations. Omit `hips` for a rotation-only gesture. For hip travel or a positive `speed`, map `hips`, `leftToes` and `rightToes` so Ichor can scale the movement to the character's legs. Joint maps also accept `origin`, `pivot` and `turn` as in a figure profile.
+
+By default the importer uses each joint's bind pose where available and its saved transform otherwise. If the armature is already posed, export a rest frame and give its time in `rest=` seconds. Use `begin=` to keep that frame out of playback.
 
 FBX actions keep the authored height. The defaults are `speed=0 loops=no height=file hangs=none`. Use `begin=` and `end=` in seconds to cut a clip. Time cloth cues from the start of the cut. For hands that swing freely, use `hangs=left`, `right` or `both`. Leave a hand that has to make contact out of this list.
 
