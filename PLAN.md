@@ -195,6 +195,27 @@ normally, and to repeat the same conditions in a headless test.
 Keep emulation off by default. Preserve each transport's delivery guarantees
 and make clear which effects are simulated and where they apply.
 
+## Local multiplayer playtesting
+
+Let one developer launch a local session with multiple independent clients
+of the actual game in one command. Support both player hosting and dedicated
+Blood servers. People should be able to play interactively, and agents
+should be able to run the entire session headlessly. Both modes should use
+the game's normal simulation, networking and admission paths.
+
+**Make the full workflow usable by a coding agent without human assistance.**
+An agent should be able to discover the controls through built-in help,
+address each client by a stable name across reconnects, drive its inputs
+and inspect the events and state that client actually observed. Keep each
+client's local data isolated. Let the agent change network conditions for
+one client, interrupt its connection and reconnect it while the others
+keep playing.
+
+Let agents wait for observable conditions with a timeout, compare clients'
+views and repeat a failing scenario after a fix. Return machine-readable
+results that identify the client, the failed step and what was observed.
+Each run should clean up its clients and host even when a check fails.
+
 ## Running a live service
 
 Check protocol compatibility and negotiate supported capabilities before
@@ -256,6 +277,11 @@ that healthy peers continue making progress throughout.
 Use the built-in emulator to drop a final state change and check that the
 client catches up without the game publishing again. Check that script and
 Blood code can decode each other's packed data within the chosen precision.
+
+Exercise local playtesting through the same controls available to an agent.
+For example, verify that only the intended client sees a private change,
+then repeat the check after a reconnect. An agent should be able to
+determine the outcome from client observations alone.
 
 Measure a representative workload with real connections and changing data.
 One useful reference is 64 clients sending small updates at 60 Hz, a server
