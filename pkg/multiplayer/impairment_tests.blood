@@ -1,0 +1,112 @@
+/// The client sees the same TCP and UDP port as in production. Only the
+/// UDP socket is behind this local relay. The relay has no session keys.
+namespace ichor.multiplayer
+
+priv fn pass_packets(fd: std.os.Fd, backend: std.sys.SocketAddr, mut remote: std.sys.SocketAddr, mut drop_first: bool)
+    needs { std.sys.Net } fails { Error } {
+    let packet = std.bytes.Bytes.with_capacity(PACKET + 1)
+    for _ in 0..64 {
+        packet.clear()
+        let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? return
+        let to = backend
+        if info.addr == backend { to = remote } else {
+            remote = info.addr
+            if drop_first { drop_first = false; continue }
+        }
+        let n = std.sys.Net.send_to(fd, to, packet.view_of()) ?? 0
+        if n != packet.len() { fail Error { why: "relay could not forward a packet" } }
+    }
+}
+
+priv fn connect_relay(mut s: Server, mut c: Client, fd: std.os.Fd, backend: std.sys.SocketAddr, mut remote: std.sys.SocketAddr, drop: bool)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, Native } fails { Error } {
+    let first = drop
+    let reliable = false
+    let sent = false
+    let deadline = now() + 6.0
+    while now() < deadline {
+        for e in move c.poll() {
+            if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+        }
+        if c.ready && !sent {
+            c.send_bytes(0, [52])?
+            sent = true
+        }
+        pass_packets(fd, backend, mut remote, mut first)?
+        for e in move s.poll()? {
+            if e.kind == "message" && e.bytes == [52] { reliable = true }
+        }
+        if !first && reliable && c.stats().datagrams { return }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    fail Error { why: "datagram setup did not recover through the relay" }
+}
+
+/// Each call isolates one application update in its own encrypted packet.
+priv fn hold_update(mut c: Client, fd: std.os.Fd, remote: std.sys.SocketAddr, stream: u16, value: u8) -> Vec<u8>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, Native } fails { Error } {
+    c.update(Message { stream, bytes: .Some([value]) }, 1.0)?
+    let packet = std.bytes.Bytes.with_capacity(PACKET + 1)
+    let end = now() + 1.0
+    while now() < end {
+        let _ = c.poll()
+        packet.clear()
+        if (try std.sys.Net.recv_from(fd, mut packet, PACKET + 1)) is .Ok(info) {
+            if info.addr == remote && packet.len() > FEEDBACK + 48 { return packet.into_vec() }
+        } else { std.sys.Clock.sleep(std.time.millis(1)) }
+    }
+    fail Error { why: "no application datagram" }
+}
+
+test "DTLS recovers from a lost flight and filters late, repeated and previous-session datagrams on live sockets" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "faults")?
+        defer s.close()
+        let relay = datagram_socket(s.address)?
+        defer std.sys.Net.close_quiet(move relay)
+        let real = datagram_socket(std.sys.SocketAddr.localhost(0))?
+        let backend = std.sys.SocketAddr.localhost(std.sys.Net.local_port(real) ?? 0)
+        if std.mem.replace(mut s.udp, .Some(move real)) is .Some(old) { std.sys.Net.close_quiet(move old) }
+        let c = Client.connect_invite(s.address, "faults", s.invite)?
+        defer c.close()
+        c.datagrams = true
+        let remote = s.address
+        connect_relay(mut s, mut c, relay, backend, mut remote, true)?
+        let peer = c.peer
+        let old = hold_update(mut c, relay, remote, 7, 1)?
+        let _ = hold_update(mut c, relay, remote, 7, 2)?
+        let other = hold_update(mut c, relay, remote, 8, 3)?
+        let fresh = hold_update(mut c, relay, remote, 7, 4)?
+        let got: Vec<Event> = []
+        // The second packet is lost. The first and third arrive late,
+        // with a different delay, after two copies of the fourth.
+        for (delay, packet) in [(2i64, fresh.clone()), (0, fresh), (7, other), (12, old)] {
+            if delay != 0 { std.sys.Clock.sleep(std.time.millis(delay)) }
+            assert std.sys.Net.send_to(relay, backend, packet)? == packet.len()
+            for e in move s.poll()? { if e.kind == "update" { got.push(move e) } }
+        }
+        let deadline = now() + 1.0
+        while now() < deadline && c.stats().lost == 0 {
+            let drop = false
+            pass_packets(relay, backend, mut remote, mut drop)?
+            for e in move s.poll()? { if e.kind == "update" { got.push(move e) } }
+            let _ = c.poll()
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+        assert got.len() == 2 && got[0].stream == 7 && got[0].bytes == [4] && got[1].stream == 8 && got[1].bytes == [3]
+        let stats = c.stats()
+        assert stats.datagrams && stats.secure && stats.sent == 4 && stats.lost == 1 && stats.loss == 0.25
+        let late = hold_update(mut c, relay, remote, 8, 5)?
+        c.reconnect()?
+        connect_relay(mut s, mut c, relay, backend, mut remote, false)?
+        assert c.peer == peer
+        let next = hold_update(mut c, relay, remote, 8, 6)?
+        assert std.sys.Net.send_to(relay, backend, late)? == late.len()
+        assert std.sys.Net.send_to(relay, backend, next)? == next.len()
+        let end = now() + 1.0
+        while got.len() < 3 && now() < end {
+            for e in move s.poll()? { if e.kind == "update" { got.push(move e) } }
+        }
+        assert got.len() == 3 && got[2].peer == peer && got[2].bytes == [6] && got[2].sequence == 1
+    }
+}
