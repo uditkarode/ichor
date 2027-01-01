@@ -363,10 +363,11 @@ test "two hands hold a chair at the height that it says, as wide as it is there"
 }
 
 /// A place in the world a hand can meet by adjusting its animated pose by
-/// at most `reach` meters. The shift from the hand to the grip is body local.
+/// at most `reach` meters. The hand can take hold within `within` meters
+/// of the target. The shift from the hand to the grip is body local.
 @derive(Copy) pub enum HandTarget {
     Free
-    Reach { at: math.Vec3, reach: f32, shift: math.Vec3 }
+    Reach { at: math.Vec3, reach: f32, within: f32, shift: math.Vec3 }
     Hold
 }
 
@@ -396,13 +397,13 @@ fn Actor.reach_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: 
         let want = match a.now.reaches[hand] {
             .Free => math.Vec3.ZERO
             .Hold => a.offsets[hand]
-            .Reach { at, reach, shift } => {
+            .Reach { at, reach, within, shift } => {
                 let off = back.mul_vec3(at.sub(a.origin())).sub(shift).sub(contact)
                 // A moving patch may drift past the limit once the hand
                 // starts reaching. Follow it up to that limit while it is
                 // still near the fingers, instead of retracting and trying again.
                 let far = off.length()
-                if far <= reach { off } else if off.distance(a.offsets[hand]) <= reach {
+                if far <= reach { off } else if far <= reach + within || off.distance(a.offsets[hand]) <= reach {
                     off.scale(reach / far)
                 } else { math.Vec3.ZERO }
             }

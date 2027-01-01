@@ -206,7 +206,7 @@ test "an FBX palm grip follows the hand through a reach without finger tracks" {
     let start = actor.origin().add(actor.turn().mul_vec3(contact))
     assert at.at.distance(start) < 1.0e-4
     let goal = start.add(math.Vec3.Y.scale(0.05))
-    actor.now.reaches[0] = .Reach { at: goal, reach: 0.1, shift: math.Vec3.ZERO }
+    actor.now.reaches[0] = .Reach { at: goal, reach: 0.1, within: 0.0, shift: math.Vec3.ZERO }
     actor.reach_for(cast.kinds[0], mut poses, 1.0)
     actor.worn.poses = move poses
     let .Some(moved) = actor.part(cast, "left_hand") else { assert false }

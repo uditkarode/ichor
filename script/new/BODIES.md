@@ -66,7 +66,7 @@ When a patch can twist away from the fingers, give it a radius in meters.
 
     "grips": { "left_cuff": { "at": [0.65, 1.43, -0.08], "radius": 0.08 } }
 
-The hand aims at `at` and can catch the nearest connected triangle inside that radius in the bind pose. The hand still has to come within 3 cm of the moving fabric. It keeps the triangle it catches until it lets go. Only whole triangles count, so use a radius that covers the intended patch. A plain point keeps the exact target.
+The mark at `at` defines the center in the bind pose. The hand reaches for the nearest connected triangle in that area as the cloth moves. The hand still has to come within 3 cm of the moving fabric. It keeps the triangle it catches until it lets go. Only whole triangles count, so use a radius that covers the intended patch. A plain point keeps the exact target.
 
 `ichor do cloths seconds=0` reports the world positions of named grips under `handles`. Compare those with `hands` from `ichor do wears 0` to time the contact for person 0.
 

@@ -272,10 +272,16 @@ fn Session.hand_targets(s: Session, who: u64) -> [ichor.people.HandTarget; 2] {
         if !(targets[hand] is .Free) { continue }
         let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { continue }
         let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
-        let (patch, beside) = c.taken(g)
-        if patch.points.len() == 0 || beside > ichor.game.TAKES_WITHIN { continue }
         let shift = if g.shift.len() == 3 { vec_of(g.shift) } else { math.Vec3.ZERO }
-        targets[hand] = .Reach { at: patch.at(c), reach: g.reach.to_f32(), shift: math.Vec3.new(-shift.x, shift.y, shift.z) }
+        // A cuff may turn its center out of reach while its edge is close.
+        // Aim at the same connected area that the fingers can actually catch.
+        let from_: Option<math.Vec3> = .None
+        if g.place != "" && c.places.any(|p| p.name == g.place && p.area.len() > 0) {
+            if s.body_grip(who, g.bone, shift) is .Some(at) { from_ = .Some(at.translation) }
+        }
+        let (patch, beside) = c.taken(g, from_)
+        if patch.points.len() == 0 || beside > ichor.game.TAKES_WITHIN { continue }
+        targets[hand] = .Reach { at: patch.at(c), reach: g.reach.to_f32(), within: ichor.game.TAKES_WITHIN, shift: math.Vec3.new(-shift.x, shift.y, shift.z) }
     }
     targets
 }
@@ -297,11 +303,15 @@ priv fn Session.holder_of(s: Session, g: ichor.game.ClothGrip) -> Option<math.Tr
         return .Some(math.Transform.from_rotation_translation(w.turn, w.at.add(w.turn.mul_vec3(middle.add(off)))))
     }
     let .Some(who) = g.person else { return .None }
+    s.body_grip(who, g.bone, shift)
+}
+
+priv fn Session.body_grip(s: Session, who: u64, bone: str, shift: math.Vec3) -> Option<math.Transform> {
     let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else { s.player.body }
     let (place, heading) = if body is .Some(b) {
-        let .Some(p) = s.people.all[b].part(s.people.cast, g.bone) else { return .None }
+        let .Some(p) = s.people.all[b].part(s.people.cast, bone) else { return .None }
         (p, s.people.all[b].now.heading)
-    } else { (s.before_eyes(math.Vec3.ZERO, if g.bone == "left_hand" { -1.0 } else { 1.0 }), heading_to(s.r.camera.forward)) }
+    } else { (s.before_eyes(math.Vec3.ZERO, if bone == "left_hand" { -1.0 } else { 1.0 }), heading_to(s.r.camera.forward)) }
     let (sin, cos) = (std.f32.sin(heading), std.f32.cos(heading))
     .Some(math.Transform.from_rotation_translation(place.turn, place.at.add(math.Vec3.new(cos * shift.x + sin * shift.z, shift.y, sin * shift.x - cos * shift.z))))
 }
