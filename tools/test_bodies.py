@@ -624,7 +624,7 @@ class FromBlender(Case):
 
 class Clips(Case):
     def add(self, path, **how):
-        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "height": "", "stands": "", "hangs": "", "clip": "", "begin": None, "end": None, "rest": None} | how
+        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "height": "", "stands": "", "hangs": "", "clip": "", "begin": None, "end": None, "rest": None, "blend_in": None, "blend_out": None} | how
         return add_clip.add(argparse.Namespace(**args))
 
     def body(self, moves, name="Take 001", extras=None, said=None, body=None):
@@ -646,6 +646,15 @@ class Clips(Case):
             self.refused(lambda spans=spans: self.add(path, **whole | {"hangs": json.dumps({"left": True, "right": spans})}), "for right for the clip 'Take 001'")
         self.refused(lambda: self.add(path, **whole | {"hangs": '{"left_hand": true}'}), "It names the hands that hang")
         self.assertTrue(self.add(path, **whole)["ok"])
+
+    def test_blends_fit_the_cut_and_allow_a_full_pose_at_its_boundary(self):
+        path = self.body(SALUTE, extras={"blend_in": 0.3, "blend_out": 0.2})
+        whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no", "begin": 0.6}
+        self.refused(lambda: self.add(path, **whole), "blend_in and blend_out")
+        self.refused(lambda: self.add(path, **whole, blend_out=-0.1), "blend_in and blend_out")
+        self.add(path, **whole, blend_out=0)
+        for a in json.loads((self.game / "assets/clips/hello.gltf").read_text())["animations"]:
+            self.assertEqual((a["extras"]["blend_in"], a["extras"]["blend_out"]), (0.3, 0))
 
     def test_hands_that_hang_are_said_or_still_open(self):
         whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
@@ -831,7 +840,7 @@ class Clips(Case):
         said = {"does": "salutes", "speed": 0, "loops": False}
         self.assertNotIn("notes", self.add(self.body(SALUTE, "hello", said)))
         notes = self.add(self.body(SALUTE, "hello", said | {"mood": "glad", "hight": "seat"}))["notes"]
-        self.assertEqual(notes, ["moves.glb: left out mood, hight in the extras of the clip 'hello'. It can say does, speed, loops, way, height, stands, hangs there"])
+        self.assertEqual(notes, ["moves.glb: left out mood, hight in the extras of the clip 'hello'. It can say does, speed, loops, way, height, stands, hangs, blend_in, blend_out there"])
 
     def test_a_shoulder_that_is_made_is_told(self):
         bones = {b: n for b, n in SAID["bones"].items() if b != "leftShoulder"}

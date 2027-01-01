@@ -6,7 +6,7 @@
 # ///
 """Makes a clip that all people can play out of the motion in a glTF or VRM file, as `ichor add clip` does.
 
-Run it with: uv run tools/add_clip.py --from FILE --game GAME --name NAME --does WORDS --speed METERS_A_SECOND --loops yes|no [--way WAY]
+Run it with: uv run tools/add_clip.py --from FILE --game GAME --name NAME --does WORDS --speed METERS_A_SECOND --loops yes|no [--way WAY] [--blend_in SECONDS] [--blend_out SECONDS]
 [--height ground|seat|water|file] [--stands FROM,TO] [--hangs HANDS] [--clip CLIP] [--begin SECONDS] [--end SECONDS] [--rest SECONDS]
 Without --height it is ground: the lower foot is on the ground at the lowest moment of the clip, or with --stands at that between these two
 seconds of it, counted from --begin. With seat the hips are where those of someone on a chair are, with water where those of someone who stands
@@ -51,8 +51,8 @@ HEIGHTS = {
     "water": "the hips of someone who swims, as high as those of someone who stands", "file": "the ground of the file, at y = 0, for someone who lies, hangs or jumps",
 }  # fmt: skip
 # What the extras of an animation can say about its clip.
-SAYS = ("does", "speed", "loops", "way", "height", "stands", "hangs")
-OPTIONS = {"does": "", "speed": 0.0, "loops": False, "way": "", "hangs": {}, "begin": None, "end": None, "by_hips": False, "height": "ground", "stretch": 1.0, "change": None, "stands": None}
+SAYS = ("does", "speed", "loops", "way", "height", "stands", "hangs", "blend_in", "blend_out")
+OPTIONS = {"does": "", "speed": 0.0, "loops": False, "way": "", "hangs": {}, "begin": None, "end": None, "blend_in": None, "blend_out": None, "by_hips": False, "height": "ground", "stretch": 1.0, "change": None, "stands": None}
 
 
 def options(**given):
@@ -115,6 +115,9 @@ def make(library, source, name, clip, how):
     """The motion for both skeletons with what each says about itself, and what is measured on it."""
     begin, end = span(source, clip, how)
     seconds = (end - begin) * how.stretch
+    fades = {k: v for k in ("blend_in", "blend_out") if (v := getattr(how, k)) is not None}
+    if any(type(v) not in (float, int) or not v >= 0 for v in fades.values()) or sum(fades.values()) > end - begin + 1e-5:
+        raise Refused("blend_in and blend_out need nonnegative seconds that fit within the selected interval")
     count = max(int(round(seconds * motion.FPS)), 2) + 1
     local, times = source.motion.at(clip, np.linspace(begin, end, count)), np.linspace(0, seconds, count)
     made, told = {}, {}
@@ -142,6 +145,7 @@ def make(library, source, name, clip, how):
         # Nobody stands in water that is as deep as they swim in.
         stood = {"left": [], "right": []} if how.height == "water" else clip_says.contacts(at[:, foot[0]], m.root, library.ball[like], times, 0 if how.way == "up" else speed, how.loops)
         says = clip_says.extras(like, how.does, speed, how.loops, seconds, stood, lead, way=how.way, hangs=hangs)
+        says.update({k: v * how.stretch for k, v in fades.items()})
         made[like] = (std, m, says)
         if like == "man":
             told = {"name": name, "clip": clip, "seconds": round(seconds, 2), "height": how.height, **{k: v for k, v in says.items() if k != "for"}}
@@ -318,7 +322,7 @@ def says_what(args, moves, clip):
     if hangs is not None:
         first, last = moves.clips[clip]
         wrong += [Refused(f"{x.why}{at}", x.valid) for x in clip_says.wrong_hangs(hangs, last - first)]
-    return options(does=said["does"] or "", speed=said["speed"], loops=said["loops"], way=said["way"] or "", hangs=hangs, begin=args.begin, end=args.end, height=height, stands=stands), wrong
+    return options(does=said["does"] or "", speed=said["speed"], loops=said["loops"], way=said["way"] or "", hangs=hangs, begin=args.begin, end=args.end, height=height, stands=stands, blend_in=said["blend_in"], blend_out=said["blend_out"]), wrong
 
 
 def numbers(how, clip, facts):
@@ -389,7 +393,7 @@ def main():
     p.add_argument("--game", required=True)
     for word in ("--name", "--does", "--loops", "--way", "--height", "--stands", "--hangs", "--clip"):
         p.add_argument(word, default="")
-    for number in ("--speed", "--begin", "--end", "--rest"):
+    for number in ("--speed", "--begin", "--end", "--rest", "--blend_in", "--blend_out"):
         p.add_argument(number, type=float)
     try:
         answer = add(p.parse_args())

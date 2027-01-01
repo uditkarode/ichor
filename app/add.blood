@@ -14,13 +14,13 @@ priv fn jobs() -> Vec<Job> {
         }
         Job {
             command: "add", what: "clip", tool: "tools/add_clip.py", example: "ichor add clip downloads/salute.glb game=games/heist name=salute does=\"salutes with the right hand\" speed=0 loops=no", needs: []
-            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest"), ("figure", "--figure")]
+            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("blend_in", "--blend_in"), ("blend_out", "--blend_out"), ("rest", "--rest"), ("figure", "--figure")]
         }
         Job { command: "check", what: "body", tool: "tools/check_body.py", example: "ichor check body downloads/thief.glb", options: [("height", "--height")], needs: [] }
     ]
 }
 /// Options with a number. The height of a clip is a word.
-priv const WITH_A_NUMBER: [str; 5] = ["height", "speed", "begin", "end", "rest"]
+priv const WITH_A_NUMBER: [str; 7] = ["height", "speed", "begin", "end", "rest", "blend_in", "blend_out"]
 priv fn Job.takes_number(k: Job, option: str) -> bool { WITH_A_NUMBER.any(|n| n == option) && (k.what != "clip" || option != "height") }
 /// The first time, uv fetches what the tool needs.
 priv const LONGEST_ADD_NS: u64 = 1_200_000_000_000

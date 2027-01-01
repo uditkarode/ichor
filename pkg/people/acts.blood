@@ -71,7 +71,11 @@ priv fn Act.out(x: Act) -> f32 {
 }
 
 /// How far a movement of `seconds` has come in, and not gone out again yet.
-fn Act.shown(x: Act, comes: f32, goes: f32) -> f32 { std.f32.min(soft(x.since / comes), soft((x.seconds - x.since) / goes)) }
+fn Act.shown(x: Act, comes: f32, goes: f32) -> f32 {
+    let enter = if comes > 0.0 { soft(x.since / comes) } else { 1.0 }
+    let leave = if goes > 0.0 { soft((x.seconds - x.since) / goes) } else { 1.0 }
+    std.f32.min(enter, leave)
+}
 
 /// The place that the hand goes to, in the space of the figure.
 priv fn Actor.goal(a: Actor, x: Act) -> Option<math.Vec3> {
@@ -156,7 +160,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
     let seated = a.seat is .Some(_) || a.carriage.loose > 0.5
     a.carriage.arms = a.carriage.much
     if act is .Some(x) { if x.deed == .Play {
-        let (t, much) = x.of_clip(c.moves[x.clip].clip)
+        let (t, much) = x.of_clip(c.moves[x.clip])
         if k.tracks[x.clip][k.body.head] != ichor.scene.NO_BONE || k.tracks[x.clip][k.body.neck] != ichor.scene.NO_BONE { head = much }
         let below = if x.loose { much } else if seated { 0.0 } else { much * (1.0 - going) }
         lay_over(k, mut poses, c.pose(a.kind, x.clip, t), much, below)

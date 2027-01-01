@@ -82,7 +82,10 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
     let end = clip_number(args, "end")? ?? source.clips[clip].seconds
     if !(begin >= 0.0 && end <= source.clips[clip].seconds && end - begin >= 0.1) { fail Refused { why: "begin= and end= need at least 0.1 seconds within the ${source.clips[clip].seconds} second take" } }
     if end - begin > 120.0 { fail Refused { why: "use begin= and end= to select up to 120 seconds" } }
-    let take = ichor.people.Take { clip, name: name.clone(), loops: loops == "yes", begin, end, rest: clip_number(args, "rest")?, does, way, hangs }
+    let take = ichor.people.Take {
+        clip, name: name.clone(), loops: loops == "yes", begin, end, rest: clip_number(args, "rest")?, does, way, hangs
+        blend_in: clip_number(args, "blend_in")?, blend_out: clip_number(args, "blend_out")?
+    }
     let made = ichor.people.fbx_take(source, file, figure, library, take)?
     std.sys.Fs.make_dir_all(folder)?
     std.sys.Fs.write_atomic(data, made.data)?
@@ -109,8 +112,9 @@ priv fn clip_number(args: [str], name: str) -> Option<f32> fails { Refused } {
 }
 
 test "an FBX action uses the named figure and cannot shadow a built-in movement" { provide { std.sys.MemFs } {
-    let .Ok { value } = arguments_of("add", ["clip", "move.FBX", "figure=pilot", "name=wave_low", "clip=Armature|Salute", "begin=0.2"]) else { assert false }
+    let .Ok { value } = arguments_of("add", ["clip", "move.FBX", "figure=pilot", "name=wave_low", "clip=Armature|Salute", "begin=0.2", "blend_in=0.25", "blend_out=0"]) else { assert false }
     assert option(value, "--figure") == .Some("pilot") && option(value, "--clip") == .Some("Armature|Salute")
+    assert clip_number(value, "blend_in")? == .Some(0.25) && clip_number(value, "blend_out")? == .Some(0.0)
     assert clip_number(value, "begin")? == .Some(0.2) && clip_number(value, "end")? is .None
     std.sys.Fs.make_dir_all("/tools/labels/moves")?
     std.sys.Fs.write("/tools/labels/moves/taken.json", std.bytes.of_str("{\"act\":[\"wave\"]}"))?

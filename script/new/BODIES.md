@@ -258,6 +258,8 @@ For an FBX, export the armature with **Bake Animation** in Blender. Include ever
 
 FBX actions play in place at the authored height. The defaults are `speed=0 loops=no height=file hangs=none`. Use `begin=` and `end=` in seconds to cut a clip. Time cloth cues from the start of the cut. For hands that swing freely, use `hangs=left`, `right` or `both`. Leave a hand that has to make contact out of this list.
 
-`ichor add clip` takes the animation of a person in a `.glb`, `.gltf` or `.vrm` file, with the bones named as above or in the same kind of file beside it. Turn *Animation* on for that export. A custom property `does`, `speed`, `loops`, `way`, `height`, `stands` or `hangs` of an action says that about the clip, and otherwise the command does:
+For any format, `blend_in=` and `blend_out=` set how long a gesture takes to reach its full pose and return to idle. Give seconds of the cut clip. The times scale with `act`'s duration. When a continuous motion is split into two clips, use `blend_out=0` on the first and `blend_in=0` on the second to keep their shared pose at the join.
+
+`ichor add clip` takes the animation of a person in a `.glb`, `.gltf` or `.vrm` file, with the bones named as above or in the same kind of file beside it. Turn *Animation* on for that export. A custom property `does`, `speed`, `loops`, `way`, `height`, `stands`, `hangs`, `blend_in` or `blend_out` of an action says that about the clip, and otherwise the command does:
 
     ichor add clip wave.glb game=FOLDER name=hello does="waves with both hands" speed=0 loops=no hangs=both

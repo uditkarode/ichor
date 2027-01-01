@@ -95,6 +95,8 @@ test "what a clip does not say is asked for by its name, and so is what can't be
         ("\"for\":\"woman\",", "", "p.gltf: its clip \"walk\" does not say for, whose movement it is. It can be \"woman\", \"man\", \"all\"")
         ("\"for\":\"woman\"", "\"for\":\"girl\"", "says for \"girl\", whose movement it is. It can be \"woman\", \"man\", \"all\"")
         ("\"does\":\"walks\",", "", "does not say does")
+        ("\"lead\":0.1", "\"lead\":0.1,\"blend_in\":-0.1", "nonnegative blend_in and blend_out")
+        ("\"lead\":0.1", "\"lead\":0.1,\"blend_in\":0.4,\"blend_out\":0.7", "nonnegative blend_in and blend_out")
         ("\"speed\":1.2,", "", "does not say speed")
         ("1.2", "-1", "says speed -1")
         ("\"loops\":true,", "", "does not say loops")

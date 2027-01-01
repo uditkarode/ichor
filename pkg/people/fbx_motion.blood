@@ -10,6 +10,8 @@ pub struct Take {
     pub rest: Option<f32> = .None
     pub name: str
     pub loops: bool
+    pub blend_in: Option<f32> = .None
+    pub blend_out: Option<f32> = .None
     pub does: str
     pub way: str = ""
     pub hangs: str = "none"
@@ -97,6 +99,10 @@ pub fn fbx_take(motion: ichor.scene.FbxMotion, file: str, figure: str, library: 
     if take.clip >= motion.clips.len() || !(take.begin >= 0.0 && take.begin < take.end && take.end <= motion.clips[take.clip].seconds) {
         fail ichor.scene.BadFile { path: file.clone(), why: "the requested interval is outside the take" }
     }
+    let (start, end) = (take.blend_in ?? 0.0, take.blend_out ?? 0.0)
+    if !(start >= 0.0 && end >= 0.0 && start + end <= take.end - take.begin + 1.0e-5) {
+        fail ichor.scene.BadFile { path: file.clone(), why: "blend_in and blend_out need nonnegative seconds that fit within the selected interval" }
+    }
     let c = casting_of(figure)?
     let indices: Vec<u64> = []
     for b in c.bones { indices.push(node_number(motion.rig, b.node, file)?) }
@@ -173,6 +179,8 @@ priv fn write_takes(bodies: [Destination], take: Take, count: u64) -> MotionFile
         if d.rig.person is .Some(p) { extra.field_str("for", if p.moves == .Man { "man" } else { "woman" }) }
         extra.field_str("does", take.does)
         extra.field_bool("loops", take.loops)
+        if take.blend_in is .Some(t) { extra.field_f64("blend_in", t.to_f64()) }
+        if take.blend_out is .Some(t) { extra.field_f64("blend_out", t.to_f64()) }
         extra.field_f64("speed", 0.0)
         if take.way != "" { extra.field_str("way", take.way) }
         extra.key("contacts")

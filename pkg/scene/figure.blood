@@ -68,6 +68,9 @@ pub fn Way.word(w: Way) -> str {
 /// A clip of a person and what it says about itself.
 pub struct Movement {
     pub clip: Clip
+    /// Optional transition lengths in seconds of the authored clip.
+    pub blend_in: Option<f32> = .None
+    pub blend_out: Option<f32> = .None
     pub whose: Whose = .All
     /// What someone does in it, as a sentence for people who choose one.
     pub does: str = ""
@@ -126,6 +129,8 @@ priv const ANIMAL_PARTS: [str; 5] = ["hair", "eyes", "mouth", "hide", "thing"]
 @derive(std.Json) priv struct GClipExtras {
     speed: Option<f64> = .None
     loops: Option<bool> = .None
+    blend_in: Option<f64> = .None
+    blend_out: Option<f64> = .None
     @std.Json(rename: "for") whose: str = ""
     does: str = ""
     contacts: Option<GContacts> = .None
@@ -150,7 +155,7 @@ priv const ANIMAL_PARTS: [str; 5] = ["hair", "eyes", "mouth", "hide", "thing"]
     shifts: Vec<f64> = []
     face: f64 = 1.0
 }
-priv const CLIP_FIELDS: [str; 12] = ["for", "does", "speed", "loops", "contacts", "lead", "way", "holds", "at", "looks", "speaks", "hangs"]
+priv const CLIP_FIELDS: [str; 14] = ["for", "does", "speed", "loops", "blend_in", "blend_out", "contacts", "lead", "way", "holds", "at", "looks", "speaks", "hangs"]
 /// The names in `hangs`, in the order of `Movement.hangs`.
 priv const HANDS: [str; 2] = ["left", "right"]
 priv const BODY_FIELDS: [str; 10] = ["person", "moves", "height", "eyes", "ball", "bones", "only", "size", "shifts", "face"]
@@ -230,6 +235,10 @@ priv fn wrong_clip(e: GClipExtras, clip: Clip, fields: [str]) -> Option<str> {
     let .Some(speed) = e.speed else { return .Some("does not say speed, the meters a second that it goes, 0 for one that stays") }
     if !is_number(speed, 0.0, 20.0) { return .Some("says speed $speed. It can be from 0 to 20 meters a second") }
     if e.loops is .None { return .Some("does not say loops, whether its end goes over into its beginning: true or false") }
+    let (start, end) = (e.blend_in ?? 0.0, e.blend_out ?? 0.0)
+    if !(start >= 0.0 && end >= 0.0 && start + end <= (clip.seconds + ROUNDING).to_f64()) {
+        return .Some("needs nonnegative blend_in and blend_out within the ${clip.seconds} second clip")
+    }
     let .Some(c) = e.contacts else { return .Some("does not say contacts, when its feet are on the ground, as in {\"left\": [[0, 0.4]], \"right\": [[0.3, 0.8]]}. ichor add clip measures it") }
     if wrong_spans("left", c.left, clip.seconds.to_f64()) is .Some(why) { return .Some(why) }
     if wrong_spans("right", c.right, clip.seconds.to_f64()) is .Some(why) { return .Some(why) }
@@ -270,6 +279,8 @@ pub fn load_moves(path: str) -> Vec<Movement> needs { std.sys.Fs } fails { std.s
         let way: Option<Way> = .None
         for w in WAYS_ON { if w.0 == e.way { way = .Some(w.1) } }
         out.append_move([Movement {
+            blend_in: if e.blend_in is .Some(x) { .Some(x.to_f32()) } else { .None }
+            blend_out: if e.blend_out is .Some(x) { .Some(x.to_f32()) } else { .None }
             clip: clips[i].clone(), whose: whose_of(e.whose), does: e.does.clone(), lead: (e.lead ?? 0.0).to_f32(), contacts: [spans_of(c.left), spans_of(c.right)], way
             holds: match e.holds { "phone" => if e.at == "ear" { Holds.Call } else { Holds.Phone }, "cup" => .Cup, _ => .Nothing }, looks: e.looks == "hand", speaks: e.speaks
             hangs: [hanging_of(e.hangs, HANDS[0], clips[i].seconds) ?? [], hanging_of(e.hangs, HANDS[1], clips[i].seconds) ?? []]

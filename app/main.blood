@@ -59,14 +59,16 @@ const USAGE: str = """
         answer has a picture of the figure in poses. With moves=animal it is an animal. ichor help bodies tells more.
     ichor check body FILE [height=METERS]
         Tells whether add character would take a model of a person, and all that is missing or wrong. It changes nothing.
-    ichor add clip FILE.fbx [game=.] [figure=NAME] [name=NAME] [clip=TAKE] [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
+    ichor add clip FILE.fbx [game=.] [figure=NAME] [name=NAME] [clip=TAKE] [begin=SECONDS] [end=SECONDS] [rest=SECONDS] [blend_in=SECONDS] [blend_out=SECONDS]
         Lists takes without name=. With name=, imports an in-place action for self.act("NAME"). Give figure= for the
         rest pose and bone mapping of an installed FBX. Otherwise put figure.json beside the animated file.
         The default is speed=0 loops=no height=file hangs=none. See ichor help ClothCue for timed grips and releases.
     ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [height=ground|seat|water|file] [stands=FROM,TO] [hangs=HANDS] [clip=CLIP]
-            [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
+            [begin=SECONDS] [end=SECONDS] [rest=SECONDS] [blend_in=SECONDS] [blend_out=SECONDS]
         Makes a movement for all people of a game out of the animation of a person in a glTF, GLB or VRM file. Its bones are
         told as those of a body are. The game plays it with self.act("NAME"), and with way= also with self.stance("NAME").
+        For all formats blend_in= and blend_out= set the time to and from the full pose, in seconds of the cut.
+        Set blend_out=0 and the next clip's blend_in=0 to join matching poses without going through idle.
         Pass a cloth track to act to take off, grip and release fabric during the clip. See ichor help ClothCue.
         hangs=left|right|both|none names the hands that hang beside the body or move freely, so that they go aside for a wider one. Within a
         part of the clip it is, in seconds, hangs='{"left": true, "right": [[0, 1.5], [2, 3]]}'.

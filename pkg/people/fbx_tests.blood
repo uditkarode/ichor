@@ -175,7 +175,7 @@ test "an action keeps its last hand pose on both rigs despite different source a
         transfer_pose(mut d, frame, math.Vec3.X)
         bodies.push(move d)
     }
-    let take = Take { clip: 0, name: "signal", does: "raises a hand", begin: 0.2, end: 0.7, loops: false, hangs: "right" }
+    let take = Take { clip: 0, name: "signal", does: "raises a hand", begin: 0.2, end: 0.7, loops: false, hangs: "right", blend_in: .Some(0.15), blend_out: .Some(0.0) }
     let file = write_takes(bodies, take, 2)
     std.sys.Fs.write("/signal.gltf", std.bytes.of_str(file.text))?
     std.sys.Fs.write("/signal.bin", file.data)?
@@ -183,6 +183,7 @@ test "an action keeps its last hand pose on both rigs despite different source a
     assert moves.len() == 2 && moves[0].whose == .Man && moves[1].whose == .Woman
     for m in moves {
         assert !m.clip.loops && m.clip.name == "signal" && m.hanging(1, 0.25) == 1.0 && m.hanging(0, 0.25) == 0.0
+        assert m.blend_in == .Some(0.15) && m.blend_out == .Some(0.0)
         let tracks = s.tracks(m.clip)
         let start = s.bones(m.clip.at(s, tracks, 0.0))
         let end = s.bones(m.clip.at(s, tracks, 0.5))

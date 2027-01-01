@@ -142,21 +142,41 @@ fn Actor.aim(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
 }
 
 /// How a clip that is done once is over: `t` seconds of it, and how much of it there is.
-fn Act.of_clip(x: Act, clip: ichor.scene.Clip) -> (f32, f32) {
+fn Act.of_clip(x: Act, movement: ichor.scene.Movement) -> (f32, f32) {
+    let clip: view ichor.scene.Clip = movement.clip
     // A one-shot shares the action's duration with its cloth cues, even
     // when played in slow motion. A long loop can repeat at its own pace.
     let rate = clip.seconds / std.f32.max(x.seconds, 0.0001)
-    let t = if !clip.loops || (rate > 0.6 && rate < 1.6) { x.since * rate } else { x.since }
-    let much = x.shown(std.f32.min(0.14, x.seconds * 0.15), std.f32.min(0.3, x.seconds * 0.3))
-    (t, much)
+    let plays = if !clip.loops || (rate > 0.6 && rate < 1.6) { rate } else { 1.0 }
+    // Scale authored transitions along with the pose and its contacts. Zero
+    // keeps the end pose intact when one clip continues into another.
+    let start = if movement.blend_in is .Some(t) { t / plays } else { std.f32.min(0.14, x.seconds * 0.15) }
+    let end = if movement.blend_out is .Some(t) { t / plays } else { std.f32.min(0.3, x.seconds * 0.3) }
+    (x.since * plays, x.shown(start, end))
 }
 
 test "a one-shot reaches contact at the same fraction of a slow or quick gesture" {
     let clip = ichor.scene.Clip { name: "reach", seconds: 2.0, names: [], poses: [], loops: false }
     for seconds in [0.75f32, 2.0, 5.0] {
         let a = Act { deed: .Play, seconds, since: seconds * 0.375 }
-        let (t, much) = a.of_clip(clip)
+        let (t, much) = a.of_clip(ichor.scene.Movement { clip: clip.clone() })
         assert (t - 0.75).abs() < 0.0001 && much == 1.0
+    }
+}
+
+test "two clips can meet at full weight with a retimed approach" {
+    let clip = ichor.scene.Clip { name: "reach", seconds: 2.0, names: [], poses: [], loops: false }
+    let reach = ichor.scene.Movement { clip: clip.clone(), blend_in: .Some(0.4), blend_out: .Some(0.0) }
+    let pull = ichor.scene.Movement { clip, blend_in: .Some(0.0), blend_out: .Some(0.4) }
+    for seconds in [1.0f32, 4.0] {
+        let a = Act { deed: .Play, seconds, since: 0.0 }
+        assert a.of_clip(pull).1 == 1.0
+        a.since = seconds * 0.1
+        assert (a.of_clip(reach).1 - 0.5).abs() < 1.0e-5
+        a.since = seconds * 0.9
+        assert (a.of_clip(pull).1 - 0.5).abs() < 1.0e-5
+        a.since = seconds
+        assert a.of_clip(reach).1 == 1.0 && a.of_clip(pull).1 == 0.0
     }
 }
 
