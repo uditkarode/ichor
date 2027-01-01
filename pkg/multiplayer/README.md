@@ -78,6 +78,8 @@ fn tick(mut server: ichor.multiplayer.Server) needs { std.sys.Net, std.sys.Rando
 
 `poll` handles connections and returns events in order per connection. It leaves all message and state requests to your code. Run simulation steps at your own cadence. `flush` tries to write queued replies immediately. The next poll also flushes. Handle a failed send to a departed peer without terminating the rest of the session.
 
+Each listener accepts an optional final `backlog` argument. The default asks the OS to queue 512 connections awaiting acceptance. The [kernel can cap this request](https://man7.org/linux/man-pages/man2/listen.2.html). `server.aggregate.pending` separately limits accepted connections undergoing authentication, and `server.capacity` limits session membership.
+
 | Operation | Meaning |
 |---|---|
 | `send(target, data)` | One-time message from the server. Zero reaches all connected peers. |
@@ -167,6 +169,8 @@ Under contention, Ichor saves a quarter of each byte refill toward one whole pac
 ## Optional datagrams
 
 Pass `--udp` to `ichor-host` or call `server.enable_datagrams()?` before accepting connections. Set `client.datagrams = true` before polling. UDP uses the same numeric port as TCP. Both directions must be reachable. The engine does no NAT traversal. A TLS proxy that terminates the connection can carry the TCP stream but cannot supply its TLS session to a plaintext backend. For encrypted datagrams, terminate TLS and DTLS in Ichor and forward both ports intact.
+
+All clients share the server's receive socket. `enable_datagrams(buffer)` requests at least that many bytes for synchronized bursts, defaulting to 2 MiB. Pass zero to keep the OS default. Check `health().datagram_buffer` for the actual reported limit, or zero when unavailable. Systems can cap the request. [Linux includes extra accounting space](https://man7.org/linux/man-pages/man7/socket.7.html) in the reported value. Kernel drops occur before Ichor can observe the packet and are absent from Ichor's local drop counters.
 
 Path setup runs alongside catch-up. The `transport` event announces path changes after `ready`. Its key is `udp` or `dtls` while usable. A zero sequence means unavailable. Check `stats().datagrams` and `stats().mtu` before sending. A capable server can be unreachable over UDP even after negotiation. No reliable message depends on the datagram handshake. The built-in host does not retry missed updates over TCP. If the path fails permanently, a reconnect creates a fresh binding.
 

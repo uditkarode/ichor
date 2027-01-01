@@ -10,6 +10,7 @@ linear struct Context { id: ContextId }
 linear struct Cipher { id: ConnId }
 
 pub shareable extern service Native {
+    priv fn receive_buffer(socket: u64, requested: u32) -> u32 = "ichor_net_receive_buffer"
     priv fn parent_open() -> i32 = "ichor_net_parent_open"
     priv fn resolve(host: [u8]) -> Option<ResolverId> = "ichor_net_resolve"
     priv fn resolve_poll(q: ResolverId, mut out: [u8]) -> i32 = "ichor_net_resolve_poll"
@@ -86,9 +87,9 @@ pub fn Client.connect_trusted(address: std.sys.SocketAddr, protocol: str, name: 
     Client.start(address, protocol, .Some(trusted(name, roots)?), "")?
 }
 
-priv fn listener(address: std.sys.SocketAddr, protocol: str, id: ContextId) -> Server
+priv fn listener(address: std.sys.SocketAddr, protocol: str, id: ContextId, backlog: i32) -> Server
     needs { std.sys.Net, Native } fails { Error } {
-    let s = try { Server.listen(address, protocol)? } catch {
+    let s = try { Server.listen(address, protocol, backlog)? } catch {
         e => { Native.free_context(id); fail e }
     }
     if std.mem.replace(mut s.secure, .Some(Context { id })) is .Some(old) { old.close() }
@@ -96,10 +97,10 @@ priv fn listener(address: std.sys.SocketAddr, protocol: str, id: ContextId) -> S
 }
 
 /// Serve TLS 1.3 with a PEM chain (leaf first) and its unencrypted PEM key.
-pub fn Server.listen_tls(address: std.sys.SocketAddr, protocol: str, chain: [u8], key: [u8]) -> Server
+pub fn Server.listen_tls(address: std.sys.SocketAddr, protocol: str, chain: [u8], key: [u8], backlog: i32 = 512) -> Server
     needs { std.sys.Net, Native } fails { Error } {
     let .Some(id) = Native.server(chain, key) else { fail Error { why: "invalid TLS certificate or private key" } }
-    listener(address, protocol, id)?
+    listener(address, protocol, id, backlog)?
 }
 
 /// Replace a dedicated listener's identity for future accepts. Connections
@@ -113,14 +114,14 @@ pub fn Server.reload_tls(mut s: Server, chain: [u8], key: [u8]) needs { Native }
 
 /// Seven-day identity. The invite carries a random admission secret and
 /// the host's self-signed certificate. No private key leaves the server.
-pub fn Server.listen_invite(address: std.sys.SocketAddr, protocol: str) -> Server
+pub fn Server.listen_invite(address: std.sys.SocketAddr, protocol: str, backlog: i32 = 512) -> Server
     needs { std.sys.Net, std.sys.Random, Native } fails { Error } {
     let invite = std.sys.Random.bytes(32) ?? fail Error { why: "could not create an invite" }
     defer invite.zeroize()
     let der: [u8; 1024] = [0; 1024]
     let n: u32 = 0
     let .Some(id) = Native.invite(mut der, mut n) else { fail Error { why: "could not create host certificate" } }
-    let s = listener(address, protocol, id)?
+    let s = listener(address, protocol, id, backlog)?
     s.access = std.enc.hex_str(invite)
     invite.push_bytes(der[0..n.to_u64()])
     s.invite = std.enc.base64_str(invite.view_of(), .UrlNoPad)

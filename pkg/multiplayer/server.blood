@@ -39,6 +39,7 @@ pub struct Server {
     priv access: str = ""
     priv secure: Option<Context> = .None
     priv udp: Option<std.os.Fd> = .None
+    priv datagram_buffer: u64 = 0
     priv routes: Map<u64, u64> = Map.new()
     priv listener: std.os.Fd
     priv protocol: str
@@ -50,9 +51,10 @@ pub struct Server {
 }
 
 /// Port zero asks the OS to choose a free port. Read address for the result.
-pub fn Server.listen(address: std.sys.SocketAddr, protocol: str) -> Server needs { std.sys.Net } fails { Error } {
+pub fn Server.listen(address: std.sys.SocketAddr, protocol: str, backlog: i32 = 512) -> Server needs { std.sys.Net } fails { Error } {
     validate_protocol(protocol)?
-    let fd = std.sys.Net.listen(address, std.sys.ListenOptions {}) ?? fail Error { why: "could not listen on ${address.text()}" }
+    if backlog <= 0 { fail Error { why: "listener backlog must be positive" } }
+    let fd = std.sys.Net.listen(address, std.sys.ListenOptions { backlog }) ?? fail Error { why: "could not listen on ${address.text()}" }
     let port = try {
         std.sys.Net.set_nonblocking(fd, true)?
         std.sys.Net.local_port(fd)?
@@ -344,6 +346,7 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
     pub state_in_flight: u64 = 0
     pub synchronizing: u64 = 0
     pub incoming_transfers: u64 = 0
+    pub datagram_buffer: u64 = 0
 }
 
 /// Admission checks only need queued bytes. Avoid walking subscriptions,
@@ -356,6 +359,7 @@ fn Server.queued_bytes(s: Server) -> u64 {
 
 pub fn Server.health(s: Server) -> Health {
     let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.world.values.len(), retained: s.world.bytes, subscriptions: s.subscriptions() }
+    h.datagram_buffer = s.datagram_buffer
     for view_info in s.views.values_view() { h.state_waiting += view_info.pending.len() + view_info.initial.len() }
     for link in s.links {
         if !link.wire.broken {
