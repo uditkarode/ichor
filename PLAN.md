@@ -318,3 +318,19 @@ limits and deployment requirements so a developer can make informed choices.
 - **Scope creep** — absorbing game-specific responsibilities into the engine or polishing a test game.
 - **Architectural anchoring** — blindly following an early design even when implementation reveals better approaches.
 - **Unnecessary compatibility constraints** — compromising a clean design to preserve existing assumptions.
+
+# Rasterization and Headlong performance
+
+Headlong is designed exclusively for rasterization. Use `light=raster`
+when profiling and verifying it. Ray-tracing optimization is out of scope.
+This work is independent of multiplayer.
+
+- **Ichor** — Reduce CPU and GPU work per frame in the raster renderer,
+  including UI rendering. Keep engine improvements reusable across games.
+- **Headlong** — Optimize the game itself so menus and riding run more
+  smoothly and use fewer resources. Preserve the artwork, effects, controls
+  and gameplay. Keep Headlong-specific optimizations in the game.
+
+Profile before changing code. Compare CPU and GPU frame times and frame
+spikes before and after at the same resolution and quality settings. Use
+the results to distinguish engine gains from game-specific gains.
