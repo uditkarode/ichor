@@ -256,7 +256,13 @@ For an FBX, export the armature with **Bake Animation** in Blender. Include ever
 
 `figure=visitor` uses the installed FBX and its `figure.json` for the rest pose and joint roles. Without `figure=`, the importer reads the profile next to the motion file. In either case, the importer uses the bind pose for joints that have one and the file's default transform for other nodes. To use a frame of the take as the reference, give its time in `rest=` seconds. The mesh is optional in the motion file.
 
-FBX actions play in place at the authored height. The defaults are `speed=0 loops=no height=file hangs=none`. Use `begin=` and `end=` in seconds to cut a clip. Time cloth cues from the start of the cut. For hands that swing freely, use `hangs=left`, `right` or `both`. Leave a hand that has to make contact out of this list.
+FBX actions keep the authored height. The defaults are `speed=0 loops=no height=file hangs=none`. Use `begin=` and `end=` in seconds to cut a clip. Time cloth cues from the start of the cut. For hands that swing freely, use `hangs=left`, `right` or `both`. Leave a hand that has to make contact out of this list.
+
+For a walking cycle, give the speed of the source figure in meters per second.
+
+    ichor add clip steps.fbx game=games/example figure=visitor name=stroll speed=1.2 loops=yes way=walks hangs=both
+
+Use `self.stance("stroll")`. The cycle can walk in place or travel forward. The importer measures foot contacts and stride timing on both library skeletons. The engine removes net horizontal travel from a moving cycle and plays the steps in time with the character's movement.
 
 For any format, `blend_in=` and `blend_out=` set how long a gesture takes to reach its full pose and return to idle. Give seconds of the cut clip. The times scale with `act`'s duration. When a continuous motion is split into two clips, use `blend_out=0` on the first and `blend_in=0` on the second to keep their shared pose at the join.
 

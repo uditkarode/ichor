@@ -191,4 +191,38 @@ test "an action keeps its last hand pose on both rigs despite different source a
         assert end[root].at.distance(bind[root].at.add(math.Vec3.X.scale(0.5))) < 1.0e-4
         assert end[hand].turn.mul_vec3(math.Vec3.X).distance(turn.mul(bind[hand].turn).mul_vec3(math.Vec3.X)) < 1.0e-4
     }
+    take.speed = 2.0
+    take.loops = true
+    take.way = "walks"
+    let walking = write_takes(bodies, take, 2)
+    std.sys.Fs.write("/signal.gltf", std.bytes.of_str(walking.text))?
+    std.sys.Fs.write("/signal.bin", walking.data)?
+    let steps = ichor.scene.load_moves("/signal.gltf")?
+    assert steps.len() == 2
+    for m in steps {
+        assert m.clip.speed == 1.0 && m.clip.loops && m.lead == 0.0 && m.way == .Some(.Walks)
+    }
 } }
+
+test "FBX foot contacts account for travel and a planted foot across the loop" {
+    let feet: Vec<FootSample> = []
+    for h in [0.03f32, 0.05, 0.01, 0.03] {
+        let toe = math.Vec3.Y.scale(h)
+        feet.push(FootSample { root: math.Vec3.ZERO, toes: [toe, math.Vec3.ZERO], ahead: 0.0 })
+    }
+    let once = contacts_of(feet, 0, 0.0, 0.75, 0.0, false)
+    assert once.len() == 1 && once[0] == [0.5, 0.75]
+    let looped = contacts_of(feet, 0, 0.0, 0.75, 0.0, true)
+    assert looped.len() == 2 && looped[0] == [0.0, 0.0] && looped[1] == once[0]
+    // A foot fixed to a moving root slides. With matching backward travel
+    // relative to the hips, either source animation plants the foot.
+    assert contacts_of(feet, 1, 0.0, 0.75, 2.0, true).len() == 0
+    for i in 0..feet.len() { feet[i].root = math.Vec3.Z.scale(0.5 * i.to_f32()) }
+    let walking = contacts_of(feet, 1, 0.0, 0.75, 2.0, true)
+    for i in 0..feet.len() {
+        feet[i].toes[1] = feet[i].root.scale(-1.0)
+        feet[i].root = math.Vec3.ZERO
+    }
+    let in_place = contacts_of(feet, 1, 0.0, 0.75, 2.0, true)
+    assert walking.len() == 1 && walking[0] == [0.0, 0.75] && in_place[0] == walking[0]
+}

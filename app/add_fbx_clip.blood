@@ -74,7 +74,7 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
     if way != "" && !ichor.scene.WAYS_ON.any(|w| w.0 == way) { fail Refused { why: "unknown way $way", valid: [w.0.clone() for w in ichor.scene.WAYS_ON] } }
     let hangs = option(args, "--hangs") ?? "none"
     if !["left", "right", "both", "none"].any(|v| v == hangs) { fail Refused { why: "unknown hangs $hangs", valid: ["left", "right", "both", "none"] } }
-    if (clip_number(args, "speed")? ?? 0.0) != 0.0 { fail Refused { why: "FBX actions play in place. Use speed=0" } }
+    let speed = clip_number(args, "speed")? ?? 0.0
     if (option(args, "--height") ?? "file") != "file" || option(args, "--stands") is .Some(_) {
         fail Refused { why: "FBX actions keep their authored height. Use height=file and omit stands=" }
     }
@@ -83,7 +83,7 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
     if !(begin >= 0.0 && end <= source.clips[clip].seconds && end - begin >= 0.1) { fail Refused { why: "begin= and end= need at least 0.1 seconds within the ${source.clips[clip].seconds} second take" } }
     if end - begin > 120.0 { fail Refused { why: "use begin= and end= to select up to 120 seconds" } }
     let take = ichor.people.Take {
-        clip, name: name.clone(), loops: loops == "yes", begin, end, rest: clip_number(args, "rest")?, does, way, hangs
+        clip, name: name.clone(), loops: loops == "yes", speed, begin, end, rest: clip_number(args, "rest")?, does, way, hangs
         blend_in: clip_number(args, "blend_in")?, blend_out: clip_number(args, "blend_out")?
     }
     let made = ichor.people.fbx_take(source, file, figure, library, take)?
@@ -98,7 +98,7 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
     j.field_str("file", out)
     j.field_str("clip", source.clips[clip].name)
     j.field_f64("seconds", round_to((end - begin).to_f64(), 10000.0))
-    j.field_str("use", "self.act(\"$name\")")
+    j.field_str("use", if take.way == "" { "self.act(\"$name\")" } else { "self.stance(\"$name\")" })
     j.end_object()
     j.finish()
 }
@@ -112,9 +112,10 @@ priv fn clip_number(args: [str], name: str) -> Option<f32> fails { Refused } {
 }
 
 test "an FBX action uses the named figure and cannot shadow a built-in movement" { provide { std.sys.MemFs } {
-    let .Ok { value } = arguments_of("add", ["clip", "move.FBX", "figure=pilot", "name=wave_low", "clip=Armature|Salute", "begin=0.2", "blend_in=0.25", "blend_out=0"]) else { assert false }
+    let .Ok { value } = arguments_of("add", ["clip", "move.FBX", "figure=pilot", "name=wave_low", "clip=Armature|Salute", "begin=0.2", "blend_in=0.25", "blend_out=0", "speed=1.25"]) else { assert false }
     assert option(value, "--figure") == .Some("pilot") && option(value, "--clip") == .Some("Armature|Salute")
     assert clip_number(value, "blend_in")? == .Some(0.25) && clip_number(value, "blend_out")? == .Some(0.0)
+    assert clip_number(value, "speed")? == .Some(1.25)
     assert clip_number(value, "begin")? == .Some(0.2) && clip_number(value, "end")? is .None
     std.sys.Fs.make_dir_all("/tools/labels/moves")?
     std.sys.Fs.write("/tools/labels/moves/taken.json", std.bytes.of_str("{\"act\":[\"wave\"]}"))?

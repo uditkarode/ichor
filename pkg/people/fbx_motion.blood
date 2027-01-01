@@ -10,6 +10,8 @@ pub struct Take {
     pub rest: Option<f32> = .None
     pub name: str
     pub loops: bool
+    /// Speed of the source figure in meters per second, zero for a gesture.
+    pub speed: f32 = 0.0
     pub blend_in: Option<f32> = .None
     pub blend_out: Option<f32> = .None
     pub does: str
@@ -45,6 +47,13 @@ priv fn at_time(motion: ichor.scene.FbxMotion, clip: u64, t: f32) -> Vec<ichor.s
 /// this joint. No assumption about bone rolls or the names of the axes.
 @derive(Copy) priv struct Retarget { node: u64, offset: math.Quat }
 
+/// Distances and moments are measured after retargeting, once at import.
+@derive(Copy) priv struct FootSample {
+    root: math.Vec3
+    toes: [math.Vec3; 2]
+    ahead: f32
+}
+
 priv struct Destination {
     rig: ichor.scene.Skeleton
     links: Vec<Option<Retarget>>
@@ -52,22 +61,29 @@ priv struct Destination {
     poses: Vec<ichor.scene.Pose>
     root: u64
     scale: f32
+    ball: f32
+    ankles: [u64; 2]
+    toes: [u64; 2]
+    feet: Vec<FootSample> = []
 }
 
 priv fn transfer_pose(mut d: Destination, frame: [ichor.scene.Place], travel: math.Vec3) {
-    let turns: Vec<math.Quat> = Vec.with_capacity(d.links.len())
+    let joints: Vec<ichor.scene.Place> = Vec.with_capacity(d.links.len())
     for i in 0..d.links.len() {
         let up = d.rig.parents[i]
-        let parent = if up == ichor.scene.NO_BONE { math.Quat.IDENTITY } else { turns[up.to_u64()] }
+        let parent = if up == ichor.scene.NO_BONE { ichor.scene.Place { at: math.Vec3.ZERO, turn: math.Quat.IDENTITY } } else { joints[up.to_u64()] }
         let pose = d.rig.rest[i]
-        if d.links[i] is .Some(link) {
+        let turn = if d.links[i] is .Some(link) {
             let world = frame[link.node].turn.mul(link.offset).normalize_or_identity()
-            pose.turn = parent.conjugate().mul(world).normalize_or_identity()
+            pose.turn = parent.turn.conjugate().mul(world).normalize_or_identity()
             if i == d.root { pose.at = pose.at.add(travel.scale(d.scale)) }
             d.poses.push(pose)
-            turns.push(world)
-        } else { turns.push(parent.mul(pose.turn)) }
+            world
+        } else { parent.turn.mul(pose.turn) }
+        joints.push(ichor.scene.Place { at: parent.at.add(parent.turn.mul_vec3(pose.at)), turn })
     }
+    let ahead = joints[d.ankles[0]].at.z - joints[d.ankles[1]].at.z
+    d.feet.push(FootSample { root: joints[d.root].at, toes: [joints[d.toes[0]].at, joints[d.toes[1]].at], ahead })
 }
 
 priv fn destination(rig: ichor.scene.Skeleton, casting: Casting, indices: [u64], rest: [ichor.scene.Place], height: f32, path: str) -> Destination fails { ichor.scene.BadFile } {
@@ -85,7 +101,11 @@ priv fn destination(rig: ichor.scene.Skeleton, casting: Casting, indices: [u64],
     let root = person.joint("root")
     let rise = base[person.joint("hips")].at.y - 0.5 * (base[person.joint("leftToes")].at.y + base[person.joint("rightToes")].at.y)
     let mapped = [i for i in 0..links.len() if links[i] is .Some(_)]
-    Destination { rig: rig.clone(), links: move links, root, scale: rise / height, indices: move mapped, poses: [] }
+    Destination {
+        rig: rig.clone(), links: move links, root, scale: rise / height, indices: move mapped, poses: []
+        ball: person.ball, ankles: [person.joint("leftFoot"), person.joint("rightFoot")]
+        toes: [person.joint("leftToes"), person.joint("rightToes")]
+    }
 }
 
 priv fn role_index(c: Casting, role: str, path: str) -> u64 fails { ichor.scene.BadFile } {
@@ -127,7 +147,12 @@ pub fn fbx_take(motion: ichor.scene.FbxMotion, file: str, figure: str, library: 
     let bodies: Vec<Destination> = []
     for whose in [ichor.scene.Whose.Man, ichor.scene.Whose.Woman] {
         let path = fbx_standard(library, whose)
-        bodies.push(destination(ichor.scene.figure_skeleton(path)?, c, indices, rest, height, path)?)
+        let target = destination(ichor.scene.figure_skeleton(path)?, c, indices, rest, height, path)?
+        let speed = take.speed * target.scale
+        if !(speed >= 0.0 && speed <= 20.0) {
+            fail ichor.scene.BadFile { path: file.clone(), why: "the retargeted speed must be from 0 to 20 meters a second" }
+        }
+        bodies.push(move target)
     }
     let last = std.num.max(1u64, std.f32.ceil((take.end - take.begin) * ichor.scene.CLIP_RATE - 0.01).to_u64())
     for k in 0..=last {
@@ -138,6 +163,44 @@ pub fn fbx_take(motion: ichor.scene.FbxMotion, file: str, figure: str, library: 
     }
     write_takes(bodies, take, last + 1)
 }
+
+/// The same contact criteria as tools/clip_says.py. Use different heights
+/// for lifting and landing so a toe near the ground does not chatter.
+priv fn contacts_of(samples: [FootSample], side: u64, ball: f32, seconds: f32, speed: f32, loops: bool) -> Vec<[f32; 2]> {
+    let last = samples.len() - 1
+    let dt = seconds / last.to_f32()
+    // The game takes out net travel and advances the actor at the stride
+    // speed. Measure toe motion in that frame, including in-place cycles.
+    let travel = samples[last].root.sub(samples[0].root)
+    let advance = math.Vec3.Z.scale(speed).sub(travel.scale(1.0 / seconds))
+    let on = false
+    let spans: Vec<[f32; 2]> = []
+    let first = 0.0f32
+    // A loop inherits the contact state at its end, even if its first
+    // frame is between the landing and lifting thresholds.
+    for pass in 0..(if loops { 2u64 } else { 1u64 }) {
+        for i in 0..=last {
+            let high = samples[i].toes[side].y - ball
+            let down = (on || high < 0.02) && high <= 0.04
+            if down && speed > 0.0 {
+                let a = if i > 0 { i - 1 } else { 0 }
+                let b = if i < last { i + 1 } else { last }
+                let v = samples[b].toes[side].sub(samples[a].toes[side]).scale(1.0 / ((b - a).to_f32() * dt)).add(advance)
+                down = math.Vec2.new(v.x, v.z).length() <= 0.6 + 0.5 * speed
+            }
+            if !loops || pass > 0 {
+                if down && (!on || i == 0) { first = dt * i.to_f32() }
+                if on && !down && i > 0 { spans.push([first, dt * (i - 1).to_f32()]) }
+            }
+            on = down
+        }
+    }
+    if on { spans.push([first, seconds]) }
+    spans
+}
+
+/// Contact and stride times in the same precision as the other importers.
+priv fn clip_moment(seconds: f32) -> f64 { std.f64.round(seconds.to_f64() * 1000.0) / 1000.0 }
 
 /// A game clip is a glTF file and its binary buffer.
 pub struct MotionFile { pub text: str, pub data: Vec<u8> }
@@ -181,11 +244,27 @@ priv fn write_takes(bodies: [Destination], take: Take, count: u64) -> MotionFile
         extra.field_bool("loops", take.loops)
         if take.blend_in is .Some(t) { extra.field_f64("blend_in", t.to_f64()) }
         if take.blend_out is .Some(t) { extra.field_f64("blend_out", t.to_f64()) }
-        extra.field_f64("speed", 0.0)
+        let speed = take.speed * d.scale
+        extra.field_f64("speed", speed.to_f64())
+        if speed > 0.0 {
+            let lead: u64 = 0
+            for k in 1..count - 1 { if d.feet[k].ahead > d.feet[lead].ahead { lead = k } }
+            extra.field_f64("lead", clip_moment(length * lead.to_f32() / (count - 1).to_f32()))
+        }
         if take.way != "" { extra.field_str("way", take.way) }
         extra.key("contacts")
         extra.begin_object()
-        for side in ["left", "right"] { extra.key(side); extra.begin_array(); extra.end_array() }
+        for side in 0..2u64 {
+            let spans = contacts_of(d.feet, side, d.ball, length, if take.way == "up" { 0.0 } else { speed }, take.loops)
+            extra.key(if side == 0 { "left" } else { "right" })
+            extra.begin_array()
+            for span in spans {
+                extra.begin_array()
+                for t in span { extra.f64(clip_moment(t)) }
+                extra.end_array()
+            }
+            extra.end_array()
+        }
         extra.end_object()
         if take.hangs != "none" {
             extra.key("hangs")
