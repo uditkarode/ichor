@@ -1,1 +1,0 @@
-- The whole round works: start screen, three parcels, the right and the wrong one, three minutes, end screen

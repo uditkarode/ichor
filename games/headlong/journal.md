@@ -1,0 +1,5 @@
+- Ported Headlong to Ichor with four stages, the original menu art and sounds, and tests for traffic, slingshots, bell release and a ride into Blue hour.
+- Mounted the camera and handlebars on the bike, stabilized street sections and remixed the continuous score and ambient sounds. Camera motion and gameplay tests pass.
+- Apply the saved graphics preset at startup. Verified native 1920×1080 on Best after restart in both renderers.
+- Rebuilt the main menu, guide, pause and results screens with native Ichor text, shapes and animation. Verified the screens at 3840×2160.
+- Replaced Sound with a persistent Fullscreen toggle in the main and pause menus. Sound stays on.

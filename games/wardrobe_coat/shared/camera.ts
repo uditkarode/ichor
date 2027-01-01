@@ -1,1 +1,0 @@
-../../wardrobe/shared/camera.ts

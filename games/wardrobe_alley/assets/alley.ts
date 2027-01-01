@@ -1,1 +1,0 @@
-../../still/assets/alley.ts

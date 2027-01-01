@@ -1,5 +1,0 @@
-export const INK = "#12141a"
-export const PAPER = "#f3ead6"
-export const GOLD = "#f2c46d"
-export const RED = "#e2483d"
-export const SOFT = "#b9b2a3"

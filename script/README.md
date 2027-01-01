@@ -207,7 +207,7 @@ Whoever plays in a window presses M at a moment that is wrong. `app/again.blood`
 
 ## Kernels
 
-A game can have Rust files in `kernels/` for work on many numbers. `ichor help kernels` tells how to write one, and `games/moths` is a game with one.
+A game can have Rust files in `kernels/` for work on many numbers. `ichor help kernels` shows the example in `script/kernels/example/`. The kernel tests run those same files in a temporary game. You can play a complete example in `games/moths`.
 
 1. `runtime/rust.ts` reads the Rust files. It finds the functions with `#[kernel]` and the structs with `#[state]`, and refuses types that can't go between Rust and a rule. It writes `out/kernels.d.ts` with their types for TypeScript, and copies of the files in `out/kernels/` with the code around each kernel behind the last line, so all lines keep their numbers.
 2. `pkg/game/kernels.blood` calls `rustc` for `wasm32-unknown-unknown`, and `clippy-driver` when it is there. A game whose files are the same as last time needs neither. `kernels/ichor.rs` is the crate that kernels use. It is compiled into `build/kernels` once for each version of Rust.

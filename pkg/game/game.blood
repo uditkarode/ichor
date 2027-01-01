@@ -97,6 +97,15 @@ priv fn whys_in(json: str) -> Vec<str> {
     [if m.at == "" { m.why.clone() } else { "${m.at}: ${m.why}" } for m in all]
 }
 
+/// The files shown by `ichor help kernels`. The kernel tests run these same examples.
+fn kernel_example(engine: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<(str, str)> = []
+    for name in ["kernels/moths.rs", "kinds/lamp.ts", "tests/scatter.ts"] {
+        files.push((name.clone(), read(std.path.join(engine, "script/kernels/example/$name"))?))
+    }
+    files
+}
+
 /// What the engine has to say about a word, as JSON.
 pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
     let j = std.json.Writer.new()
@@ -107,7 +116,7 @@ pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.scri
     j.key("kernels")
     j.begin_object()
     j.field_str("ichor.rs", read(std.path.join(folders.engine, "script/kernels/ichor.rs"))?)
-    for x in ["kernels/moths.rs", "kinds/lamp.ts", "tests/scatter.ts"] { j.field_str(x, read(std.path.join(folders.engine, "games/moths/$x"))?) }
+    for file in kernel_example(folders.engine)? { j.field_str(file.0, file.1) }
     j.end_object()
     j.end_object()
     ask_with_assets(folders, library, "engine_help", j.finish())?

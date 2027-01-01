@@ -1,1 +1,0 @@
-../../still/assets/varsity_jacket.ts

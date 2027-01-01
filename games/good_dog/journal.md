@@ -1,1 +1,0 @@
-- A dog that follows, sits, fetches a stick and barks at a stranger
