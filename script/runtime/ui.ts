@@ -4,7 +4,7 @@
  *
  * Boxes are in pixels of a screen that is 1080 high, so a screen looks the same at all sizes of one shape.
  */
-import type { Moves } from "./moving.js"
+import { Moves, nativeUI, isFrames, easings } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -48,7 +48,7 @@ export interface Means {
   readonly moves?: Moves
 }
 /** What a layout knows beside that. */
-interface Now extends Means { readonly focus: string | null; readonly caret: number | null; /** Whether what is made here is gone already and only fades. */ readonly dead?: boolean }
+interface Now extends Means { readonly hover?: string | null | undefined; readonly focus: string | null; readonly caret: number | null; /** Whether what is made here is gone already and only fades. */ readonly dead?: boolean }
 type Point = readonly [x: number, y: number, z: number]
 export type Target = readonly [kind: number, a: number, b: number, c: number]
 /** A screen that shows, with what its `view` returned. */
@@ -58,7 +58,7 @@ export type Held = {
   /** The button or another control that has the focus. */
   readonly focus: string | null
   readonly scroll: { readonly [path: string]: number }
-  /** What the mouse is on that has a `tip`. */
+  /** What the mouse is on that has a `tip` or `whileHover`. */
   readonly hover?: string | null
   /** The slider or the slot that the mouse holds since it went down. */
   readonly grab?: string | null
@@ -82,7 +82,8 @@ const TAKES: Readonly<Record<Tag, readonly string[]>> = {
   slider: ["value", "set", "from", "to", "step"], switch: ["on", "set"], choice: ["value", "of", "set", "say"], tabs: ["value", "of", "set", "say"],
   input: ["value", "set", "most", "hint"], grid: ["columns", "children"], slot: ["id", "drop", "press", "children", "focused"],
 }
-const SHARED = ["style", "key", "name", "tip"]
+const ANIMATIONS = ["initial", "animate", "exit", "whileFocus", "whileHover", "whileTap"]
+const SHARED = ["style", "key", "name", "tip", "variants", "transition", ...ANIMATIONS]
 /** What can have the focus. */
 const CONTROLS: readonly string[] = ["button", "slider", "switch", "choice", "input", "slot"]
 const EXAMPLES: Readonly<Record<Tag, string>> = {
@@ -95,9 +96,12 @@ const EXAMPLES: Readonly<Record<Tag, string>> = {
   slot: `<slot id="bag.0" drop={from => { move(from, "bag.0") }}>{item && <image src="key.png" />}</slot>`,
 }
 
-type Rule = readonly string[] | "family" | "length" | "number" | "share" | "size" | "place" | "inside" | "around" | "color" | "style"
+type Rule = readonly string[] | "family" | "length" | "number" | "share" | "size" | "place" | "inside" | "around" | "color" | "style" | "polygon" | "gradient" | "characters" | "shadow" | "shader" | "image"
 const ALIGNS = ["stretch", "flex-start", "center", "flex-end"]
 const STYLE: Readonly<Record<keyof JSX.Style, Rule>> = {
+  x: "number", y: "number", scale: "number", scaleX: "number", scaleY: "number", rotate: "number", skewX: "number", skewY: "number", originX: "number", originY: "number",
+  clipPath: "polygon", maskImage: "image", gradient: "gradient", textStrokeWidth: "length", textStrokeColor: "color", textShadow: "shadow", characters: "characters", characterProgress: "share",
+  mixBlendMode: ["normal", "plus-lighter", "multiply", "screen"], blur: "length", halftone: "length", distortion: "number", shaderPhase: "number", shader: "shader",
   display: ["flex", "none"], flexDirection: ["row", "column"], flexWrap: ["nowrap", "wrap"],
   justifyContent: ["flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly"], alignItems: ALIGNS, alignSelf: ALIGNS,
   flex: "length", flexGrow: "length", flexShrink: "length", gap: "length", position: ["relative", "absolute"],
@@ -113,6 +117,12 @@ const percent = (v: unknown): boolean => typeof v === "string" && /^-?\d+(\.\d+)
 /** What a style has to be, when `v` is not that. */
 function wrong(rule: Rule, v: unknown): string | null {
   switch (rule) {
+    case "polygon": return polygon(v) ? null : "a polygon of 3 to 128 [x, y] points"
+    case "image": return typeof v === "string" ? null : "a PNG file"
+    case "gradient": return Array.isArray(v) && (v.length === 2 || v.length === 3 && finite(v[2])) && useColor(v[0]) && useColor(v[1]) ? null : "[fromColor, toColor, degrees?]"
+    case "characters": return record(v) && Object.values(v).every(finite) && ["opacity", "stagger"].every(k => !(k in v) || !wrong("share", v[k])) ? null : "a character pose with numeric values and stagger from 0 to 1"
+    case "shadow": return record(v) && finite(v["x"]) && finite(v["y"]) && useColor(v["color"]) ? null : "{ x, y, color }"
+    case "shader": return Array.isArray(v) && v.length <= 16 && v.every(a => Array.isArray(a) && a.length === 4 && ops.includes(a[0]) && regs.includes(a[1]) && register(a[2]) && register(a[3])) ? null : "up to 16 UIShader instructions"
     case "length": return finite(v) && v >= 0 ? null : "a number that is not below 0"
     case "number": return finite(v) ? null : "a number"
     case "share": return finite(v) && v >= 0 && v <= 1 ? null : "a number from 0 to 1"
@@ -130,11 +140,53 @@ function wrong(rule: Rule, v: unknown): string | null {
   }
 }
 
+const polygon = (v: unknown): boolean => Array.isArray(v) && v.length >= 3 && v.length <= 128 && v.every(p => Array.isArray(p) && p.length === 2 && p.every(finite))
+const ops = ["add", "sub", "mul", "min", "max", "sin", "step", "fract"]
+const regs = ["r", "g", "b", "a", "u", "v", "phase", "temp"]
+const register = (v: unknown): boolean => finite(v) || regs.includes(String(v))
+const useColor = (v: unknown): boolean => !wrong("color", v)
+const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
+const time = (v: unknown): boolean => finite(v) && v >= 0
+const delay = (v: unknown): boolean => finite(v) || record(v) && time(v["step"]) && finite(v["startDelay"]) && (finite(v["from"]) || ["first","last","center"].includes(String(v["from"])))
+function checkTime(v: unknown): void {
+  if (!record(v)) throw new Refusal("transition needs an object, such as { duration: 0.2 }")
+  for (const [k, x] of Object.entries(v)) {
+    if (x === undefined) continue
+    if (k === "default" || Object.hasOwn(STYLE, k) && k !== "transition") { checkTime(x); continue }
+    if (k === "ease" ? typeof x === "string" && easings.includes(x) && x !== "custom" || Array.isArray(x) && x.length === 4 && x.every(finite) && !wrong("share", x[0]) && !wrong("share", x[2])
+      : k === "type" ? x === "spring" || x === "tween"
+      : k === "delay" || k === "delayChildren" ? delay(x)
+      : k === "repeat" ? x === Infinity || time(x) && Number.isInteger(x)
+      : k === "repeatType" ? x === "loop" || x === "reverse" || x === "mirror"
+      : k === "times" ? Array.isArray(x) && x[0] === 0 && x.at(-1) === 1 && x.every((n, i) => finite(n) && (!i || n > x[i-1]))
+      : k === "velocity" ? finite(x)
+      : k === "stiffness" || k === "mass" ? finite(x) && x > 0
+      : ["duration", "staggerChildren", "repeatDelay", "damping"].includes(k) && time(x)) continue
+    throw new Refusal(`invalid transition.${k}: ${JSON.stringify(x)}`, { example: 'transition={{ type: "spring", stiffness: 240, damping: 20 }}' })
+  }
+}
+function checkTarget(tag: Tag, v: unknown): void {
+  if (!record(v)) throw new Refusal(`<${tag}> needs an animation target`)
+  for (const [k, x] of Object.entries(v)) {
+    if (k === "transition") { checkTime(x); continue }
+    if (isFrames(k, x)) {
+      if (x.length < 2 || x.slice(1).includes(null)) throw new Refusal(`${k} needs at least two keyframes, only the first may be null`)
+      for (const f of x) if (f !== null) check_style(tag, { [k]: f })
+    } else check_style(tag, { [k]: x })
+  }
+}
+
 function check(tag: Tag, props: Props): void {
   for (const name in props) {
     if (!SHARED.includes(name) && !TAKES[tag].includes(name)) throw new Refusal(`<${tag}> does not take "${name}"`, { valid: [...TAKES[tag], ...SHARED], example: EXAMPLES[tag] })
   }
   check_style(tag, props.style)
+  if (props["transition"] !== undefined) checkTime(props["transition"])
+  if (props["variants"]) for (const v of Object.values(props["variants"])) checkTarget(tag, v)
+  for (const k of ANIMATIONS) {
+    const v = props[k]
+    if (v !== undefined && typeof v !== "string" && !(v === false && k === "initial")) checkTarget(tag, v)
+  }
   if (props["focused"] !== undefined) check_style(tag, props["focused"] as JSX.Style)
   if (tag === "button" && typeof props["press"] !== "function") throw new Refusal("a <button> needs `press`, a function that runs when it is pressed", { example: EXAMPLES.button })
   if (tag in NEEDS) for (const [name, is, what] of NEEDS[tag]!) if (!is(props[name])) throw new Refusal(`a <${tag}> needs \`${name}\`, ${what}, and got ${typeof props[name] === "function" ? "a function" : JSON.stringify(props[name]) ?? "none"}`, { example: EXAMPLES[tag] })
@@ -238,6 +290,10 @@ export function jsx(tag: unknown, props: unknown, key?: string): JSX.Element {
   return made
 }
 export const jsxs = jsx
+export const motion = Object.fromEntries(Object.keys(TAKES).map(tag => [tag, (props: Props) => jsx(tag, props)]))
+export function stagger(step: number, options: Partial<JSX.Stagger> = {}): JSX.Stagger {
+  return { step, from: options.from ?? "first", startDelay: options.startDelay ?? 0 }
+}
 
 const box = (style: JSX.Style, ...children: JSX.Child[]): JSX.Element => jsx("box", { style, children })
 /** The children of an element one by one, without those that show nothing. */
@@ -262,7 +318,8 @@ function tabs_of(p: Props): Props {
     press: () => { set(v) }, name: String(v), style: { position: "relative", padding: [8, 0], borderRadius: 0, opacity: v === p["value"] ? 1 : 0.6 },
     children: [jsx("text", { children: said(p, v) }), box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, backgroundColor: v === p["value"] ? color : "#00000000" })],
   }, String(v)))
-  return { style: { flexDirection: "row", gap: 28, ...p.style }, ...(p.name === undefined ? {} : { name: p.name }), children: all }
+  const { value: _, of: __, say: ___, set: ____, ...rest } = p
+  return { ...rest, style: { flexDirection: "row", gap: 28, ...p.style }, children: all }
 }
 
 /** What someone can do with something that has the focus. */
@@ -378,6 +435,7 @@ export interface Box {
   readonly tells: boolean
   /** Whether the keys begin at it. */
   readonly first: boolean
+  readonly responds: boolean
   /** A line that shows while the mouse or the focus is on it. */
   readonly tip: string | null
   /** Whether it is gone already and only fades. */
@@ -389,6 +447,8 @@ export interface Box {
   readonly whole: { readonly width: number; readonly height: number }
   readonly tint: string | null
   /** Which one of the pictures, and its size. */
+  matrix?: number[]
+  readonly mask: number
   readonly picture: number
   readonly natural: readonly [width: number, height: number]
   readonly letters: Letters | null
@@ -437,10 +497,10 @@ function look_of(s: JSX.Style, l: Look): Look {
 }
 
 function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look: Look, means: Now, letters: Letters | null, given: JSX.Style = props.style ?? {}): Box {
-  const has_focus = means.focus === path && !means.dead
-  let style: JSX.Style = tag in USUAL ? { ...USUAL[tag], ...(tag === "switch" && props["on"] === true ? { backgroundColor: given.color ?? look.color } : {}), ...given } : given
-  if (has_focus && props["focused"]) style = { ...style, ...(props["focused"] as JSX.Style) }
+  const style: JSX.Style = tag in USUAL ? { ...USUAL[tag], ...(tag === "switch" && props["on"] === true ? { backgroundColor: given.color ?? look.color } : {}), ...given } : given
   const p = four(style.padding), b = style.borderWidth ?? 0
+  const mask = style.maskImage ? means.pictures.findIndex(x => x.name === style.maskImage) : -1
+  if (style.maskImage && mask < 0) throw unknown("maskImage", style.maskImage, means.pictures.map(x => x.name))
   let picture = -1
   if (tag === "image") {
     const src = String(props["src"])
@@ -453,9 +513,10 @@ function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look:
   }
   return {
     tag, path, name: props.name ?? (tag === "slot" ? String(props["id"]) : null), style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
-    control: means.dead ? null : control_of(tag, props), tells: props["focused"] !== undefined, first: props["first"] === true, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
+    responds: !means.dead && props["whileHover"] !== undefined,
+    control: means.dead ? null : control_of(tag, props), tells: props["focused"] !== undefined || props["whileFocus"] !== undefined, first: props["first"] === true, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
     value: tag === "bar" ? Math.max(0, Math.min(1, Number(props["value"] ?? 0))) : 0, cut: (props["cut"] as Four | undefined) ?? null, whole: picture >= 0 ? means.pictures[picture]! : { width: 0, height: 0 }, tint: (props["tint"] as string | undefined) ?? null,
-    picture, natural: picture >= 0 ? props["cut"] ? [(props["cut"] as Four)[2], (props["cut"] as Four)[3]] : [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : tag === "arrow" ? ARROW : NOTHING,
+    picture, mask, natural: picture >= 0 ? props["cut"] ? [(props["cut"] as Four)[2], (props["cut"] as Four)[3]] : [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : tag === "arrow" ? ARROW : NOTHING,
     letters, mark: tag === "mark" ? mark_of(props, means, path) : null, x: 0, y: 0, width: 0, height: 0, sure: false, lines: [], long: 0, scrolled: 0, range: null, tall: new Map(),
   }
 }
@@ -495,6 +556,7 @@ function runs_of(c: JSX.Child, look: Look, into: Run[]): Run[] {
 function fill(parent: Box, children: JSX.Child, means: Now): void {
   const taken = new Set<string>()
   let count = 0
+  const total = Array.isArray(children) && means.moves ? listed(children).length : 1
   let words: Run[] = [], words_at = ""
   const end_words = (): void => {
     if (words.some(r => r.text.trim() !== "")) parent.children.push(new_box("text", words_at, parent, {}, parent.look, means, letters_of(words, parent.look, means.fonts)))
@@ -520,8 +582,11 @@ function fill(parent: Box, children: JSX.Child, means: Now): void {
     }
   }
   const style_now = (path: string, c: Made): JSX.Style => {
-    const s = c.tag === "bar" && c.props.style?.transition !== undefined ? { ...c.props.style, $value: c.props["value"] } as JSX.Style : c.props.style ?? {}
-    return means.moves && !means.dead ? means.moves.style(path, parent.path, count++, c, s) : s
+    const s = c.tag === "bar" && (c.props.style?.transition !== undefined || c.props["transition"] !== undefined) ? { ...c.props.style, $value: c.props["value"] } as JSX.Style : c.props.style ?? {}
+    const focus = means.focus === path && !means.dead
+    if (means.dead) return means.moves?.freeze(path) ?? s
+    if (means.moves) return means.moves.style(path, parent.path, count++, total, c, s, c.props as JSX.MotionProps, focus, means.hover === path)
+    return focus && c.props["focused"] ? { ...s, ...c.props["focused"] as JSX.Style } : s
   }
   const grow = (path: string, { tag: of_what, props }: Made, style: JSX.Style, how = means, at = parent.children.length): void => {
     const tag = of_what as Tag, value = (style as Props)["$value"], given = value === undefined ? props : { ...props, value }
@@ -940,7 +1005,7 @@ function lay_mark(c: Box, held: Held, means: Means): void {
 
 /** Gives all that shows a place on a picture of this size. What is held of things that are gone is gone too. */
 export function lay(views: readonly View[], width: number, height: number, means: Means, held: Held = UNTOUCHED): Laid {
-  const scale = height / 1080 * (means.size ?? 1), now: Now = { ...means, focus: held.focus, caret: held.caret ?? null }
+  const scale = height / 1080 * (means.size ?? 1), now: Now = { ...means, focus: held.focus, hover: held.hover, caret: held.caret ?? null }
   means.moves?.begin()
   const lay_root = (name: string, made: JSX.Element): Box => {
     const root = new_box("box", name, null, { name }, LOOK, now, null)
@@ -954,7 +1019,7 @@ export function lay(views: readonly View[], width: number, height: number, means
   const scroll: Record<string, number> = {}, there = new Map<string, Box>()
   for (const root of screens) each(root, b => {
     if (b.scrolled > 0) scroll[b.path] = b.scrolled
-    if (b.control || b.tip !== null) there.set(b.path, b)
+    if (b.control || b.tip !== null || b.responds) there.set(b.path, b)
   })
   const kept = (path: string | null | undefined): Box | undefined => typeof path === "string" ? there.get(path) : undefined
   const focus = kept(held.focus), hover = kept(held.hover), about = hover ?? focus
@@ -964,6 +1029,7 @@ export function lay(views: readonly View[], width: number, height: number, means
   if (kept(held.grab)?.control) next.grab = held.grab!
   if (kept(held.lifted)?.control) next.lifted = held.lifted!
   if (focus?.control?.is === "input" && typeof held.caret === "number") next.caret = Math.min(held.caret, [...focus.control.value].length)
+  geometry(screens)
   return { width, height, scale, screens, held: next }
 }
 
@@ -1022,6 +1088,47 @@ function shown(b: Box, a: Area, ever = false): Area {
 // ---------------------------------------------------------------------------------------------------------------------
 // Painting
 
+/** Layout stays in local coordinates. Blood composes the transformed branches in parent order in one call. */
+export function geometry(screens: readonly Box[], moves?: Moves): void {
+  const data: number[] = [], boxes: Box[] = []
+  const visit = (b: Box, parent: number): void => {
+    const s = b.style
+    // Controls and implicit relative positions can have a copy of the bound style.
+    if (moves && (b.tag in USUAL || s.position === "relative")) {
+      const current = moves.current(b.path)
+      if (current && current !== s) Object.assign(s, current)
+    }
+    if (b.mark) parent = 0
+    if (parent || s.x !== undefined || s.y !== undefined || s.scale !== undefined || s.scaleX !== undefined || s.scaleY !== undefined || s.rotate !== undefined || s.skewX !== undefined || s.skewY !== undefined) {
+      data.push(parent, b.x, b.y, b.width, b.height, s.x ?? 0, s.y ?? 0, (s.scale ?? 1) * (s.scaleX ?? 1), (s.scale ?? 1) * (s.scaleY ?? 1), s.rotate ?? 0, s.skewX ?? 0, s.skewY ?? 0, s.originX ?? 0.5, s.originY ?? 0.5)
+      parent = boxes.push(b)
+    }
+    for (const c of b.children) visit(c, parent)
+  }
+  for (const b of screens) visit(b, 0)
+  if (!boxes.length) return
+  const out = nativeUI("ui:geometry", "", data)
+  boxes.forEach((b, i) => { b.matrix = out.slice(i * 16, i * 16 + 16) })
+}
+const visual = (b: Box): Area => b.matrix ? [b.matrix[12]!, b.matrix[13]!, b.matrix[14]!, b.matrix[15]!] : area_of(b)
+function local(b: Box, x: number, y: number): [number, number] {
+  const m = b.matrix
+  return m ? [m[6]! * x + m[8]! * y + m[10]!, m[7]! * x + m[9]! * y + m[11]!] : [x, y]
+}
+function hit(b: Box, x: number, y: number): boolean {
+  for (let p: Box | null = b; p; p = p.parent) {
+    if (p !== b && p.parent && p.tag !== "list" && p.tag !== "input" && !p.style.clipPath) continue
+    const [u, v] = local(p, x, y)
+    if (p === b || !p.parent || p.tag === "list" || p.tag === "input") {
+      const a = p === b ? area_of(p) : window_of(p)
+      if (u < a[0] || u >= a[2] || v < a[1] || v >= a[3]) return false
+    }
+    if (p.style.clipPath && !nativeUI("ui:contains", "", [(u - p.x) / p.width, (v - p.y) / p.height, ...p.style.clipPath.flat()])[0]) return false
+  }
+  return true
+}
+export function meets(laid: Laid, at: readonly [number, number]): boolean { return under(laid, at).some(b => b.control !== null) }
+
 /**
  * What `paint` returns, for `host.paint`: the width and the height of the picture, then one record after the other, from back
  * to front. Lengths are pixels of the picture from its top left. A color is the number 0xRRGGBBAA. Each record begins with
@@ -1041,6 +1148,10 @@ function shown(b: Box, a: Area, ever = false): Area {
  *              `Stage.lay_marks` in pkg/game/marks.blood puts these records where the mark is in each picture. The marks of a
  *              screen are behind the rest of it.
  *   9 tinted   the numbers of a picture, and a color that all of its pixels are multiplied with
+ *  10 effect   length including tag, absolute transform, brush, glyph pose, polygon and pixel program
+ *  11 restore  end of the last effect
+ *  12 blend    group followed by its blend mode
+ *  13,14       push a local rectangular clip and pop it
  */
 const BOX = 1, TEXT = 2, PICTURE = 3, CLIP = 4, GROUP = 5, END = 6, ARROW_RECORD = 7, MARK_RECORD = 8, TINTED = 9
 export const MARK_NUMBERS = 10
@@ -1066,17 +1177,35 @@ const rgba = (color: string, opacity = 1): number => {
   return parseInt(all.slice(0, 6), 16) * 256 + Math.round((all.length === 8 ? parseInt(all.slice(6), 16) : 255) * opacity)
 }
 
+/** A scoped transform and brush. The variable pieces are read by read_effect in pkg/interface. */
+function effect(out: number[], b: Box, scale: number, ring = false): boolean {
+  const s = ring ? {} : b.style
+  const g = s.gradient, shadow = s.textShadow, poly = s.clipPath ?? [], shader = s.shader ?? [], c = s.characters
+  const m = b.matrix
+  if (!m && !g && !shadow && !poly.length && !shader.length && !c && !s.textStrokeWidth && !s.blur && !s.distortion && !s.halftone && !s.maskImage) return false
+  const start = out.length
+  out.push(10, 0, m?.[0] ?? 1, m?.[1] ?? 0, m?.[2] ?? 0, m?.[3] ?? 1, (m?.[4] ?? 0) * scale, (m?.[5] ?? 0) * scale,
+    b.x * scale, b.y * scale, b.width * scale, b.height * scale, poly.length, ring ? 0 : b.mask + 1, (s.blur ?? 0) * scale, (s.halftone ?? 0) * scale,
+    (s.distortion ?? 0) * scale, s.shaderPhase ?? 0, g ? rgba(g[0]) : 0, g ? rgba(g[1]) : 0, g?.[2] ?? 0,
+    (s.textStrokeWidth ?? 0) * scale, rgba(s.textStrokeColor ?? "#000"), shadow ? rgba(shadow.color) : 0, (shadow?.x ?? 0) * scale, (shadow?.y ?? 0) * scale, shader.length,
+    c ? s.characterProgress ?? 1 : 1, c?.stagger ?? 0.6, (c?.x ?? 0) * scale, (c?.y ?? 0) * scale, c?.rotate ?? 0, c?.scale ?? 1, c?.opacity ?? 0, c && b.letters ? b.letters.codes.filter(x => x !== SPACE).length : 0)
+  for (const p of poly) out.push(p[0], p[1])
+  for (const [op, dest, a, z] of shader) out.push(ops.indexOf(op), regs.indexOf(dest), typeof a === "number" ? 8 : regs.indexOf(a), typeof a === "number" ? a : 0, typeof z === "number" ? 8 : regs.indexOf(z), typeof z === "number" ? z : 0)
+  out[start + 1] = out.length - start
+  return true
+}
+
 export function paint(laid: Laid, pointer: readonly [x: number, y: number] | null = null): number[] {
   const { scale } = laid, out: number[] = [laid.width, laid.height], all: Area = [0, 0, laid.width, laid.height]
   const at = (v: number): number => Math.round(v * scale)
   const thick = (v: number): number => v > 0 ? Math.max(1, Math.round(v * scale)) : 0
-  let clip = all, round = 0, groups = 0
+  let clip = all, round = 0, groups = 0, effects = 0
   const lifted = laid.held.lifted == null ? undefined : laid.screens.flatMap(boxes_of).find(b => b.path === laid.held.lifted)
   // How far all since the last group reaches.
   let far: Area = [Infinity, Infinity, -Infinity, -Infinity]
 
   const reaches = (a: Area): boolean => {
-    const seen = both(a, clip)
+    const seen: Area = effects ? (clip === EVERYWHERE ? [-100000, -100000, 100000, 100000] : all) : both(a, clip)
     if (wide(seen) <= 0 || high(seen) <= 0) return false
     far = [Math.min(far[0], seen[0]), Math.min(far[1], seen[1]), Math.max(far[2], seen[2]), Math.max(far[3], seen[3])]
     return true
@@ -1114,15 +1243,20 @@ export function paint(laid: Laid, pointer: readonly [x: number, y: number] | nul
     const s = b.style, own = (s.opacity ?? 1) * (b.path === laid.held.lifted && b !== lifted ? 0.35 : 1)
     if (own === 0) return
     // One thing alone needs no group.
-    const apart = own < 1 && (b.children.length > 0 || b.tag === "bar" || (b.tag === "text" || b.tag === "arrow" || b.tag === "image") && (s.backgroundColor !== undefined || s.borderWidth !== undefined))
+    const blend = ["normal", "plus-lighter", "multiply", "screen"].indexOf(s.mixBlendMode ?? "normal")
+    const apart = blend > 0 || own < 1 && (b.children.length > 0 || b.tag === "bar" || (b.tag === "text" || b.tag === "arrow" || b.tag === "image") && (s.backgroundColor !== undefined || s.borderWidth !== undefined))
     const opacity = apart ? 1 : own * outside, begin = out.length, before = far
     if (apart) {
       if (++groups > GROUPS) throw new Refusal(`more than ${GROUPS} boxes with an opacity are in each other, at ${told(b)}`)
-      out.push(GROUP, 0, 0, 0, 0, own)
+      out.push(blend ? 12 : GROUP, 0, 0, 0, 0, own)
+      if (blend) out.push(blend)
       far = [Infinity, Infinity, -Infinity, -Infinity]
     }
+    const scoped = effect(out, b, scale)
+    if (scoped) effects++
     const a: Area = [at(b.x), at(b.y), at(b.x + b.width), at(b.y + b.height)], edge = thick(s.borderWidth ?? 0), radius = (s.borderRadius ?? 0) * scale
-    if (s.backgroundColor !== undefined || edge) box(a, radius, edge, s.backgroundColor === undefined ? 0 : rgba(s.backgroundColor, opacity), rgba(s.borderColor ?? b.look.color, opacity))
+    const background = s.backgroundColor ?? (s.gradient && !b.letters ? "#fff" : undefined)
+    if (background !== undefined || edge) box(a, radius, edge, background === undefined ? 0 : rgba(background, opacity), rgba(s.borderColor ?? b.look.color, opacity))
     if (b.letters) text(b, b.letters, opacity)
     else if (b.tag === "arrow") {
       const w = b.width - b.pad[1] - b.pad[3], h = b.height - b.pad[0] - b.pad[2], x = (b.x + b.pad[3] + w / 2) * scale, y = (b.y + b.pad[0] + h / 2) * scale, size = Math.min(w, h) * scale
@@ -1140,33 +1274,37 @@ export function paint(laid: Laid, pointer: readonly [x: number, y: number] | nul
           else {
             const [left, top, w, h] = b.cut, x = wide(inside) / w, y = high(inside) / h, { width, height } = b.whole, old = clip, old_round = round
             const seen = both(clip, inside)
-            set_clip(seen, seen.every((v, i) => v === inside[i]) ? round_in : 0)
+            if (effects) out.push(13, inside[0], inside[1], wide(inside), high(inside), round_in)
+            else set_clip(seen, seen.every((v, i) => v === inside[i]) ? round_in : 0)
             picture([inside[0] - left * x, inside[1] - top * y, inside[0] + (width - left) * x, inside[1] + (height - top) * y], 0)
-            set_clip(old, old_round)
+            effects ? out.push(14) : set_clip(old, old_round)
           }
         }
       }
       else if (b.value > 0) {
         const old = clip, old_round = round, filled: Area = [inside[0], inside[1], inside[0] + wide(inside) * b.value, inside[3]]
         const cuts = b.value < 1 && inner > 0
-        if (cuts) set_clip(both(clip, filled), 0)
+        if (cuts && effects) out.push(13, filled[0], filled[1], wide(filled), high(filled), 0)
+        else if (cuts) set_clip(both(clip, filled), 0)
         box(cuts ? inside : filled, inner, 0, rgba(b.look.color, opacity), 0)
-        if (cuts) set_clip(old, old_round)
+        if (cuts) effects ? out.push(14) : set_clip(old, old_round)
       }
     } else {
       const old = clip, old_round = round
       const cuts = b.tag === "list" || b.tag === "input"
       if (cuts) {
         const w: Area = [a[0] + edge, a[1] + edge, a[2] - edge, a[3] - edge], seen = both(clip, w)
-        set_clip(seen, seen.every((v, i) => v === w[i]) ? Math.max(0, radius - edge) : 0)
+        if (effects) out.push(13, w[0], w[1], wide(w), high(w), Math.max(0, radius - edge))
+        else set_clip(seen, seen.every((v, i) => v === w[i]) ? Math.max(0, radius - edge) : 0)
       }
       for (const c of b.children) if (!c.mark) draw(c, opacity)
       if (scrolls(b)) {
-        const track = high(clip) - 2 * TRACK, size = Math.max(TRACK * 4, track * b.height / b.long), y = b.y + TRACK + (b.height - 2 * TRACK - size / scale) * b.scrolled / (b.long - b.height)
+        const track = (effects ? high(a) - 2 * edge : high(clip)) - 2 * TRACK, size = Math.max(TRACK * 4, track * b.height / b.long), y = b.y + TRACK + (b.height - 2 * TRACK - size / scale) * b.scrolled / (b.long - b.height)
         box([a[2] - edge - at(TRACK * 2), at(y), a[2] - edge - at(TRACK), at(y) + Math.round(size)], TRACK * scale / 2, 0, rgba(b.look.color, 0.5 * opacity), 0)
       }
-      if (cuts) set_clip(old, old_round)
+      if (cuts) effects ? out.push(14) : set_clip(old, old_round)
     }
+    if (scoped) { out.push(11); effects-- }
     if (apart) {
       groups--
       if (out.length === begin + 6 || far[0] === Infinity) { out.length = begin; far = before; return }
@@ -1192,10 +1330,12 @@ export function paint(laid: Laid, pointer: readonly [x: number, y: number] | nul
       const seen = shown(b, area_of(b)), ring = thick(RING), a: Area = [at(b.x) - ring * 2, at(b.y) - ring * 2, at(b.x + b.width) + ring * 2, at(b.y + b.height) + ring * 2]
       if (!is_there(seen)) return
       const radius = (b.style.borderRadius ?? 0) * scale + ring * 2
-      set_clip([at(seen[0]) - ring * 3, at(seen[1]) - ring * 3, at(seen[2]) + ring * 3, at(seen[3]) + ring * 3], 0)
+      if (b.matrix) { effect(out, b, scale, true); effects++ }
+      else set_clip([at(seen[0]) - ring * 3, at(seen[1]) - ring * 3, at(seen[2]) + ring * 3, at(seen[3]) + ring * 3], 0)
       box([a[0] - 1, a[1] - 1, a[2] + 1, a[3] + 1], radius + 1, ring + 2, 0, 0x000000a0)
       box(a, radius, ring, 0, 0xffffffff)
-      set_clip(all, 0)
+      if (b.matrix) { out.push(11); effects-- }
+      else set_clip(all, 0)
     })
   }
   if (lifted) {
@@ -1225,7 +1365,7 @@ export type Act =
 
 const boxes_of = (root: Box): Box[] => { const out: Box[] = []; each(root, b => { out.push(b) }); return out }
 /** Whether something in it hides what is behind. */
-const covers = (b: Box): boolean => b.tag === "image" || b.style.backgroundColor !== undefined && rgba(b.style.backgroundColor) % 256 > 0
+const covers = (b: Box): boolean => b.tag === "image" || b.style.gradient !== undefined && b.tag === "box" || b.style.backgroundColor !== undefined && rgba(b.style.backgroundColor) % 256 > 0
 
 /** The boxes that show at a point of the picture, from front to back. */
 function under(laid: Laid, at: readonly [number, number]): Box[] {
@@ -1233,8 +1373,7 @@ function under(laid: Laid, at: readonly [number, number]): Box[] {
   let cover: Box | null = null
   for (const root of [...laid.screens].reverse()) for (const b of boxes_of(root).reverse()) {
     if (mark_around(b)) continue
-    const a = shown(b, area_of(b))
-    if (x < a[0] || x >= a[2] || y < a[1] || y >= a[3]) continue
+    if (!hit(b, x, y)) continue
     // Behind something that hides the rest there is only what it is in.
     if (cover && !is_in(cover, b)) continue
     out.push(b)
@@ -1255,7 +1394,7 @@ export function buttons(laid: Laid): readonly Box[] {
 
 /** Where a button is for those that are not in the same list: in the part of its list that shows. */
 function place_of(b: Box, other: Box): Area {
-  let a = area_of(b)
+  let a = visual(b)
   for (let p = b.parent; p; p = p.parent) {
     if (!scrolls(p)) continue
     if (is_in(other, p)) break
@@ -1289,8 +1428,9 @@ function step(all: readonly Box[], from: Box | undefined, way: "up" | "down" | "
     const a = [...place_of(from, b)], c = [...place_of(b, from)], i = down ? 1 : 0, o = 1 - i
     if (down) {
       const wide = row_of(all, b)
-      a[0] = own.x; a[2] = own.x + own.width
-      c[0] = wide.x; c[2] = wide.x + wide.width
+      const origin = visual(own), destination = visual(wide)
+      a[0] = origin[0]; a[2] = origin[2]
+      c[0] = destination[0]; c[2] = destination[2]
     }
     const ahead = ((c[i]! + c[i + 2]!) - (a[i]! + a[i + 2]!)) / 2 * sign
     if (b === from || ahead <= 0.5) continue
@@ -1384,7 +1524,7 @@ export function press(laid: Laid, act: Act): Pressed {
     const next = step(all, now, act.go)
     return none(next ? { ...moved, ...focused(held, next) } : held)
   }
-  const at = "point" in act ? act.point : "click" in act ? act.click : act.let_go, x = at[0] / laid.scale
+  const at = "point" in act ? act.point : "click" in act ? act.click : act.let_go, xAt = (box: Box): number => local(box, at[0] / laid.scale, at[1] / laid.scale)[0]
   const there = under(laid, at), b = there.find(b => b.control), k = b?.control
   const grabbed = held.grab == null ? undefined : all.find(b => b.path === held.grab)
   if ("let_go" in act) {
@@ -1393,8 +1533,8 @@ export function press(laid: Laid, act: Act): Pressed {
     return held.grab == null ? none() : none(free)
   }
   if ("point" in act) {
-    if (grabbed?.control?.is === "slider") { const s = grabbed.control, v = slid(grabbed, s, x); return v === s.value ? none() : does(grabbed, () => s.set(v)) }
-    const tip = there.find(b => b.tip !== null)?.path, { hover: ___, ...rest } = held
+    if (grabbed?.control?.is === "slider") { const s = grabbed.control, v = slid(grabbed, s, xAt(grabbed)); return v === s.value ? none() : does(grabbed, () => s.set(v)) }
+    const tip = there.find(b => b.tip !== null || b.responds)?.path, { hover: ___, ...rest } = held
     const next: Held = { ...rest, ...(tip === undefined ? {} : { hover: tip }), ...(b && held.focus !== b.path && now?.control?.is !== "input" ? { focus: b.path } : {}), ...(grabbed?.control?.is === "slot" && grabbed.control.holds && b !== grabbed ? { lifted: grabbed.path } : {}) }
     return none(JSON.stringify(next) === JSON.stringify(held) ? held : next)
   }
@@ -1403,8 +1543,8 @@ export function press(laid: Laid, act: Act): Pressed {
   switch (k.is) {
     case "button": return does(b, k.press, h, b)
     case "switch": return does(b, () => k.set(!k.on), h)
-    case "slider": return does(b, () => k.set(slid(b, k, x)), { ...h, grab: b.path })
-    case "choice": { const at = k.of.indexOf(k.value) + (x < b.x + b.width / 3 ? -1 : 1); return at in k.of ? does(b, () => k.set(k.of[at]), h) : none(h) }
+    case "slider": return does(b, () => k.set(slid(b, k, xAt(b))), { ...h, grab: b.path })
+    case "choice": { const at = k.of.indexOf(k.value) + (xAt(b) < b.x + b.width / 3 ? -1 : 1); return at in k.of ? does(b, () => k.set(k.of[at]), h) : none(h) }
     case "slot": return none({ ...h, grab: b.path })
     case "input": return none({ ...h, caret: null })
   }
@@ -1527,7 +1667,7 @@ function contrast(a: Light, b: Light): number {
 
 /** What is wrong with these screens on pictures of these sizes. */
 export function problems(views: readonly View[], means: Means, held: Held = UNTOUCHED, sizes = SIZES): Problem[] {
-  const found = new Map<string, Problem & { at: string[] }>(), { moves: _, ...still } = means
+  const found = new Map<string, Problem & { at: string[] }>(), still = { ...means, moves: new Moves(true) }
   for (const [width, height] of sizes) {
     const size = `${width}x${height}`
     wrongs(lay(views, width, height, still, held), (what, b, why, change, faint = false) => {

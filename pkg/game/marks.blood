@@ -168,10 +168,12 @@ pub struct Sheet {
 /// How many numbers a record has, the first one included.
 priv fn long(list: [f64], at: u64) -> u64 {
     match list[at].to_u64() {
-        1 => 9
+        1 | 9 => 9
         2 => if at + 5 < list.len() { 6 + 2 * list[at + 5].to_u64() } else { 6 }
         3 => 8
-        4 | 5 | 7 => 6
+        4 | 5 | 7 | 13 => 6
+        10 => if at + 1 < list.len() { std.num.max(1u64, list[at + 1].to_u64()) } else { 1 }
+        12 => 7
         8 => 2 + MARK_NUMBERS
         _ => 1
     }
@@ -214,7 +216,7 @@ pub fn Sheet.with(s: Sheet, sights: [Sight]) -> Vec<f64> {
             let next = std.num.min(at + long(s.list, at), end)
             out.append_move(s.list.slice(at, next))
             match s.list[at].to_u64() {
-                1 | 4 | 5 | 7 => {
+                1 | 4 | 5 | 7 | 12 | 13 => {
                     out[to + 1] = out[to + 1] + x
                     out[to + 2] = out[to + 2] + y
                     if s.list[at] == 7.0 { out[to + 4] = sights[i].turn.to_f64() }
@@ -227,7 +229,14 @@ pub fn Sheet.with(s: Sheet, sights: [Sight]) -> Vec<f64> {
                         k += 2
                     }
                 }
-                3 => {
+                10 => if to + 9 < out.len() {
+                    // Translate the pivot as well as the rectangle (T * M * inverse(T)).
+                    out[to + 6] += x - out[to + 2] * x - out[to + 4] * y
+                    out[to + 7] += y - out[to + 3] * x - out[to + 5] * y
+                    out[to + 8] += x
+                    out[to + 9] += y
+                }
+                3 | 9 => {
                     out[to + 2] = out[to + 2] + x
                     out[to + 3] = out[to + 3] + y
                 }

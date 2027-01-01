@@ -1,0 +1,2 @@
+/// Native timelines and geometry shared by the script bridge and the screen renderer.
+Package { name: "ichor_animation" }

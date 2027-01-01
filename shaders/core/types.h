@@ -569,5 +569,5 @@ struct Aim { uint lamp; float share, all_; };
 #define SCREEN_CLIP 3u
 #define SCREEN_GROUP 4u
 #define SCREEN_END 5u
-struct ScreenShape { packed_float2 from_, to; float radius, edge; uint kind, clip, color, edge_color, data, across; };
+struct ScreenShape { packed_float2 from_, to; float radius, edge; uint kind, clip, color, edge_color, data, across; packed_float2 axis_x, axis_y, offset_; uint fx, blend; };
 struct ScreenTile { uint x, y, first, count; };

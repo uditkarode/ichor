@@ -1,0 +1,72 @@
+/// Two rows of a 2D affine transform. All positions are in the same coordinates as the layout.
+namespace ichor.animation
+
+@derive(Copy, Eq) pub struct Matrix {
+    pub a: f32 = 1.0
+    pub b: f32 = 0.0
+    pub c: f32 = 0.0
+    pub d: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+pub fn Matrix.point(m: Matrix, x: f32, y: f32) -> (f32, f32) { (m.a * x + m.c * y + m.x, m.b * x + m.d * y + m.y) }
+
+pub fn Matrix.then(m: Matrix, p: Matrix) -> Matrix {
+    let (x, y) = p.point(m.x, m.y)
+    Matrix { a: p.a * m.a + p.c * m.b, b: p.b * m.a + p.d * m.b, c: p.a * m.c + p.c * m.d, d: p.b * m.c + p.d * m.d, x, y }
+}
+
+pub fn Matrix.inverse(m: Matrix) -> Matrix {
+    let det = m.a * m.d - m.b * m.c
+    if det.abs() < 1.0e-8 { return Matrix { a: 0.0, d: 0.0, x: -1.0e8, y: -1.0e8 } }
+    Matrix { a: m.d / det, b: -m.b / det, c: -m.c / det, d: m.a / det, x: (m.c * m.y - m.d * m.x) / det, y: (m.b * m.x - m.a * m.y) / det }
+}
+
+pub fn Matrix.bounds(m: Matrix, x0: f32, y0: f32, x1: f32, y1: f32) -> (f32, f32, f32, f32) {
+    let (x, y) = m.point((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+    let w = (m.a.abs() * (x1 - x0) + m.c.abs() * (y1 - y0)) * 0.5
+    let h = (m.b.abs() * (x1 - x0) + m.d.abs() * (y1 - y0)) * 0.5
+    (x - w, y - h, x + w, y + h)
+}
+
+/// One batch for the transformed branches of a layout. Return both directions and the visual bounds.
+pub fn geometry(n: [f64]) -> Vec<f64> {
+    if n.len() % 14 != 0 { return [] }
+    let all: Vec<Matrix> = [Matrix {}]
+    let out: Vec<f64> = Vec.with_capacity(n.len() / 14 * 16)
+    for i in 0..n.len() / 14 {
+        let j = i * 14
+        let parent = n[j].to_u64()
+        if parent >= all.len() { return [] }
+        let (x, y, w, h) = (n[j+1].to_f32(), n[j+2].to_f32(), n[j+3].to_f32(), n[j+4].to_f32())
+        let (px, py) = (x + w * n[j+12].to_f32(), y + h * n[j+13].to_f32())
+        let (sx, sy) = (n[j+7].to_f32(), n[j+8].to_f32())
+        let r = std.f32.PI / 180.0
+        let (u, v) = (std.f32.cos(n[j+9].to_f32() * r), std.f32.sin(n[j+9].to_f32() * r))
+        let (kx, ky) = (std.f32.tan(n[j+10].to_f32() * r), std.f32.tan(n[j+11].to_f32() * r))
+        let m = Matrix { a: sx * (u - v * ky), b: sx * (v + u * ky), c: sy * (u * kx - v), d: sy * (v * kx + u) }
+        let (ox, oy) = m.point(px, py)
+        m.x = px - ox + n[j+5].to_f32()
+        m.y = py - oy + n[j+6].to_f32()
+        m = m.then(all[parent])
+        all.push(m)
+        let inv = m.inverse()
+        let b = m.bounds(x, y, x + w, y + h)
+        for a in [m.a, m.b, m.c, m.d, m.x, m.y, inv.a, inv.b, inv.c, inv.d, inv.x, inv.y, b.0, b.1, b.2, b.3] { out.push(a.to_f64()) }
+    }
+    out
+}
+
+/// Test points in local coordinates against arbitrary polygons using the even-odd rule.
+pub fn contains(n: [f64]) -> Vec<f64> {
+    if n.len() < 8 || n.len() % 2 != 0 { return [] }
+    let j = n.len() - 2
+    let inside = false
+    for k in 1..n.len() / 2 {
+        let i = k * 2
+        if (n[i+1] > n[1]) != (n[j+1] > n[1]) && n[0] < n[i] + (n[1] - n[i+1]) * (n[j] - n[i]) / (n[j+1] - n[i+1]) { inside = !inside }
+        j = i
+    }
+    [if inside { 1.0 } else { 0.0 }]
+}

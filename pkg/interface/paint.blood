@@ -58,30 +58,156 @@ priv fn Picture.look(p: Picture, s: Shape, x: f32, y: f32) -> Ink {
     if level > first.to_f32() { mix(c, p.between(first + 1, u, v), level - first.to_f32()) } else { c }
 }
 
-/// What a shape puts on the pixel around a point.
-priv fn Interface.ink(i: Interface, d: Drawing, s: Shape, x: f32, y: f32) -> Ink {
-    let c = match s.kind {
-        .Letter => {
-            if x < s.x0 || x >= s.x1 || y < s.y0 || y >= s.y1 { return CLEAR }
-            let at = s.data + (y - s.y0).to_u32() * s.across + (x - s.x0).to_u32()
-            ink_of(s.color).scale(i.covers[at.to_u64()].to_f32() / 255.0)
+priv fn clamp01(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+priv fn Ink.composite(c: Ink, b: Ink, mode: u32) -> Ink {
+    if mode == 0 { return c.over(b) }
+    let a = c.a + (1.0 - c.a) * b.a
+    let sum = c.add(b)
+    if mode == 1 { return Ink { r: clamp01(sum.r), g: clamp01(sum.g), b: clamp01(sum.b), a: clamp01(sum.a) } }
+    let product = Ink { r: c.r * b.r, g: c.g * b.g, b: c.b * b.b, a: 0.0 }
+    let rgb = if mode == 2 { product.add(c.scale(1.0 - b.a)).add(b.scale(1.0 - c.a)) } else { sum.add(product.scale(-1.0)) }
+    Ink { a, ..rgb }
+}
+
+priv fn Interface.cover_at(i: Interface, s: Shape, x: i32, y: i32) -> f32 {
+    if x < 0 || y < 0 || x.to_u32() >= s.across || y >= (s.y1 - s.y0).to_i32() { return 0.0 }
+    i.covers[(s.data + y.to_u32() * s.across + x.to_u32()).to_u64()].to_f32() / 255.0
+}
+
+/// Bilinear sampling keeps letters moving smoothly between pixels.
+priv fn Interface.glyph(i: Interface, s: Shape, x: f32, y: f32) -> f32 {
+    let (u, v) = (x - s.x0 - 0.5, y - s.y0 - 0.5)
+    if u <= -1.0 || v <= -1.0 || u >= s.across.to_f32() || v >= s.y1 - s.y0 { return 0.0 }
+    let (ix, iy) = (std.f32.floor(u).to_i32(), std.f32.floor(v).to_i32())
+    let (dx, dy) = (u - ix.to_f32(), v - iy.to_f32())
+    let a = i.cover_at(s, ix, iy)
+    if dx == 0.0 && dy == 0.0 { return a }
+    (a * (1.0 - dx) + i.cover_at(s, ix + 1, iy) * dx) * (1.0 - dy) +
+        (i.cover_at(s, ix, iy + 1) * (1.0 - dx) + i.cover_at(s, ix + 1, iy + 1) * dx) * dy
+}
+
+priv fn num(e: [u32], k: u64) -> f32 { f32.from_bits(e[k]) }
+
+/// The point in the effect's box, independent of any transformed descendants.
+priv fn uv(e: [u32], x: f32, y: f32) -> (f32, f32) {
+    ((num(e, 2) * x + num(e, 4) * y + num(e, 6) - num(e, 8)) / std.f32.max(0.0001, num(e, 10)),
+     (num(e, 3) * x + num(e, 5) * y + num(e, 7) - num(e, 9)) / std.f32.max(0.0001, num(e, 11)))
+}
+
+priv fn Interface.mask(i: Interface, e: [u32], x: f32, y: f32) -> f32 {
+    if e[12] == 0 && e[13] == 0 { return 1.0 }
+    let (u, v) = uv(e, x, y)
+    let alpha: f32 = 1.0
+    if e[12] > 0 {
+        let (w, h) = (num(e, 10), num(e, 11))
+        let j = 28 + (e[12].to_u64() - 1) * 2
+        let inside = false
+        let distance: f32 = 1.0
+        for k in 0..e[12].to_u64() {
+            let l = 28 + k * 2
+            let (a, b) = ((num(e, j) - u) * w, (num(e, j + 1) - v) * h)
+            let (c, d) = ((num(e, l) - u) * w, (num(e, l + 1) - v) * h)
+            let (dx, dy) = (c - a, d - b)
+            if (b > 0.0) != (d > 0.0) && a - b * dx / dy > 0.0 { inside = !inside }
+            let t = clamp01(-(a * dx + b * dy) / std.f32.max(1.0e-8, dx * dx + dy * dy))
+            distance = std.f32.min(distance, std.f32.hypot(a + t * dx, b + t * dy))
+            j = l
         }
-        .Picture => {
-            let k = covered(x, y, s, 0.0) * s.edge
-            if k <= 0.0 { return CLEAR }
-            let c = i.pictures[s.data.to_u64()].look(s, x, y).scale(k)
-            let t = ink_of(s.color)
-            if s.color == 0 { c } else { Ink { r: c.r * t.r, g: c.g * t.g, b: c.b * t.b, a: c.a * t.a } }
-        }
-        _ => {
-            let all = covered(x, y, s, 0.0)
-            if all <= 0.0 { return CLEAR }
-            let fill = ink_of(s.color)
-            let inside = if s.edge > 0.0 { std.f32.min(covered(x, y, s, s.edge), all) } else { all }
-            fill.scale(inside).add(ink_of(s.edge_color).over(fill).scale(all - inside))
-        }
+        alpha = clamp01(if inside { 0.5 + distance } else { 0.5 - distance })
     }
-    if s.clip == 0 { c } else { c.scale(covered(x, y, d.shapes[s.clip.to_u64()], 0.0)) }
+    if e[13] == 0 { return alpha }
+    if u < 0.0 || v < 0.0 || u >= 1.0 || v >= 1.0 { return 0.0 }
+    alpha * i.pictures[e[13].to_u64() - 1].between(0, u, v).a
+}
+
+/// A small bounded arithmetic program. No jumps, memory access or calls from a game.
+priv fn shade(c: Ink, e: [u32], u: f32, v: f32) -> Ink {
+    if c.a <= 0.0 || e[27] == 0 { return c }
+    let r = [c.r / c.a, c.g / c.a, c.b / c.a, c.a, u, v, num(e, 17), 0.0f32]
+    for j in 0..e[27].to_u64() {
+        let k = 28 + 2 * e[12].to_u64() + 6 * j
+        let a = if e[k + 2] == 8 { num(e, k + 3) } else { r[e[k + 2].to_u64()] }
+        let b = if e[k + 4] == 8 { num(e, k + 5) } else { r[e[k + 4].to_u64()] }
+        let result = match e[k] {
+            0 => a + b
+            1 => a - b
+            2 => a * b
+            3 => std.f32.min(a, b)
+            4 => std.f32.max(a, b)
+            5 => std.f32.sin(a)
+            6 => if a >= b { 1.0 } else { 0.0 }
+            _ => a - std.f32.floor(a)
+        }
+        r[e[k + 1].to_u64()] = std.f32.clamp(result, -100000.0, 100000.0)
+    }
+    Ink { r: clamp01(r[0]), g: clamp01(r[1]), b: clamp01(r[2]), a: 1.0 }.scale(clamp01(r[3]))
+}
+
+priv const TAPS: [(f32, f32); 8] = [(1.0, 0.0), (0.707, 0.707), (0.0, 1.0), (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0), (0.707, -0.707)]
+
+priv fn Interface.sample_ink(i: Interface, s: Shape, e: [u32], x: f32, y: f32, fill: Ink) -> Ink {
+    if s.kind == .Letter {
+        let a = i.glyph(s, x, y)
+        let c = fill.scale(a)
+        if s.fx == 0 { return c }
+        let stroke = num(e, 22)
+        if stroke > 0.0 && a < 1.0 {
+            let rim = a
+            for p in TAPS { rim = std.f32.max(rim, i.glyph(s, x + p.0 * stroke, y + p.1 * stroke)) }
+            c = c.over(ink_of(e[23]).scale(rim * fill.a))
+        }
+        if e[24] != 0 { c = c.over(ink_of(e[24]).scale(fill.a * i.glyph(s, x - num(e, 25), y - num(e, 26)))) }
+        return c
+    }
+    let all = covered(x, y, s, 0.0)
+    if all <= 0.0 { return CLEAR }
+    if s.kind == .Picture {
+        let c = i.pictures[s.data.to_u64()].look(s, x, y).scale(all * s.edge)
+        if s.color == 0 { return c }
+        return Ink { r: c.r * fill.r, g: c.g * fill.g, b: c.b * fill.b, a: c.a * fill.a }
+    }
+    let inside = if s.edge > 0.0 { std.f32.min(covered(x, y, s, s.edge), all) } else { all }
+    fill.scale(inside).add(ink_of(s.edge_color).over(fill).scale(all - inside))
+}
+
+priv fn Interface.ink(i: Interface, d: Drawing, s: Shape, x: f32, y: f32) -> Ink {
+    let alpha: f32 = 1.0
+    let clip = s.clip
+    while clip > 0 {
+        let w = d.shapes[clip.to_u64()]
+        let p = w.back.point(x, y)
+        alpha *= covered(p.0, p.1, w, 0.0)
+        clip = w.clip
+    }
+    if s.fx == 0 { return i.sample_ink(s, [], x, y, ink_of(s.color)).scale(alpha) }
+    let at = s.fx.to_u64()
+    let e = d.effects[at..d.effects.len()]
+    while at > 0 {
+        alpha *= i.mask(d.effects[at..d.effects.len()], x, y)
+        if alpha == 0.0 { return CLEAR }
+        at = d.effects[at + 1].to_u64()
+    }
+    let (px, py) = s.back.point(x, y)
+    let (u, v) = uv(e, x, y)
+    px += num(e, 16) * std.f32.sin(v * 25.132741 + num(e, 17))
+    let fill = ink_of(s.color)
+    if e[18] != 0 || e[19] != 0 {
+        let (a, b) = (num(e, 20), num(e, 21))
+        fill = mix(ink_of(e[18]), ink_of(e[19]), clamp01(0.5 + ((u - 0.5) * a + (v - 0.5) * b) / (a.abs() + b.abs()))).scale(fill.a)
+    }
+    let c = i.sample_ink(s, e, px, py, fill)
+    let blur = num(e, 14)
+    if blur > 0.0 {
+        c = c.scale(4.0)
+        for p in TAPS { c = c.add(i.sample_ink(s, e, px + p.0 * blur, py + p.1 * blur, fill)) }
+        c = c.scale(1.0 / 12.0)
+    }
+    let cell = num(e, 15)
+    if cell > 0.0 {
+        let (a, b) = (px / cell, py / cell)
+        alpha *= clamp01((0.42 - std.f32.hypot(a - std.f32.floor(a) - 0.5, b - std.f32.floor(b) - 0.5)) * cell + 0.5)
+    }
+    shade(c, e, u, v).scale(alpha)
 }
 
 /// Paints a drawing over a picture of its size. Both have one word for each pixel, red in the lowest byte.
@@ -104,7 +230,11 @@ pub fn Interface.paint(i: Interface, d: Drawing, mut picture: Vec<u32>) {
                         }
                         .End => {
                             deep -= 1
-                            layers[deep] = layers[deep + 1].scale(s.edge).over(layers[deep])
+                            if deep == 0 && s.blend != 0 {
+                                let pixel = picture[(py * d.width + px).to_u64()]
+                                layers[0] = layers[0].over(ink_of((pixel << 24) | ((pixel & 0xff00) << 8) | ((pixel >> 8) & 0xff00) | 255))
+                            }
+                            layers[deep] = layers[deep + 1].scale(s.edge).composite(layers[deep], s.blend)
                         }
                         _ => layers[deep] = i.ink(d, s, x, y).over(layers[deep])
                     }

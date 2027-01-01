@@ -118,6 +118,7 @@ export const material = (def: MaterialDef): Made => ({ of: "material", def })
 export const base = (def: Scene): Made => ({ of: "base", def: { ...def, own: true } })
 export const each = <T>(of: number | readonly T[], part: (item: T | number, i: number) => object | readonly object[]): object =>
   ({ parts: (typeof of === "number" ? Array.from({ length: of }, (_, i) => i) : of).flatMap((x: T | number, i) => part(x, i)) })
+export { motion, stagger } from "./ui.js"
 export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
 export const test = (def: TestDef): Made => ({ of: "test", def })
 export const cutscene = (def: CutsceneDef): Made => ({ of: "cutscene", def })

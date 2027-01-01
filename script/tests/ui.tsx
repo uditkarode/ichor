@@ -185,3 +185,18 @@ equal("letters that no font has", facts(one(<text>漢字 A</text>)), [`missing l
 
 if (wrong.length) throw new Error(`${wrong.length} are wrong\n${wrong.join("\n")}`)
 ;(globalThis as unknown as { shown: () => string }).shown = () => JSON.stringify(paint(lay(menu, 640, 360, means, { focus: "menu/0/0/1", scroll: {} })))
+
+// Sent straight through the real list decoder and CPU painter by pkg/script/ui_tests.blood.
+;(globalThis as unknown as { effects: () => string }).effects = () => JSON.stringify(at(<>
+  <box style={{ position: "absolute", top: 0, left: 0, width: 400, height: 300, x: 100, y: 100,
+    clipPath: [[0, 0], [1, 0], [0, 1]], backgroundColor: "#f00", shader: [["add", "b", "v", 1]] }} />
+  <box style={{ position: "absolute", top: 0, left: 600, width: 300, height: 300, gradient: ["#f00", "#00f"] }} />
+  <box style={{ position: "absolute", top: 0, left: 1000, width: 200, height: 200, backgroundColor: "#f00" }}>
+    <box style={{ width: 200, height: 200, backgroundColor: "#0f0", mixBlendMode: "plus-lighter" }} />
+  </box>
+  <box style={{ position: "absolute", top: 0, left: 1300, width: 400, height: 200, maskImage: "map.png" }}>
+    <box style={{ width: 400, height: 200, backgroundColor: "#fff" }} />
+  </box>
+  <text style={{ position: "absolute", top: 500, left: 200, fontSize: 320, rotate: -5, textStrokeWidth: 15,
+    textStrokeColor: "#f00", textShadow: { x: 40, y: 40, color: "#0f0" }, characters: { y: 120, scale: 1.2 }, characterProgress: 0.8 }}>HI</text>
+</>, 192, 108))

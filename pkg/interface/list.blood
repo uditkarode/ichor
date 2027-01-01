@@ -28,6 +28,10 @@ pub const GROUPS: u64 = 7
     /// Where the cover of a letter begins, and how many bytes a row of it has. The number of a picture.
     pub data: u32
     pub across: u32
+    pub back: ichor.animation.Matrix = ichor.animation.Matrix {}
+    pub fx: u32 = 0
+    pub blend: u32 = 0
+    pad: f32 = 0.0
 }
 
 /// Shapes `first` up to `first + count` of the marks are in this tile.
@@ -40,6 +44,7 @@ pub struct Drawing {
     /// Those that have something in them.
     pub tiles: Vec<Tile>
     pub marks: Vec<u32>
+    pub effects: Vec<u32> = [0]
 }
 
 pub fn Drawing.none() -> Drawing { Drawing { width: 0, height: 0, shapes: [], tiles: [], marks: [] } }
@@ -49,7 +54,16 @@ pub fn Drawing.none() -> Drawing { Drawing { width: 0, height: 0, shapes: [], ti
 pub fn Drawing.append(mut d: Drawing, other: Drawing) -> u64 {
     let first = d.tiles.len()
     let (shapes, marks) = (d.shapes.len().to_u32(), d.marks.len().to_u32())
-    for s in other.shapes { d.shapes.push(Shape { clip: if s.clip == 0 { 0 } else { s.clip + shapes }, ..s }) }
+    let offset = d.effects.len() - 1
+    let at: u64 = 1
+    while at < other.effects.len() {
+        let end = at + other.effects[at].to_u64()
+        for v in other.effects[at..end] { d.effects.push(v) }
+        let parent = other.effects[at + 1]
+        if parent > 0 { d.effects[offset + at + 1] = parent + offset.to_u32() }
+        at = end
+    }
+    for s in other.shapes { d.shapes.push(Shape { fx: if s.fx == 0 { 0 } else { s.fx + offset.to_u32() }, clip: if s.clip == 0 { 0 } else { s.clip + shapes }, ..s }) }
     for t in other.tiles { d.tiles.push(Tile { first: t.first + marks, ..t }) }
     for k in other.marks { d.marks.push(k + shapes) }
     first
@@ -150,18 +164,24 @@ priv fn Tiles.push(mut t: Tiles, tile: u64, shape: u32) {
 
 /// The tiles from the one of `least` up to that of `most`.
 priv fn along(least: f32, most: f32, count: u32) -> (u32, u32) {
-    let first = std.f32.max(least, 0.0).to_u32() / TILE
-    (first, std.num.min((std.f32.ceil(std.f32.max(most, 0.0)).to_u32() + TILE - 1) / TILE, count))
+    let first = std.f32.clamp(least, 0.0, 16384.0).to_u32() / TILE
+    (first, std.num.min((std.f32.ceil(std.f32.clamp(most, 0.0, 16384.0)).to_u32() + TILE - 1) / TILE, count))
 }
 
 /// Puts a shape in its tiles. Where it hides all that is behind it, it takes the place of that.
 priv fn Tiles.add(mut t: Tiles, shapes: [Shape], shape: u32, in_group: bool) {
     let s = shapes[shape.to_u64()]
     let c = shapes[s.clip.to_u64()]
-    let (x0, y0) = (std.f32.max(s.x0, c.x0), std.f32.max(s.y0, c.y0))
-    let (x1, y1) = (std.f32.min(s.x1, c.x1), std.f32.min(s.y1, c.y1))
+    let pad = s.pad
+    let (x0, y0, x1, y1) = if s.fx != 0 { s.back.inverse().bounds(s.x0 - pad, s.y0 - pad, s.x1 + pad, s.y1 + pad) } else { (s.x0, s.y0, s.x1, s.y1) }
+    if c.back == (ichor.animation.Matrix {}) {
+        x0 = std.f32.max(x0, c.x0)
+        y0 = std.f32.max(y0, c.y0)
+        x1 = std.f32.min(x1, c.x1)
+        y1 = std.f32.min(y1, c.y1)
+    }
     if x1 <= x0 || y1 <= y0 { return }
-    let hides = s.kind == .Box && !in_group && s.color & 255 == 255 && (s.edge == 0.0 || s.edge_color & 255 == 255)
+    let hides = s.kind == .Box && s.fx == 0 && c.clip == 0 && c.fx == 0 && !in_group && s.color & 255 == 255 && (s.edge == 0.0 || s.edge_color & 255 == 255)
     let round = s.radius + c.radius
     let (left, right) = along(x0, x1, t.across)
     let (top, bottom) = along(y0, y1, t.down)
@@ -220,6 +240,88 @@ priv fn Interface.letter(mut i: Interface, font: u32, size: f32, character: u32,
     i.keep(key, i.fonts[font.to_u64()].cover(character, size, quarter.to_f32() * 0.25))
 }
 
+/// The record header shared with effect() in ui.ts. Each glyph gets its own matrix, never its own font cache entry.
+@derive(Copy) priv struct Brush {
+    fx: u32 = 0
+    back: ichor.animation.Matrix = ichor.animation.Matrix {}
+    pad: f32 = 0.0
+    progress: f32 = 1.0
+    stagger: f32 = 0.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    turn: f32 = 0.0
+    scale: f32 = 1.0
+    opacity: f32 = 1.0
+    count: u32 = 0
+    index: u32 = 0
+}
+
+priv fn Brush.glyph(mut b: Brush, s: Shape) -> Shape {
+    if b.progress >= 1.0 { return s }
+    let delay = b.stagger * b.index.to_f32() / std.num.max(1u32, b.count - 1).to_f32()
+    b.index += 1
+    let k = 1.0 - std.f32.clamp((b.progress - delay) / std.f32.max(1.0 - b.stagger, 0.00001), 0.0, 1.0)
+    let a = (s.color & 255).to_f32() * (1.0 + k * (b.opacity - 1.0))
+    let scale = 1.0 + k * (b.scale - 1.0)
+    let (u, v) = (std.f32.cos(b.turn * k) * scale, std.f32.sin(b.turn * k) * scale)
+    let (x, y) = ((s.x0 + s.x1) * 0.5, (s.y0 + s.y1) * 0.5)
+    let m = ichor.animation.Matrix { a: u, b: v, c: -v, d: u, x: x + b.dx * k - u * x + v * y, y: y + b.dy * k - v * x - u * y }
+    Shape { back: b.back.then(m.inverse()), color: (s.color & 0xffff_ff00) | std.f32.clamp(a + 0.5, 0.0, 255.0).to_u32(), ..s }
+}
+
+/// Store once per scope. Both paint.blood and the GPU read this packed array. Zero is the empty scope.
+/// Length, parent, inverse matrix, rectangle, vertex count, mask, filters, two colors, direction,
+/// stroke, shadow, instruction count, pairs of polygon coordinates, then six words per instruction.
+priv fn Reader.read_effect(mut r: Reader, list: [f64], mut words: Vec<u32>, parent: u32, pictures: u64) -> Brush fails { BadList } {
+    let length = r.whole(list)?.to_u64()
+    let at = words.len().to_u32()
+    let back = ichor.animation.Matrix {
+        a: r.near(list)?, b: r.near(list)?, c: r.near(list)?, d: r.near(list)?, x: r.near(list)?, y: r.near(list)?
+    }.inverse()
+    words.push(0)
+    words.push(parent)
+    for v in [back.a, back.b, back.c, back.d, back.x, back.y] { words.push(v.to_bits()) }
+    for _ in 0..4 { words.push(r.near(list)?.to_bits()) }
+    let (points, mask) = (r.whole(list)?, r.whole(list)?)
+    if mask.to_u64() > pictures || points > 128 || points > 0 && points < 3 { fail BadList { why: "invalid UI mask" } }
+    words.push(points)
+    words.push(mask)
+    let (blur, dots, wave, phase) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
+    for v in [blur, dots, wave, phase] { words.push(v.to_bits()) }
+    words.push(r.whole(list)?)
+    words.push(r.whole(list)?)
+    let angle = r.near(list)? * std.f32.PI / 180.0
+    words.push(std.f32.cos(angle).to_bits())
+    words.push(std.f32.sin(angle).to_bits())
+    let stroke = r.near(list)?
+    words.push(stroke.to_bits())
+    words.push(r.whole(list)?)
+    words.push(r.whole(list)?)
+    let (dx, dy, count) = (r.near(list)?, r.near(list)?, r.whole(list)?)
+    words.push(dx.to_bits())
+    words.push(dy.to_bits())
+    words.push(count)
+    if count > 16 || length != 35 + points.to_u64() * 2 + count.to_u64() * 6 { fail BadList { why: "invalid UI effect length" } }
+    let brush = Brush {
+        fx: at, back, pad: 1.0 + blur.abs() + wave.abs() + stroke.abs() + std.f32.max(dx.abs(), dy.abs())
+        progress: r.near(list)?, stagger: r.near(list)?, dx: r.near(list)?, dy: r.near(list)?
+        turn: r.near(list)? * std.f32.PI / 180.0, scale: r.near(list)?, opacity: r.near(list)?, count: std.num.max(1u32, r.whole(list)?)
+    }
+    for _ in 0..points * 2 { words.push(r.near(list)?.to_bits()) }
+    for _ in 0..count {
+        for k in 0..6 {
+            if k == 3 || k == 5 { words.push(r.near(list)?.to_bits()) }
+            else {
+                let v = r.whole(list)?
+                if v > 8 || k < 2 && v > 7 { fail BadList { why: "invalid UI shader instruction" } }
+                words.push(v)
+            }
+        }
+    }
+    words[at.to_u64()] = words.len().to_u32() - at
+    brush
+}
+
 /// Makes a drawing of a list. A list without numbers draws nothing.
 pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList } {
     if list.len() == 0 { return Drawing.none() }
@@ -233,13 +335,17 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
     let tiles = Tiles { across, down, last: std.Vec.filled(across.to_u64() * down.to_u64(), NOTHING), links: [] }
     let clip: u32 = 0
     let groups: Vec<u32> = []
+    let effects: Vec<u32> = [0]
+    let stack: Vec<Brush> = []
+    let clips: Vec<u32> = []
+    let brush = Brush {}
     while r.at < list.len() {
         let kind = r.whole(list)?
         let n = shapes.len().to_u32()
         match kind {
             1 => {
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
-                shapes.push(Shape { kind: .Box, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: r.whole(list)?, edge_color: r.whole(list)?, data: 0, across: 0 })
+                shapes.push(Shape { kind: .Box, fx: brush.fx, back: brush.back, pad: brush.pad, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: r.whole(list)?, edge_color: r.whole(list)?, data: 0, across: 0 })
                 tiles.add(shapes, n, groups.len() > 0)
             }
             2 => {
@@ -252,7 +358,7 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                     if l.width == 0 { continue }
                     let left = ((quarters >> 2) + l.left).to_f32()
                     let top = std.f32.round(y) - l.top.to_f32()
-                    shapes.push(Shape { kind: .Letter, x0: left, y0: top, x1: left + l.width.to_f32(), y1: top + l.height.to_f32(), radius: 0.0, edge: 0.0, clip, color, edge_color: 0, data: l.at, across: l.width })
+                    shapes.push(brush.glyph(Shape { kind: .Letter, fx: brush.fx, back: brush.back, pad: brush.pad, x0: left, y0: top, x1: left + l.width.to_f32(), y1: top + l.height.to_f32(), radius: 0.0, edge: 0.0, clip, color, edge_color: 0, data: l.at, across: l.width }))
                     tiles.add(shapes, shapes.len().to_u32() - 1, groups.len() > 0)
                 }
             }
@@ -261,7 +367,7 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                 let data = r.whole(list)?
                 if data.to_u64() >= i.pictures.len() { fail BadList { why: "there is no picture $data" } }
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
-                shapes.push(Shape { kind: .Picture, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: if kind == 9 { r.whole(list)? } else { 0 }, edge_color: 0, data, across: 0 })
+                shapes.push(Shape { kind: .Picture, fx: brush.fx, back: brush.back, pad: brush.pad, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: if kind == 9 { r.whole(list)? } else { 0 }, edge_color: 0, data, across: 0 })
                 tiles.add(shapes, n, groups.len() > 0)
             }
             4 => {
@@ -270,11 +376,30 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                 clip = if s.x0 <= 0.0 && s.y0 <= 0.0 && s.x1 >= whole.x1 && s.y1 >= whole.y1 && s.radius == 0.0 { 0 } else { n }
                 if clip > 0 { shapes.push(s) }
             }
-            5 => {
+            10 => {
+                if stack.len() >= 64 { fail BadList { why: "more than 64 nested UI effects" } }
+                stack.push(brush)
+                brush = r.read_effect(list, mut effects, brush.fx, i.pictures.len())?
+            }
+            11 => {
+                let .Some(previous) = (try stack.pop()).ok() else { fail BadList { why: "no UI effect to end" } }
+                brush = previous
+            }
+            13 => {
+                let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
+                clips.push(clip)
+                shapes.push(Shape { x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, clip, back: brush.back, fx: brush.fx, ..whole })
+                clip = n
+            }
+            14 => {
+                let .Some(previous) = (try clips.pop()).ok() else { fail BadList { why: "no UI clip to end" } }
+                clip = previous
+            }
+            5 | 12 => {
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
                 if groups.len() == GROUPS { fail BadList { why: "more than $GROUPS groups of the list are in each other" } }
                 groups.push(n)
-                shapes.push(Shape { kind: .Group, x0: x, y0: y, x1: x + w, y1: y + h, radius: 0.0, edge: r.near(list)?, clip: 0, color: 0, edge_color: 0, data: 0, across: 0 })
+                shapes.push(Shape { kind: .Group, x0: x, y0: y, x1: x + w, y1: y + h, radius: 0.0, edge: r.near(list)?, blend: if kind == 12 { r.whole(list)? } else { 0 }, clip: 0, color: 0, edge_color: 0, data: 0, across: 0 })
                 tiles.add(shapes, n, true)
             }
             6 => {
@@ -291,13 +416,14 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                 if l.width > 0 {
                     let left = std.f32.round(x) + l.left.to_f32()
                     let top = std.f32.round(y) - l.top.to_f32()
-                    shapes.push(Shape { kind: .Letter, x0: left, y0: top, x1: left + l.width.to_f32(), y1: top + l.height.to_f32(), radius: 0.0, edge: 0.0, clip, color, edge_color: 0, data: l.at, across: l.width })
+                    shapes.push(brush.glyph(Shape { kind: .Letter, fx: brush.fx, back: brush.back, pad: brush.pad, x0: left, y0: top, x1: left + l.width.to_f32(), y1: top + l.height.to_f32(), radius: 0.0, edge: 0.0, clip, color, edge_color: 0, data: l.at, across: l.width }))
                     tiles.add(shapes, n, groups.len() > 0)
                 }
             }
             _ => fail BadList { why: "the list has a record of kind $kind" }
         }
     }
+    if stack.len() > 0 || clips.len() > 0 { fail BadList { why: "unclosed UI effect or clip" } }
     if groups.len() > 0 { fail BadList { why: "a group of the list does not end" } }
 
     let used: Vec<Tile> = []
@@ -320,5 +446,5 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
         for k in first..marks.len() { marks[k] = tiles.links[marks[k].to_u64()].0 }
         used.push(Tile { x: tile.to_u32() % across, y: tile.to_u32() / across, first: first.to_u32(), count: (marks.len() - first).to_u32() })
     }
-    Drawing { width, height, shapes, tiles: used, marks }
+    Drawing { width, height, shapes, tiles: used, marks, effects }
 }

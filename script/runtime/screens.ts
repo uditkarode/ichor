@@ -9,7 +9,7 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { again, buttonNames, buttons, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import { again, buttonNames, buttons, FAMILIES, find, geometry, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, meets, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Fonts, Held, Laid, Means, Past, Problem, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
@@ -143,6 +143,7 @@ export class Screens {
   /** Works out what shows now. */
   update(w: World): void {
     this.w = w
+    w.uiTime = this.moves.now
     const event = { world: w.face, player: w.playerFace }, { menu } = w.s.screens
     const views: View[] = []
     let paused = menu !== null
@@ -182,7 +183,15 @@ export class Screens {
       this.stale = true
     }
     const held = heldIn(w.s.screens), busy = this.moves.busy
-    if (!this.stale && !busy && !this.moving && (this.due || this.last && alike(held, this.last.held)) && same(views, this.views)) { w.s.screens.paused = paused; return }
+    if (!this.stale && (this.due || this.last && alike(held, this.last.held)) && same(views, this.views)) {
+      w.s.screens.paused = paused
+      if (!busy && !this.moving) return
+      if (!this.due && this.last && this.moves.paintOnly) {
+        geometry(this.last.screens, this.moves)
+        this.moving = this.changed = true
+        return
+      }
+    }
     this.views = views
     this.stale = false
     this.moving = busy
@@ -290,9 +299,10 @@ export class Screens {
     return taken
   }
   /** Whether a button or another control is at a point of the picture. */
-  private meets([x, y]: readonly [number, number]): boolean { const { scale } = this.laid!; return buttons(this.laid!).some(b => x / scale >= b.x && x / scale < b.x + b.width && y / scale >= b.y && y / scale < b.y + b.height) }
+  private meets(at: readonly [number, number]): boolean { return meets(this.laid!, at) }
   private act(w: World, a: Act): void {
-    const { held, run } = press(this.laid!, a)
+    const { held, run, pressed } = press(this.laid!, a)
+    if (pressed) this.moves.tap(pressed.path)
     if (held !== this.laid!.held) { w.s.screens = holding(w.s.screens, held); this.update(w) }
     // What a control does can change what shows, so the next act has to meet that.
     if (run) { w.call(run.by.path.split("/")[0]!, run.what, {}); this.update(w) }

@@ -1,0 +1,101 @@
+/// Stateless evaluation in seconds. A seek, a skipped frame and a replay hit exactly the same point.
+namespace ichor.animation
+
+priv fn unit(t: f64) -> f64 { std.f64.clamp(t, 0.0, 1.0) }
+priv fn bezier(t: f64, a: f64, b: f64) -> f64 {
+    let u = 1.0 - t
+    t * (3.0 * u * (u * a + t * b) + t * t)
+}
+
+priv fn curve(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    let (lo, hi) = (0.0f64, 1.0f64)
+    for _ in 0..20 {
+        let m = (lo + hi) * 0.5
+        if bezier(m, x1, x2) < t { lo = m } else { hi = m }
+    }
+    bezier((lo + hi) * 0.5, y1, y2)
+}
+
+/// Unit displacement of a damped mass, including critical and overdamped springs.
+priv fn spring(seconds: f64, k: f64, damping: f64, mass: f64, speed: f64) -> f64 {
+    let a = damping / (2.0 * mass)
+    let d = k / mass - a * a
+    let b = std.f64.sqrt(d.abs())
+    if b < 0.00001 { return 1.0 - std.f64.exp(-a * seconds) * (1.0 + (a - speed) * seconds) }
+    if d > 0.0 {
+        return 1.0 - std.f64.exp(-a * seconds) * (std.f64.cos(b * seconds) + (a - speed) / b * std.f64.sin(b * seconds))
+    }
+    let c = (a + b - speed) / (2.0 * b)
+    1.0 - c * std.f64.exp((b - a) * seconds) - (1.0 - c) * std.f64.exp((-b - a) * seconds)
+}
+
+priv fn ease(t: f64, duration: f64, n: [f64]) -> f64 {
+    if t <= 0.0 || t >= 1.0 { return unit(t) }
+    if n[6] > 0.0 { return spring(t * duration, n[6], n[7], std.f64.max(0.0001, n[8]), n[9]) }
+    match n[10].to_u64() {
+        0 => 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+        1 => t
+        2 => curve(t, 0.42, 0.0, 1.0, 1.0)
+        3 => curve(t, 0.0, 0.0, 0.58, 1.0)
+        4 => curve(t, 0.42, 0.0, 0.58, 1.0)
+        5 => t * t * (2.70158 * t - 1.70158)
+        6 => 1.0 + (t - 1.0) * (t - 1.0) * (2.70158 * t - 1.0)
+        7 => curve(t, n[11], n[12], n[13], n[14])
+        8 => 1.0 - std.f64.sqrt(1.0 - t * t)
+        9 => std.f64.sqrt(t * (2.0 - t))
+        _ => t
+    }
+}
+
+priv fn color(a: f64, b: f64, k: f64) -> f64 {
+    let out: u32 = 0
+    for s in [0u32, 8, 16, 24] {
+        let x = ((a.to_u32() >> s) & 255).to_f64()
+        let y = ((b.to_u32() >> s) & 255).to_f64()
+        out |= std.f64.clamp(x + k * (y - x) + 0.5, 0.0, 255.0).to_u32() << s
+    }
+    out.to_f64()
+}
+
+/// Each track sent by moving.ts begins with start, duration, delay, repeats, repeat delay, repeat mode,
+/// stiffness, damping, mass, velocity, easing, four Bezier coordinates, stagger distance and step,
+/// keyframe count and color flag. Pairs of normalized times and values follow.
+/// Output is a running flag and the value for each track. A negative repeat count means forever.
+pub fn sample(now: f64, tracks: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let at: u64 = 0
+    while at + 19 <= tracks.len() {
+        let n = tracks[at..tracks.len()]
+        let count = n[17].to_u64()
+        if count < 2 || count > (n.len() - 19) / 2 { return [] }
+        let k = n[6]
+        let a = n[7] / (2.0 * std.f64.max(n[8], 0.0001))
+        let slow = if k > 0.0 && a > 0.0 { a - std.f64.sqrt(std.f64.max(0.0, a * a - k / std.f64.max(n[8], 0.0001))) } else { 0.0 }
+        let duration = if n[1] >= 0.0 { n[1] } else { std.f64.clamp(8.0 / std.f64.max(slow, 0.01), 0.01, 10.0) }
+        let elapsed = now - n[0] - n[2] - n[15].abs() * n[16]
+        let cycle = std.f64.max(duration + n[4], 0.0000001)
+        let running = n[3] < 0.0 || elapsed < n[3] * cycle + duration
+        let lap = if running { std.f64.floor(std.f64.max(0.0, elapsed) / cycle) } else { n[3] }
+        let t = if !running { 1.0 } else if elapsed < 0.0 { 0.0 } else if duration == 0.0 { 1.0 } else { unit((elapsed - lap * cycle) / duration) }
+        let odd = lap.to_u64() % 2 == 1
+        if odd && n[5] == 1.0 { t = 1.0 - t }
+        let j: u64 = 0
+        while j + 2 < count && n[19 + 2 * (j + 1)] <= t { j += 1 }
+        let start = n[19 + 2 * j]
+        let span = std.f64.max(0.0000001, n[21 + 2 * j] - start)
+        let f = ease((t - start) / span, duration * span, n)
+        let left = if odd && n[5] == 2.0 { count - 1 - j } else { j }
+        let right = if odd && n[5] == 2.0 { left - 1 } else { j + 1 }
+        let x = n[20 + 2 * left]
+        let y = n[20 + 2 * right]
+        out.push(if running { 1.0 } else { 0.0 })
+        out.push(if n[18] == 1.0 { color(x, y, f) } else { x + (y - x) * f })
+        at += 19 + count * 2
+    }
+    if at == tracks.len() { out } else { [] }
+}
+
+test "damping regimes converge and the underdamped spring overshoots" {
+    assert spring(0.32, 100.0, 4.0, 1.0, 0.0) > 1.0
+    for d in [4.0f64, 20.0, 40.0] { assert (spring(8.0, 100.0, d, 1.0, 0.0) - 1.0).abs() < 0.00001 }
+}

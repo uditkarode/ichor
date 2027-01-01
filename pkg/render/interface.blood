@@ -2,7 +2,7 @@
 namespace ichor.render
 
 /// Words of a `ScreenShape` and of a `ScreenTile` in `shaders/core/types.h`.
-priv const SCREEN_SHAPE_WORDS: u64 = 12
+priv const SCREEN_SHAPE_WORDS: u64 = 20
 priv const SCREEN_TILE_WORDS: u64 = 4
 /// As in the shader.
 priv const SCREEN_TILES: u32 = 128
@@ -66,13 +66,18 @@ fn Screens.write(s: Screens, mut b: Block, frame: u32) {
 }
 
 priv fn words_of(d: ichor.interface.Drawing) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(d.shapes.len() * SCREEN_SHAPE_WORDS + d.tiles.len() * SCREEN_TILE_WORDS + d.marks.len())
+    let out: Vec<u32> = Vec.with_capacity(d.shapes.len() * SCREEN_SHAPE_WORDS + d.tiles.len() * SCREEN_TILE_WORDS + d.marks.len() + d.effects.len())
     for s in d.shapes {
         for v in [s.x0, s.y0, s.x1, s.y1, s.radius, s.edge] { out.push(v.to_bits()) }
         let kind: u32 = match s.kind { .Box => 0, .Letter => 1, .Picture => 2, .Clip => 3, .Group => 4, .End => 5 }
         for v in [kind, s.clip, s.color, s.edge_color, s.data, s.across] { out.push(v) }
+        let m = s.back
+        for v in [m.a, m.b, m.c, m.d, m.x, m.y] { out.push(v.to_bits()) }
+        out.push(s.fx)
+        out.push(s.blend)
     }
-    for t in d.tiles { for v in [t.x, t.y, t.first, t.count] { out.push(v) } }
+    for t in d.tiles { for v in [t.x, t.y, t.first + d.effects.len().to_u32(), t.count] { out.push(v) } }
+    out.append_copy(d.effects)
     out.append_copy(d.marks)
     out
 }

@@ -2,6 +2,7 @@
 Package {
     name: "ichor_interface"
     deps: [
+        Dep { name: "ichor_animation" }
         Dep { name: "image", source: .Blood }
     ]
     caps: [.Fs]

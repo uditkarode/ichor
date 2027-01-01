@@ -6,7 +6,7 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `runtime/` is the code behind it. It runs in QuickJS (`pkg/script`), inside the engine.
 - `runtime/ui.ts` turns screens into boxes, texts and buttons, with flexbox as CSS defines it. It has the format of the list that `host.paint` takes. `pkg/interface` reads that list, and `pkg/render` draws it.
 - `runtime/pads.ts` turns what a gamepad does in a step into walking, looking, keys of the game and choices on a screen, and `runtime/buttons.ts` has the names of the buttons and which action is on which. `app/pads.blood` hands over the gamepad as it is, so the inputs of a mark have it too. `pkg/gpu/pad.blood` makes a gamepad out of the bytes of each system, and the readers are `pkg/metal/pads.blood`, `pkg/vulkan/pads.blood` for Linux and `tools/windows/desk.cpp`.
-- `runtime/moving.ts` works out `transition`, `enter` and `leave` of a style from the time of the world, so a replay shows the same.
+- `runtime/moving.ts` binds keyed elements and their targets to native animation tracks. `pkg/animation` samples the tracks on the UI clock and composes transforms. A replay advances the same clock, even while the game is paused.
 - `runtime/menu.tsx` is the pause screen with its settings, and `runtime/words.ts` has its texts in each language. `runtime/settings.ts` has what the player chose, and `app/keeping.blood` applies it.
 - A `<mark>` is laid out beside the point 0, 0, and the list has what it is over beside its records. `pkg/game/marks.blood` puts these where the camera of each picture has that, so a mark that moves needs no script and no layout. Tests ask the same code with `host.sights`, for a camera that came to rest.
 - `pkg/game/camera.blood` works out where the camera behind the player is, for the picture and for `host.sights`.
@@ -38,6 +38,35 @@ A game is a folder of TypeScript files. This folder has what runs them.
 5. From then on the engine calls a tick for each frame, or a test calls ticks by itself.
 
 The same scripts run with and without a picture. A test has no renderer, and the host drops what is only for eyes and ears.
+
+## Animated screens
+
+Use the animation props on any JSX screen. Run `./build/ichor help motion` for a complete pause menu.
+
+```tsx
+import { motion, stagger } from "ichor"
+
+function Choices({ pick }: { pick: (name: string) => void }) {
+  return <motion.box initial="hidden" animate="shown" exit={{ x: -600 }}
+    transition={{ delayChildren: stagger(0.06) }} style={{ gap: 16 }}>
+    {["Map", "Items", "Skills"].map(name =>
+      <motion.button key={name} press={() => pick(name)}
+        variants={{ hidden: { x: -400, opacity: 0 }, shown: { x: 0, opacity: 1 } }}
+        whileFocus={{ x: 40, rotate: -4 }} whileTap={{ scale: 0.92 }}
+        transition={{ type: "spring", stiffness: 300, damping: 24, opacity: { type: "tween", duration: 0.2 } }}
+        style={{ width: 360, height: 96, fontSize: 48, backgroundColor: "#ed3048" }}>
+        {name}
+      </motion.button>
+    )}
+  </motion.box>
+}
+```
+
+- Give each item a stable `key`. A changed target starts from the current pose. Removing a keyed child keeps it visible during its `exit` while its parent remains. Put `exit` on the root when hiding a whole screen. Use `initial={false}` to skip the entrance.
+- Times are seconds on `world.uiTime`. Use an array for keyframes, as in `animate={{ x: [null, 32, 0] }} transition={{ times: [0, 0.3, 1], duration: 0.4 }}`. The leading `null` takes the current value. Use `repeat: Infinity` for a loop and `repeatType: "reverse"` to alternate directions.
+- `whileFocus` follows selection, `whileHover` follows the pointer and `whileTap` pulses for 110 ms on activation. For motion without flex layout, animate `x`, `y`, scale, skew or rotation. Angles are degrees and origins are fractions of the box.
+- A `clipPath` polygon clips children and pointer hits. Animate matching point counts for a wipe. A PNG `maskImage` affects visible alpha only. Set `characters` on text and animate `characterProgress` from 0 to 1 to bring in the letters one by one.
+- See `ichor help Style` for gradients, outlines, shadows, blend modes, local blur, halftone and distortion. `ichor help UIShader` shows how to write a custom pixel effect with up to 16 arithmetic instructions and animate `shaderPhase`.
 
 ## Light
 

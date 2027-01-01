@@ -1,7 +1,9 @@
 /// Runs JavaScript whose code can ask the program around it something and wait for the answer, and the kernels of a game.
 Package {
     name: "ichor_script"
+    deps: [Dep { name: "ichor_animation" }]
     test_deps: [
+        Dep { name: "image", source: .Blood }
         Dep { name: "ichor_interface", caps: [.Fs] }
     ]
     test_caps: [.Env, .Fs, .Process]

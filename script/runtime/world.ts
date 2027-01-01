@@ -356,6 +356,7 @@ export class World {
   slots: (ThingState | undefined)[] = []
   roles: (PersonState | undefined)[] = []
   readonly spares: Spares
+  uiTime = 0
   /** The screen that runs now, which has to say whether it shows what the engine shows by itself. */
   private screen: string | null = null
   view<T>(screen: string, run: () => T): T {
@@ -848,6 +849,7 @@ export class World {
     const w = this
     return Object.defineProperties({}, props({
       time: () => w.s.time,
+      uiTime: () => w.uiTime,
       dt: () => w.s.dt,
       place: () => w.s.place,
       state: () => w.sharedFace,

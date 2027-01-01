@@ -37,7 +37,12 @@ pub enum Event {
 }
 
 /// One engine with all that its scripts hold, until `Script.drop`.
-pub struct Script { priv at: u64 }
+pub struct Script {
+    priv at: u64
+    /// The most recent batch of tracks. A new view or a different player can replace it.
+    priv timeline: Vec<f64> = []
+    priv batch: f64 = -1.0
+}
 
 /// How often a call may be looked at before it counts as endless. Each time is some ten thousand steps of a script.
 pub const PATIENT: i64 = 10000
@@ -84,12 +89,31 @@ priv fn Script.text(s: Script, which: i32) -> str needs { Js } {
     std.text.from_utf8(bytes) ?? ""
 }
 
-priv fn Script.told(s: Script, state: i32) -> Event needs { Js } {
-    if state == 0 { return .Done { text: s.text(RESULT) } }
-    if state == 2 { return .Failed { why: s.text(RESULT), stack: s.text(TRACE) } }
-    let numbers: Vec<f64> = std.Vec.filled(Js.length(s.at, NUMBERS), 0.0f64)
-    if numbers.len() > 0 { Js.numbers(s.at, mut numbers) }
-    .Asks { what: s.text(NAME), text: s.text(ASKED), numbers }
+priv fn Script.told(mut s: Script, state: i32) -> Event needs { Js } {
+    let status = state
+    loop {
+        if status == 0 { return .Done { text: s.text(RESULT) } }
+        if status == 2 { return .Failed { why: s.text(RESULT), stack: s.text(TRACE) } }
+        let numbers: Vec<f64> = std.Vec.filled(Js.length(s.at, NUMBERS), 0.0f64)
+        if numbers.len() > 0 { Js.numbers(s.at, mut numbers) }
+        let what = s.text(NAME)
+        let reply = match what {
+            "ui:sample" => {
+                if numbers.len() < 2 || numbers.len() == 2 && numbers[0] != s.batch { [] }
+                else if numbers.len() == 2 { ichor.animation.sample(numbers[1], s.timeline) }
+                else if numbers[0] < 0.0 { ichor.animation.sample(numbers[1], numbers[2..numbers.len()]) }
+                else {
+                    s.batch = numbers[0]
+                    s.timeline = numbers.slice(2, numbers.len())
+                    ichor.animation.sample(numbers[1], s.timeline)
+                }
+            }
+            "ui:geometry" => ichor.animation.geometry(numbers)
+            "ui:contains" => ichor.animation.contains(numbers)
+            _ => return .Asks { what, text: s.text(ASKED), numbers }
+        }
+        status = Js.answer(s.at, reply, [], 0)
+    }
 }
 
 priv fn in_words(e: Event) -> str {

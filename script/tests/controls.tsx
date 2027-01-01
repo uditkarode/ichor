@@ -1,5 +1,5 @@
 /** Tests of the controls of runtime/ui.ts and of what moves in runtime/moving.ts. pkg/script/controls_tests.blood runs them. */
-import { buttons, lay, paint, press, UNTOUCHED, type Act, type Box, type Held, type Means, type View } from "../runtime/ui.js"
+import { buttons, geometry, lay, paint, press, UNTOUCHED, type Act, type Box, type Held, type Means, type View } from "../runtime/ui.js"
 import { fonts } from "../runtime/metrics.js"
 import { Moves } from "../runtime/moving.js"
 
@@ -120,5 +120,88 @@ function told(steps: readonly [seconds: number, view: JSX.Element][]): (readonly
 const steps: [number, JSX.Element][] = [[0, <Card left={0} />], [0.5, <Card left={0} />], [0.5, <Card left={0} />], [0, <Card left={80} />], [0.5, <Card left={80} />], [0.5, <Card left={80} />], [0, <Card left={80} there={false} />], [0.5, <Card left={80} there={false} />], [0.6, <Card left={80} there={false} />]]
 equal("what appears, moves and goes", told(steps), [[0, 0], [0, 0.88], [0, 1], [0, 1], [70, 1], [80, 1], [80, 1], [168, 1], null])
 equal("and the same each time", told(steps), told(steps))
+
+// --- Native tracks, variants and transformed hit testing
+
+{
+  const moves = new Moves()
+  const view = <box style={{ left: 15, width: 200, height: 80 }} animate={{ x: 100 }} transition={{ duration: 1, ease: "linear" }}>
+    <button press={() => {}} style={{ width: 40, height: 40 }} />
+  </box>
+  const laid = lay([one(view)], 1920, 1080, { ...means, moves })
+  moves.pass(0.5)
+  equal("only the transform changes", moves.paintOnly, true)
+  geometry(laid.screens, moves)
+  equal("a relative box moves its buttons without layout", [20, 80].map(x => !!press(laid, { click: [x, 20] }).run), [false, true])
+}
+{
+  const moves = new Moves()
+  const card = (focus: boolean, hover = false): JSX.Style => lay([one(
+    <button press={() => {}} whileFocus={{ x: 80, backgroundColor: "#ffffff" }} whileHover={{ y: 24 }}
+      transition={{ duration: 1, ease: "linear" }} style={{ width: 100, height: 50, backgroundColor: "#000000" }} />
+  )], 1920, 1080, { ...means, moves }, { focus: focus ? "s/0" : null, scroll: {}, ...(hover ? { hover: "s/0" } : {}) }).screens[0]!.children[0]!.style
+  card(false)
+  card(true)
+  moves.pass(0.5)
+  const half = card(true, true)
+  equal("focus animates transform and color", [half.x, half.backgroundColor], [40, "#808080ff"])
+  moves.pass(0.25)
+  const changed = card(false, true)
+  equal("hover leaves focus in flight", [changed.x, changed.y], [60, 6])
+  moves.pass(0.5)
+  equal("interruption starts at current pose", card(false, true).x, 30)
+}
+{
+  const moves = new Moves()
+  const view = <box animate={{ x: [0, 10, 40] }} transition={{ times: [0, 0.25, 1], ease: "linear", delay: 0.5, duration: 1, repeat: 1, repeatDelay: 0.25, repeatType: "reverse" }} />
+  const values = [0, 0.25, 0.5, 0.75, 0.125, 0.625, 0.5].map(dt => { moves.pass(dt); return shown(moves, view)[0]!.style.x })
+  equal("keyframe times, delay and reversed repeat", values, [0, 0, 10, 40, 40, 20, 0])
+  moves.pass(1)
+  equal("a finite animation stops scheduling pictures", moves.busy, false)
+}
+{
+  const moves = new Moves()
+  const view = <box initial="hidden" animate="here" transition={{ delayChildren: { step: 0.25, from: "last", startDelay: 0 } }}>
+    {["first", "second", "third"].map(k => <box key={k} variants={{ hidden: { y: 100 }, here: { y: 0 } }} transition={{ duration: 1, ease: "linear" }} />)}
+  </box>
+  shown(moves, view)
+  moves.pass(0.5)
+  equal("parent labels and reverse stagger", shown(moves, view).slice(1).map(b => b.style.y), [100, 75, 50])
+}
+{
+  const moves = new Moves()
+  const view = <box initial={{ x: 8, clipPath: [[0, 0], [0, 0], [0, 1]] }}
+    animate={{ x: [null, 120], clipPath: [[0, 0], [1, 0], [0, 1]] }} exit={{ x: 0 }}
+    transition={{ duration: 1, ease: "linear", x: { duration: 0.5 } }} />
+  shown(moves, view)
+  moves.pass(0.25)
+  const pose = shown(moves, view)[0]!.style
+  equal("property durations, wildcard and polygon interpolation", [pose.x, pose.clipPath?.[1]?.[0]], [64, 0.25])
+  shown(moves, null)
+  moves.pass(0.25)
+  equal("exit starts where the animation was interrupted", shown(moves, null)[0]?.style.x, 32)
+  moves.pass(1)
+  equal("a finished exit is removed", shown(moves, null).length, 0)
+}
+{
+  const moves = new Moves()
+  const view = <box animate={{ rotate: [0, 360] }} transition={{ duration: 2, ease: [0, 0, 1, 1], repeat: Infinity }} />
+  shown(moves, view)
+  moves.pass(20.5)
+  equal("a looping cubic curve can skip frames", Math.round(shown(moves, view)[0]!.style.rotate!), 90)
+  const second = new Moves()
+  shown(second, <box animate={{ y: [10, 20] }} transition={{ duration: 2 }} />)
+  second.pass(0.1)
+  moves.pass(0.5)
+  equal("players sharing a script can alternate batches", Math.round(shown(moves, view)[0]!.style.rotate!), 180)
+}
+{
+  const view = <box style={{ width: 200, height: 100, x: 300, y: 50, rotate: 90, originX: 0, originY: 0, clipPath: [[0, 0], [1, 0], [0, 1]] }}>
+    <button press={() => {}} style={{ width: 200, height: 100, scale: 0.8 }} />
+  </box>
+  const laid = lay([one(view)], 960, 540, means)
+  const picks = (x: number, y: number): boolean => !!press(laid, { click: [x, y] }).run
+  equal("picking respects nesting, scale, pivot, triangle and resolution", [picks(130, 45), picks(125, 108), picks(20, 20), picks(148, 45)], [true, false, false, false])
+}
 
 if (wrong.length) throw new Error(`${wrong.length} are wrong\n${wrong.join("\n")}`)

@@ -1031,6 +1031,8 @@ declare module "ichor" {
     rumble(much?: number, seconds?: number): void
   }
   export interface World {
+    /** Seconds on the UI clock, independent of pauses and slow motion. */
+    readonly uiTime: number
     /** Seconds since the place began. */
     readonly time: number
     /** Seconds of this tick. */
@@ -2087,7 +2089,40 @@ declare module "ichor" {
   // Screens
 
   /**
-   * Something on the screen, the default export of a file in ui/. It is a function of the world, and has no state of its own.
+   * Native animation for JSX. Import from "ichor". Every tag accepts these props, with or without the motion prefix.
+   * A key identifies a child across updates. Exit plays automatically while the parent stays, or on the root of a screen.
+   * Targets can also name entries in variants. Labels pass down to descendants. See MotionProps, Transition and Style.
+   * @example
+   * // ui/pause.tsx
+   * import { motion, screen, stagger } from "ichor"
+   * export default screen({
+   *   pauses: true,
+   *   view: ({ world }) => (
+   *     <motion.box initial="out" animate="in" exit={{ x: -500 }}
+   *       transition={{ delayChildren: stagger(0.05) }} style={{ gap: 12 }}>
+   *       {["Play", "Settings"].map(label => (
+   *         <motion.button key={label} first={label === "Play"}
+   *           variants={{ out: { x: -400, opacity: 0 }, in: { x: 0, opacity: 1 } }}
+   *           transition={{ type: "spring", stiffness: 300, damping: 24 }}
+   *           whileFocus={{ x: 38, rotate: -4, scale: 1.08 }}
+   *           style={{ width: 320, height: 80, backgroundColor: "#c30b42", fontSize: 48 }}
+   *           press={() => label === "Play" ? world.closeMenu() : world.openMenu("settings")}>
+   *           <text>{label}</text>
+   *         </motion.button>
+   *       ))}
+   *     </motion.box>
+   *   ),
+   * })
+   */
+  export const motion: { readonly [K in keyof JSX.IntrinsicElements]: (props: JSX.IntrinsicElements[K]) => JSX.Element }
+  /** Delay successive children in seconds. Use in transition.delayChildren or transition.delay. */
+  export function stagger(seconds: number, options?: { readonly from?: "first" | "last" | "center" | number; readonly startDelay?: number }): JSX.Stagger
+  export type Variants = Readonly<Record<string, JSX.MotionTarget>>
+  export type Transition = JSX.Transition
+
+
+  /**
+   * Something on the screen, the default export of a file in ui/. Use ichor help motion for animated screens.
    * @example
    * export default screen({
    *   show: ({ world }) => world.stage === "play",
@@ -2233,6 +2268,37 @@ declare namespace JSX {
    * the border in them. What comes later is in front.
    */
   interface Style {
+    /** Transforms affect the whole subtree after layout. Angles are clockwise degrees. Origins are fractions, 0.5 by default. */
+    readonly x?: number
+    readonly y?: number
+    readonly scale?: number
+    readonly scaleX?: number
+    readonly scaleY?: number
+    readonly rotate?: number
+    readonly skewX?: number
+    readonly skewY?: number
+    readonly originX?: number
+    readonly originY?: number
+    /** Fractions of the box. For a wipe animate between two polygons with the same number of points. */
+    readonly clipPath?: Polygon
+    /** The alpha of a PNG in assets/ clips the subtree. */
+    readonly maskImage?: string
+    /** Fill or lettering, from left to right at zero degrees. */
+    readonly gradient?: readonly [import("ichor").Color, import("ichor").Color, number?]
+    readonly textStrokeWidth?: number
+    readonly textStrokeColor?: import("ichor").Color
+    readonly textShadow?: { readonly x: number; readonly y: number; readonly color: import("ichor").Color }
+    /** Animate characterProgress from 0 to 1. Each glyph moves from this pose. stagger is the fraction spent starting successive glyphs. */
+    readonly characters?: { readonly x?: number; readonly y?: number; readonly rotate?: number; readonly scale?: number; readonly opacity?: number; readonly stagger?: number }
+    readonly characterProgress?: number
+    readonly mixBlendMode?: "normal" | "plus-lighter" | "multiply" | "screen"
+    /** Local blur radius, halftone cell size and horizontal ripple amplitude in layout pixels. */
+    readonly blur?: number
+    readonly halftone?: number
+    readonly distortion?: number
+    /** Phase in radians for distortion and custom shader instructions. */
+    readonly shaderPhase?: number
+    readonly shader?: UIShader
     readonly display?: "flex" | "none"
     readonly flexDirection?: "row" | "column"
     readonly flexWrap?: "nowrap" | "wrap"
@@ -2309,7 +2375,52 @@ declare namespace JSX {
     /** Boxes, texts, images, bars and arrows. */
     readonly children?: Child
   }
-  interface Shared { readonly style?: Loose<Style> | undefined; readonly key?: string | number | undefined; /** What `try` calls it, and tests. */ readonly name?: string | undefined; /** A line that shows while the mouse or the focus is on it. */ readonly tip?: string | undefined }
+  type Polygon = readonly (readonly [number, number])[]
+  type Register = "r" | "g" | "b" | "a" | "u" | "v" | "phase" | "temp"
+  /** A custom pixel program of up to 16 instructions. Registers start with straight RGBA, local UV, shaderPhase and zero.
+   * Each instruction writes op(left, right) to its destination. sin uses only the left operand, step is left >= right.
+   * @example
+   * <box style={{ width: 400, height: 220, backgroundColor: "#ff1745",
+   *   shader: [["mul", "temp", "v", 90], ["add", "temp", "temp", "phase"], ["sin", "g", "temp", 0]]
+   * }} animate={{ shaderPhase: [0, 6.283185] }} transition={{ ease: "linear", repeat: Infinity }} />
+   */
+  type UIShader = readonly (readonly ["add" | "sub" | "mul" | "min" | "max" | "sin" | "step" | "fract", Register, Register | number, Register | number])[]
+  interface Stagger { readonly step: number; readonly from: "first" | "last" | "center" | number; readonly startDelay: number }
+  type Easing = "linear" | "easeIn" | "easeOut" | "easeInOut" | "backIn" | "backOut" | "circIn" | "circOut" | readonly [number, number, number, number]
+  /** Durations and delays are in seconds. Springs use stiffness, damping and mass, or an explicit duration to set their end. */
+  interface Timing {
+    readonly type?: "tween" | "spring"
+    readonly duration?: number
+    readonly delay?: number | Stagger
+    readonly ease?: Easing
+    /** One normalized time per keyframe, starting at 0 and ending at 1. */
+    readonly times?: readonly number[]
+    /** Additional plays, or Infinity. */
+    readonly repeat?: number
+    readonly repeatDelay?: number
+    readonly repeatType?: "loop" | "reverse" | "mirror"
+    readonly stiffness?: number
+    readonly damping?: number
+    readonly mass?: number
+    readonly velocity?: number
+  }
+  type Animated = Exclude<keyof Style, "transition" | "enter" | "leave" | "margin" | "padding" | "shader" | "gradient" | "characters" | "textShadow">
+  type Transition = Timing & { readonly delayChildren?: number | Stagger; readonly staggerChildren?: number; readonly default?: Timing } & Partial<Record<Animated, Timing>>
+  type MotionTarget = { readonly [K in Animated]?: Style[K] | readonly (Style[K] | null)[] } & { readonly transition?: Transition }
+  /** Arrays are keyframes. null starts from the current value. A new target takes over from the current pose. */
+  interface MotionProps {
+    readonly initial?: MotionTarget | string | false
+    readonly animate?: MotionTarget | string
+    readonly exit?: MotionTarget | string
+    readonly variants?: import("ichor").Variants
+    readonly transition?: Transition
+    /** Mouse, keyboard or controller selection. */
+    readonly whileFocus?: MotionTarget | string
+    readonly whileHover?: MotionTarget | string
+    /** A short pulse when a button is activated with mouse, keys or controller. */
+    readonly whileTap?: MotionTarget | string
+  }
+  interface Shared extends MotionProps { readonly style?: Loose<Style> | undefined; readonly key?: string | number | undefined; /** What `try` calls it, and tests. */ readonly name?: string | undefined; /** A line that shows while the mouse or the focus is on it. */ readonly tip?: string | undefined }
   interface IntrinsicElements {
     /** Holds others, in a column unless the style says otherwise. */
     box: Shared & { readonly children?: Child }
