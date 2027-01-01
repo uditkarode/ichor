@@ -70,26 +70,23 @@ priv fn Chunk.add(mut chunk: Chunk, name: Name, move encoded: Encoded) {
 
 /// Delay starts when the value is first eligible for transmission. Time
 /// offline and an intentional minimum publication interval are excluded.
-fn Replica.eligible(v: Replica, world: World, name: Name, dirty: Dirty) -> f64 {
+fn Replica.eligible(v: Replica, dirty: Dirty) -> f64 {
     let since = std.f64.max(v.started, dirty.since)
     if dirty.immediate || v.syncing { return since }
-    if world.values.get_view(name) is .Some(record) && record.interval > 0.0 && v.known.get_view(name) is .Some(base) {
-        return std.f64.max(since, base.at + record.interval)
-    }
-    since
+    std.f64.max(since, dirty.release)
 }
 
 /// Start with the most overdue eligible record, giving urgent records a
 /// head start. An old group competes on the same terms as an old single
 /// value. Nothing is scheduled from the deferred side of a snapshot.
-priv fn Replica.live_names(mut v: Replica, world: World, t: f64) -> (Vec<Name>, bool) {
+priv fn Replica.live_names(mut v: Replica, t: f64) -> (Vec<Name>, bool) {
     let names = v.pending.keys_view()
     let work = v.pending.values_view()
     let first = names.len
     let score = std.f64.MAX
     for i in 0..names.len {
         if v.finishing && !work[i].required { continue }
-        let since = v.eligible(world, names[i], work[i])
+        let since = v.eligible(work[i])
         if since > t { continue }
         let due = since + work[i].priority.to_f64() * 0.015
         if due < score { first = i; score = due }
@@ -102,7 +99,7 @@ priv fn Replica.live_names(mut v: Replica, world: World, t: f64) -> (Vec<Name>, 
     for priority in 0..3 {
         for i in 0..names.len {
             if i == first || work[i].group != 0 || (v.finishing && !work[i].required) { continue }
-            if work[i].priority.to_u64() == priority && t >= v.eligible(world, names[i], work[i]) {
+            if work[i].priority.to_u64() == priority && t >= v.eligible(work[i]) {
                 out.push(names[i].clone())
                 if out.len() == 256 { return (move out, false) }
             }
@@ -114,7 +111,7 @@ priv fn Replica.live_names(mut v: Replica, world: World, t: f64) -> (Vec<Name>, 
 fn Replica.batch(mut v: Replica, world: World, limits: Limits, t: f64) -> Chunk fails { Error } {
     let chunk = Chunk { since: if v.initial.is_empty() { t } else { v.started } }
     let initial = !v.initial.is_empty()
-    let (candidates, atomic): (Vec<Name>, bool) = if initial { ([], false) } else { v.live_names(world, t) }
+    let (candidates, atomic): (Vec<Name>, bool) = if initial { ([], false) } else { v.live_names(t) }
     let count = if initial { std.num.min(256, v.initial.len()) } else { candidates.len() }
     for i in 0..count {
         let name = if initial { v.initial[v.initial.len() - 1].clone() } else { candidates[i].clone() }
@@ -129,7 +126,7 @@ fn Replica.batch(mut v: Replica, world: World, limits: Limits, t: f64) -> Chunk 
                 fail Error { why: "state record exceeds the negotiated batch limit" }
             }
             if !initial && v.pending.get_view(name) is .Some(dirty) {
-                chunk.since = std.f64.min(chunk.since, v.eligible(world, name, dirty))
+                chunk.since = std.f64.min(chunk.since, v.eligible(dirty))
             }
             chunk.add(name, move encoded)
         }
@@ -146,8 +143,9 @@ fn Replica.commit(mut v: Replica, chunk: Chunk, t: f64, limit: u64) {
     for i in 0..chunk.names.len() {
         let name = chunk.names[i]
         let revision = chunk.revisions[i]
-        changes.push(Undo { name: name.clone(), previous: v.known.remove(name) })
-        if revision != 0 { v.known.insert(name.clone(), Base { revision, token: v.token, at: t }) }
+        let previous = if revision == 0 { v.known.remove(name) }
+            else { v.known.replace(name.clone(), Base { revision, token: v.token, at: t }) }
+        changes.push(Undo { name: name.clone(), previous: move previous })
     }
     v.remember(move changes, limit)
 }

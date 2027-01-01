@@ -40,7 +40,12 @@ fn Record.size(r: Record, name: Name) -> u64 {
     64 + name.key.len() + r.payload.len() + audience
 }
 
-struct Edit { name: Name, value: Option<Record> = .None }
+struct Edit {
+    name: Name
+    value: Option<Record> = .None
+    // Set by validation when the existing audience index can be reused.
+    same: bool = false
+}
 
 /// Keep old payloads once per revision, even if many peers use them as a
 /// baseline. Eviction only changes encoding efficiency.
@@ -149,36 +154,45 @@ priv fn Audience.count(a: Audience, all: u64) -> u64 {
 
 /// Preflight all edits before touching the world. A failed transaction
 /// cannot leave a subset of the records changed.
-priv fn Server.validate(mut s: Server, edits: [Edit]) fails { Error } {
+priv fn Server.validate(s: Server, mut edits: [Edit]) fails { Error } {
     let bytes = s.world.bytes
     let count = s.world.values.len()
     let entries = s.subscriptions()
     let names: Set<Name> = Set.new()
     let frame: u64 = 64
+    let multiple = edits.len > 1
     if s.world.revision + edits.len > MAX_ID { fail Error { why: "revision space exhausted" } }
-    for edit in edits {
+    for i in 0..edits.len {
+        let edit = edits[i]
         let name = edit.name
-        if name.key.len() == 0 || name.key.len() > KEY || !names.insert(name.clone()) {
+        let same = false
+        if name.key.len() == 0 || name.key.len() > KEY || (multiple && !names.insert(name.clone())) {
             fail Error { why: "transaction requires distinct keys of 1 to 256 bytes" }
         }
-        if name.target != 0 && !s.members.any(|m| m.peer == name.target) {
+        // A view exists for every admitted member, including a member
+        // whose session is reserved for reconnection.
+        if name.target != 0 && !s.views.contains(name.target) {
             fail Error { why: "no such recipient" }
         }
         if s.world.values.get_view(name) is .Some(old) {
             bytes -= old.size(name)
             count -= 1
             entries -= old.audience.count(s.members.len())
+            if edit.value is .Some(r) { same = same_recipients(old.audience, r.audience) }
         }
         frame += name.key.len() + 64
         if edit.value is .Some(r) {
             if r.priority > BACKGROUND || r.interval < 0.0 || !std.f64.is_finite(r.interval) {
                 fail Error { why: "invalid publication priority or interval" }
             }
-            if r.audience is .Only { peers } {
+            if !same && r.audience is .Only { peers } {
                 let seen: Set<u64> = Set.new()
-                for peer in peers {
-                    if !seen.insert(peer) { fail Error { why: "duplicate audience member" } }
-                    if peer == 0 || !s.members.any(|m| m.peer == peer) { fail Error { why: "unknown audience member" } }
+                for k in 0..peers.len() {
+                    let peer = peers[k]
+                    if peers.len() <= 8 {
+                        for j in 0..k { if peers[j] == peer { fail Error { why: "duplicate audience member" } } }
+                    } else if !seen.insert(peer) { fail Error { why: "duplicate audience member" } }
+                    if !s.views.contains(peer) { fail Error { why: "unknown audience member" } }
                 }
             }
             count += 1
@@ -186,6 +200,7 @@ priv fn Server.validate(mut s: Server, edits: [Edit]) fails { Error } {
             bytes += r.size(name)
             frame += r.payload.len()
         }
+        edits[i].same = same
     }
     if entries > s.aggregate.subscriptions { fail Error { why: "server subscription limit reached" } }
     if bytes > s.aggregate.retained || count > s.aggregate.records { fail Error { why: "session state is full" } }
@@ -193,35 +208,33 @@ priv fn Server.validate(mut s: Server, edits: [Edit]) fails { Error } {
 }
 
 priv fn Server.apply(mut s: Server, move edits: Vec<Edit>) fails { Error } {
-    s.validate(edits.view_of())?
+    s.validate(mut edits.view_of_mut())?
     let group: Vec<Name> = []
     let atomic = edits.len() > 1
     for edit in move edits {
-        let Edit { name, value } = move edit
+        let Edit { name, value, same } = move edit
         if atomic { group.push(name.clone()) }
         s.world.revision += 1
-        let old = s.world.values.remove(name)
-        let changed = true
-        if old is .Some(before) && value is .Some(after) {
-            changed = !same_recipients(before.audience, after.audience)
-        }
-        if move old is .Some(before) {
-            s.world.release(name.owner, before.size(name))
-            if changed {
-                s.world.unindex(name, before.audience)
-                s.mark(name, before.audience, URGENT, true)
-            }
-            let Record { payload, revision, .. } = move before
-            s.world.history.remember(revision, move payload, s.aggregate.history)
+        let previous: Option<Record> = if same { .None } else { s.world.values.remove(name) }
+        let recheck = previous.is_some()
+        if previous is .Some(before) {
+            s.world.unindex(name, before.audience)
+            s.mark(name, before.audience, URGENT, true)
         }
         if move value is .Some(record) {
             record.revision = s.world.revision
-            if changed { s.world.index(name, record.audience) }
-            s.mark(name, record.audience, record.priority, changed || atomic)
+            if !same { s.world.index(name, record.audience) }
+            s.mark(name, record.audience, record.priority, !same || atomic, record.interval)
             s.world.charge(name.owner, record.size(name))
-            s.world.values.insert(name.clone(), move record)
+            if same { previous = s.world.values.replace(name.clone(), move record) }
+            else { s.world.values.insert(name.clone(), move record) }
         }
-        if changed { s.check_in_flight(name) }
+        if move previous is .Some(before) {
+            s.world.release(name.owner, before.size(name))
+            let Record { payload, revision, .. } = move before
+            s.world.history.remember(revision, move payload, s.aggregate.history)
+        }
+        if recheck { s.check_in_flight(name) }
     }
     if atomic {
         let views = s.views.values_view_mut()

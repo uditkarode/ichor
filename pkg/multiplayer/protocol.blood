@@ -48,8 +48,40 @@ priv const KINDS: [str; 26] = [
 ]
 
 priv fn opcode(kind: str) -> u8 {
-    for i in 1..KINDS.len { if KINDS[i] == kind { return i.to_u8() } }
-    0
+    // Iterating a constant array of strings here makes Blood retain the
+    // whole table on every lookup, including each record in a snapshot.
+    match kind {
+        "hello" => 1
+        "welcome" => 2
+        "reject" => 3
+        "join" => 4
+        "resume" => 5
+        "disconnect" => 6
+        "leave" => 7
+        "ready" => 8
+        "message" => 9
+        "state" => 10
+        "remove" => 11
+        "error" => 12
+        "ping" => 13
+        "pong" => 14
+        "update" => 15
+        "part" => 16
+        "cancel" => 17
+        "delta" => 18
+        "ack" => 19
+        "sync" => 20
+        "batch" => 21
+        "repair" => 22
+        "close" => 23
+        "offer" => 24
+        "claim" => 25
+        _ => 0
+    }
+}
+
+test "all stream and datagram operations encode to their assigned wire IDs" {
+    for i in 1..KINDS.len { assert opcode(KINDS[i]) == i.to_u8() }
 }
 
 fn copy_bytes(bytes: [u8]) -> Vec<u8> {

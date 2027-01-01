@@ -13,7 +13,7 @@ struct Link {
 struct Member { peer: u64, ticket: str, generation: u64, expires: f64 = 0.0 }
 
 
-/// A peer is a connection identity. It has no implied role in the game.
+/// A peer is a session identity. It has no implied role in the game.
 pub struct Server {
     priv playing: bool = false
     pub address: std.sys.SocketAddr
@@ -83,9 +83,6 @@ pub fn Server.close(move s: Server) needs { std.sys.Net, Native } {
 fn Server.route(mut s: Server, e: Event) fails { Error } {
     if e.kind == "transfer" { s.forward_transfer(e)?; return }
     if e.kind == "cancel" { return }
-    if e.target != 0 && !s.members.any(|m| m.peer == e.target && (e.kind != "message" || m.expires == 0.0)) {
-        fail Error { why: "no such recipient" }
-    }
     if e.kind == "message" {
         s.dispatch(.All, e)?.check()?
         return
@@ -402,10 +399,8 @@ pub fn Server.stats(s: Server, peer: u64) -> Option<Stats> {
             snapshot.state_confirmed = v.acknowledged
             let at = now()
             if !v.initial.is_empty() { snapshot.waiting = std.f64.max(snapshot.waiting, at - v.started) }
-            let names = v.pending.keys_view()
-            let values = v.pending.values_view()
-            for i in 0..names.len {
-                snapshot.waiting = std.f64.max(snapshot.waiting, at - v.eligible(s.world, names[i], values[i]))
+            for dirty in v.pending.values_view() {
+                snapshot.waiting = std.f64.max(snapshot.waiting, at - v.eligible(dirty))
             }
         }
         return .Some(move snapshot)

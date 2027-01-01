@@ -185,9 +185,19 @@ test "aggregate subscription limits admit only views that fit and free all refer
         s.publish_bytes(0, "all", [1])?
         s.commit([Change { key: "group", audience: .Only { peers: [b.peer] } }])?
         assert s.health().subscriptions == 3
+        let duplicates = try {
+            s.commit([
+                Change { key: "all", remove: true },
+                Change { key: "group", audience: .Only { peers: [b.peer, b.peer] } }
+            ])?
+            false
+        } catch { _ => true }
+        assert duplicates && s.health().records == 2 && s.health().subscriptions == 3
         let over = try { s.publish_bytes(0, "full", [3])?; false } catch { _ => true }
         assert over && s.health().records == 2
         s.revoke(b.peer, "left")
+        let stale = try { s.visibility("group", .Only { peers: [b.peer] })?; false } catch { _ => true }
+        assert stale
         assert s.health().subscriptions == 1
         s.publish_bytes(a.peer, "private", [4])?
         assert s.health().subscriptions == 2
