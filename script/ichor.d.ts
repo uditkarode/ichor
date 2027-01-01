@@ -252,6 +252,12 @@ declare module "ichor" {
   export interface MultiplayerQueue {
     /** Estimated memory in the reliable queue, including decoded JSON. */
     readonly queued: number
+    /** Estimated bytes in the independent queue of replaceable updates. */
+    readonly update_bytes: number
+    /** Updates evicted to stay within the game queue budget. */
+    readonly overflow: number
+    /** Updates from an absent or superseded session. */
+    readonly stale: number
     readonly events: number
     readonly replaced: number
     readonly expired: number
@@ -278,6 +284,12 @@ declare module "ichor" {
     readonly queue_p99: number
     readonly queue_max: number
     readonly queue_samples: number
+    /** Replication counters on this side of the connection. Some apply only to the sender. */
+    readonly state_waiting: number
+    readonly snapshots: number
+    readonly state_bytes: number
+    readonly deltas: number
+    readonly saved: number
     readonly refused: number
     /** Unreliable updates sent and received. */
     readonly sent: number

@@ -7,9 +7,13 @@ const GAME_QUEUE_BYTES: u64 = 4194304
 const GAME_QUEUE_EVENTS: u64 = 4096
 const GAME_TICK_BYTES: u64 = 262144
 const GAME_TICK_EVENTS: u64 = 256
+const GAME_TICK_UPDATES: u64 = 128
 
 @derive(std.Json) struct GameQueueStats {
     queued: u64 = 0
+    update_bytes: u64 = 0
+    overflow: u64 = 0
+    stale: u64 = 0
     events: u64 = 0
     replaced: u64 = 0
     expired: u64 = 0
@@ -67,6 +71,8 @@ struct NetworkQueue {
     ready: bool = false
     reliable: std.VecDeque<ForGame> = std.VecDeque.new()
     updates: Map<(u64, u16), ForGame> = Map.new()
+    order: std.VecDeque<(u64, u16)> = std.VecDeque.new()
+    joined: Map<u64, f64> = Map.new()
     quality: Option<ichor.multiplayer.Event> = .None
     max_age: f64 = 0.0
     stats: GameQueueStats = GameQueueStats {}
@@ -90,6 +96,29 @@ fn NetworkQueue.work(mut q: NetworkQueue) -> ToNetwork {
     }
 }
 
+priv fn NetworkQueue.pop_update(mut q: NetworkQueue) -> Option<ForGame> {
+    let .Some(key) = q.order.pop_front() else { return .None }
+    let .Some(item) = q.updates.remove(key) else { return .None }
+    q.stats.update_bytes -= item.size
+    .Some(move item)
+}
+
+/// Keep each stream's place in line when replacing its value. A long stall
+/// with constantly changing keys has a separate byte and count bound.
+priv fn NetworkQueue.update(mut q: NetworkQueue, move item: ForGame) {
+    let key = (item.event.peer, item.event.stream)
+    if q.updates.remove(key) is .Some(previous) {
+        q.stats.replaced += 1
+        q.stats.update_bytes -= previous.size
+    } else { q.order.push_back(key) }
+    q.stats.update_bytes += item.size
+    q.updates.insert(key, move item)
+    while q.stats.update_bytes > GAME_QUEUE_BYTES || q.updates.len() > GAME_QUEUE_EVENTS {
+        if q.pop_update().is_none() { break }
+        q.stats.overflow += 1
+    }
+}
+
 fn NetworkQueue.publish(mut q: NetworkQueue, generation: u64, move packets: Vec<ForGame>,
     active: bool, invite: str, max_age: f64) {
     if generation != q.generation { return }
@@ -98,15 +127,12 @@ fn NetworkQueue.publish(mut q: NetworkQueue, generation: u64, move packets: Vec<
     if q.invite != invite { q.invite = invite.clone() }
     for item in move packets {
         if item.event.kind == "quality" { q.quality = .Some(move item.event); continue }
-        if item.event.kind == "update" {
-            let key = (item.event.peer, item.event.stream)
-            if q.updates.remove(key).is_some() { q.stats.replaced += 1 }
-            q.updates.insert(key, move item)
-            continue
-        }
+        if item.event.kind == "update" { q.update(move item); continue }
         if item.event.kind == "disconnected" {
-            q.stats.expired += q.updates.len()
+            q.stats.stale += q.updates.len()
+            q.stats.update_bytes = 0
             q.updates.clear()
+            q.order.clear()
         }
         q.stats.queued += item.size
         q.reliable.push_back(move item)
@@ -125,19 +151,31 @@ fn NetworkQueue.take(mut q: NetworkQueue) -> Vec<ichor.multiplayer.Event> {
         if (size >= GAME_TICK_BYTES || result.len() >= GAME_TICK_EVENTS) &&
             (batch == 0 || head.event.batch != batch) { break }
         let .Some(item) = q.reliable.pop_front() else { break }
-        if item.event.kind == "ready" { q.ready = true }
-        if item.event.kind == "disconnected" { q.ready = false }
+        match item.event.kind {
+            "ready" => { q.ready = true; q.joined.insert(item.event.peer, item.event.server) }
+            "join" | "resume" => q.joined.insert(item.event.peer, item.event.server)
+            "disconnect" | "leave" => { let _ = q.joined.remove(item.event.peer) }
+            "disconnected" => { q.ready = false; q.joined.clear() }
+            _ => {}
+        }
         batch = item.event.batch
         q.stats.queued -= item.size
         q.stats.max_wait = std.f64.max(q.stats.max_wait, t - item.at)
         size += item.size
         result.push(move item.event)
     }
-    // The wire already caps the number of distinct sequenced inputs.
-    // Never queue multiple values for one sender and stream during a stall.
-    while q.ready && !q.updates.is_empty() {
-        let key = q.updates.keys_view()[q.updates.len() - 1]
-        let .Some(item) = q.updates.remove(key) else { break }
+    // Use a separate quantum so neither a reliable backlog nor a burst of
+    // independent update streams monopolizes the simulation tick.
+    let updates: u64 = 0
+    let bytes: u64 = 0
+    while q.ready && updates < GAME_TICK_UPDATES && bytes < GAME_TICK_BYTES {
+        let .Some(item) = q.pop_update() else { break }
+        updates += 1
+        bytes += item.size
+        if item.event.peer != 0 {
+            let .Some(since) = q.joined.get_view(item.event.peer) else { q.stats.stale += 1; continue }
+            if item.event.server < since { q.stats.stale += 1; continue }
+        }
         let age = t - item.event.received
         if q.max_age > 0.0 && age > q.max_age { q.stats.expired += 1; continue }
         q.stats.max_wait = std.f64.max(q.stats.max_wait, age)

@@ -134,9 +134,11 @@ On `disconnected`, call `multiplayer.reconnect()` during the grace period to rec
 
 ### Timing and recording
 
-The live client and any local host run on a background task. Only the game loop calls scripts. The command queue accepts up to 4,096 requests, 4 MiB of ordinary data and 16 MiB of transfers per handoff. Session switches discard obsolete commands and events. The task sleeps without opening sockets during offline play.
+A background task runs the live client and the default forwarding host. A custom player host runs in its own process. Only the game loop calls scripts. The command queue accepts up to 4,096 requests, 4 MiB of ordinary data and 16 MiB of transfers per handoff. Session switches discard obsolete commands and events. The task sleeps without opening sockets during offline play.
 
-Reliable input pauses after 4,096 queued events or an estimated 4 MiB, allowing one bounded poll to cross the threshold. The host and UDP path keep running. Each game tick normally takes up to 256 reliable events or 256 KiB, finishing the current commit or transfer. Long stalls can still reach a connection timeout. Only the latest unreliable update per sender and stream waits. An optional positive `maxUpdateAge` in connection options expires it after that many seconds in the game queue. Inspect `multiplayer.gameQueue` for estimated backlog, delayed reads, replacements, expiry and waits.
+Reliable input pauses after 4,096 queued events or an estimated 4 MiB, allowing one bounded poll to cross the threshold. The host and UDP path keep running. Each game tick normally takes up to 256 reliable events or 256 KiB, finishing the current commit or transfer. Long stalls can still reach a connection timeout.
+
+Only the latest unreliable update per sender and stream waits. Its queue separately holds up to 4,096 updates or an estimated 4 MiB. At capacity the oldest queued stream is evicted. A tick takes up to 128 updates or approximately 256 KiB from this queue. An update can be discarded if its sender has left, resumed or has yet to appear in the game’s peer list. An optional positive `maxUpdateAge` in connection options expires it after that many seconds in the game queue. Inspect `multiplayer.gameQueue` for estimated backlog, delayed reads, replacements, overflow, expiry, stale updates and waits.
 
 `multiplayer.now` and `event.received` use the local monotonic clock. Their difference includes time waiting for the game callback. `multiplayer.clock` estimates server time with drift and uncertainty and becomes null on disconnect or stale samples. `event.server` uses the server's clock. Treat `event.sent` as a claim by the sender. Read `multiplayer.stats` and `multiplayer.streams` for sampled queue, byte and loss counters.
 

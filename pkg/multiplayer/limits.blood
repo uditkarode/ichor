@@ -7,7 +7,10 @@ pub struct Limits {
     pub message: u64 = FRAME
     pub queue: u64 = QUEUE
     pub queue_count: u64 = 4096
+    /// Concurrent nonempty streams in each outbound scheduler.
     pub streams: u64 = 128
+    /// Maximum other peers in a client's presence list.
+    pub peers: u64 = 65536
     pub read_rate: u64 = 4194304
     pub write_rate: u64 = 4194304
     pub burst: u64 = 262144

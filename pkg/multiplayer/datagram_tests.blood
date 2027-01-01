@@ -96,6 +96,8 @@ test "out-of-order feedback and stream freshness are independent across senders"
     defer { provide { Native } { path.close() } }
     let traffic = Traffic {}
     let received: Vec<Event> = []
+    path.present.insert(1, 0.0)
+    path.present.insert(2, 0.0)
     let inputs: Vec<(u64, u64, u16, u64)> = [(3, 1, 1, 7), (1, 1, 1, 2), (3, 1, 1, 7), (2, 2, 1, 1), (4, 1, 2, 1)]
     for (number, peer, stream, sequence) in inputs {
         let e = Event { kind: "update", peer, stream, sequence }
@@ -103,7 +105,7 @@ test "out-of-order feedback and stream freshness are independent across senders"
         let data = path.header(UPDATES, number)
         data.push_u16_le(frame.len().to_u16())
         data.push_bytes(frame)
-        path.consume(data.view_of(), 5, Limits {}, mut traffic, mut received, 8)
+        path.consume(data.view_of(), 5, mut traffic, mut received, 8)
     }
     assert received.len() == 3 && received[0].sequence == 7 && received[1].peer == 2 && received[2].stream == 2
     assert traffic.totals.stale == 2
@@ -114,4 +116,24 @@ test "out-of-order feedback and stream freshness are independent across senders"
     let before = f.window
     f.feedback(0, 0, 1.4)
     assert f.lost == 1 && f.window < before && f.loss() == 0.25
+}
+
+test "long-lived paths rotate freshness history and ignore updates from a sender's retired connection" {
+    let d = Path { up: true, established: true, challenge: 87 }
+    defer { provide { Native } { d.close() } }
+    d.present.insert(7, 1.0)
+    let traffic = Traffic {}
+    let events: Vec<Event> = []
+    for n in 1..1025 {
+        if n == 1001 { let _ = d.present.remove(7) }
+        if n == 1002 { d.present.insert(7, 3.0) }
+        let frame = Event { kind: "update", peer: 7, sequence: n, stream: n.to_u16(),
+            server: if n <= 1002 { 2.0 } else { 4.0 } }.frame()
+        let packet = d.header(UPDATES, n)
+        packet.push_u16_le(frame.len().to_u16())
+        packet.push_bytes(frame)
+        d.consume(packet.view_of(), 9, mut traffic, mut events, 1)
+    }
+    assert events.len() == 1022 && events[1021].sequence == 1024 && d.history.len() <= 128
+    assert traffic.totals.stale == 2 && traffic.totals.refused == 0
 }

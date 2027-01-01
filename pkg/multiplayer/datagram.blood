@@ -26,6 +26,8 @@ struct Update {
     expires: f64
 }
 
+struct Seen { packet: u64, sequence: u64 }
+
 struct Path {
     binding: Vec<u8> = []
     remote: Option<std.sys.SocketAddr> = .None
@@ -45,7 +47,10 @@ struct Path {
     received_bytes: u64 = 0
     sent_bytes: u64 = 0
     next: u64 = 1
-    history: Map<(u64, u16), u64> = Map.new()
+    history: Map<(u64, u16), Seen> = Map.new()
+    swept: u64 = 0
+    // Forwarded updates must belong to a connection this client knows.
+    present: Map<u64, f64> = Map.new()
     pending: Vec<Update> = []
     queued: u64 = 0
     feedback: Feedback = Feedback {}
@@ -201,6 +206,18 @@ fn Path.enqueue(mut d: Path, e: Event, lifetime: f64, limit: Limits, mut traffic
     d.next += 1
 }
 
+/// A sender can leave or resume while forwarded updates are waiting for
+/// congestion credit on another link.
+fn Wire.retire_updates(mut w: Wire, peer: u64) {
+    let i: u64 = 0
+    while i < w.path.pending.len() {
+        if w.path.pending[i].peer != peer { i += 1; continue }
+        let old = w.path.pending.swap_remove(i) ?? break
+        w.path.queued -= old.frame.len()
+        w.traffic.dropped(old.stream, .Stale)
+    }
+}
+
 /// Pack several small messages into the available space. Age waiting
 /// streams to prevent an urgent producer from monopolizing the budget.
 priv fn Path.batch(mut d: Path, mut traffic: Traffic, max: u64, t: f64) -> (std.bytes.Bytes, u64) {
@@ -269,7 +286,7 @@ fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffi
 /// Authenticate before inspecting an application frame. A packet carrying
 /// an invalid frame is never forwarded verbatim to another peer.
 fn Path.receive(mut d: Path, fd: std.os.Fd, source: std.sys.SocketAddr, packet: [u8], sender: u64,
-    limit: Limits, mut traffic: Traffic, mut into: Vec<Event>, allowance: u64) needs { std.sys.Net, Native } {
+    mut traffic: Traffic, mut into: Vec<Event>, allowance: u64) needs { std.sys.Net, Native } {
     if packet.len <= 16 || packet.len > PACKET || d.failed || !std.crypto.ct_eq(d.binding, packet[0..16]) {
         traffic.totals.invalid += 1
         return
@@ -288,11 +305,11 @@ fn Path.receive(mut d: Path, fd: std.os.Fd, source: std.sys.SocketAddr, packet: 
         d.established = ready != 0
         let _ = d.drain(fd)
         if n == 0 || !d.established { return }
-        d.consume(opened[0..n.to_u64()], sender, limit, mut traffic, mut into, allowance)
-    } else { d.consume(data, sender, limit, mut traffic, mut into, allowance) }
+        d.consume(opened[0..n.to_u64()], sender, mut traffic, mut into, allowance)
+    } else { d.consume(data, sender, mut traffic, mut into, allowance) }
 }
 
-fn Path.consume(mut d: Path, data: [u8], sender: u64, limit: Limits,
+fn Path.consume(mut d: Path, data: [u8], sender: u64,
     mut traffic: Traffic, mut into: Vec<Event>, allowance: u64) {
     if data.len < FEEDBACK || data.len > PLAINTEXT {
         traffic.totals.invalid += 1
@@ -327,6 +344,14 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64, limit: Limits,
     if opcode == ACK { return }
     if !d.feedback.received.accept(number) { traffic.totals.stale += 1; return }
     if d.feedback.ack_due == 0.0 { d.feedback.ack_due = at + 0.010 }
+    // The packet window rejects every packet 64 places behind the newest.
+    // Once a whole window has advanced, those stream entries cannot be
+    // needed again. Retain at most two windows of distinct keys.
+    let latest = d.feedback.received.latest
+    if latest - d.swept >= 64 {
+        d.history.retain(|_, entry| latest - entry.packet < 64)
+        d.swept = latest
+    }
     let offset = FEEDBACK
     let accepted: u64 = 0
     while offset + 2 <= data.len {
@@ -339,14 +364,16 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64, limit: Limits,
         if e.kind != "update" || e.key != "" || e.sequence == 0 { traffic.totals.invalid += 1; return }
         if d.server { e.peer = sender; e.server = at }
         else if e.target != 0 && e.target != sender { traffic.totals.invalid += 1; continue }
+        if !d.server && e.peer != 0 && e.peer != sender {
+            let .Some(since) = d.present.get_view(e.peer) else { traffic.dropped(e.stream, .Stale); continue }
+            if e.server < since { traffic.dropped(e.stream, .Stale); continue }
+        }
         let key = (e.peer, e.stream)
-        let last = d.history.get(key) ?? 0
-        if last >= e.sequence { traffic.dropped(e.stream, .Stale); continue }
-        if last == 0 && d.history.len() >= limit.streams {
-            traffic.dropped(e.stream, .Refused)
+        if d.history.get_view(key) is .Some(last) && (last.sequence >= e.sequence || last.packet >= number) {
+            traffic.dropped(e.stream, .Stale)
             continue
         }
-        d.history.insert(key, e.sequence)
+        d.history.insert(key, Seen { packet: number, sequence: e.sequence })
         e.received = at
         traffic.totals.received += 1
         traffic.received(e.stream, len, true)
@@ -407,7 +434,7 @@ fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { st
             let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
             w.input.spend(packet.len())
             let available = w.limits.events - events.len()
-            w.path.receive(fd, info.addr, packet.view_of(), c.peer, w.limits, mut w.traffic, mut events, available)
+            w.path.receive(fd, info.addr, packet.view_of(), c.peer, mut w.traffic, mut events, available)
         }
         w.datagrams(fd, w.limits.burst)
     }
@@ -442,7 +469,7 @@ fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { 
 
 priv fn Wire.receive_packet(mut w: Wire, fd: std.os.Fd, source: std.sys.SocketAddr, packet: [u8], peer: u64,
     mut events: Vec<Event>, remaining: u64) needs { std.sys.Net, Native } {
-    w.path.receive(fd, source, packet, peer, w.limits, mut w.traffic, mut events, remaining)
+    w.path.receive(fd, source, packet, peer, mut w.traffic, mut events, remaining)
 }
 
 pub fn Client.update(mut c: Client, message: Message, lifetime: f64) fails { Error } {

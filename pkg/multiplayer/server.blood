@@ -73,13 +73,6 @@ pub fn Server.close(move s: Server) needs { std.sys.Net, Native } {
     if move secure is .Some(server) { server.close() }
 }
 
-priv fn Server.deliver(mut s: Server, text: [u8], target: u64, except: u64) {
-    for link in mut s.links {
-        if link.wire.broken || link.wire.synchronizing || link.peer == 0 || link.peer == except { continue }
-        if target == 0 || target == link.peer { link.wire.offer(text) }
-    }
-}
-
 /// A server can address a disconnected peer's state, but a one-time message
 /// needs a live recipient. Validate before modifying any retained data.
 fn Server.route(mut s: Server, e: Event) fails { Error } {
@@ -125,7 +118,12 @@ pub fn Server.relay(mut s: Server, e: Event) fails { Error } {
 fn Server.presence(mut s: Server, kind: str, peer: u64) {
     let t = now()
     let e = Event { kind: kind.clone(), peer, server: t, received: t }
-    s.deliver(e.frame(), 0, peer)
+    let frame = e.frame()
+    for link in mut s.links {
+        if link.peer == 0 || link.peer == peer || link.wire.broken { continue }
+        if kind != "join" { link.wire.retire_updates(peer) }
+        if !link.wire.synchronizing { link.wire.offer(frame) }
+    }
     s.notices.push(move e)
 }
 

@@ -112,13 +112,15 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
     cache.token = batch.sequence
 }
 
-fn Client.complete(mut c: Client, e: Event, mut out: Vec<Event>) fails { Error } {
+fn Client.complete(mut c: Client, e: Event, mut path: Path, mut out: Vec<Event>) fails { Error } {
     if c.ready || !e.binary || e.peer != c.peer || e.sequence != c.cache.token || e.bytes.len() % 8 != 0 {
         fail Error { why: "invalid synchronization barrier" }
     }
+    if e.bytes.len() / 8 > c.limits.peers { fail Error { why: "peer list full" } }
     for i in 0..(e.bytes.len() / 8) {
         let peer = std.bytes.load_u64_le(e.bytes, i * 8)
-        if peer == 0 || peer > MAX_ID || peer == c.peer { fail Error { why: "invalid peer list" } }
+        if peer == 0 || peer > MAX_ID || peer == c.peer || path.present.contains(peer) { fail Error { why: "invalid peer list" } }
+        path.present.insert(peer, e.server)
         out.push(Event { kind: "join", peer, server: e.server, received: e.received })
     }
     if !c.incremental {

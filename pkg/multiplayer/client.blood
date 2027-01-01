@@ -112,7 +112,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             }
             continue
         }
-        if e.kind == "ready" { c.complete(e, mut out)?; continue }
+        if e.kind == "ready" { c.complete(e, mut w.path, mut out)?; continue }
         if e.kind == "batch" {
             try { c.cache.apply(e, c.peer, c.limits, c.incremental || c.ready, mut out)? } catch {
                 reason => { c.cache = Cache {}; fail reason }
@@ -130,6 +130,14 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             fail Error { why: "unexpected server event" }
         }
         if e.target != 0 && e.target != c.peer { fail Error { why: "wrong recipient" } }
+        if e.kind == "join" || e.kind == "resume" {
+            if e.peer == 0 || e.peer == c.peer || (!w.path.present.contains(e.peer) && w.path.present.len() >= c.limits.peers) {
+                fail Error { why: "invalid peer or peer list full" }
+            }
+            w.path.present.insert(e.peer, e.server)
+        } else if e.kind == "leave" || e.kind == "disconnect" {
+            let _ = w.path.present.remove(e.peer)
+        }
         out.push(move e)
     }
     if acknowledge { w.control(Event { kind: "ack", sequence: c.cache.token }) }

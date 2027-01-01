@@ -341,3 +341,28 @@ test "a missing player server refuses hosting without falling back to the truste
         assert n.host.is_none() && n.child.is_none() && n.client.is_none() && invite == "" && n.executable != ""
     }
 }
+
+test "a stalled game bounds independent update streams, keeps their place on replacement and drops retired senders" {
+    let q = NetworkQueue { ready: true }
+    let t = ichor.multiplayer.now()
+    let packets: Vec<ForGame> = []
+    for i in 0..(GAME_QUEUE_EVENTS + 3) {
+        packets.push(ForGame { size: 256, at: t, event: ichor.multiplayer.Event { kind: "update", stream: i.to_u16(), received: t } })
+    }
+    packets.push(ForGame { size: 256, at: t, event: ichor.multiplayer.Event { kind: "update", stream: 3, received: t, sequence: 42 } })
+    q.publish(q.generation, move packets, true, "", 0.0)
+    assert q.stats.overflow == 3 && q.stats.replaced == 1 && q.stats.update_bytes == 256 * GAME_QUEUE_EVENTS
+    let first = q.take()
+    assert first.len() == GAME_TICK_UPDATES && first[0].sequence == 42 && first[1].stream == 4
+    q.begin(false)
+    let changes: Vec<ichor.multiplayer.Event> = [
+        ichor.multiplayer.Event { kind: "ready", peer: 1, server: 1.0 },
+        ichor.multiplayer.Event { kind: "join", peer: 2, server: 2.0 },
+        ichor.multiplayer.Event { kind: "update", peer: 2, stream: 8, server: 2.5, received: t },
+        ichor.multiplayer.Event { kind: "resume", peer: 2, server: 3.0 },
+        ichor.multiplayer.Event { kind: "update", peer: 2, stream: 9, server: 3.5, received: t }
+    ]
+    q.publish(q.generation, prepare_events(move changes), true, "", 0.0)
+    let next = q.take()
+    assert next.len() == 4 && next[3].stream == 9 && q.stats.stale == 1 && q.stats.update_bytes == 0
+}
