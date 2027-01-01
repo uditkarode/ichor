@@ -1786,9 +1786,9 @@ KERNEL_LINE(sheet_touch) {
                 call_bundle(F, bundle, min(call_of(F, other), holds ? 2u : 1u));
             }
         }
-        // A pin or hand gives a point zero inverse mass. Its contact
-        // plane still has to constrain the next step.
-        if (now.heavy == 0.0f && !(skin && is_held(F, i))) continue;
+        // A hand can hold every corner of the patch a solid touches.
+        // Keep that contact even while all three inverse masses are zero.
+        if (now.heavy == 0.0f && !(solid && is_held(F, i))) continue;
         float push_ = 0.0f;
         float3 drag = float3(0.0f);
         if (near_.on != 0u && !skin && !crossed) {
@@ -2302,7 +2302,7 @@ float3 bend_force(FRAME, uint from_, SheetState s, uint list) {
 // What touches a point does this to it in a small step. `meets` is `SheetTurn.meets`, `since` how many seconds of the turn have passed, and `shared` adds up its shares of all pairs that
 // push it now or in the next steps.
 #define MEETS_AT_ONCE 4u
-float3 touch_force(FRAME, uint from_, uint i, uint meets, bool first_step, float since, INOUT(float) shared) {
+float3 touch_force(FRAME, uint from_, uint i, uint meets, bool first_step, float since, INOUT(float) shared, INOUT(bool) on_solid) {
     float3 force = float3(0.0f);
     uint own = meets & 255u, all_ = own + (meets >> 16);
     // Asking for a few at once takes the card no longer than asking for one.
@@ -2330,6 +2330,7 @@ float3 touch_force(FRAME, uint from_, uint i, uint meets, bool first_step, float
         UNROLL for (uint n = 0u; n < MEETS_AT_ONCE; n++) {
             if (first + n >= all_) continue;
             SheetMeet m = meets_[n];
+            on_solid = on_solid || m.solid != 0u;
             uint corner = slots[n] & 3u;
             float3 k = m.shares;
             float mine = corner == 0u ? k.x : corner == 1u ? k.y : corner == 2u ? k.z : (m.solid != 0u ? 1.0f : 0.0f) - k.x - k.y - k.z;
@@ -2531,7 +2532,8 @@ KERNEL_LINE(sheet_move) {
         F.at_turn[i] = t;
     }
     force += t.lasting;
-    if (t.meets != 0u) force += touch_force(F, from_, i, t.meets, first, since, shared);
+    bool on_solid = false;
+    if (t.meets != 0u) force += touch_force(F, from_, i, t.meets, first, since, shared, on_solid);
     if ((t.ties >> 24) != 0u) force += tie_force(F, dt, from_, t.ties, shared);
     s.light = t.light;
     s.shared = shared;
@@ -2591,11 +2593,11 @@ KERNEL_LINE(sheet_move) {
             v += n * (contact_share(skin, delta) * max(0.0f, closing));
         }
     }
-    // A blocked grip no longer prescribes the velocity. Allow the
-    // other layers of cloth to push this point away from the solid.
+    // A blocked grip yields to the solid. A tip or edge can block
+    // the patch between corners without touching any corner directly.
     float3 wanted = v;
     v = off_solids(F, i, s, t, since, share, v);
-    if (s.light == 0.0f && any(v != wanted)) s.light = t.light;
+    if (s.light == 0.0f && (on_solid || any(v != wanted))) s.light = t.light;
 
     s.v = packed_float3(v);
     s.x += sheet_units(v.x * dt);

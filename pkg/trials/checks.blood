@@ -161,6 +161,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("knee") { c.knee()? }
     if c.wants("snag") { c.snag()? }
     if c.wants("finger") { c.finger()? }
+    if c.wants("patch") { c.patch()? }
     if c.wants("tug") { c.tug()? }
     if c.wants("restore") { c.restore()? }
     if c.wants("rests") { c.rests()? }
@@ -1577,6 +1578,39 @@ priv fn Checks.finger(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
         c.within("finger at $spacing m: places through the cloth", cuts.to_f32(), 0.0, 0.0)?
         c.within("finger at $spacing m: rejected frames", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
     }
+}
+
+/// Press a held triangle onto a narrow post. All three corners can go
+/// around the post without touching it, but the panel must stop at the tip.
+priv fn Checks.patch(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let panel = ichor.cloth.grid(0.24, 0.21, 0.04, 0)
+    let tri = panel.triangles[30].points
+    let a = panel.points[tri[0].to_u64()]
+    let b = panel.points[tri[1].to_u64()]
+    let d = panel.points[tri[2].to_u64()]
+    let tip = a.add(b).add(d).scale(1.0 / 3.0).sub(math.Vec3.Y.scale(0.03))
+    let peg = pipe([tip, tip.sub(math.Vec3.Y.scale(0.08))], 0.009, 0.009)
+    peg.clearance = 0.004
+    let cloth = ichor.cloth.Cloth { sheets: [move panel], fabrics: [ichor.cloth.Fabric {}], meshes: [move peg] }
+    cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
+    let r = Room.new(c.dev, move cloth, c.shaders, ichor.render.SheetPace.play())?
+    defer r.close()
+    r.gravity = math.Vec3.ZERO
+    let grip = ichor.cloth.Grip { hold: .Points { sheet: 0, points: [p for p in tri] }, strength: std.f32.INFINITY }
+    let .Some(id) = r.sheets.grip(move grip) else { fail ichor.gpu.GpuError { what: "missing grip" } }
+    let gap = 1.0f32
+    let height = 0.0f32
+    for k in 0..=30 {
+        r.sheets.move_grip(id, put(0.0, -0.003 * std.num.min(k, 30 - k).to_f32(), 0.0))
+        r.frame()?
+        let v = r.points(0)
+        let p = nearest_on(tip, v[tri[0].to_u64()], v[tri[1].to_u64()], v[tri[2].to_u64()])
+        gap = std.f32.min(gap, p.y - tip.y - 0.009)
+        height = p.y
+    }
+    c.within("patch: millimeters between the grip and the tip", gap * 1000.0, 0.0, 4.2)?
+    c.within("patch: millimeters from the original height after lifting", height.abs() * 1000.0, 0.0, 1.0)?
+    c.within("patch: rejected frames", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
 }
 
 /// Pull a patch away from a fixed hem. A hand should lose its grip before
