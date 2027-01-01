@@ -1,0 +1,62 @@
+namespace ichor.multiplayer
+
+test "an encrypted stream shares exact socket credits across partial writes and drains once" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "credit")?
+        defer s.close()
+        let c = Client.connect_invite(s.address, "credit", s.invite)?
+        defer c.close()
+        let _ = exchange(mut s, mut c, "ready")?
+        assert c.ready
+        let before = s.links[0].wire.transport.written_bytes
+        s.aggregate.write_rate = 1
+        s.links[0].wire.limits.write_rate = 1
+        s.output = Budget { credit: 3.0, last: now() }
+        s.links[0].wire.output = Budget { credit: 9.0, last: now() }
+        s.send_bytes(c.peer, [0, 1, 2, 3])?
+        s.flush()
+        assert s.links[0].wire.transport.written_bytes - before == 3
+        assert !s.links[0].wire.transport.outgoing.is_empty()
+        assert s.output.available() == 0 && s.links[0].wire.output.available() == 6
+        s.output.credit = 1024.0
+        s.flush()
+        assert s.links[0].wire.transport.written_bytes - before == 9
+        s.flush()
+        assert s.links[0].wire.transport.written_bytes - before == 9
+        s.links[0].wire.output.credit = 1024.0
+        let reply = exchange(mut s, mut c, "message")?
+        assert reply.any(|e| e.kind == "message" && e.bytes == [0, 1, 2, 3])
+        assert s.links[0].wire.queued() == 0
+    }
+}
+
+priv fn buffered(mut w: Wire, e: Event) {
+    let frame = e.frame()
+    w.rx.push_u32_le(frame.len().to_u32())
+    w.rx.push_bytes(frame)
+}
+
+test "internal probes consume the shared frame budget and a busy sender cannot starve a peer" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "fair")?
+        defer s.close()
+        let a = Client.connect(s.address, "fair")?
+        defer a.close()
+        let _ = exchange(mut s, mut a, "ready")?
+        let b = Client.connect(s.address, "fair")?
+        defer b.close()
+        let _ = exchange(mut s, mut b, "ready")?
+        assert a.ready && b.ready
+        // Reproduce both connections readable in exactly the same poll,
+        // independently of how the OS splits the writes.
+        s.aggregate.events = 3
+        s.cursor = 1
+        for n in 1..21 { buffered(mut s.links[0].wire, Event { kind: "ping", sequence: n, sent: now() }) }
+        buffered(mut s.links[1].wire, Event { kind: "message", binary: true, bytes: [73] })
+        assert !s.poll()?.any(|e| e.kind == "message")
+        assert s.links[0].wire.traffic.processed == 3 && s.links[1].wire.traffic.processed == 0
+        let events = s.poll()?
+        assert events.any(|e| e.kind == "message" && e.peer == b.peer && e.bytes == [73])
+        assert s.links[0].wire.traffic.processed == 2 && s.links[1].wire.traffic.processed == 1
+    }
+}

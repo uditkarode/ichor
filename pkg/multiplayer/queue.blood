@@ -56,6 +56,9 @@ pub const BACKGROUND: u8 = 2
 }
 
 struct Traffic {
+    /// Frames consumed by the current poll, including internal control
+    /// and transfer frames that never produce an application event.
+    processed: u64 = 0
     totals: Stats = Stats {}
     streams: Map<u16, StreamStats> = Map.new()
     delay: [u64; 128] = [0; 128]

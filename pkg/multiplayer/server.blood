@@ -215,7 +215,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
         let events = s.links[i].wire.read_up_to(s.input.available(), remaining)
         s.input.spend(s.links[i].wire.transport.read_bytes - before)
         reserved += s.links[i].wire.assembly.reserved
-        remaining -= events.len()
+        remaining -= s.links[i].wire.traffic.processed
         for e in move events {
             let peer = s.links[i].peer
             if peer == 0 {

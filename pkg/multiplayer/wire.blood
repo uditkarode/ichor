@@ -18,6 +18,7 @@ struct Wire {
     clock: Timing = Timing {}
     traffic: Traffic = Traffic {}
     heard: f64 = now()
+    reply_at: f64 = 0.0
     live: bool = false
     synchronizing: bool = false
     discard: bool = false
@@ -114,8 +115,8 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     }
     w.output.refill(t, w.limits.write_rate, w.limits.burst)
     let budget = std.num.min(limit, w.output.available())
-    if budget == 0 && !w.transport.pending && w.transport.outgoing.is_empty() { return }
-    if w.tx.is_empty() && w.transport.outgoing.is_empty() && budget != 0 {
+    if budget == 0 { return }
+    if w.tx.is_empty() && w.transport.outgoing.is_empty() {
         // A steady stream of acknowledgements must leave room for game
         // messages. A ready barrier still precedes the first message.
         if !w.controls.is_empty() { std.mem.swap(mut w.tx, mut w.controls) }
@@ -127,10 +128,11 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     }
     if w.tx.is_empty() && w.transport.outgoing.is_empty() && !w.transport.pending { return }
     let end = w.offset + std.num.min(w.tx.len() - w.offset, budget)
-    let count = try { w.transport.write(w.fd, w.tx.view_range(w.offset, end))? } catch {
+    let before = w.transport.written_bytes
+    let count = try { w.transport.write(w.fd, w.tx.view_range(w.offset, end), budget)? } catch {
         Error { why } => { w.stop(why); return }
     }
-    w.output.spend(count)
+    w.output.spend(w.transport.written_bytes - before)
     w.offset += count
     if w.offset == w.tx.len() {
         w.tx.clear()
@@ -151,6 +153,7 @@ fn Wire.read(mut w: Wire) -> Vec<Event> needs { std.sys.Net, Native } {
 /// Reject oversized frames at the prefix. No buffer is reserved by a peer's
 /// claimed length. One poll accepts a bounded number of bytes and events.
 fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { std.sys.Net, Native } {
+    w.traffic.processed = 0
     let out: Vec<Event> = []
     let t = now()
     if w.traffic.totals.last_poll != 0.0 {
@@ -162,7 +165,8 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
     if w.assembly.active.any(|x| t - x.touched > w.limits.idle) { w.stop("transfer stalled") }
     w.input.refill(t, w.limits.read_rate, w.limits.burst)
     if w.broken || events == 0 { return out }
-    let budget = std.num.min(65536, std.num.min(limit, w.input.available()))
+    let quantum: u64 = if w.live { 65536 } else { 16388 }
+    let budget = std.num.min(quantum, std.num.min(limit, w.input.available()))
     if w.rx.len() < 4 || std.bytes.load_u32_le(w.rx.view_of(), 0).to_u64() + 4 > w.rx.len() {
         if budget == 0 { w.traffic.totals.read_limited += 1; return out }
         let before = w.transport.read_bytes
@@ -181,6 +185,7 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
         }
         let end = at + 4 + length
         if end > w.rx.len() { break }
+        w.traffic.processed += 1
         let e = try { decode_frame(w.rx.view_range(at + 4, end))? } catch {
             Error { why } => { w.stop(why); break }
         }
@@ -188,7 +193,12 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
         w.heard = t
         e.received = t
         if w.live && e.kind == "ping" {
-            w.control(reply_ping(e))
+            // A legitimate clock probes at most every 250 ms. Allow
+            // jitter while bounding work for a burst of probes.
+            if t >= w.reply_at {
+                w.control(reply_ping(e))
+                w.reply_at = t + 0.05
+            }
             continue
         }
         if w.live && e.kind == "pong" { w.clock.pong(e); continue }

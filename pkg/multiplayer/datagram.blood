@@ -356,6 +356,8 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64,
     let accepted: u64 = 0
     while offset + 2 <= data.len {
         if accepted >= allowance { traffic.totals.throttled += 1; return }
+        accepted += 1
+        traffic.processed += 1
         let len = std.bytes.load_u16_le(data, offset).to_u64()
         offset += 2
         if len == 0 || offset + len > data.len { traffic.totals.invalid += 1; return }
@@ -378,7 +380,6 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64,
         traffic.totals.received += 1
         traffic.received(e.stream, len, true)
         into.push(move e)
-        accepted += 1
     }
 }
 
@@ -429,11 +430,11 @@ fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { st
     if c.udp is .Some(fd) {
         let packet = std.bytes.Bytes.with_capacity(PACKET + 1)
         for _ in 0..w.limits.events {
-            if events.len() >= w.limits.events || w.input.available() < PACKET { break }
+            if w.traffic.processed >= w.limits.events || w.input.available() < PACKET { break }
             packet.clear()
             let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
             w.input.spend(packet.len())
-            let available = w.limits.events - events.len()
+            let available = w.limits.events - w.traffic.processed
             w.path.receive(fd, info.addr, packet.view_of(), c.peer, mut w.traffic, mut events, available)
         }
         w.datagrams(fd, w.limits.burst)
@@ -454,12 +455,17 @@ fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { 
         let route = std.bytes.load_u64_le(packet.view_of(), 0)
         let i = s.routes.get(route) ?? continue
         if i >= s.links.len() || s.links[i].peer == 0 || s.links[i].wire.broken { continue }
-        if s.links[i].wire.input.available() < packet.len() { continue }
+        let before = s.links[i].wire.traffic.processed
+        if before >= s.limits.events || s.links[i].wire.input.available() < packet.len() {
+            s.links[i].wire.traffic.totals.throttled += 1
+            continue
+        }
         s.links[i].wire.input.spend(packet.len())
         let updates: Vec<Event> = []
         let peer = s.links[i].peer
-        s.links[i].wire.receive_packet(fd, info.addr, packet.view_of(), peer, mut updates, remaining)
-        remaining -= updates.len()
+        let available = std.num.min(remaining, s.limits.events - before)
+        s.links[i].wire.receive_packet(fd, info.addr, packet.view_of(), peer, mut updates, available)
+        remaining -= s.links[i].wire.traffic.processed - before
         for e in move updates {
             if forward { let _ = try s.forward_update(e, 0.10, .All) }
             else { s.notices.push(move e) }

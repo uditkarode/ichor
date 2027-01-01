@@ -47,7 +47,7 @@ priv fn tls_error(code: i32) -> Error {
 
 /// Retain partial ciphertext writes. Never ask the provider to seal a
 /// record twice, even when the socket accepts only part of the output.
-fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net, Native } fails { Error } {
+fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8], budget: u64) -> u64 needs { std.sys.Net, Native } fails { Error } {
     let .Some(c) = t.conn else {
         let n = transmit(fd, bytes)?
         t.written_bytes += n
@@ -71,7 +71,10 @@ fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8]) -> u64 needs { 
         t.pending = r.to_u64() < pending
         t.outgoing.truncate(r.to_u64())
     }
-    let wrote = transmit(fd, t.outgoing.view_range(t.sent, t.outgoing.len()))?
+    // Count bytes on the socket, including TLS framing, handshake output
+    // and ciphertext that a previous poll could not write.
+    let end = t.sent + std.num.min(budget, t.outgoing.len() - t.sent)
+    let wrote = transmit(fd, t.outgoing.view_range(t.sent, end))?
     t.sent += wrote
     t.written_bytes += wrote
     if t.sent == t.outgoing.len() { t.outgoing.clear(); t.sent = 0 }
