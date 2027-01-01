@@ -111,3 +111,8 @@ fn Transport.close(move t: Transport, fd: std.os.Fd) needs { std.sys.Net, Native
         }
     }
 }
+
+fn Transport.abort(move t: Transport) needs { Native } {
+    let Transport { conn, .. } = move t
+    if move conn is .Some(c) { c.close() }
+}

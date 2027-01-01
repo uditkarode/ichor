@@ -1,0 +1,175 @@
+/// A replica tracks only this recipient's pending and sent records. No
+/// payload copies live in the work queue. Every send reads the current
+/// value and tests the current audience, including during catch-up.
+namespace ichor.multiplayer
+
+@derive(std.Json) pub struct Progress {
+    pub resumed: bool = false
+    pub total: u64 = 0
+    pub applied: u64 = 0
+    pub bytes: u64 = 0
+}
+
+struct Base { revision: u64, token: u64, at: f64 }
+struct Undo { name: Name, previous: Option<Base> }
+struct Receipt { token: u64, changes: Vec<Undo>, size: u64 }
+struct Dirty { priority: u8, since: f64, immediate: bool }
+
+struct Replica {
+    peer: u64
+    epoch: u64
+    token: u64 = 0
+    acknowledged: u64 = 0
+    oldest: u64 = 0
+    online: bool = true
+    syncing: bool = true
+    reset: bool = false
+    initial: Vec<Name> = []
+    pending: Map<Name, Dirty> = Map.new()
+    groups: Vec<Vec<Name>> = []
+    known: Map<Name, Base> = Map.new()
+    history: std.VecDeque<Receipt> = std.VecDeque.new()
+    bytes: u64 = 0
+    wait: u64 = 0
+}
+
+fn Replica.start(world: World, peer: u64, epoch: u64) -> Replica {
+    let names = world.visible(peer)
+    names.reverse()
+    Replica { peer, epoch, initial: move names }
+}
+
+fn Replica.changed(mut v: Replica, name: Name, priority: u8, immediate: bool, limit: u64) {
+    if v.reset { return }
+    if (try v.pending.index_of(name)) is .Ok(index) {
+        let entries = v.pending.values_view_mut()
+        entries[index].priority = std.num.min(priority, entries[index].priority)
+        if immediate { entries[index].immediate = true }
+    } else {
+        v.wait += name.key.len() + 64
+        v.pending.insert(name.clone(), Dirty { priority, immediate, since: now() })
+    }
+    if (v.online && v.wait > limit) || (!v.online && v.wait + v.bytes > limit) { v.invalidate() }
+}
+
+fn Replica.invalidate(mut v: Replica) {
+    v = Replica { peer: v.peer, epoch: v.epoch, reset: true, online: v.online }
+}
+
+fn Replica.pause(mut v: Replica, limit: u64) {
+    v.online = false
+    if (v.initial.len() + v.known.len()) * 64 + v.wait + v.bytes > limit { v.invalidate() }
+}
+
+fn Server.mark(mut s: Server, name: Name, audience: Audience, priority: u8, immediate: bool) {
+    match audience {
+        .All => {
+            let views = s.views.values_view_mut()
+            for v in mut views { v.changed(name, priority, immediate, if v.online { s.limits.pending_state } else { s.limits.history }) }
+        }
+        .Only { peers } => {
+            for peer in peers {
+                let i = s.views.index_of(peer) ?? continue
+                let views = s.views.values_view_mut()
+                let limit = if views[i].online { s.limits.pending_state } else { s.limits.history }
+                views[i].changed(name, priority, immediate, limit)
+            }
+        }
+    }
+}
+
+/// If revocation races a partial socket write, sending its remainder
+/// would disclose data. Drop only that connection and let it resume.
+fn Server.check_in_flight(mut s: Server, name: Name) {
+    for i in 0..s.links.len() {
+        let peer = s.links[i].peer
+        if peer == 0 || !s.links[i].wire.in_flight.any(|n| n == name) { continue }
+        if s.world.values.get_view(name) is .Some(record) && record.audience.includes(peer) { continue }
+        s.links[i].wire.discard = true
+        s.links[i].wire.stop("visibility changed during a partial write")
+    }
+}
+
+/// Merge overlapping atomic writes that have not reached the wire yet.
+/// Initial catch-up is already atomic at the ready barrier.
+fn Replica.group(mut v: Replica, changes: [Name]) {
+    if v.syncing || v.reset { return }
+    let keys: Set<Name> = Set.new()
+    for name in changes { if v.pending.contains(name) { let _ = keys.insert(name.clone()) } }
+    if keys.len() < 2 { return }
+    let i: u64 = 0
+    while i < v.groups.len() {
+        if v.groups[i].any(|n| keys.contains(n)) {
+            let group = v.groups.swap_remove(i) ?? break
+            for name in move group { let _ = keys.insert(move name) }
+        } else { i += 1 }
+    }
+    v.groups.push(keys.items())
+}
+
+fn Replica.ack(mut v: Replica, token: u64) -> bool {
+    if token > v.token { return false }
+    if token <= v.acknowledged { return true }
+    v.acknowledged = token
+    while v.history.front() is .Some(front) && front.token <= token {
+        let .Some(entry) = v.history.pop_front() else { break }
+        v.bytes -= entry.size
+        v.oldest = entry.token
+    }
+    true
+}
+
+fn Replica.remember(mut v: Replica, move changes: Vec<Undo>, limit: u64) {
+    let size: u64 = 32
+    for change in changes { size += change.name.key.len() + 64 }
+    v.bytes += size
+    v.history.push_back(Receipt { token: v.token, changes: move changes, size })
+    while v.bytes > limit {
+        let .Some(old) = v.history.pop_front() else { break }
+        v.bytes -= old.size
+        v.oldest = old.token
+    }
+}
+
+/// Roll back only the delivery bookkeeping for a batch the recipient did
+/// not finish reading. Re-queue names, never historical bytes or messages.
+fn Replica.resume(mut v: Replica, epoch: u64, token: u64, limit: u64) -> bool {
+    if v.reset || epoch != v.epoch || token < v.oldest || token < v.acknowledged || token > v.token { return false }
+    v.online = true
+    v.syncing = true
+    v.groups.clear()
+    while v.token > token {
+        let .Some(receipt) = v.history.pop_back() else { return false }
+        for edit in move receipt.changes {
+            v.changed(edit.name, URGENT, true, limit)
+            if v.reset { return false }
+            if move edit.previous is .Some(base) { v.known.insert(move edit.name, move base) }
+            else { let _ = v.known.remove(edit.name) }
+        }
+        v.bytes -= receipt.size
+        v.token -= 1
+    }
+    v.ack(token)
+}
+
+fn Server.begin_view(mut s: Server, peer: u64, generation: u64, epoch: u64, token: u64) -> Progress {
+    let v = s.views.remove(peer) ?? Replica { peer, epoch: 0, reset: true }
+    let resumed = v.resume(epoch, token, s.limits.pending_state)
+    if !resumed { v = Replica.start(s.world, peer, generation) }
+    let selected = if s.world.specific.entries.get_view(peer) is .Some(keys) { keys.len() } else { 0 }
+    let progress = Progress { total: s.world.public_names.len() + selected, resumed }
+    s.views.insert(peer, move v)
+    progress
+}
+
+fn Server.acknowledge(mut s: Server, peer: u64, token: u64) -> bool {
+    let i = s.views.index_of(peer) ?? return false
+    let views = s.views.values_view_mut()
+    views[i].ack(token)
+}
+
+fn Replica.remove_dirty(mut v: Replica, name: Name) {
+    if v.pending.remove(name).is_some() { v.wait -= name.key.len() + 64 }
+}
+
+fn Replica.idle(v: Replica) -> bool { v.initial.is_empty() && v.pending.is_empty() }

@@ -42,6 +42,7 @@ pub const BACKGROUND: u8 = 2
     pub lost: u64 = 0
     pub throttled: u64 = 0
     pub snapshots: u64 = 0
+    pub state_bytes: u64 = 0
     pub deltas: u64 = 0
     pub saved: u64 = 0
     pub last_poll: f64 = 0.0
@@ -109,7 +110,6 @@ struct Scheduler {
     bytes: u64 = 0
     count: u64 = 0
     floor_score: u64 = 0
-    prefix: u64 = 0
 }
 
 fn Scheduler.oldest(q: Scheduler, at: f64) -> f64 {
@@ -152,7 +152,7 @@ fn Scheduler.next(q: Scheduler) -> u64 {
 fn Scheduler.stage(mut q: Scheduler, mut tx: std.bytes.Bytes, mut traffic: Traffic, limit: u64, t: f64) -> f64 {
     let earliest = t
     while q.count > 0 && tx.len() < limit {
-        let i = if q.prefix != 0 { q.prefix -= 1; 0 } else { q.next() }
+        let i = q.next()
         let at = q.lanes[i].from_index
         let item = std.mem.replace(mut q.lanes[i].work[at], Item { bytes: [], queued: 0.0, priority: NORMAL })
         let transfer = item.transfer.is_some()

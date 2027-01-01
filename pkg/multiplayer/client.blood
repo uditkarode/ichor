@@ -20,8 +20,11 @@ pub struct Client {
     priv connecting: bool = false
     priv welcomed: bool = false
     priv started: f64 = 0.0
-    priv snapshot: Vec<Event> = []
-    priv bytes: u64 = 0
+    /// Incremental clients receive state batches before ready. All clients
+    /// can observe progress while the view is being synchronized.
+    pub incremental: bool = false
+    pub progress: Progress = Progress {}
+    priv cache: Cache = Cache {}
 }
 
 /// Begin a connection. Poll until ready or disconnected.
@@ -61,8 +64,7 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
     c.started_hello = false
     c.features = 0
     c.welcomed = false
-    c.snapshot.clear()
-    c.bytes = 0
+    c.progress = Progress {}
 }
 
 /// Leave permanently. If the final write cannot reach the server, the normal
@@ -95,29 +97,38 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
     }
     if !c.started_hello { c.hello(mut w)? }
     w.flush()
+    let acknowledge = false
     for e in move w.read() {
         if e.kind == "reject" || e.kind == "close" { fail Error { why: e.key.clone() } }
-        if !c.welcomed { c.accept(mut w, e)?; continue }
-        if !c.ready && e.kind == "ready" && e.peer == c.peer && c.peer != 0 {
-            c.ready = true
-            out.append_move(std.mem.replace(mut c.snapshot, []))
-            out.push(move e)
+        if !c.welcomed {
+            c.accept(mut w, e)?
+            if c.incremental {
+                out.push(Event { kind: "sync", peer: c.peer, sequence: c.progress.total, received: e.received,
+                    key: if c.progress.resumed { "resume" } else { "fresh" } })
+            }
             continue
         }
+        if e.kind == "ready" { c.complete(e, mut out)?; continue }
+        if e.kind == "batch" {
+            try { c.cache.apply(e, c.peer, c.limits, c.incremental || c.ready, mut out)? } catch {
+                reason => { c.cache = Cache {}; fail reason }
+            }
+            if !c.ready {
+                c.progress.applied = c.cache.records.len()
+                c.progress.bytes += e.bytes.len()
+            }
+            acknowledge = true
+            continue
+        }
+        if !c.ready { fail Error { why: "expected a state batch" } }
         if e.kind != "join" && e.kind != "resume" && e.kind != "disconnect" && e.kind != "leave" &&
-            e.kind != "state" && e.kind != "remove" && e.kind != "transfer" && e.kind != "cancel" && e.kind != "message" && e.kind != "error" {
+            e.kind != "transfer" && e.kind != "cancel" && e.kind != "message" && e.kind != "error" {
             fail Error { why: "unexpected server event" }
         }
         if e.target != 0 && e.target != c.peer { fail Error { why: "wrong recipient" } }
-        if c.ready {
-            out.push(move e)
-        } else {
-            if c.peer == 0 || (e.kind != "join" && e.kind != "state") { fail Error { why: "expected a snapshot" } }
-            c.bytes += e.frame().len()
-            if c.bytes > c.limits.retained { fail Error { why: "snapshot too large" } }
-            c.snapshot.push(move e)
-        }
+        out.push(move e)
     }
+    if acknowledge { w.control(Event { kind: "ack", sequence: c.cache.token }) }
     if w.broken { fail Error { why: w.problem.clone() } }
     c.service_udp(mut w, mut out)
 }

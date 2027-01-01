@@ -26,7 +26,9 @@ test "relay takes the sender from the socket and snapshots only the latest retai
         a.send(0, .Str { value: "one time" })?
         a.publish(0, "temporary", .Null)?
         a.remove(0, "temporary")?
-        let _ = exchange(mut s, mut a, "remove")?
+        let sent = exchange(mut s, mut a, "state")?
+        assert sent.any(|e| e.key == "after" && e.data.as_str_view() == .Some("最新"))
+        assert !sent.any(|e| e.key == "temporary")
         let b = Client.connect(s.address, "test-1")?
         defer b.close()
         let first = exchange(mut s, mut b, "ready")?
@@ -37,7 +39,16 @@ test "relay takes the sender from the socket and snapshots only the latest retai
         // An untrusted client attempts to attribute its message to a different peer.
         b.request(Event { kind: "message", peer: a.peer, target: a.peer, server: 123.0, received: 123.0, sent: 7.0 })?
         let _ = b.poll()
-        let seen = exchange(mut s, mut a, "message")?
+        // A pending snapshot acknowledgement must not starve the two
+        // requests. Their replies may arrive on different polls.
+        assert b.stats().queued == 0
+        let seen: Vec<Event> = []
+        let end = now() + 2.0
+        while now() < end {
+            s.pump()?
+            seen.append_move(a.poll())
+            if seen.any(|e| e.kind == "message" && e.peer == b.peer) && seen.any(|e| e.kind == "state" && e.peer == b.peer) { break }
+        }
         assert seen.any(|e| e.kind == "state" && e.peer == b.peer && e.target == a.peer && e.data == .Str { value: "private" })
         assert seen.any(|e| e.kind == "message" && e.peer == b.peer && e.target == a.peer && e.sent == 7.0 && e.server != 123.0 && e.received >= e.server)
         assert !b.poll().any(|e| e.target == a.peer)
@@ -99,7 +110,7 @@ test "a mismatched protocol and an expired ticket cannot join the session" {
     }
 }
 
-test "a snapshot spanning several reads arrives intact before any later updates" {
+test "a snapshot spanning several reads rechecks a removal before delivery" {
     provide { std.sys.Host, Native } {
         let s = Server.listen(std.sys.SocketAddr.localhost(0), "stream")?
         defer s.close()
@@ -110,9 +121,7 @@ test "a snapshot spanning several reads arrives intact before any later updates"
         defer c.close()
         let end = now() + 2.0
         let sent = false
-        let saw = false
-        let ready = false
-        while now() < end && !saw {
+        while now() < end && !c.ready {
             let arrivals = s.poll()?
             if arrivals.any(|e| e.kind == "join") {
                 s.remove(0, "small")?
@@ -120,15 +129,13 @@ test "a snapshot spanning several reads arrives intact before any later updates"
             }
             let events = c.poll()
             if events.len() == 0 { continue }
-            assert c.ready && sent
-            if !ready {
-                assert events.len() >= 3 && events[0].kind == "state" && events[0].key == "small"
-                assert events[1].data.as_str_view() == .Some(large) && events[2].kind == "ready"
-                ready = true
-            }
-            saw = events.any(|e| e.kind == "remove" && e.key == "small")
+            assert c.ready && sent && events.len() == 2
+            assert events[0].data.as_str_view() == .Some(large) && events[1].kind == "ready"
         }
-        assert saw
+        assert c.ready && c.value(0, 0, "small").is_none()
+        s.remove(0, "large")?
+        let seen = exchange(mut s, mut c, "remove")?
+        assert seen.any(|e| e.kind == "remove" && e.key == "large") && c.value(0, 0, "large").is_none()
     }
 }
 

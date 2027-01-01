@@ -10,7 +10,7 @@ struct Link {
     pending: Option<Pending> = .None
 }
 struct Member { peer: u64, ticket: str, generation: u64, expires: f64 = 0.0 }
-struct Record { peer: u64, target: u64, key: str, text: Vec<u8> }
+
 
 /// A peer is a connection identity. It has no implied role in the game.
 pub struct Server {
@@ -41,8 +41,8 @@ pub struct Server {
     priv links: Vec<Link> = []
     priv members: Vec<Member> = []
     priv next: u64 = 1
-    priv records: Vec<Record> = []
-    priv bytes: u64 = 0
+    priv world: World = World {}
+    priv views: Map<u64, Replica> = Map.new()
 }
 
 /// Port zero asks the OS to choose a free port. Read address for the result.
@@ -74,7 +74,7 @@ pub fn Server.close(move s: Server) needs { std.sys.Net, Native } {
 
 priv fn Server.deliver(mut s: Server, text: [u8], target: u64, except: u64) {
     for link in mut s.links {
-        if link.peer != 0 && link.peer != except && (target == 0 || target == link.peer) { link.wire.offer(text) }
+        if !link.wire.synchronizing && link.peer != 0 && link.peer != except && (target == 0 || target == link.peer) { link.wire.offer(text) }
     }
 }
 
@@ -90,31 +90,7 @@ fn Server.route(mut s: Server, e: Event) fails { Error } {
         s.dispatch(.All, e)?.check()?
         return
     }
-    if e.key.len() == 0 || e.key.len() > KEY { fail Error { why: "expected a state key of 1 to 256 bytes" } }
-    let text = e.frame()
-    if text.len() > s.limits.message { fail Error { why: "event exceeds the frame limit" } }
-    let index = s.records.len()
-    let before: u64 = 0
-    for i in 0..s.records.len() {
-        let r = s.records[i]
-        if r.peer == e.peer && r.target == e.target && r.key == e.key {
-            index = i
-            before = r.text.len() + 4
-            break
-        }
-    }
-    if e.kind == "remove" {
-        if before == 0 { return }
-        let _ = s.records.try_remove(index)
-        s.bytes -= before
-    } else {
-        let size = s.bytes - before + 4 + text.len()
-        if size > s.limits.retained || (before == 0 && s.records.len() >= s.limits.records) { fail Error { why: "session state is full" } }
-        let r = Record { peer: e.peer, target: e.target, key: e.key.clone(), text: text.clone() }
-        if before == 0 { s.records.push(move r) } else { s.records[index] = move r }
-        s.bytes = size
-    }
-    s.deliver(text, e.target, 0)
+    s.retain_event(e)?
 }
 
 /// Send a one-time message. Target zero reaches all connected peers.
@@ -154,22 +130,8 @@ fn Server.presence(mut s: Server, kind: str, peer: u64) {
 /// Forget a peer's private and owned records as well as its reconnect ticket.
 fn Server.forget(mut s: Server, peer: u64) {
     s.members.retain(|m| m.peer != peer)
-    s.records.retain(|r| r.peer != peer && r.target != peer)
-    s.bytes = 0
-    for r in s.records { s.bytes += r.text.len() + 4 }
+    s.forget_records(peer)
     s.presence("leave", peer)
-}
-
-fn Server.snapshot(mut s: Server, i: u64) {
-    let peer = s.links[i].peer
-    for m in s.members {
-        if m.peer != peer && m.expires == 0.0 { s.links[i].wire.offer(Event { kind: "join", peer: m.peer, server: now() }.frame()) }
-    }
-    for r in s.records {
-        if r.target == 0 || r.target == peer { s.links[i].wire.offer(r.text) }
-    }
-    s.links[i].wire.offer(Event { kind: "ready", peer, server: now() }.frame())
-    s.links[i].wire.outgoing.prefix = s.links[i].wire.outgoing.count
 }
 
 /// Service connections without waiting. A custom server sees every
@@ -222,6 +184,7 @@ priv fn Server.reap(mut s: Server) needs { std.sys.Net, Native } {
         if peer == 0 { continue }
         let can_resume = s.grace > 0.0 && s.members.any(|m| m.peer == peer && m.ticket != "")
         if can_resume {
+            if (try s.views.index_of(peer)) is .Ok(idx) { let views = s.views.values_view_mut(); views[idx].pause(s.limits.history) }
             for m in mut s.members { if m.peer == peer { m.expires = now() + s.grace } }
             s.presence("disconnect", peer)
         } else { s.forget(peer) }
@@ -259,6 +222,10 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
                 try { s.inspect(i, e)? } catch { Error { why } => s.links[i].finish(why) }
                 break
             }
+            if e.kind == "ack" {
+                if !s.acknowledge(peer, e.sequence) { s.links[i].finish("invalid state acknowledgement"); break }
+                continue
+            }
             if e.kind == "leave" {
                 s.links[i].peer = 0
                 s.links[i].wire.stop("client left")
@@ -293,7 +260,8 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
 
 /// Flush queued replies now or let the next poll do it.
 pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
-    s.output.refill(now(), s.aggregate.write_rate, s.aggregate.burst)
+    let t = now()
+    s.output.refill(t, s.aggregate.write_rate, s.aggregate.burst)
     for k in 0..s.links.len() {
         let i = (s.cursor + k) % s.links.len()
         if s.udp is .Some(socket) {
@@ -301,6 +269,7 @@ pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
             s.links[i].wire.datagrams(socket, s.output.available())
             s.output.spend(s.links[i].wire.path.sent_bytes - previous)
         }
+        if s.output.available() > 0 { s.replicate(i, t) }
         let before = s.links[i].wire.transport.written_bytes
         s.links[i].wire.write_up_to(std.num.min(65536, s.output.available()))
         s.output.spend(s.links[i].wire.transport.written_bytes - before)
@@ -337,10 +306,13 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
     pub queued: u64 = 0
     pub records: u64
     pub retained: u64
+    pub subscriptions: u64
+    pub state_waiting: u64 = 0
 }
 
 pub fn Server.health(s: Server) -> Health {
-    let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.records.len(), retained: s.bytes }
+    let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.world.values.len(), retained: s.world.bytes, subscriptions: s.subscriptions() }
+    for view_info in s.views.values_view() { h.state_waiting += view_info.pending.len() + view_info.initial.len() }
     for link in s.links {
         if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
         h.queued += link.wire.queued() + link.wire.outgoing.large

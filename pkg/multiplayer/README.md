@@ -129,3 +129,22 @@ For a cross-platform check, run the host with protocol `probe`, `--udp` and `--t
 `client.transfer(target, stream, bytes)` and `server.transfer(peer, stream, bytes)` return a connection-local ID. Use `client.cancel(id)` or `server.cancel(peer, id)` to withdraw an unsent remainder. False means no matching work remains in the scheduler. Already committed bytes cannot be withdrawn. On completion a single `transfer` event carries the bytes in order on that stream. Cancellation of a partial receive emits `cancel`. Interrupted transfers do not resume.
 
 Use separate streams for interactive traffic and large sends. Transfers run at background priority in pieces of up to 8 KiB. Both endpoints negotiate the smaller limits. Each direction defaults to at most eight simultaneous transfers sharing 16 MiB per connection. `ServerLimits.incoming_transfers` caps aggregate reassembly reservations. A malformed or stalled transfer closes its connection. The forwarding host reassembles before forwarding, using fresh IDs on the outgoing connections.
+
+## Replication
+
+`publish` keeps the simple public or private namespace. For shared records with changing audiences, call `server.commit(changes)` with a slice of `ichor.multiplayer.Change`. Each change selects a key, JSON `data` or raw `bytes`, `priority`, minimum `interval` in seconds and `audience`. Use `.All` or `.Only { peers: [...] }`. Audience members must be distinct current or reserved peer IDs. A positive `target` selects a separate private namespace and restricts the audience to that peer. A zero target uses the shared namespace. `server.visibility(key, audience)` changes who can see a shared server record without requiring a new payload.
+
+```blood
+server.commit([
+    ichor.multiplayer.Change { key: "a", bytes: .Some([8, 9]), audience: .Only { peers: [p, q] } },
+    ichor.multiplayer.Change { key: "b", data: .Bool { value: true }, audience: .Only { peers: [q, r] } }
+])?
+```
+
+A commit validates the whole write before modifying the world. Clients receive their permitted portion as a single batch. Live events in a batch carry the same `batch` number. A commit must fit one message. Repeated writes before delivery can collapse into a single current value. Use one-time messages when each transition matters. State and messages are scheduled separately. No relative order is promised across them. For a required relationship, include a game-defined revision in both, or put the related data in one commit.
+
+The server indexes public records and per-peer memberships, rechecks the audience as it serializes, and sends a removal when a previously sent value leaves a view. An authorization change during a partial write can force the connection to close. Revocation cannot erase information already disclosed. State travels reliably. The server sends a prefix/suffix patch only when a client has acknowledged the base revision and the patch is smaller. Old baselines share a bounded history across recipients. A missing base causes a full send.
+
+Poll `client.progress` for the initial total, records installed, snapshot bytes and whether this is a resume. The total can change as the world changes. Set `client.incremental = true` before the first poll to receive a `sync` event followed by state batches during catch-up. Keep the loading view separate from the live game until `ready`. A fresh sync replaces the old view. A resume continues from a completed batch. By default native clients receive the assembled view with `ready`. `client.value(owner, target, key)` reads an installed value after readiness. The server queues ordinary messages behind readiness and does not replay them after a connection break.
+
+A reconnect presents a per-session ticket and the last complete delivery position. The server discards unconfirmed delivery bookkeeping and rechecks queued names against current data. When history has expired the server takes a fresh snapshot. Pending record references are bounded per peer. The aggregate `subscriptions` limit counts one entry per visible record per member, including disconnected members retained for reconnection.

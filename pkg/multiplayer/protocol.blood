@@ -17,6 +17,7 @@ namespace ichor.multiplayer
     pub stream: u16 = 0
     pub priority: u8 = 1
     pub sequence: u64 = 0
+    pub batch: u64 = 0
     pub sent: f64 = 0.0
     pub server: f64 = 0.0
     pub received: f64 = 0.0
@@ -112,7 +113,9 @@ fn parse_data(data: [u8]) -> std.json.Value fails { Error } {
     std.json.decode_value_bytes(data, 32) ?? fail Error { why: "invalid JSON payload" }
 }
 
-fn decode_frame(data: [u8]) -> Event fails { Error } {
+fn decode_frame(data: [u8]) -> Event fails { Error } { read_frame(data, false)? }
+
+fn read_frame(data: [u8], raw: bool) -> Event fails { Error } {
     let bad = Error { why: "malformed frame" }
     let r = std.bytes.Reader.new(data)
     let .Some(op) = r.u8() else { fail bad }
@@ -139,6 +142,6 @@ fn decode_frame(data: [u8]) -> Event fails { Error } {
         e.key = std.text.from_utf8_slice(key) ?? fail bad
     }
     let payload = data[r.pos()..data.len]
-    if e.binary { e.bytes = copy_bytes(payload) } else { e.data = parse_data(payload)? }
+    if raw || e.binary { e.bytes = copy_bytes(payload) } else { e.data = parse_data(payload)? }
     move e
 }

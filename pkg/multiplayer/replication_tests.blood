@@ -1,0 +1,194 @@
+/// Live catch-up, visibility and history over the real stream transport.
+namespace ichor.multiplayer
+
+priv fn until_ready(mut s: Server, mut c: Client) needs { std.sys.Net, std.sys.Poll, std.sys.Random, Native } fails { Error } {
+    let stop = now() + 3.0
+    while !c.ready && now() < stop {
+        let _ = s.poll()?
+        for e in move c.poll() { if e.kind == "disconnected" { fail Error { why: e.key.clone() } } }
+    }
+    if !c.ready { fail Error { why: "catch-up timed out" } }
+}
+
+priv fn wait_for_ack(mut s: Server, mut c: Client, token: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random, Native } fails { Error } {
+    let stop = now() + 2.0
+    while now() < stop {
+        let _ = c.poll()
+        let _ = s.poll()?
+        if s.views.get_view(c.peer) is .Some(v) && v.acknowledged >= token { return }
+    }
+    fail Error { why: "missing state acknowledgement" }
+}
+
+test "interrupted catch-up resumes a changing view larger than the send queue and discards transient messages" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "catchup")?
+        defer s.close()
+        s.limits.message = 2048
+        s.limits.queue = 4096
+        let a = Client.connect(s.address, "catchup")?
+        defer a.close()
+        until_ready(mut s, mut a)?
+        let data = Vec.filled<u8>(810, 123)
+        for i in 0..70 { s.publish_bytes(0, "record-$i", data)? }
+        s.publish_bytes(a.peer, "private", [255])?
+        let b = Client.connect(s.address, "catchup")?
+        defer b.close()
+        b.incremental = true
+        let stop = now() + 4.0
+        let changed = false
+        let interrupted = false
+        let healthy = false
+        let resumed = false
+        let hidden = false
+        while !b.ready && now() < stop {
+            let _ = s.poll()?
+            for e in move a.poll() {
+                if e.kind == "message" && e.bytes == [17] { healthy = true }
+            }
+            for e in move b.poll() {
+                if e.key == "private" || e.key == "record-69" || e.kind == "message" { hidden = true }
+                if e.kind == "sync" && e.key == "resume" { resumed = true }
+                if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+            }
+            if !changed && b.progress.applied >= 4 {
+                assert b.progress.applied < b.progress.total && !b.ready
+                s.visibility("record-0", .Only { peers: [a.peer] })?
+                s.visibility("record-69", .Only { peers: [a.peer] })?
+                s.remove(0, "record-2")?
+                s.publish_bytes(0, "record-40", [4, 5, 6])?
+                s.send_bytes(b.peer, [3])?
+                s.send_bytes(a.peer, [17])?
+                changed = true
+            }
+            if changed && !interrupted && b.progress.applied >= 10 {
+                b.disconnect()
+                let _ = s.poll()?
+                s.publish_bytes(0, "record-1", [88])?
+                b.reconnect()?
+                interrupted = true
+            }
+        }
+        assert changed && interrupted && resumed && healthy && !hidden && b.ready
+        assert b.cache.records.len() == 67
+        for i in 0..70 {
+            let got = b.value(0, 0, "record-$i")
+            if i == 0 || i == 2 || i == 69 { assert got.is_none(); continue }
+            let .Some(e) = got else { assert false; return }
+            if i == 1 { assert e.bytes == [88] }
+            else if i == 40 { assert e.bytes == [4, 5, 6] }
+            else { assert e.bytes == data }
+        }
+        assert b.value(0, 0, "private").is_none()
+        assert s.health().queued <= s.limits.queue * 2
+    }
+}
+
+test "confirmed baselines compress small edits and an atomic visibility change never exposes a partial commit" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "diff")?
+        defer s.close()
+        let payload = Vec.filled<u8>(2048, 15)
+        s.publish_bytes(0, "body", payload)?
+        let c = Client.connect(s.address, "diff")?
+        defer c.close()
+        until_ready(mut s, mut c)?
+        wait_for_ack(mut s, mut c, 1)?
+        payload[199] = 99
+        s.commit([
+            Change { key: "body", bytes: .Some(payload.clone()) },
+            Change { key: "new", data: .Bool { value: true }, audience: .Only { peers: [c.peer] } }
+        ])?
+        let old = s.health().retained
+        let refused = try {
+            s.commit([Change { key: "body", remove: true }, Change { key: "bad", target: 992 }])?
+            false
+        } catch { _ => true }
+        assert refused && s.health().retained == old
+        let end = now() + 2.0
+        let observed = false
+        while now() < end && !observed {
+            let _ = s.poll()?
+            let seen = c.poll()
+            if seen.is_empty() { continue }
+            assert seen.len() == 2 && seen[0].batch != 0 && seen[0].batch == seen[1].batch
+            assert seen.any(|e| e.key == "body" && e.bytes == payload)
+            assert seen.any(|e| e.key == "new" && e.data == .Bool { value: true })
+            observed = true
+        }
+        let .Some(stats) = s.stats(c.peer) else { assert false; return }
+        assert observed && stats.deltas == 1 && stats.saved >= 2000
+        // A change and a revocation before the next flush must not leak the
+        // new value, even to a client that saw the old one.
+        s.publish_bytes(0, "body", [77])?
+        s.visibility("body", .Only { peers: [] })?
+        s.visibility("new", .Only { peers: [] })?
+        let removed = false
+        while now() < end && !removed {
+            let _ = s.poll()?
+            let batch = c.poll()
+            if batch.is_empty() { continue }
+            assert batch.len() == 2 && batch[0].kind == "remove" && batch[1].kind == "remove"
+            removed = true
+        }
+        assert removed && c.cache.records.is_empty()
+        s.visibility("body", .Only { peers: [c.peer] })?
+        wait_for_ack(mut s, mut c, 4)?
+        let .Some(latest) = c.value(0, 0, "body") else { assert false; return }
+        assert latest.bytes == [77]
+    }
+}
+
+test "history eviction starts a fresh snapshot and a delayed batch cannot resurrect a reused key" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "reset")?
+        defer s.close()
+        s.limits.history = 128
+        s.publish_bytes(0, "reused", [1])?
+        let c = Client.connect(s.address, "reset")?
+        defer c.close()
+        until_ready(mut s, mut c)?
+        let old = c.cache.epoch
+        c.disconnect()
+        let _ = s.poll()?
+        s.remove(0, "reused")?
+        s.publish_bytes(0, "reused", [2])?
+        for i in 0..8 { s.publish_bytes(0, "other-$i", [3])? }
+        c.reconnect()?
+        until_ready(mut s, mut c)?
+        assert c.cache.epoch != old && !c.progress.resumed && c.cache.records.len() == 9
+        let stale = Event { kind: "state", key: "reused", sequence: 1, binary: true, bytes: [1] }.frame()
+        let body = std.bytes.Bytes.new()
+        body.push_u32_le(stale.len().to_u32())
+        body.push_bytes(stale)
+        let batch = Event { kind: "batch", sequence: c.cache.token + 1, binary: true, bytes: body.into_vec() }
+        let rejected = try { c.cache.apply(batch, c.peer, c.limits, false, mut [])?; false } catch { _ => true }
+        let .Some(latest) = c.value(0, 0, "reused") else { assert false; return }
+        assert rejected && latest.bytes == [2]
+    }
+}
+
+test "aggregate subscription limits admit only views that fit and free all references on departure" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "budget")?
+        defer s.close()
+        let a = Client.connect(s.address, "budget")?
+        defer a.close()
+        let b = Client.connect(s.address, "budget")?
+        defer b.close()
+        until_ready(mut s, mut a)?
+        until_ready(mut s, mut b)?
+        s.aggregate.subscriptions = 3
+        s.publish_bytes(0, "all", [1])?
+        s.commit([Change { key: "group", audience: .Only { peers: [b.peer] } }])?
+        assert s.health().subscriptions == 3
+        let over = try { s.publish_bytes(0, "full", [3])?; false } catch { _ => true }
+        assert over && s.health().records == 2
+        s.revoke(b.peer, "left")
+        assert s.health().subscriptions == 1
+        s.publish_bytes(a.peer, "private", [4])?
+        assert s.health().subscriptions == 2
+        s.revoke(a.peer, "left")
+        assert s.health().subscriptions == 0 && s.health().records == 2
+    }
+}

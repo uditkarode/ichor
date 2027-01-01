@@ -12,6 +12,8 @@ pub const DATAGRAMS: u64 = 1
     features: u64
     required: u64
     secure: bool
+    epoch: u64 = 0
+    token: u64 = 0
     message: u64
     transfer: u64 = 0
     transfers: u64 = 0
@@ -20,16 +22,21 @@ pub const DATAGRAMS: u64 = 1
 @derive(std.Json) struct Welcome {
     ticket: str
     features: u64
+    epoch: u64 = 0
+    token: u64 = 0
     message: u64
     transfer: u64 = 0
     transfers: u64 = 0
     binding: str = ""
+    progress: Progress = Progress {}
 }
 
 struct Pending {
     peer: u64
     generation: u64
     features: u64
+    epoch: u64 = 0
+    token: u64 = 0
     message: u64
     transfer: u64 = 0
     transfers: u64 = 0
@@ -45,7 +52,7 @@ fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
     c.limits.valid()?
     w.limits = c.limits.clone()
     let opening = Hello {
-        ticket: c.ticket.clone(), credentials: c.credentials.clone(),
+        epoch: c.cache.epoch, token: c.cache.token, ticket: c.ticket.clone(), credentials: c.credentials.clone(),
         features: if c.datagrams { DATAGRAMS } else { 0 }, required: c.required,
         secure: c.trust.is_some(), message: c.limits.message, transfer: c.limits.transfer, transfers: c.limits.transfers
     }
@@ -64,6 +71,9 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
     if (result.features & c.required) != c.required || (result.features != 0 && !c.datagrams) {
         fail Error { why: "incompatible transport features" }
     }
+    c.cache.begin(result.epoch, result.token, result.progress)?
+    c.progress = result.progress.clone()
+    c.progress.applied = c.cache.records.len()
     c.peer = e.peer
     c.ticket = result.ticket.clone()
     c.features = result.features
@@ -106,7 +116,7 @@ fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.s
     }
     let id = s.links[i].id
     s.links[i].pending = .Some(Pending {
-        peer, generation, features, message: std.num.min(hello.message, s.limits.message),
+        peer, generation, features, epoch: hello.epoch, token: hello.token, message: std.num.min(hello.message, s.limits.message),
         transfer: std.num.min(hello.transfer, s.limits.transfer), transfers: std.num.min(hello.transfers, s.limits.transfers)
     })
     if s.approval {
@@ -149,6 +159,9 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     if joining {
         if s.draining { fail Error { why: "server draining" } }
         if index >= s.capacity || s.next > MAX_ID { fail Error { why: "server full" } }
+        if s.subscriptions() + s.world.public_names.len() > s.aggregate.subscriptions {
+            fail Error { why: "server subscription limit reached" }
+        }
         peer = s.next
     } else {
         for j in 0..s.members.len() {
@@ -175,8 +188,11 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     s.links[i].wire.limits.message = p.message
     s.links[i].wire.limits.transfer = p.transfer
     s.links[i].wire.limits.transfers = p.transfers
+    result.progress = s.begin_view(peer, generation, p.epoch, p.token)
+    result.epoch = if result.progress.resumed { p.epoch } else { generation }
+    result.token = if result.progress.resumed { p.token } else { 0 }
     let welcome = Event { kind: "welcome", sequence: VERSION, peer, bytes: control_bytes(result), binary: true }
-    if !s.links[i].wire.push(0, URGENT, welcome.frame()) { fail Error { why: "welcome does not fit queue" } }
+    s.links[i].wire.control(welcome)
     if joining {
         s.next += 1
         s.members.push(Member { peer, generation, ticket: move ticket })
@@ -192,7 +208,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     }
     s.links[i].peer = peer
     s.links[i].wire.live = true
-    s.snapshot(i)
+    s.links[i].wire.synchronizing = true
     s.presence(if joining { "join" } else { "resume" }, peer)
     peer
 }
@@ -222,8 +238,13 @@ fn Link.finish(mut link: Link, reason: str) needs { std.sys.Net, Native } {
     let e = Event { kind: if link.peer == 0 { "reject" } else { "close" }, key: message }
     link.pending = .None
     // A close reason is best effort. Never let a slow reader hold a slot.
+    if !link.wire.in_flight.is_empty() {
+        link.wire.discard = true
+        link.wire.stop(reason)
+        return
+    }
     link.wire.outgoing = Scheduler {}
-    link.wire.offer(e.frame())
+    link.wire.control(e)
     link.wire.flush()
     link.wire.stop(reason)
 }

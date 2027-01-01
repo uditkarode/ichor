@@ -1,0 +1,133 @@
+/// The client retains exact encoded bytes for delta application. All
+/// changes in a batch are validated before any become observable.
+namespace ichor.multiplayer
+
+struct CopyOf {
+    revision: u64
+    binary: bool
+    sent: f64
+    server: f64
+    received: f64
+    payload: Vec<u8>
+}
+
+struct Cache {
+    epoch: u64 = 0
+    token: u64 = 0
+    records: Map<Name, CopyOf> = Map.new()
+    bytes: u64 = 0
+}
+
+fn Cache.begin(mut cache: Cache, epoch: u64, token: u64, progress: Progress) fails { Error } {
+    if epoch == 0 { fail Error { why: "missing snapshot identity" } }
+    if progress.resumed {
+        if cache.epoch != epoch || cache.token != token { fail Error { why: "invalid resume point" } }
+    } else { cache = Cache { epoch } }
+}
+
+priv fn apply_patch(old: CopyOf, patch: [u8], limit: u64) -> Vec<u8> fails { Error } {
+    if patch.len < 16 || std.bytes.load_u64_le(patch, 0) != old.revision { fail Error { why: "incorrect state baseline" } }
+    let prefix = std.bytes.load_u32_le(patch, 8).to_u64()
+    let suffix = std.bytes.load_u32_le(patch, 12).to_u64()
+    let len = old.payload.len()
+    if prefix + suffix > len || prefix + suffix + patch.len - 16 > limit {
+        fail Error { why: "invalid state patch" }
+    }
+    let next = std.bytes.Bytes.with_capacity(prefix + suffix + patch.len - 16)
+    next.push_bytes(old.payload.view_range(0, prefix))
+    next.push_bytes(patch[16..patch.len])
+    next.push_bytes(old.payload.view_range(len - suffix, len))
+    next.into_vec()
+}
+
+priv fn CopyOf.event(r: CopyOf, name: Name) -> Event fails { Error } {
+    let e = Event {
+        kind: "state", peer: name.owner, target: name.target, key: name.key.clone(), sequence: r.revision,
+        binary: r.binary, sent: r.sent, server: r.server, received: r.received
+    }
+    if e.binary { e.bytes = r.payload.clone() }
+    else { e.data = parse_data(r.payload)? }
+    move e
+}
+
+pub fn Client.value(c: Client, owner: u64, target: u64, key: str) -> Option<Event> {
+    if !c.ready { return .None }
+    let name = Name { owner, target, key: key.clone() }
+    let .Some(r) = c.cache.records.get_view(name) else { return .None }
+    .Some(r.event(name) ?? return .None)
+}
+
+fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: bool, mut out: Vec<Event>) fails { Error } {
+    let bad = Error { why: "invalid state batch" }
+    if !batch.binary || batch.bytes.is_empty() || batch.sequence != cache.token + 1 { fail bad }
+    let changes: Vec<Event> = []
+    let distinct: Set<Name> = Set.new()
+    let at: u64 = 0
+    let count = cache.records.len()
+    let total = cache.bytes
+    while at < batch.bytes.len() {
+        if batch.bytes.len() - at < 4 { fail bad }
+        let size = std.bytes.load_u32_le(batch.bytes, at).to_u64()
+        at += 4
+        if size == 0 || size > batch.bytes.len() - at { fail bad }
+        let e = read_frame(batch.bytes.view_range(at, at + size), true)?
+        at += size
+        if (e.kind != "state" && e.kind != "remove" && e.kind != "delta") ||
+            e.key == "" || (e.target != 0 && e.target != peer) { fail bad }
+        let name = Name.of(e)
+        if !distinct.insert(name.clone()) { fail bad }
+        if cache.records.get_view(name) is .Some(old) {
+            if e.kind != "remove" && e.sequence <= old.revision { fail bad }
+            total -= old.payload.len() + e.key.len() + 64
+            count -= 1
+            if e.kind == "delta" {
+                e.bytes = apply_patch(old, e.bytes, limits.message)?
+                e.kind = "state"
+            }
+        } else if e.kind == "delta" { fail Error { why: "missing state baseline" } }
+        if e.kind == "state" {
+            if e.sequence == 0 { fail bad }
+            total += e.bytes.len() + e.key.len() + 64
+            count += 1
+            if !e.binary { e.data = parse_data(e.bytes)? }
+        } else if e.bytes.len() != 0 { fail bad }
+        e.batch = batch.sequence
+        e.received = batch.received
+        changes.push(move e)
+    }
+    if total > limits.retained || count > limits.records { fail Error { why: "client state limit exceeded" } }
+    for e in move changes {
+        let name = Name.of(e)
+        if e.kind == "remove" { let _ = cache.records.remove(name) }
+        else {
+            let payload = if e.binary && emit { e.bytes.clone() } else { std.mem.replace(mut e.bytes, []) }
+            cache.records.insert(move name, CopyOf {
+                revision: e.sequence, binary: e.binary, sent: e.sent, server: e.server,
+                received: e.received, payload: move payload
+            })
+        }
+        if emit { out.push(move e) }
+    }
+    cache.bytes = total
+    cache.token = batch.sequence
+}
+
+fn Client.complete(mut c: Client, e: Event, mut out: Vec<Event>) fails { Error } {
+    if c.ready || !e.binary || e.peer != c.peer || e.sequence != c.cache.token || e.bytes.len() % 8 != 0 {
+        fail Error { why: "invalid synchronization barrier" }
+    }
+    for i in 0..(e.bytes.len() / 8) {
+        let peer = std.bytes.load_u64_le(e.bytes, i * 8)
+        if peer == 0 || peer > MAX_ID || peer == c.peer { fail Error { why: "invalid peer list" } }
+        out.push(Event { kind: "join", peer, server: e.server, received: e.received })
+    }
+    if !c.incremental {
+        let names = c.cache.records.keys_view()
+        let records = c.cache.records.values_view()
+        for i in 0..names.len { out.push(records[i].event(names[i])?) }
+    }
+    c.progress.applied = c.cache.records.len()
+    c.progress.total = c.progress.applied
+    c.ready = true
+    out.push(Event { kind: "ready", peer: e.peer, server: e.server, received: e.received })
+}

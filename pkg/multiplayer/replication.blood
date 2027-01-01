@@ -1,0 +1,188 @@
+/// Each state frame is a complete commit for one recipient. The outer
+/// sequence is a cumulative acknowledgement token. Inner sequences name
+/// world revisions. A delta always names the exact base revision it uses.
+namespace ichor.multiplayer
+
+priv fn difference(previous: [u8], current: [u8], revision: u64) -> Option<Vec<u8>> {
+    if current.len <= 16 { return .None }
+    let prefix = std.bytes.common_prefix_len(previous, current)
+    let suffix: u64 = 0
+    let limit = std.num.min(previous.len, current.len) - prefix
+    while suffix < limit && previous[previous.len - 1 - suffix] == current[current.len - 1 - suffix] { suffix += 1 }
+    if prefix + suffix <= 16 { return .None }
+    let patch = std.bytes.Bytes.with_capacity(16 + current.len - prefix - suffix)
+    patch.push_u64_le(revision)
+    patch.push_u32_le(prefix.to_u32())
+    patch.push_u32_le(suffix.to_u32())
+    patch.push_bytes(current[prefix..current.len - suffix])
+    .Some(patch.into_vec())
+}
+
+struct Encoded {
+    frame: Vec<u8>
+    revision: u64
+    saved: u64 = 0
+}
+
+priv fn Replica.encode(v: Replica, world: World, name: Name) -> Option<Encoded> {
+    let base = v.known.get_cloned(name)
+    if world.values.get_view(name) is .Some(r) && r.audience.includes(v.peer) {
+        let header = Event {
+            kind: "state", peer: name.owner, target: name.target, key: name.key.clone(),
+            sequence: r.revision, priority: r.priority, sent: r.sent, server: r.server, binary: r.binary
+        }
+        if base is .Some(b) {
+            if b.revision == r.revision { return .None }
+            if b.token <= v.acknowledged && world.history.versions.get_view(b.revision) is .Some(previous) {
+                if difference(previous.view_of(), r.payload, b.revision) is .Some(patch) {
+                    header.kind = "delta"
+                    return .Some(Encoded {
+                        frame: header.frame_with(patch), revision: r.revision, saved: r.payload.len() - patch.len()
+                    })
+                }
+            }
+        }
+        return .Some(Encoded { frame: header.frame_with(r.payload), revision: r.revision })
+    }
+    // Never disclose even the key of a record the client never received.
+    if base.is_none() { return .None }
+    let removal = Event { kind: "remove", peer: name.owner, target: name.target, key: name.key.clone(), server: now() }
+    .Some(Encoded { frame: removal.frame(), revision: 0 })
+}
+
+struct Chunk {
+    data: std.bytes.Bytes = std.bytes.Bytes.new()
+    names: Vec<Name> = []
+    revisions: Vec<u64> = []
+    deltas: u64 = 0
+    saved: u64 = 0
+}
+
+priv fn Chunk.add(mut chunk: Chunk, name: Name, move encoded: Encoded) {
+    if encoded.saved != 0 { chunk.saved += encoded.saved; chunk.deltas += 1 }
+    chunk.data.push_u32_le(encoded.frame.len().to_u32())
+    chunk.data.push_bytes(encoded.frame)
+    chunk.names.push(name.clone())
+    chunk.revisions.push(encoded.revision)
+}
+
+priv fn Replica.due(v: Replica, world: World, name: Name, dirty: Dirty, t: f64) -> bool {
+    if dirty.immediate || v.syncing { return true }
+    if world.values.get_view(name) is .Some(record) && record.interval > 0.0 && v.known.get_view(name) is .Some(base) {
+        return t - base.at >= record.interval
+    }
+    true
+}
+
+/// Prefer high-priority changes, promoting anything that has already waited
+/// a quarter second. Only dirty keys participate in scheduling.
+priv fn Replica.live_names(v: Replica, world: World, t: f64) -> Vec<Name> {
+    let out: Vec<Name> = []
+    let names = v.pending.keys_view()
+    let work = v.pending.values_view()
+    for priority in 0..3 {
+        for i in 0..names.len {
+            let p: u64 = if t - work[i].since >= 0.25 { 0 } else { work[i].priority.to_u64() }
+            if p == priority && v.due(world, names[i], work[i], t) {
+                out.push(names[i].clone())
+                if out.len() == 256 { return out }
+            }
+        }
+    }
+    out
+}
+
+fn Replica.batch(mut v: Replica, world: World, max: u64, t: f64) -> Chunk fails { Error } {
+    let chunk = Chunk {}
+    let atomic = !v.groups.is_empty()
+    let initial = !v.initial.is_empty()
+    let candidates = if atomic { v.groups.pop() ?? [] }
+        else if initial { [] } else { v.live_names(world, t) }
+    let count = if initial { std.num.min(256, v.initial.len()) } else { candidates.len() }
+    for i in 0..count {
+        let name = if initial { v.initial[v.initial.len() - 1].clone() } else { candidates[i].clone() }
+        if v.encode(world, name) is .Some(encoded) {
+            let end = chunk.data.len() + 4 + encoded.frame.len()
+            if !atomic && !chunk.names.is_empty() && end > std.num.min(32768, max) { break }
+            if end > max { fail Error { why: "state commit exceeds the negotiated frame limit" } }
+            chunk.add(name, move encoded)
+        }
+        if initial { let _ = try v.initial.pop() }
+        v.remove_dirty(name)
+    }
+    move chunk
+}
+
+fn Replica.commit(mut v: Replica, chunk: Chunk, t: f64, limit: u64) {
+    v.token += 1
+    let changes: Vec<Undo> = []
+    for i in 0..chunk.names.len() {
+        let name = chunk.names[i]
+        let revision = chunk.revisions[i]
+        changes.push(Undo { name: name.clone(), previous: v.known.remove(name) })
+        if revision != 0 { v.known.insert(name.clone(), Base { revision, token: v.token, at: t }) }
+    }
+    v.remember(move changes, limit)
+}
+
+priv fn Server.ready(mut s: Server, i: u64, token: u64) {
+    let peer = s.links[i].peer
+    let roster = std.bytes.Bytes.new()
+    for m in s.members { if m.peer != peer && m.expires == 0.0 { roster.push_u64_le(m.peer) } }
+    let done = Event { kind: "ready", peer, sequence: token, binary: true, bytes: roster.into_vec(), server: now() }
+    s.links[i].wire.control(done)
+    s.links[i].wire.synchronizing = false
+}
+
+/// Generate state only when it can be handed straight to the transport.
+/// An ordinary queue can never contain stale serialized state.
+fn Server.replicate(mut s: Server, i: u64, t: f64) {
+    let peer = s.links[i].peer
+    if peer == 0 || !s.links[i].wire.can_replicate() { return }
+    let index = s.views.index_of(peer) ?? return
+    let max = s.links[i].wire.limits.message - 32
+    let views = s.views.values_view_mut()
+    if views[index].reset || views[index].wait > s.limits.pending_state {
+        views[index].invalidate()
+        s.links[i].wire.stop("pending state limit exceeded")
+        return
+    }
+    if views[index].idle() {
+        if views[index].syncing {
+            views[index].syncing = false
+            let token = views[index].token
+            s.ready(i, token)
+        }
+        return
+    }
+    let chunk = try { views[index].batch(s.world, max, t)? } catch {
+        Error { why } => { s.links[i].wire.stop(why); return }
+    }
+    if chunk.names.is_empty() { return }
+    views[index].commit(chunk, t, s.limits.history)
+    let token = views[index].token
+    let finished = views[index].syncing && views[index].idle()
+    if finished { views[index].syncing = false }
+    let header = Event { kind: "batch", sequence: token, binary: true }
+    let frame = header.frame_with(chunk.data.view_of())
+    let Chunk { names, saved, deltas, .. } = move chunk
+    s.links[i].wire.stage_state(move names, frame, saved, deltas, t)
+    if finished { s.ready(i, token) }
+}
+
+fn Wire.can_replicate(w: Wire) -> bool {
+    !w.broken && w.tx.is_empty() && w.controls.is_empty() && w.transport.outgoing.is_empty() &&
+        !w.transport.pending && (w.synchronizing || w.state_turn || w.outgoing.count == 0)
+}
+
+fn Wire.stage_state(mut w: Wire, move names: Vec<Name>, frame: [u8], saved: u64, deltas: u64, t: f64) {
+    if w.synchronizing { w.traffic.totals.snapshots += names.len() }
+    w.traffic.totals.deltas += deltas
+    w.traffic.totals.saved += saved
+    w.traffic.totals.state_bytes += frame.len + 4
+    w.in_flight = move names
+    w.tx.push_u32_le(frame.len.to_u32())
+    w.tx.push_bytes(frame)
+    w.staged = t
+    w.state_turn = false
+}

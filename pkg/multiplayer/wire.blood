@@ -8,6 +8,8 @@ struct Wire {
     limits: Limits = Limits {}
     rx: std.bytes.Bytes = std.bytes.Bytes.new()
     tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    controls: std.bytes.Bytes = std.bytes.Bytes.new()
+    state_turn: bool = true
     offset: u64 = 0
     staged: f64 = 0.0
     outgoing: Scheduler = Scheduler {}
@@ -17,6 +19,9 @@ struct Wire {
     traffic: Traffic = Traffic {}
     heard: f64 = now()
     live: bool = false
+    synchronizing: bool = false
+    discard: bool = false
+    in_flight: Vec<Name> = []
     server: bool = false
     local: u64 = 0
     transfer_id: u64 = 1
@@ -27,9 +32,9 @@ struct Wire {
 }
 
 fn Wire.close(move w: Wire) needs { std.sys.Net, Native } {
-    let Wire { fd, transport, path, .. } = move w
+    let Wire { fd, transport, path, discard, .. } = move w
     path.close()
-    transport.close(fd)
+    if discard { transport.abort() } else { transport.close(fd) }
     std.sys.Net.close_quiet(move fd)
 }
 
@@ -39,7 +44,7 @@ fn Wire.stop(mut w: Wire, reason: str) {
 }
 
 fn Wire.queued(w: Wire) -> u64 {
-    w.path.queued + w.outgoing.bytes + w.tx.len() - w.offset + w.transport.outgoing.len() - w.transport.sent
+    w.controls.len() + w.path.queued + w.outgoing.bytes + w.tx.len() - w.offset + w.transport.outgoing.len() - w.transport.sent
 }
 
 fn Wire.stats(w: Wire) -> Stats {
@@ -86,6 +91,16 @@ fn Wire.offer(mut w: Wire, frame: [u8]) {
     if !w.queue(frame) { w.stop("connection send queue full") }
 }
 
+fn Wire.control(mut w: Wire, e: Event) {
+    let frame = e.frame()
+    if frame.len() > w.limits.message || w.controls.len() + 4 + frame.len() > w.limits.queue {
+        w.stop("protocol queue full")
+        return
+    }
+    w.controls.push_u32_le(frame.len().to_u32())
+    w.controls.push_bytes(frame)
+}
+
 fn Wire.flush(mut w: Wire) needs { std.sys.Net, Native } {
     w.write_up_to(65536)
 }
@@ -94,13 +109,20 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     if w.broken || limit == 0 { return }
     let t = now()
     if w.live && w.clock.ping(t) is .Some(e) {
-        let _ = w.push(0, URGENT, e.frame())
+        w.control(e)
     }
     w.output.refill(t, w.limits.write_rate, w.limits.burst)
     let budget = std.num.min(limit, w.output.available())
     if budget == 0 && !w.transport.pending && w.transport.outgoing.is_empty() { return }
-    if w.tx.is_empty() && w.outgoing.count != 0 && budget != 0 {
-        w.staged = w.outgoing.stage(mut w.tx, mut w.traffic, std.num.min(budget, std.num.min(w.limits.queue / 2, 32768)), t)
+    if w.tx.is_empty() && w.transport.outgoing.is_empty() && budget != 0 {
+        // A steady stream of acknowledgements must leave room for game
+        // messages. A ready barrier still precedes the first message.
+        if !w.controls.is_empty() { std.mem.swap(mut w.tx, mut w.controls) }
+        let quantum = std.num.min(budget, std.num.min(w.limits.queue / 2, 32768))
+        if !w.synchronizing && w.outgoing.count != 0 && w.tx.len() < quantum {
+            w.state_turn = true
+            w.staged = w.outgoing.stage(mut w.tx, mut w.traffic, quantum, t)
+        }
     }
     if w.tx.is_empty() && w.transport.outgoing.is_empty() && !w.transport.pending { return }
     let end = w.offset + std.num.min(w.tx.len() - w.offset, budget)
@@ -112,6 +134,7 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     if w.offset == w.tx.len() {
         w.tx.clear()
         w.offset = 0
+        if w.transport.outgoing.is_empty() { w.in_flight.clear() }
         if w.staged != 0.0 && w.transport.outgoing.is_empty() {
             w.traffic.waited(t - w.staged)
             w.staged = 0.0
@@ -164,7 +187,7 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
         w.heard = t
         e.received = t
         if w.live && e.kind == "ping" {
-            let _ = w.push(0, URGENT, reply_ping(e).frame())
+            w.control(reply_ping(e))
             continue
         }
         if w.live && e.kind == "pong" { w.clock.pong(e); continue }

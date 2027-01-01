@@ -1,0 +1,285 @@
+/// Retained records are independent of the scene, physics and simulation
+/// tick. Names include the sender and the private/public scope. An audience
+/// determines visibility within that scope and never changes the name.
+namespace ichor.multiplayer
+
+@derive(Eq, Hash) struct Name {
+    owner: u64
+    target: u64
+    key: str
+}
+
+fn Name.of(e: Event) -> Name { Name { owner: e.peer, target: e.target, key: e.key.clone() } }
+
+/// A write from custom server code. Use a positive target for a separately
+/// named private value, or a changing audience for a single shared value.
+pub struct Change {
+    pub key: str
+    pub target: u64 = 0
+    pub data: std.json.Value = .Null
+    pub bytes: Option<Vec<u8>> = .None
+    pub remove: bool = false
+    pub audience: Audience = .All
+    pub priority: u8 = NORMAL
+    pub interval: f64 = 0.0
+}
+
+struct Record {
+    audience: Audience
+    priority: u8
+    interval: f64
+    binary: bool
+    payload: Vec<u8>
+    revision: u64 = 0
+    sent: f64
+    server: f64
+}
+
+fn Record.size(r: Record, name: Name) -> u64 {
+    let audience: u64 = if r.audience is .Only { peers } { peers.len() * 8 } else { 0 }
+    64 + name.key.len() + r.payload.len() + audience
+}
+
+struct Edit { name: Name, value: Option<Record> = .None }
+
+/// Keep old payloads once per revision, even if many peers use them as a
+/// baseline. Eviction only changes encoding efficiency.
+struct History {
+    versions: Map<u64, Vec<u8>> = Map.new()
+    order: std.VecDeque<u64> = std.VecDeque.new()
+    bytes: u64 = 0
+}
+
+fn History.remember(mut h: History, revision: u64, move bytes: Vec<u8>, limit: u64) {
+    let size = bytes.len() + 32
+    if bytes.len() < 16 || size > limit { return }
+    while h.bytes + size > limit {
+        let .Some(old) = h.order.pop_front() else { break }
+        if h.versions.remove(old) is .Some(value) { h.bytes -= value.len() + 32 }
+    }
+    h.versions.insert(revision, move bytes)
+    h.order.push_back(revision)
+    h.bytes += size
+}
+
+struct Index { entries: Map<u64, Set<Name>> = Map.new(), size: u64 = 0 }
+
+fn Index.add(mut idx: Index, peer: u64, name: Name) {
+    let i = idx.entries.index_of(peer) ?? {
+        idx.entries.insert(peer, Set.new())
+        idx.entries.len() - 1
+    }
+    let entries = idx.entries.values_view_mut()
+    if entries[i].insert(name.clone()) { idx.size += 1 }
+}
+
+fn Index.drop_name(mut idx: Index, peer: u64, name: Name) {
+    let i = idx.entries.index_of(peer) ?? return
+    let entries = idx.entries.values_view_mut()
+    if entries[i].remove(name) { idx.size -= 1 }
+    if idx.entries.values_view()[i].len() == 0 { let _ = idx.entries.remove(peer) }
+}
+
+struct World {
+    values: Map<Name, Record> = Map.new()
+    public_names: Set<Name> = Set.new()
+    specific: Index = Index {}
+    owned: Index = Index {}
+    history: History = History {}
+    revision: u64 = 0
+    bytes: u64 = 0
+}
+
+fn World.visible(world: World, peer: u64) -> Vec<Name> {
+    let names = world.public_names.items()
+    if world.specific.entries.get_view(peer) is .Some(set) {
+        for name in set.items_view() { names.push(name.clone()) }
+    }
+    names
+}
+
+priv fn World.index(mut world: World, name: Name, recipients: Audience) {
+    match recipients {
+        .All => { let _ = world.public_names.insert(name.clone()) }
+        .Only { peers } => { for peer in peers { world.specific.add(peer, name) } }
+    }
+    if name.owner != 0 { world.owned.add(name.owner, name) }
+}
+
+priv fn World.unindex(mut world: World, name: Name, recipients: Audience) {
+    match recipients {
+        .All => { let _ = world.public_names.remove(name) }
+        .Only { peers } => { for peer in peers { world.specific.drop_name(peer, name) } }
+    }
+    if name.owner != 0 { world.owned.drop_name(name.owner, name) }
+}
+
+priv fn same_recipients(a: Audience, b: Audience) -> bool {
+    if a is .All { return b is .All }
+    let .Only { peers } = a else { return false }
+    let .Only { peers: others } = b else { return false }
+    peers == others
+}
+
+fn Server.subscriptions(s: Server) -> u64 {
+    s.world.public_names.len() * s.members.len() + s.world.specific.size
+}
+
+priv fn Audience.count(a: Audience, all: u64) -> u64 {
+    if a is .Only { peers } { return peers.len() }
+    all
+}
+
+/// Preflight all edits before touching the world. A failed transaction
+/// cannot leave a subset of the records changed.
+priv fn Server.validate(mut s: Server, edits: [Edit]) fails { Error } {
+    let bytes = s.world.bytes
+    let count = s.world.values.len()
+    let entries = s.subscriptions()
+    let names: Set<Name> = Set.new()
+    let frame: u64 = 64
+    if s.world.revision + edits.len > MAX_ID { fail Error { why: "revision space exhausted" } }
+    for edit in edits {
+        let name = edit.name
+        if name.key.len() == 0 || name.key.len() > KEY || !names.insert(name.clone()) {
+            fail Error { why: "transaction requires distinct keys of 1 to 256 bytes" }
+        }
+        if name.target != 0 && !s.members.any(|m| m.peer == name.target) {
+            fail Error { why: "no such recipient" }
+        }
+        if s.world.values.get_view(name) is .Some(old) {
+            bytes -= old.size(name)
+            count -= 1
+            entries -= old.audience.count(s.members.len())
+        }
+        frame += name.key.len() + 64
+        if edit.value is .Some(r) {
+            if r.priority > BACKGROUND || r.interval < 0.0 || !std.f64.is_finite(r.interval) {
+                fail Error { why: "invalid publication priority or interval" }
+            }
+            if r.audience is .Only { peers } {
+                let seen: Set<u64> = Set.new()
+                for peer in peers {
+                    if !seen.insert(peer) { fail Error { why: "duplicate audience member" } }
+                    if peer == 0 || !s.members.any(|m| m.peer == peer) { fail Error { why: "unknown audience member" } }
+                }
+            }
+            count += 1
+            entries += r.audience.count(s.members.len())
+            bytes += r.size(name)
+            frame += r.payload.len()
+        }
+    }
+    if entries > s.aggregate.subscriptions { fail Error { why: "server subscription limit reached" } }
+    if bytes > s.limits.retained || count > s.limits.records { fail Error { why: "session state is full" } }
+    if frame > s.limits.message { fail Error { why: "atomic state change exceeds the frame limit" } }
+}
+
+priv fn Server.apply(mut s: Server, move edits: Vec<Edit>) fails { Error } {
+    s.validate(edits.view_of())?
+    let group: Vec<Name> = []
+    let atomic = edits.len() > 1
+    for edit in move edits {
+        let Edit { name, value } = move edit
+        if atomic { group.push(name.clone()) }
+        s.world.revision += 1
+        let old = s.world.values.remove(name)
+        let changed = true
+        if old is .Some(before) && value is .Some(after) {
+            changed = !same_recipients(before.audience, after.audience)
+        }
+        if move old is .Some(before) {
+            s.world.bytes -= before.size(name)
+            if changed {
+                s.world.unindex(name, before.audience)
+                s.mark(name, before.audience, URGENT, true)
+            }
+            let Record { payload, revision, .. } = move before
+            s.world.history.remember(revision, move payload, s.limits.history)
+        }
+        if move value is .Some(record) {
+            record.revision = s.world.revision
+            if changed { s.world.index(name, record.audience) }
+            s.mark(name, record.audience, record.priority, changed || atomic)
+            s.world.bytes += record.size(name)
+            s.world.values.insert(name.clone(), move record)
+        }
+        if changed { s.check_in_flight(name) }
+    }
+    if atomic {
+        let views = s.views.values_view_mut()
+        for v in mut views { v.group(group.view_of()) }
+    }
+}
+
+fn Server.retain_event(mut s: Server, e: Event) fails { Error } {
+    let name = Name.of(e)
+    if e.kind == "remove" { s.apply([Edit { name: move name }])?; return }
+    let audience = if e.target != 0 { Audience.Only { peers: [e.target] } }
+        else if s.world.values.get_view(name) is .Some(previous) { previous.audience.clone() }
+        else { Audience.All }
+    let value = Record {
+        audience: move audience, priority: e.priority, interval: 0.0, sent: e.sent, server: e.server,
+        binary: e.binary, payload: e.content()
+    }
+    s.apply([Edit { name: move name, value: .Some(move value) }])?
+}
+
+/// All changes in a commit become visible together. Receivers only get
+/// their authorized subset, including removals from previous audiences.
+pub fn Server.commit(mut s: Server, changes: [Change]) fails { Error } {
+    let t = now()
+    let edits: Vec<Edit> = []
+    for change in changes {
+        let name = Name { owner: 0, target: change.target, key: change.key.clone() }
+        if change.remove { edits.push(Edit { name: move name }); continue }
+        let audience = if change.target == 0 { change.audience.clone() } else { Audience.Only { peers: [change.target] } }
+        let payload = if change.bytes is .Some(raw) {
+            if !(change.data is .Null) { fail Error { why: "choose a binary or JSON payload" } }
+            raw.clone()
+        } else if change.data is .Null { [] } else { control_bytes(change.data) }
+        let value = Record {
+            audience: move audience, priority: change.priority, interval: change.interval,
+            binary: change.bytes.is_some(), payload: move payload, sent: t, server: t
+        }
+        edits.push(Edit { name: move name, value: .Some(move value) })
+    }
+    s.apply(move edits)?
+}
+
+/// Change the audience without republishing the shared value.
+pub fn Server.visibility(mut s: Server, key: str, audience: Audience) fails { Error } {
+    let name = Name { owner: 0, target: 0, key: key.clone() }
+    let value = s.world.values.get(name) ?? fail Error { why: "unknown record" }
+    if same_recipients(value.audience, audience) { return }
+    value.audience = audience.clone()
+    s.apply([Edit { name: move name, value: .Some(move value) }])?
+}
+
+/// Removal work is proportional to the departing member's own records
+/// and subscriptions, independent of the rest of the world.
+fn Server.forget_records(mut s: Server, peer: u64) {
+    let _ = s.views.remove(peer)
+    let dead: Set<Name> = s.world.owned.entries.remove(peer) ?? Set.new()
+    s.world.owned.size -= dead.len()
+    if s.world.specific.entries.remove(peer) is .Some(names) {
+        s.world.specific.size -= names.len()
+        for name in names.items_view() {
+            if name.target == peer { let _ = dead.insert(name.clone()); continue }
+            let i = s.world.values.index_of(name) ?? continue
+            let values = s.world.values.values_view_mut()
+            if std.mem.replace(mut values[i].audience, .All) is .Only { peers } {
+                let size = peers.len()
+                peers.retain(|p| p != peer)
+                s.world.bytes -= (size - peers.len()) * 8
+                values[i].audience = .Only { peers: move peers }
+            } else { values[i].audience = .All }
+        }
+    }
+    for name in dead.items_view() {
+        let .Some(value) = s.world.values.remove(name) else { continue }
+        s.world.bytes -= value.size(name)
+        s.world.unindex(name, value.audience)
+        s.mark(name, value.audience, URGENT, true)
+    }
+}
