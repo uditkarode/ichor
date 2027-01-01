@@ -30,16 +30,19 @@ fn validate_protocol(protocol: str) fails { Error } {
 
 struct Wire {
     fd: std.os.Fd
+    transport: Transport = Transport {}
     rx: std.bytes.Bytes = std.bytes.Bytes.new()
     tx: std.bytes.Bytes = std.bytes.Bytes.new()
     offset: u64 = 0
     heard: f64 = now()
     wrote: f64 = now()
     broken: bool = false
+    problem: str = "connection lost"
 }
 
-fn Wire.close(move w: Wire) needs { std.sys.Net } {
-    let Wire { fd, .. } = move w
+fn Wire.close(move w: Wire) needs { std.sys.Net, tls.Tls } {
+    let Wire { fd, transport, .. } = move w
+    transport.close(fd)
     std.sys.Net.close_quiet(move fd)
 }
 
@@ -59,17 +62,16 @@ fn Wire.offer(mut w: Wire, text: str) {
     if !w.queue(text) { w.broken = true }
 }
 
-fn Wire.flush(mut w: Wire) needs { std.sys.Net } {
+fn Wire.flush(mut w: Wire) needs { std.sys.Net, tls.Tls } {
     if w.broken { return }
-    if w.tx.is_empty() {
-        if now() - w.wrote < 5.0 { return }
+    if w.tx.is_empty() && now() - w.wrote >= 5.0 {
         w.offer(std.json.encode(Event { kind: "ping" }))
     }
-    let count = try { std.sys.Net.send_from(w.fd, w.tx, w.offset)? } catch {
-        std.sys.IoError { kind: .WouldBlock, .. } => return
-        _ => { w.broken = true; return }
+    if w.tx.is_empty() && w.transport.outgoing.is_empty() { return }
+    let count = try { w.transport.write(w.fd, w.tx.view_range(w.offset, w.tx.len()))? } catch {
+        Error { why } => { w.broken = true; w.problem = why; return }
     }
-    if count == 0 { w.broken = true; return }
+    if count == 0 { return }
     w.wrote = now()
     w.offset += count
     if w.offset == w.tx.len() { w.tx.clear(); w.offset = 0 }
@@ -77,16 +79,14 @@ fn Wire.flush(mut w: Wire) needs { std.sys.Net } {
 
 /// Limit the bytes and events processed per connection on each poll. Leave
 /// incomplete frames in place, including a length split across reads.
-fn Wire.read(mut w: Wire) -> Vec<Event> needs { std.sys.Net } {
+fn Wire.read(mut w: Wire) -> Vec<Event> needs { std.sys.Net, tls.Tls } {
     let out: Vec<Event> = []
     if now() - w.heard > TIMEOUT { w.broken = true }
     if w.broken { return out }
     if w.rx.len() < 4 || std.bytes.load_u32_le(w.rx.view_of(), 0).to_u64() + 4 > w.rx.len() {
-        let ended = try { std.sys.Net.recv_upto(w.fd, mut w.rx, 65536)? == 0 } catch {
-            std.sys.IoError { kind: .WouldBlock, .. } => false
-            _ => true
+        try { w.broken = !w.transport.read(w.fd, mut w.rx)? } catch {
+            Error { why } => { w.broken = true; w.problem = why; return out }
         }
-        if ended { w.broken = true; return out }
     }
     let at: u64 = 0
     for _ in 0..256 {

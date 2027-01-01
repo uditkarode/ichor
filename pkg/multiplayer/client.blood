@@ -7,6 +7,7 @@ pub struct Client {
     priv address: std.sys.SocketAddr
     priv protocol: str
     priv ticket: str = ""
+    priv trust: Option<Trust> = .None
     priv wire: Option<Wire> = .None
     priv connecting: bool = false
     priv welcomed: bool = false
@@ -16,28 +17,36 @@ pub struct Client {
 }
 
 /// Begin a connection. Poll until ready or disconnected.
-pub fn Client.connect(address: std.sys.SocketAddr, protocol: str) -> Client needs { std.sys.Net } fails { Error } {
-    validate_protocol(protocol)?
-    let c = Client { address, protocol: "$VERSION$protocol" }
-    try { c.reconnect()? } catch { e => { c.close(); fail e } }
+pub fn Client.connect(address: std.sys.SocketAddr, protocol: str) -> Client needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
+    Client.start(address, protocol, .None, "")?
+}
+
+fn Client.start(address: std.sys.SocketAddr, protocol: str, move trust: Option<Trust>, access: str) -> Client
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
+    let c = Client { address, protocol: "$VERSION$protocol", trust: move trust, ticket: access.clone() }
+    try { validate_protocol(protocol)?; c.reconnect()? } catch { e => { c.close(); fail e } }
     move c
 }
 
 /// Drop any pending traffic. Only the native client holds the reconnect ticket.
-pub fn Client.reconnect(mut c: Client) needs { std.sys.Net } fails { Error } {
+pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.sys.Clock, tls.Tls } fails { Error } {
     c.disconnect()
     c.started = now()
     let start = std.sys.Net.connect_start(c.address) ?? fail Error { why: "could not connect to ${c.address.text()}" }
-    let wire = match move start {
-        .Connected { fd } => Wire { fd: move fd }
-        .InProgress { fd } => { c.connecting = true; Wire { fd: move fd } }
+    let fd = match move start {
+        .Connected { fd } => move fd
+        .InProgress { fd } => { c.connecting = true; move fd }
     }
+    let transport = try {
+        if c.trust is .Some(t) { t.open()? } else { Transport {} }
+    } catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
+    let wire = Wire { fd: move fd, transport: move transport }
     wire.offer(std.json.encode(Event { kind: "hello", key: c.protocol.clone(), data: .Str { value: c.ticket.clone() } }))
     if std.mem.replace(mut c.wire, .Some(move wire)) is .Some(old) { old.close() }
 }
 
 /// Interrupt the connection without relinquishing the session.
-pub fn Client.disconnect(mut c: Client) needs { std.sys.Net } {
+pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, tls.Tls } {
     if c.wire.take() is .Some(w) { w.close() }
     c.ready = false
     c.connecting = false
@@ -48,8 +57,9 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net } {
 
 /// Leave permanently. If the final write cannot reach the server, the normal
 /// reconnect grace period bounds the lifetime of this peer's records.
-pub fn Client.close(move c: Client) needs { std.sys.Net } {
-    let Client { wire, ready, .. } = move c
+pub fn Client.close(move c: Client) needs { std.sys.Net, tls.Tls } {
+    let Client { wire, ready, trust, .. } = move c
+    if move trust is .Some(t) { t.close() }
     if move wire is .Some(w) {
         if ready { w.offer(std.json.encode(Event { kind: "leave" })); w.flush() }
         w.close()
@@ -66,7 +76,7 @@ priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fai
     true
 }
 
-priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     if !c.ready && now() - c.started > TIMEOUT { fail Error { why: "connection timed out" } }
     if c.connecting {
         if !(connected(w.fd) ?? fail Error { why: "could not connect to ${c.address.text()}" }) { return }
@@ -105,12 +115,12 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
             c.snapshot.push(move e)
         }
     }
-    if w.broken { fail Error { why: "connection lost" } }
+    if w.broken { fail Error { why: w.problem.clone() } }
 }
 
 /// A new snapshot arrives in a single batch ending in ready. Disconnected
 /// means this connection has ended. The client can still reconnect.
-pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Poll } {
+pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     let .Some(w) = c.wire.take() else { return [] }
     let out: Vec<Event> = []
     try { c.receive(mut w, mut out)? } catch {

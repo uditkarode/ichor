@@ -3,6 +3,8 @@ Package {
     name: "ichor_host"
     entry: "ichor.host.main"
     deps: [
-        Dep { name: "ichor_multiplayer", caps: [.Net, .Random] }
+        Dep { name: "ichor_multiplayer", caps: [.Net, .Random, .Fs, .Clock] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
     ]
 }

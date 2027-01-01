@@ -348,14 +348,15 @@ fn Play.put_pointer(mut p: Play, at: math.Vec2) {
 }
 
 /// Only live play may open sockets. A new script has its own client session.
-fn Play.network(mut p: Play, mut n: Network) needs { std.sys.Net, std.sys.Random, std.sys.Poll } {
+fn Play.network(mut p: Play, mut n: Network) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.sys.Poll } {
     let commands = p.game.take_outbound()
     let live = p.source is .Player && p.stage.keeps.user != ""
     if std.mem.replace(mut p.replaced, false) || !live {
         n.reset()
         p.inbound.clear()
+        p.game.invite = ""
     }
-    if live { n.step(commands, mut p.inbound) }
+    if live { n.step(commands, mut p.inbound, mut p.game.invite) }
 }
 
 /// What someone does at the keys, for the rules.

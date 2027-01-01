@@ -12,23 +12,32 @@ struct Network {
     kind: str
     address: str = ""
     protocol: str = ""
+    secure: bool = false
+    server_name: str = ""
+    invite: str = ""
     target: u64 = 0
     key: str = ""
     data: std.json.Value = .Null
 }
 
-fn Network.close(move n: Network) needs { std.sys.Net } {
+fn Network.close(move n: Network) needs { std.sys.Net, tls.Tls } {
     let Network { client, host, .. } = move n
     if move client is .Some(c) { c.close() }
     if move host is .Some(s) { s.close() }
 }
 
-fn Network.reset(mut n: Network) needs { std.sys.Net } { std.mem.replace(mut n, Network {}).close() }
+fn Network.reset(mut n: Network) needs { std.sys.Net, tls.Tls } { std.mem.replace(mut n, Network {}).close() }
 
-priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net } fails { ichor.multiplayer.Error } {
+priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
     let address = std.sys.SocketAddr.parse(r.address) ?? fail ichor.multiplayer.Error { why: "expected an address like 127.0.0.1:9000 or [::1]:9000" }
+    let invite = r.invite.clone()
     if r.kind == "host" {
-        let s = ichor.multiplayer.Server.listen(address, r.protocol)?
+        let s = if r.secure {
+            ichor.multiplayer.Server.listen_invite(address, r.protocol)?
+        } else {
+            ichor.multiplayer.Server.listen(address, r.protocol)?
+        }
+        invite = s.invite.clone()
         n.address = s.address.text()
         // A wildcard bind is useful to other machines. Dial it via loopback locally.
         address = s.address
@@ -36,11 +45,19 @@ priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net } fails { i
         if address == std.sys.SocketAddr.unspecified_v6(address.port()) { address = std.sys.SocketAddr.localhost_v6(address.port()) }
         if std.mem.replace(mut n.host, .Some(move s)) is .Some(old) { old.close() }
     } else { n.address = address.text() }
-    let c = ichor.multiplayer.Client.connect(address, r.protocol)?
+    let c = if !r.secure {
+        ichor.multiplayer.Client.connect(address, r.protocol)?
+    } else if invite != "" && r.server_name == "" {
+        ichor.multiplayer.Client.connect_invite(address, r.protocol, invite)?
+    } else if r.server_name != "" && invite == "" {
+        ichor.multiplayer.Client.connect_tls(address, r.protocol, r.server_name)?
+    } else {
+        fail ichor.multiplayer.Error { why: "TLS requires a server name or an invite" }
+    }
     if std.mem.replace(mut n.client, .Some(move c)) is .Some(old) { old.close() }
 }
 
-priv fn Network.request(mut n: Network, r: Request) needs { std.sys.Net } fails { ichor.multiplayer.Error } {
+priv fn Network.request(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
     if r.kind == "host" || r.kind == "join" || r.kind == "leave" {
         n.reset()
         if r.kind != "leave" {
@@ -69,7 +86,14 @@ priv fn problem(why: str, lost: bool) -> ichor.multiplayer.Event {
 
 /// Commands are drained in order. Switching sessions discards pending notices
 /// from the previous connection, including those queued before a failed dial.
-fn Network.step(mut n: Network, commands: [str], mut inbox: Vec<ichor.multiplayer.Event>) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn Network.step(mut n: Network, commands: [str], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str) needs { std.sys.Net, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+    // The host's private invite is available to the live script only. Keep
+    // it out of network events, which are part of a development recording.
+    defer {
+        if n.host is .Some(s) {
+            if invite != s.invite { invite = s.invite.clone() }
+        } else { invite = "" }
+    }
     let waiting = inbox.len() != 0
     for text in commands {
         let r = std.json.decode<Request>(text) ?? { inbox.push(problem("invalid multiplayer request", false)); continue }

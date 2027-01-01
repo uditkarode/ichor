@@ -20,6 +20,8 @@ pub struct Game {
     pub kernels_ns: u64 = 0
     /// Client requests leave the script only through the live play loop.
     outbound: Vec<str> = []
+    /// Live host credentials stay outside the world and its replay stream.
+    pub invite: str = ""
     queued: u64 = 0
     /// The model files that the places had so far which `set` laid.
     used: std.Set<str> = std.Set.new()
@@ -324,6 +326,7 @@ priv fn Game.drive(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, move 
             .Asks { what, text, numbers } => {
                 if what == "frame" { return .Frame { yaw: numbers[0], pitch: numbers[1] } }
                 e = match what {
+                    "multiplayer_invite" => g.script.answer_text(if st.keeps.user == "" { "" } else { g.invite })
                     "multiplayer" => {
                         if st.keeps.user == "" {
                             g.script.answer_text("network unavailable during tests and replay")

@@ -1,5 +1,6 @@
 /// Networking for Ichor clients and standalone Blood servers.
 Package {
     name: "ichor_multiplayer"
-    caps: [.Net, .Random]
+    caps: [.Net, .Random, .Fs, .Clock]
+    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
 }

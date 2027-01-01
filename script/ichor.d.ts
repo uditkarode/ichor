@@ -190,11 +190,11 @@ declare module "ichor" {
    * participants, objects or other data with it. For shared-device play, input.gamepads and input.keyboard work offline.
    * Open connections from live game callbacks. See Multiplayer for operations and MultiplayerEvent for game.network.
    * Build the dedicated Blood host with `blood build ichor.host.main --release -o build/ichor-host`.
-   * The host uses unencrypted TCP. See pkg/multiplayer/README.md for server code and limits.
+   * Use hostTLS and joinTLS for encrypted play. See pkg/multiplayer/README.md for server code and limits.
    * @example
    * import { multiplayer } from "ichor"
    * // Inside the definition passed to game(...)
-   * start() { multiplayer.join("127.0.0.1:9000", "my-game/1") }
+   * start() { multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.org" }, "my-game/1") }
    */
   export const multiplayer: Multiplayer
   /** Messages and state travel as JSON over an ordered TCP connection. A custom Blood server decides how to handle each request. */
@@ -209,10 +209,18 @@ declare module "ichor" {
     /** The requested address, updated with the assigned port when hosting on port zero. */
     readonly address: string
     readonly hosting: boolean
-    /** Start the built-in Blood server and connect a local client. Bind an IP and port, for example "0.0.0.0:9000".
+    /** Private invite to share securely after hostTLS reaches ready. Empty on other clients and outside live play. */
+    readonly invite: string
+    /** Start a TLS 1.3 host with a temporary certificate and connect locally. No certificate files needed.
+     * Share the reachable IP, port and multiplayer.invite with the intended players. */
+    hostTLS(address: string, protocol?: string): boolean
+    /** Connect with TLS 1.3. Supply the expected certificate name for a dedicated server or the private invite from hostTLS.
+     * The address is still an IP and port. Verification failures disconnect without retrying in plaintext. */
+    joinTLS(address: string, trust: { serverName: string; invite?: never } | { invite: string; serverName?: never }, protocol?: string): boolean
+    /** Start a plain TCP Blood server and connect a local client. Bind an IP and port, for example "0.0.0.0:9000".
      * The protocol name defaults to the game title and must match on both ends. Returns false outside live play. */
     host(address: string, protocol?: string): boolean
-    /** Connect to an IPv4 or bracketed IPv6 address, including the port. A new join leaves any previous session. */
+    /** Connect without encryption to an IPv4 or bracketed IPv6 address with a port. A new join leaves any previous session. */
     join(address: string, protocol?: string): boolean
     /** Resume an established session during the server's grace period. Returns false without a peer ID or while connecting. Wait for ready again. */
     reconnect(): boolean

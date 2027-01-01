@@ -1,8 +1,8 @@
 /// Exercise the script boundary without a window, renderer or any gameplay.
 namespace ichor
 
-test "live multiplayer callbacks can host, read independent controls, reconnect and leave" {
-    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+test "live multiplayer callbacks can host with TLS, read independent controls, reconnect and leave" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx, tls.awslc.Sys, tls.awslc.Live } {
         let tmp = std.r#test.TempDir.with_prefix("ichor-network")?
         defer tmp.close_quiet()
         let files = ichor.game.Folders { engine: std.path.resolve(".")?, game: tmp.path().clone(), user: tmp.path().clone() }
@@ -12,7 +12,7 @@ test "live multiplayer callbacks can host, read independent controls, reconnect 
             import { game, input, multiplayer } from "ichor"
             export default game({
               title: "test", first: "empty", state: { id: 0, changes: 0, result: false },
-              start() { input.primaryPad = null; multiplayer.host("127.0.0.1:0") },
+              start() { input.primaryPad = null; multiplayer.hostTLS("127.0.0.1:0") },
               network({ event, world }) {
                 if (event.kind === "ready") {
                   if (world.state.id) {
@@ -23,7 +23,7 @@ test "live multiplayer callbacks can host, read independent controls, reconnect 
                   }
                   world.state.id = multiplayer.peer
                   const [a, b] = input.gamepads
-                  multiplayer.publish("ok", multiplayer.hosting && !multiplayer.address.endsWith(":0") &&
+                  multiplayer.publish("ok", multiplayer.hosting && multiplayer.invite.length > 0 && !multiplayer.address.endsWith(":0") &&
                     multiplayer.peers.includes(multiplayer.peer) && input.keyboard.pressed.includes("f") &&
                     a?.id === 9 && a.down.includes("pad_b") && !a.pressed.includes("pad_a") &&
                     b?.id === 3 && b.pressed.includes("pad_a") && !b.down.length)
@@ -52,7 +52,8 @@ test "live multiplayer callbacks can host, read independent controls, reconnect 
         let end = ichor.multiplayer.now() + 3.0
         let ready: u32 = 0
         while ready < 2 && ichor.multiplayer.now() < end {
-            n.step(g.take_outbound(), mut events)
+            let commands = g.take_outbound()
+            n.step(commands, mut events, mut g.invite)
             if events.len() == 0 { continue }
             assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
             if events.any(|e| e.kind == "ready") { ready += 1 }
@@ -63,13 +64,15 @@ test "live multiplayer callbacks can host, read independent controls, reconnect 
             h.put_pads(mut j)
             j.end_object()
             let extra = j.finish()
+            assert g.invite != "" && !extra.contains(g.invite)
             let step = "{\"dt\":0.016,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[\"f\"],\"mouse\":[0,0],\"size\":[640,480],${extra[1..]}"
             let _ = g.call(mut set.stage, mut set.motion, "engine_tick", step)?
             events.clear()
         }
         assert ready == 2 && g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"result\":true")
-        n.step(g.take_outbound(), mut events)
-        assert n.host is .None && n.client is .None
+        let last = g.take_outbound()
+        n.step(last, mut events, mut g.invite)
+        assert n.host is .None && n.client is .None && g.invite == ""
         // Replaying the same start callback cannot open a listener.
         set.stage.keeps = ichor.game.Folders { engine: "", game: "" }
         let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?

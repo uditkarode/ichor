@@ -1,0 +1,75 @@
+/// Exercise the real provider at the application boundary. The multiplayer
+/// package itself can be built and tested without a native TLS dependency.
+namespace ichor.host
+
+priv fn handshake(mut server: ichor.multiplayer.Server, mut client: ichor.multiplayer.Client) -> ichor.multiplayer.Event
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } fails { ichor.multiplayer.Error } {
+    let end = ichor.multiplayer.now() + 3.0
+    while ichor.multiplayer.now() < end {
+        server.pump()?
+        for e in move client.poll() {
+            if e.kind == "ready" || e.kind == "disconnected" { return move e }
+        }
+    }
+    fail ichor.multiplayer.Error { why: "TLS handshake timed out" }
+}
+
+test "a TLS listener rejects plaintext and an altered invite, then serves an invited peer" {
+    provide { std.sys.Host, tls.awslc.Sys, tls.awslc.Live } {
+        let s = ichor.multiplayer.Server.listen_invite(std.sys.SocketAddr.localhost(0), "private")?
+        defer s.close()
+        let plain = ichor.multiplayer.Client.connect(s.address, "private")?
+        defer plain.close()
+        assert handshake(mut s, mut plain)?.kind == "disconnected" && plain.peer == 0
+        // Change the admission secret, leaving the correct trust anchor intact.
+        let altered = if s.invite.starts_with("A") { "B" } else { "A" }
+        altered.push(s.invite[1..])
+        let bad = ichor.multiplayer.Client.connect_invite(s.address, "private", altered)?
+        defer bad.close()
+        assert handshake(mut s, mut bad)?.key == "invalid session invite" && bad.peer == 0
+        let c = ichor.multiplayer.Client.connect_invite(s.address, "private", s.invite)?
+        defer c.close()
+        assert handshake(mut s, mut c)?.kind == "ready" && c.peer == 1
+    }
+}
+
+test "a dedicated TLS connection checks the issuer and name before transferring a large snapshot" {
+    provide { std.sys.Host, tls.awslc.Sys, tls.awslc.Live } {
+        provide { std.sys.TlsRoots.Test } {
+            let tmp = std.r#test.TempDir.with_prefix("ichor-tls")?
+            defer tmp.close_quiet()
+            let time = std.sys.Clock.wall()
+            let validity = tls.CertValidity {
+                not_before: std.time.add(time, std.time.seconds(-60))?
+                not_after: std.time.add(time, std.time.seconds(3600))?
+            }
+            let ca = tls.cert_ca_p256(tls.CertAuthority { common_name: "Test CA", key: [1; 32], serial: [1; 16], validity })?
+            let leaf = tls.cert_leaf_p256("server.test", validity, ca.view_of(), [1; 32], [2; 32], [2; 16])?
+            let cert = tmp.join("chain.pem")?
+            let key = tmp.join("key.pem")?
+            std.sys.Fs.write(cert, tls.cert_pem(leaf.view_of()))?
+            std.sys.Fs.write(key, tls.p256_pkcs8_pem([2; 32])?)?
+            let s = ichor.multiplayer.Server.listen_tls(std.sys.SocketAddr.localhost(0), "public", identity(cert, key)?)?
+            defer s.close()
+            let untrusted = ichor.multiplayer.Client.connect_tls(s.address, "public", "server.test")?
+            defer untrusted.close()
+            assert handshake(mut s, mut untrusted)?.key.contains("UnknownIssuer") && untrusted.peer == 0
+            std.sys.TlsRoots.Test.set_der([move ca])
+            let wrong = ichor.multiplayer.Client.connect_tls(s.address, "public", "other.test")?
+            defer wrong.close()
+            assert handshake(mut s, mut wrong)?.key.contains("NameMismatch") && wrong.peer == 0
+            let value = "x".repeat(150000)
+            s.publish(0, "large", .Str { value: value.clone() })?
+            let c = ichor.multiplayer.Client.connect_tls(s.address, "public", "server.test")?
+            defer c.close()
+            let end = ichor.multiplayer.now() + 3.0
+            while !c.ready && ichor.multiplayer.now() < end {
+                s.pump()?
+                let batch = c.poll()
+                if batch.len() == 0 { continue }
+                assert batch.len() == 2 && batch[0].data.as_str_view() == .Some(value) && batch[1].kind == "ready"
+            }
+            assert c.ready && c.peer == 1
+        }
+    }
+}

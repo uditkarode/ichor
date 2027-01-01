@@ -2,7 +2,7 @@ namespace ichor.multiplayer
 
 /// Loopback can split a batch at any byte. Drive both ends until the expected
 /// event, with a deadline so that a broken handshake fails the test.
-priv fn exchange(mut s: Server, mut c: Client, kind: str) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { Error } {
+priv fn exchange(mut s: Server, mut c: Client, kind: str) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } fails { Error } {
     let found: Vec<Event> = []
     let end = now() + 2.0
     while now() < end {
@@ -14,7 +14,7 @@ priv fn exchange(mut s: Server, mut c: Client, kind: str) -> Vec<Event> needs { 
 }
 
 test "relay takes the sender from the socket and snapshots only the latest retained values" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let s = Server.listen(std.sys.SocketAddr.localhost(0), "test-1")?
         defer s.close()
         let a = Client.connect(s.address, "test-1")?
@@ -45,7 +45,7 @@ test "relay takes the sender from the socket and snapshots only the latest retai
 }
 
 test "a custom server controls requests and a reconnect gets current public and private state" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let s = Server.listen(std.sys.SocketAddr.localhost(0), "v1")?
         defer s.close()
         let a = Client.connect(s.address, "v1")?
@@ -77,7 +77,7 @@ test "a custom server controls requests and a reconnect gets current public and 
 }
 
 test "a mismatched protocol and an expired ticket cannot join the session" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let s = Server.listen(std.sys.SocketAddr.localhost(0), "v1")?
         defer s.close()
         let bad = Client.connect(s.address, "v2")?
@@ -100,7 +100,7 @@ test "a mismatched protocol and an expired ticket cannot join the session" {
 }
 
 test "a snapshot spanning several reads arrives intact before any later updates" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let s = Server.listen(std.sys.SocketAddr.localhost(0), "stream")?
         defer s.close()
         let large = "多".repeat(50000)
@@ -133,7 +133,7 @@ test "a snapshot spanning several reads arrives intact before any later updates"
 }
 
 test "an oversized frame closes only the offending socket" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let s = Server.listen(std.sys.SocketAddr.localhost(0), "bounded")?
         defer s.close()
         let c = Client.connect(s.address, "bounded")?
@@ -149,7 +149,8 @@ test "an oversized frame closes only the offending socket" {
             s.pump()?
             closed = try { std.sys.Net.recv_upto(bad, mut std.bytes.Bytes.new(), 1)? == 0 } catch {
                 std.sys.IoError { kind: .WouldBlock, .. } => false
-                _ => true
+                std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ECONNRESET => true
+                _ => ?
             }
         }
         assert closed

@@ -4,35 +4,64 @@
 
 ## Run the built-in host
 
-From the workspace root with the pinned Blood compiler, run
+Build the standalone server with the workspace's Blood compiler. For plain TCP on loopback, run
 
 ```sh
 blood build ichor.host.main --release -o build/ichor-host
 build/ichor-host 127.0.0.1:9000 my-game/1
 ```
 
-Clients call `multiplayer.join("127.0.0.1:9000", "my-game/1")`. To accept connections from other machines, bind a reachable interface or `0.0.0.0` and give clients the machine's reachable IP. Both ends accept IP literals with ports, including bracketed IPv6. The protocol name is a compatibility check. It defaults to the game title on the script side.
+Clients call `multiplayer.join("127.0.0.1:9000", "my-game/1")`. Plain TCP sends messages, private state and reconnect tickets unencrypted. Use it on a trusted link or behind a TLS proxy.
 
-[The executable](../host/main.blood) runs `Server.pump()`. The same policy runs when a client calls `multiplayer.host` while playing.
+To accept connections from other machines, bind a reachable interface or `0.0.0.0` and give clients the machine's reachable IP. Both ends accept IP literals with ports, including bracketed IPv6. The protocol name is a compatibility check. It defaults to the game title on the script side.
+
+## Choose where to handle TLS
+
+**Dedicated server.** Supply a leaf-first PEM certificate chain and a matching unencrypted PEM private key. Keep the key on the server and restrict access to the file. The host loads both at startup.
+
+```sh
+build/ichor-host 0.0.0.0:9000 my-game/1 --tls fullchain.pem privkey.pem
+```
+
+Clients use `multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.org" }, "my-game/1")`. The IP and port select the endpoint. The expected DNS name or IP must match the certificate's subject alternative names. Verification uses the client's system trust roots and wall clock. Failed verification ends the connection before sending any game data. Reconnects repeat verification.
+
+**TCP proxy.** Run the plain loopback command above. Configure a [TCP proxy with TLS termination](https://docs.nginx.com/nginx/admin-guide/security-controls/terminating-ssl-tcp/) to forward the decrypted stream to `127.0.0.1:9000`. Connect with `joinTLS` using the public proxy address and certificate name. Manage certificate renewal at the proxy. Keep the plaintext backend private. Ichor sends its own framed protocol over TCP, so an HTTP-only proxy cannot forward it.
+
+**Player host.** Call `multiplayer.hostTLS(address, protocol)`. After `ready`, share the host's reachable address and `multiplayer.invite` over a private, trusted channel. Clients call `multiplayer.joinTLS(address, { invite }, protocol)`. The invite holds a fresh public trust anchor and a random admission secret. The client sends the secret only after authenticating the host. Anyone with the invite can join. Each host generates a new identity in memory, valid for seven days. Restarting the host invalidates existing invites. The engine keeps the private keys and reconnect tickets out of scripts and the invite out of replay input.
+
+The engine and host use Blood's [`tls.awslc`](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) provider for TLS 1.3. Blood downloads the pinned static AWS-LC libraries at build time. Blood labels this binding early and its TLS package unaudited. Neither endpoint automatically falls back to plaintext.
+
+## Built-in session behavior
+
+[The executable](../host/main.blood) runs `Server.pump()`. The same policy runs when a client calls `multiplayer.host` or `multiplayer.hostTLS` while playing.
 
 - Messages go to the target peer or, for target zero, to all other connected peers.
 - A published value belongs to the sending peer. Each update replaces its previous value for that key and target. The server sends public updates and removals to everyone, including the sender. A positive target sends them only to that peer.
 - Each peer number identifies one connection to the session. Games decide what it represents. Peer zero is reserved for server-originated data.
 
-The built-in host trusts peers to supply their own data. The transport uses ordered TCP with no encryption or account authentication. Use a trusted network or a protected tunnel. In particular, recipient filtering does not encrypt private data or reconnect tickets in transit.
+The built-in host trusts peers to supply their own data. Account authentication and game-specific validation belong to your server.
 
 ## Write a server
 
-[The host manifest](../host/package.blood) shows the only Ichor dependency you need in a workspace package.
+[The host manifest](../host/package.blood) shows how to use AWS-LC. Use `provide { tls.awslc.Sys, tls.awslc.Live }` in `main` around the entire lifetime of the server and its connections. For a plain-only server, use `provide { tls.Disabled }` and omit the native package. A plain server needs these dependencies.
 
 ```blood
-Dep { name: "ichor_multiplayer", caps: [.Net, .Random] }
+Dep { name: "ichor_multiplayer", caps: [.Net, .Random, .Fs, .Clock] }
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
 ```
 
-Call `ichor.multiplayer.Server.listen(address, protocol)?` with a `std.sys.SocketAddr`. Port zero requests a free port. Read `server.address` for the bound address and `defer server.close()` to release all sockets. For a custom server, replace the call to `pump` in the host loop with your own tick, for instance
+Choose a listener and the matching native client. The types below live in `ichor.multiplayer`.
+
+| Listener | Client |
+|---|---|
+| `Server.listen(address, protocol)` | `Client.connect(address, protocol)` |
+| `Server.listen_tls(address, protocol, move config)` with a `tls.ServerConfig` | `Client.connect_tls(address, protocol, name)` or `Client.connect_trusted(address, protocol, name, move roots)` with a private `tls.TrustStore` |
+| `Server.listen_invite(address, protocol)` | `Client.connect_invite(address, protocol, server.invite)` |
+
+Use a `std.sys.SocketAddr`. Port zero requests a free port. Read `server.address` for the bound address and `defer server.close()` to release sockets and TLS resources. For a custom server, replace `pump` in the host loop with your own tick, for instance
 
 ```blood
-fn tick(mut server: ichor.multiplayer.Server) needs { std.sys.Net, std.sys.Random } fails { ichor.multiplayer.Error } {
+fn tick(mut server: ichor.multiplayer.Server) needs { std.sys.Net, std.sys.Random, tls.Tls } fails { ichor.multiplayer.Error } {
     for event in server.poll()? {
         if event.kind == "message" && event.data.as_str() == .Some("ping") {
             let _ = try server.send(event.peer, .Str { value: "pong" })
@@ -60,6 +89,6 @@ For physics, add `Dep { name: "ichor_motion", caps: [.Fs, .Scheduler], allow_ffi
 - `join` assigns a new peer number. `disconnect` keeps the peer and its records during `server.grace` (60 seconds by default). `resume` restores the same number. An explicit leave or expiry sends `leave` and removes owned and private records. `server.capacity` defaults to 64 including reserved peers.
 - `message`, `state` and `remove` carry `peer`, `target`, `key` and `data`. `sent` is sender-supplied, `server` is stamped at the server and `received` is local. Each clock measures monotonic seconds with its own origin.
 - The server sends the current connected peers and all visible records on each join or resume. A record is identified by `(peer, target, key)`. One-time messages have no history. The application owns any persistence beyond the running session.
-- `Client.connect(address, protocol)` is the native client. Poll until `ready`. The complete snapshot precedes `ready` in the same batch. `disconnected` ends a connection. Use `reconnect()` on that client to retry with its in-memory ticket. `close()` leaves and frees it. Native client polling also needs `std.sys.Poll`.
+- Poll a native client until `ready`. The complete snapshot precedes `ready` in the same batch. `disconnected` ends a connection. Use `reconnect()` on that client to retry with its in-memory ticket and original transport. `close()` leaves and frees it. Native client polling also needs `std.sys.Poll`.
 
 A frame holds up to 256 KiB including the JSON envelope. Names and keys have a 256-byte limit. The session retains up to 4,096 records and 2 MiB total, with a 4 MiB pending write limit per connection. A slow peer that exceeds its queue is disconnected and can catch up from the latest snapshot. Split larger data across keys or send application-defined messages. TCP preserves order, so loss can delay later updates. The library never predicts, rewinds or advances game state on its own.

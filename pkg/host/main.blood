@@ -1,27 +1,45 @@
 namespace ichor.host
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+priv fn identity(chain_path: str, key_path: str) -> tls.ServerConfig needs { std.sys.Fs } fails { ichor.multiplayer.Error } {
+    let chain = std.sys.Fs.read(chain_path) ?? fail ichor.multiplayer.Error { why: "could not read TLS certificate chain" }
+    let key = std.sys.Fs.read(key_path) ?? fail ichor.multiplayer.Error { why: "could not read TLS private key" }
+    defer key.zeroize()
+    let id = try { tls.ServerIdentity.from_pem(chain.view_of(), key.view_of(), [])? } catch {
+        e => fail ichor.multiplayer.Error { why: "invalid TLS certificate or private key: $e" }
+    }
+    tls.ServerConfig { identities: [move id], fallback: .Some(0) }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
-    if args.len() != 2 {
-        std.sys.Stdio.eprintln("usage: ichor-host IP:PORT PROTOCOL")
+    if args.len() != 2 && (args.len() != 5 || args[2] != "--tls") {
+        std.sys.Stdio.eprintln("usage: ichor-host IP:PORT PROTOCOL [--tls CHAIN.pem KEY.pem]")
         return 1
     }
     let address = std.sys.SocketAddr.parse(args[0]) ?? {
         std.sys.Stdio.eprintln("expected an address like 0.0.0.0:9000 or [::1]:9000")
         return 1
     }
-    try {
-        let server = ichor.multiplayer.Server.listen(address, args[1])?
-        defer server.close()
-        std.sys.Stdio.eprintln("listening on ${server.address.text()}")
-        loop {
-            server.pump()?
-            std.sys.Clock.sleep(std.time.millis(2))
-        }
-    } catch {
-        ichor.multiplayer.Error { why } => {
-            std.sys.Stdio.eprintln(why)
-            1
+    provide { tls.awslc.Sys, tls.awslc.Live } {
+        try {
+            let secure = args.len() == 5
+            let server = if secure {
+                ichor.multiplayer.Server.listen_tls(address, args[1], identity(args[3], args[4])?)?
+            } else {
+                ichor.multiplayer.Server.listen(address, args[1])?
+            }
+            defer server.close()
+            let mode = if secure { "TLS 1.3" } else { "plain TCP" }
+            std.sys.Stdio.eprintln("listening on ${server.address.text()} ($mode)")
+            loop {
+                server.pump()?
+                std.sys.Clock.sleep(std.time.millis(2))
+            }
+        } catch {
+            ichor.multiplayer.Error { why } => {
+                std.sys.Stdio.eprintln(why)
+                1
+            }
         }
     }
 }

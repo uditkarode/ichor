@@ -25,9 +25,9 @@ export function useMultiplayer(live: boolean, game: string): void {
   title = game
 }
 
-function open(kind: "join" | "host", where: string, protocol = title): boolean {
+function open(kind: "join" | "host", where: string, protocol = title, secure = false, serverName = "", invite = ""): boolean {
   if (!available) return false
-  host.multiplayer({ kind, address: where, protocol })
+  host.multiplayer({ kind, address: where, protocol, secure, server_name: serverName, invite })
   reset()
   status = "connecting"
   hosting = kind === "host"
@@ -48,11 +48,14 @@ export const multiplayer: Multiplayer = {
   get peer() { return peer },
   get address() { return address },
   get hosting() { return hosting },
+  get invite() { return available && hosting && status === "connected" ? host.multiplayerInvite() : "" },
   get peers() { return [...peers] },
   get states() { return [...states.values()] },
   get(key, owner = 0, target = 0) { return states.get(slot(key, owner, target))?.data },
   host(where, protocol) { return open("host", where, protocol) },
   join(where, protocol) { return open("join", where, protocol) },
+  hostTLS(where, protocol) { return open("host", where, protocol, true) },
+  joinTLS(where, trust, protocol) { return open("join", where, protocol, true, trust.serverName, trust.invite) },
   reconnect() {
     if (!available || peer === 0 || status === "connecting") return false
     host.multiplayer({ kind: "reconnect" })

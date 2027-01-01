@@ -264,6 +264,7 @@ export const host = {
     const problem = ask("multiplayer", encodeData(command, "multiplayer"))
     if (typeof problem === "string" && problem) throw new Refusal(problem)
   },
+  multiplayerInvite(): string { return ask("multiplayer_invite", "") as string },
   storageEnabled(): boolean { return numbers("storage_enabled").length !== 0 },
   storage(action: "read" | "write" | "list" | "entries" | "remove", text = ""): string {
     const answer = ask(`storage_${action}`, text) as string

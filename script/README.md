@@ -100,7 +100,11 @@ Call storage from callbacks after the modules have loaded. Reads return a copy o
 
 For shared-device play, read `input.keyboard` and `input.gamepads` in a callback. Each pad has an ID, button presses, held buttons, two sticks and two trigger amounts. Set `input.primaryPad` to one ID to reserve the built-in controls for it, or to `null` to handle every pad yourself. The default is `"auto"`. This works offline and alongside a network connection.
 
-Import `multiplayer` from `"ichor"` on the client. A local client can call `multiplayer.host("0.0.0.0:9000", "my-game/1")` from a callback. Other clients use `multiplayer.join("192.168.1.10:9000", "my-game/1")` with the host's address. Both calls start a connection asynchronously. Use the same protocol name on both ends. Omitting it uses the game title.
+Import `multiplayer` from `"ichor"` on the client. Call one of the following from a live callback. Connections start asynchronously. Use the same protocol name on both ends. Omitting it uses the game title.
+
+- **Player host with TLS** — Call `multiplayer.hostTLS("0.0.0.0:9000", "my-game/1")`. After `ready`, share the reachable address and `multiplayer.invite` privately. Players call `multiplayer.joinTLS("192.168.1.10:9000", { invite }, "my-game/1")`. Ichor creates a temporary certificate for this host. Starting a new host replaces the invite. Keep invites out of logs and saved worlds.
+- **Dedicated server with TLS** — Call `multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.org" }, "my-game/1")`. The address selects the socket. The name must match the server or TCP proxy certificate, verified against system trust. A TLS failure disconnects without falling back to plaintext.
+- **Plain TCP** — Call `multiplayer.host("0.0.0.0:9000", "my-game/1")` and `multiplayer.join("192.168.1.10:9000", "my-game/1")`. All data, including private state and reconnect tickets, travels unencrypted.
 
 - Define `network({ world, player, event })` in `game.ts`. It runs before the simulation step, even while a local menu pauses the world. `ready` means the full current snapshot is available in `multiplayer.states` and `multiplayer.peers`.
 - Use `send(data, target?)` for one-time messages. With the built-in server, omitting the target sends to all other peers. `publish(key, data, target?)` and `remove(key, target?)` request changes to your own retained state. Only the target receives a private change. A public change comes back to you too as a `state` or `remove` event. A custom server decides which requests it accepts.

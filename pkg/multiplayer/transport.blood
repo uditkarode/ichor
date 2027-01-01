@@ -1,0 +1,111 @@
+/// Socket I/O stays nonblocking. Both transports expose a stream of plaintext
+/// bytes to Wire. Only this layer touches a connected socket.
+namespace ichor.multiplayer
+
+struct Transport {
+    conn: Option<tls.Conn> = .None
+    established: bool = false
+    incoming: Vec<u8> = []
+    outgoing: Vec<u8> = []
+    sent: u64 = 0
+    records: u64 = 0
+    drain: bool = false
+}
+
+priv fn transmit(fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net } fails { Error } {
+    if bytes.len == 0 { return 0 }
+    let n = try { std.sys.Net.send_vectored2(fd, bytes, [])? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return 0
+        _ => fail Error { why: "connection lost" }
+    }
+    if n == 0 { fail Error { why: "connection lost" } }
+    n
+}
+
+priv fn receive(fd: std.os.Fd, mut into: std.bytes.Bytes) -> bool needs { std.sys.Net } fails { Error } {
+    let n = try { std.sys.Net.recv_upto(fd, mut into, 65536)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return false
+        _ => fail Error { why: "connection lost" }
+    }
+    if n == 0 { fail Error { why: "connection closed" } }
+    true
+}
+
+/// Return the number of application bytes consumed. Keep a partial write as
+/// ciphertext, so a busy socket cannot cause a record to be sealed twice.
+fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net, tls.Tls } fails { Error } {
+    let .Some(c) = t.conn else { return transmit(fd, bytes)? }
+    let n: u64 = 0
+    if t.established && t.outgoing.is_empty() && bytes.len != 0 {
+        // Rotate before 2^23 records even on a very long-lived connection.
+        if t.records >= 4194304 {
+            tls.Tls.update_keys(c, .NotRequested, mut t.outgoing) ?? fail Error { why: "TLS key update failed" }
+            t.records = 0
+        }
+        n = if bytes.len < 65536 { bytes.len } else { 65536 }
+        tls.Tls.seal(c, bytes[0..n], mut t.outgoing) ?? fail Error { why: "TLS write failed" }
+        t.records += (n + 16383) / 16384
+    }
+    t.sent += transmit(fd, t.outgoing.view_range(t.sent, t.outgoing.len()))?
+    if t.sent == t.outgoing.len() { t.outgoing.clear(); t.sent = 0 }
+    n
+}
+
+priv fn failure(e: tls.Error) -> Error {
+    if e is .Cert { fault, .. } { return Error { why: "TLS certificate rejected: $fault" } }
+    Error { why: "TLS connection failed: $e" }
+}
+
+fn Transport.accept(server: tls.Server) -> Transport needs { std.sys.Random, tls.Tls } fails { Error } {
+    let random = seed()?
+    defer std.mem.volatile_zero(mut random)
+    let conn = try { tls.Tls.accept(server, random)? } catch { e => fail failure(e) }
+    Transport { conn: .Some(move conn) }
+}
+
+/// Start the client flight before the first write. No application bytes,
+/// including an invite or reconnect ticket, can be sent until step succeeds.
+fn Transport.client(move conn: tls.Conn) -> Transport needs { tls.Tls } fails { Error } {
+    let outgoing: Vec<u8> = []
+    let incoming: Vec<u8> = []
+    try { let _ = tls.Tls.step(conn, mut incoming, mut outgoing)? } catch {
+        e => { tls.Tls.close(move conn); fail failure(e) }
+    }
+    Transport { conn: .Some(move conn), outgoing: move outgoing }
+}
+
+/// Complete records can remain after a handshake flight or the per-poll
+/// record limit. Drain those before asking the socket for another batch.
+fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes) -> bool needs { std.sys.Net, tls.Tls } fails { Error } {
+    let .Some(c) = t.conn else { let _ = receive(fd, mut plain)?; return true }
+    if !t.drain {
+        let bytes = std.bytes.Bytes.from_vec(std.mem.replace(mut t.incoming, []))
+        let arrived = receive(fd, mut bytes)?
+        t.incoming = bytes.into_vec()
+        if !arrived { return true }
+    }
+    t.drain = false
+    if !t.established {
+        let step = try { tls.Tls.step(c, mut t.incoming, mut t.outgoing)? } catch { e => fail failure(e) }
+        if step is .NeedMore { return true }
+        t.established = true
+    }
+    let data = std.mem.replace(mut plain, std.bytes.Bytes.new()).into_vec()
+    defer { plain = std.bytes.Bytes.from_vec(move data) }
+    for _ in 0..256 {
+        let opened = try { tls.Tls.open_record(c, mut t.incoming, mut data, mut t.outgoing)? } catch { e => fail failure(e) }
+        if opened is .NeedMore { return true }
+        if opened is .PeerClosed { return false }
+    }
+    t.drain = true
+    true
+}
+
+fn Transport.close(move t: Transport, fd: std.os.Fd) needs { std.sys.Net, tls.Tls } {
+    let Transport { conn, outgoing, sent, .. } = move t
+    if move conn is .Some(c) {
+        let _ = tls.Tls.close_notify(move c, mut outgoing)
+        // A final alert is best effort. Closing never waits for a slow peer.
+        let _ = transmit(fd, outgoing.view_range(sent, outgoing.len())) ?? 0
+    }
+}

@@ -14,7 +14,7 @@ In these tests, the light is traced at half the width and height, and then the p
 
 ## How to run it
 
-For a standalone multiplayer server, see the [Blood server guide](pkg/multiplayer/README.md). The built-in host requires only Blood. [Client controls and multiplayer](script/README.md#multiplayer) cover local play and live connections.
+For a standalone multiplayer server, see the [Blood server guide](pkg/multiplayer/README.md). The built-in host supports plain TCP and TLS 1.3. Blood fetches and statically links AWS-LC when building the host or the engine. [Client controls and multiplayer](script/README.md#multiplayer) cover local play and live connections.
 
 You need:
 
