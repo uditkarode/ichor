@@ -1,4 +1,4 @@
-import { screen } from "ichor"
+import { graphics, screen } from "ichor"
 import type { World, Color } from "ichor"
 import { STAGE, point, clamp } from "../shared/road.js"
 import { PATTERNS, PULLS } from "../shared/patterns.js"
@@ -244,6 +244,14 @@ function hud(world: World) {
 }
 export default screen({
   shows: ["prompt"],
+  viewKey({ world }) {
+    const g = world.state
+    if (g.mode === "ride" || (g.mode === "over" && world.time - g.resultsAt < 1.05)) return null
+    const key = [g.mode, g.selection, g.tier, g.best, graphics.full_screen, world.uiSize.width]
+    return g.mode === "over"
+      ? [...key, g.by, g.score, g.newBest, g.slings, g.maxChain, g.dist, g.near, g.top]
+      : key
+  },
   view({ world }) {
     const mode = world.state.mode
     return mode === "crash" ? <box /> : mode === "ride" ? hud(world) : panel(world)

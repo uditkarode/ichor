@@ -24,13 +24,13 @@ export const roadDY = (s: number) => AY * FY * Math.cos(s * FY) + BY * HY * Math
 // A distance along the route always maps to the same world position.
 export const point = (s: number, x: number, y: number): Vec3 => [roadX(s) + x, 12 + roadY(s) + y, -s]
 export const heading = (s: number) => Math.atan(roadDX(s))
-export const incline = (s: number) => Math.atan(roadDY(s) * Math.cos(heading(s)))
+export const incline = (s: number, yaw = heading(s)) => Math.atan(roadDY(s) * Math.cos(yaw))
 
 // Both the rider's eyes and the handlebars are offsets from the bike.
 // Ichor supplies the heading transform. Tilt the offsets with the hill.
 export function rider(bike: Thing, s: number, x: number) {
   const yaw = heading(s),
-    pitch = incline(s)
+    pitch = incline(s, yaw)
   const rise = Math.sin(pitch),
     run = Math.cos(pitch)
   const height = 1.195

@@ -22,3 +22,18 @@ Toggle **Fullscreen** from the main menu or while paused. The game remembers you
 The game uses Ichor's TypeScript gameplay, native UI, mesh and audio APIs, and Slang shaders. The original Three.js models were converted to GLB. Ichor draws the menu lettering, paper shapes, and animations at the output resolution. The mascot and guide illustrations use the original SVG artwork. The menu fonts and their licenses are in `assets/fonts/`. The score rearranges the game's Web Audio parts for stereo playback. A separate percussion layer responds to speed and chains.
 
 Run `./build/ichor try game=games/headlong` to check camera motion, the menus, traffic, collisions, slingshots, and bell.
+
+## Raster performance
+
+These local measurements used a Ryzen 7 7700 and RTX 5070 on Linux. Each cell gives mean CPU/GPU milliseconds per frame, followed by the 99th percentile in parentheses. CPU time excludes waiting for the GPU. The middle column of timings uses the original game with the optimized engine.
+
+| Output and scene resolution | View | Original | Engine changes | Engine and game changes |
+| --- | --- | --- | --- | --- |
+| 1080p, native | Menu | 5.06/1.68 (8.81/2.16) | 4.79/1.28 (7.18/1.83) | 2.00/0.84 (3.05/0.90) |
+| 1080p, native | Riding | 2.82/1.28 (7.09/1.72) | 2.61/1.25 (3.53/1.61) | 2.40/0.78 (3.32/0.82) |
+| 4K, native | Menu | 5.74/4.61 (10.13/5.78) | 4.94/2.99 (5.99/3.79) | 2.37/1.94 (3.05/2.49) |
+| 4K, native | Riding | 3.07/3.50 (7.12/5.36) | 2.87/2.88 (3.60/3.37) | 2.54/1.70 (3.07/2.07) |
+| 4K, 1080p scene | Menu | 5.53/3.69 (9.47/4.62) | 4.86/2.02 (5.25/2.55) | 2.26/1.67 (3.11/2.23) |
+| 4K, 1080p scene | Riding | 3.00/2.28 (6.90/4.67) | 2.67/1.81 (3.86/2.23) | 2.48/1.39 (3.09/1.88) |
+
+Each run used `ichor serve` with `light=raster` and a fresh game session. After 60 warmup frames, `cost seconds=4` measured 240 menu frames. After `press return seconds=0.12` and 45 more frames, the same command measured the start of the ride. The menu renders the moving street behind the interface. At native 4K the GPU time for the interface alone fell from 2.03 to 0.42 ms per frame.

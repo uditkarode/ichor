@@ -46,7 +46,6 @@ float roadTone(FRAME,float2 pos,float2 uv,float d){
   r.x=(r.x-.5)*F.size.x/F.size.y*.5625+.5;
   float2 ripple=float2(gr-.5,n2-.5)*(.003+.028*(1.-puddle));
   float mirror=tex_clamp(F.capture_wet,r+ripple).r;
-  mirror=F.raster!=0u?mirror:mirror/(mirror+3.);
   float reflected=clamp(mirror,0.,1.)*3.35;
   float tar=.09+.32*gr+.18*n2+.14*F.param_rain;
   float light=lerp(tar,reflected,.07+.81*puddle);

@@ -1,8 +1,8 @@
 import { pivot } from "./pivots.js"
-import type { Copy, ModelName, Thing, World } from "ichor"
+import type { Copies, Copy, Thing } from "ichor"
 import { copies } from "ichor"
 import { rng, deg, point, heading, roadY } from "./road.js"
-import type { Parked } from "./state.js"
+import type { Parked, Ride } from "./state.js"
 import { signs as S } from "./signs.js"
 
 export const scenery = [
@@ -24,11 +24,54 @@ export const scenery = [
 const lin = (color: string) => [1, 3, 5].map((i) => Math.pow(parseInt(color.slice(i, i + 2), 16) / 255, 2.2))
 type Style = { aI?: number[]; aCol?: number[]; aT?: number[]; aUV?: number[]; aW?: number[]; aGl?: number[] }
 
-export function city(self: Thing, world: World, origin: number) {
-  const g = world.state,
-    group = new Map<ModelName, Copy[]>()
-  for (const k of scenery) group.set(k, [])
-  const pk: Parked[] = []
+type Model = (typeof scenery)[number]
+type Section = {
+  origin: number
+  block: number
+  group: Partial<Record<Model, Readonly<Copy>[]>>
+  packed: Readonly<Copies>[]
+  parked: Parked[]
+}
+export type City = { origin: number; parked: Parked[]; next: Section | null }
+
+function section(origin: number): Section {
+  return { origin, block: origin / 60 - 1, group: {}, packed: [], parked: [] }
+}
+
+// Build one block or pack one model per tick. The active street stays
+// untouched until the road and all of the new scenery can switch together.
+function prepare(next: Section) {
+  if (next.block <= next.origin / 60 + 5) {
+    buildings(next, next.block++)
+  } else {
+    const name = scenery[next.packed.length]
+    if (!name) return
+    next.packed.push(copies(next.group[name] ?? []))
+    delete next.group[name]
+  }
+}
+
+export function city(self: Thing, g: Ride, origin: number) {
+  const current = g.city
+  if (current.origin === origin) {
+    // A retry resets the doors but keeps the geometry under the rider.
+    if (!g.parked.length) g.parked = current.parked.map((p) => ({ ...p }))
+    if (current.next && current.next.packed.length < scenery.length) prepare(current.next)
+    return
+  }
+
+  // On first load or a jump to another section, finish the missing work now.
+  const next = current.next?.origin === origin ? current.next : section(origin)
+  while (next.packed.length < scenery.length) prepare(next)
+  for (let i = 0; i < scenery.length; i++) self.show(next.packed[i]!, { model: scenery[i]! })
+  // Keep door and collision state that changed while the next section was being built.
+  g.parked = next.parked.map((p) => g.parked.find((old) => old.s === p.s && old.sd === p.sd) ?? { ...p })
+  current.parked = next.parked
+  current.origin = origin
+  current.next = section(origin + 60)
+}
+
+function buildings({ origin, group, parked }: Section, c: number) {
   function add(
     name: (typeof scenery)[number] | "bld" | "trim" | "walk",
     x: number,
@@ -62,16 +105,16 @@ export function city(self: Thing, world: World, origin: number) {
                   : 17
     const data = a.aI ? [a.aI[0]!, a.aI[1]!, 12 + roadY(-z), a.aI[3]!] : (a.aUV ?? a.aCol ?? [1, 1, 1, 0])
     const turn = (heading(-z) - ry) * deg
-    group.get(model)!.push({
+    const batch = (group[model] ??= [])
+    batch.push(pivot(model, {
       at: point(-z, x, y - (box && name !== "bld" ? sy / 2 : 0)),
       scale: [sx, sy, sz],
       rotation: [rx * deg, turn, 0],
       renderTag: tag,
       shaderData: [data[0]!, data[1]!, data[2]!, data[3]!],
-    })
+    }))
   }
-  const chunk = Math.floor(g.S / 60)
-  for (let c = chunk - 1; c <= chunk + 5; c++) {
+  {
     const r = rng(c * 7 + 1009),
       s0 = c * 60,
       k = ((c % 3) + 3) % 3,
@@ -230,14 +273,10 @@ export function city(self: Thing, world: World, origin: number) {
             x = sd * (7.72 + r.range(-0.06, 0.06))
           r()
           r()
-          const parked = g.parked.find((p) => p.s === s && p.sd === sd)
-          const chance = r()
-          pk.push(parked ?? { s, sd, x, k: t, r: chance, cue: 0, open: 0, hit: false })
+          parked.push({ s, sd, x, k: t, r: r(), cue: 0, open: 0, hit: false })
         }
         s += r.range(5.9, 8)
       }
     }
   }
-  g.parked = pk
-  for (const [model, batch] of group) self.show(copies(batch.map((c) => pivot(model, c))), { model })
 }

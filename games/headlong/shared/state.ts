@@ -1,6 +1,7 @@
 import { CAR } from "./cars.js"
 import type { Kind } from "./cars.js"
 import type { Cue } from "./patterns.js"
+import type { City } from "./city.js"
 
 export type Car = {
   k: Kind
@@ -37,7 +38,7 @@ export type Crossing = { J: number; dir: number; v: number; k: Kind; x: number; 
 export type Parked = { s: number; sd: number; x: number; k: Kind; r: number; cue: number; open: number; hit: boolean }
 type Formation = { index: number; id: number; s: number; flip: boolean; on: boolean; hit: boolean }
 
-export const fresh = () => ({
+export const fresh = (city: City = { origin: -999, parked: [], next: null }) => ({
   mode: "menu" as "menu" | "how" | "ride" | "pause" | "crash" | "over",
   musicVolume: -1,
   rhythm: 0,
@@ -121,7 +122,7 @@ export const fresh = () => ({
   crossing: null as Crossing | null,
   lastJ: 0,
   parked: [] as Parked[],
-  origin: -999,
+  city,
   trainS: -1,
   trainX: -190,
   trainNear: 0,

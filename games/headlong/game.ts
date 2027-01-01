@@ -3,13 +3,17 @@ import { display } from "./shared/quality.js"
 import { fresh } from "./shared/state.js"
 import { press } from "./shared/ride.js"
 
+const pointer = {}
+const hidden = { cursor: false } as const
+
 export default game({
   title: "Headlong",
+  light: "raster",
   display,
   first: "home",
   state: fresh(),
   theme: ({ world }): import("ichor").Theme =>
-    world.state.mode === "ride" || world.state.mode === "crash" ? { cursor: false } : {},
+    world.state.mode === "ride" || world.state.mode === "crash" ? hidden : pointer,
   uiScale: (_, h) => h / 810,
   rendering: {
     parameters: {
@@ -40,8 +44,10 @@ export default game({
     },
     textures: { signs: "signs.png", voice: "voice.png", paint: "paint.png" },
     captures: { wet: { size: [768, 432], mask: 1, eye: [0, 10, 0], turn: 0, down: 0, fov: 72 } },
-    material: "street",
-    passes: [{ name: "press", shader: "press", inputs: ["color", "depth", "instance", "world", "paint"], output: "display" }],
+    raster: {
+      surface: "street",
+      passes: [{ name: "press", shader: "press", inputs: ["color", "depth", "instance", "world", "paint"], output: "display" }],
+    },
   },
   player: { figure: "none", view: "angle", pointer: true, camera_cut: false },
   keys: {

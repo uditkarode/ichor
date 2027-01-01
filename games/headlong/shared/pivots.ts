@@ -24,6 +24,17 @@ const pivots: Record<string, Vec3> = {
   wheel: [0.0, -0.98481, 0.0],
   wires: [0.0, 7.82264, 0.0],
 }
+// Cars and wheels have a vertical offset and no roll. All four wheels
+// of a car share the same offset, even while they turn.
+export function axleOffset(name: string, rotation: Vec3, scaleY = 1): Vec3 {
+  const height = pivots[name]![1] * scaleY
+  if (rotation[0] === 0) return [0, height, 0]
+  const a = (rotation[0] * Math.PI) / 180
+  const b = (-rotation[1] * Math.PI) / 180
+  const w = height * Math.sin(a)
+  return [w * Math.sin(b), height * Math.cos(a), w * Math.cos(b)]
+}
+
 export function pivot(name: string, c: Copy): Copy {
   const p = pivots[name]
   if (!p) return c

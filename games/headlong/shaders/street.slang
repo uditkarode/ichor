@@ -48,7 +48,7 @@ float building(FRAME,float3 p,float3 n,float4 data){
     return tone+.26*step(.34,f.y)*step(f.y,.39);
 }
 
-void game_material(FRAME,uint id,uint mat,float3 p,float2 uv,INOUT(float3) n,INOUT(float3) base,INOUT(float3) spec,INOUT(float) rough){
+float3 game_surface(FRAME,uint id,uint mat,float3 p,float2 uv,float3 n,float3 base){
     uint tag=game_tag(F,id);
     float4 data=game_data(F,id);
     float tone=.4;
@@ -71,16 +71,10 @@ void game_material(FRAME,uint id,uint mat,float3 p,float2 uv,INOUT(float3) n,INO
         tone=uv.x+.75*shade*smoothstep(.1,.85,n.y)-shade*smoothstep(.15,-.5,n.y)+.18;
         tone+=gloss*(step(.955,sp)+.6*step(.70,sp)*step(sp,.77));
     }else if(tag==31u)tone=displayTone(F,uv);
-    else return;
-    spec=float3(0.);rough=1.;
-    // Preserve hand-set tones through the forward pass and its filmic curve.
+    else return base;
+    // Wet reflections read the ink directly. The main pass applies a filmic curve.
     float t=clamp(tone,.03,4.)/4.25;
-#ifdef RASTER
+    if(F.capture_view!=0u)return float3(t);
     float v=pow(t,2.2),a=2.51-2.43*v,b=.03-.59*v;
-    float radiance=(sqrt(b*b+.56*v*a)-b)/(2.*a);
-    n=float3(-1,0,0);
-    base=(F.capture_view!=0u?t:radiance)/(float3(.31,.37,.47)*.70);
-#else
-    base=float3(t*t*1.5);
-#endif
+    return float3((sqrt(b*b+.56*v*a)-b)/(2.*a));
 }

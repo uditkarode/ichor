@@ -10,11 +10,13 @@ export default kind({
   shows,
   on: {
     start({ self, world }) {
-      draw(self, world, true)
+      draw(self, world)
     },
     tick({ self, world }) {
       mix(world, self)
-      if (world.state.mode !== "pause" || world.time <= world.dt) draw(self, world, world.time <= world.dt)
+      const g = world.state
+      if (g.mode === "over" && world.time > g.resultsAt) return
+      if (g.mode !== "pause" || world.time <= world.dt) draw(self, world)
     },
   },
 })

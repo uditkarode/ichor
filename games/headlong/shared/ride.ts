@@ -12,7 +12,7 @@ import { CALM } from "./words.js"
 function start(world: World, menu = false) {
   const g = world.state,
     { best, tier, clock, S, seed } = g
-  Object.assign(g, fresh(), { best, tier, clock, S, s0: S, seed, tail: S + 46 })
+  Object.assign(g, fresh(g.city), { best, tier, clock, S, s0: S, seed, tail: S + 46 })
   if (!menu) Object.assign(g, { mode: "ride", x: 3.28, speed: 9, free: 3.5, msg: "let’s ride", msgT: 2.4, fov: 74 })
 }
 export function menuOptions(g: World["state"]) {

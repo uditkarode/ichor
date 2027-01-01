@@ -1,4 +1,4 @@
-import { pivot } from "./pivots.js"
+import { axleOffset, pivot } from "./pivots.js"
 import { copies } from "ichor"
 import type { Thing, World, Vec3, Copy, ModelName } from "ichor"
 import { asphalt } from "./strip.js"
@@ -12,16 +12,15 @@ import { messages } from "./words.js"
 const moving = [...fleet, "wheel", "door", "train", "handlebar", "dash", "frame"] as const
 export const shows = [...scenery, ...moving, "roadway"] as const
 
-export function draw(self: Thing, world: World, force = false) {
+export function draw(self: Thing, world: World) {
   const g = world.state,
     s = g.S,
     o = Math.floor(s / 60) * 60
-  if (force || g.origin !== o) {
+  if (g.city.origin !== o) {
     world.render.updateMesh("roadway", asphalt(o))
     self.show(copies([{ at: [0, 0, -o], renderTag: 10, layers: 2 }]), { model: "roadway" })
-    city(self, world, o)
-    g.origin = o
   }
+  city(self, g, o)
   const batch = new Map<ModelName, Copy[]>()
   for (const k of moving) batch.set(k, [])
   function vehicle(k: Kind, x: number, z: number, angle: number, spin: number, brake = 0, blink = 0) {
@@ -29,13 +28,16 @@ export function draw(self: Thing, world: World, force = false) {
       ds = z - s
     if (ds < -19 || ds > 246) return
     const at = point(z, x, 0.014),
-      pitch = incline(z),
-      yaw = angle - heading(z)
+      direction = heading(z),
+      pitch = incline(z, direction),
+      yaw = angle - direction
     const turn = -yaw * deg,
       tag = 20 + fleet.indexOf(k)
+    const rotation: Vec3 = [pitch * Math.cos(angle) * deg, turn, 0]
+    const offset = axleOffset(k, rotation)
     batch.get(k)!.push({
-      at,
-      rotation: [pitch * Math.cos(angle) * deg, turn, 0],
+      at: [at[0] + offset[0], at[1] + offset[1], at[2] + offset[2]],
+      rotation,
       renderTag: tag,
       shaderData: [
         at[0],
@@ -48,15 +50,19 @@ export function draw(self: Thing, world: World, force = false) {
     const sn = Math.sin(yaw),
       cs = Math.cos(yaw),
       r = T.w[2]
-    for (const wz of [T.w[0], T.w[1]])
-      for (const sign of [-1, 1]) {
+    const wheels = batch.get("wheel")!
+    const roll: Vec3 = [spin * deg, turn, 0], scale: Vec3 = [0.33, r, r]
+    const shift = axleOffset("wheel", roll, r)
+    for (let i = 0; i < 2; i++)
+      for (let sign = -1; sign <= 1; sign += 2) {
+        const wz = T.w[i]!
         const dx = sign * (T.hw - 0.15),
           dz = -dx * sn + wz * cs
-        batch.get("wheel")!.push({
-          at: [at[0] + dx * cs + wz * sn, at[1] + r - dz * pitch, at[2] + dz],
-          rotation: [spin * deg, turn, 0],
+        wheels.push({
+          at: [at[0] + dx * cs + wz * sn + shift[0], at[1] + r - dz * pitch + shift[1], at[2] + dz + shift[2]],
+          rotation: roll,
           renderTag: 26,
-          scale: [0.33, r, r],
+          scale,
         })
       }
   }
@@ -73,7 +79,7 @@ export function draw(self: Thing, world: World, force = false) {
   }
   const cross = g.crossing
   if (cross) vehicle(cross.k, cross.x, cross.J, (-cross.dir * Math.PI) / 2, (-g.clock * cross.v) / 0.35)
-  if (g.trainS - s < 150 && g.trainX < 170) batch.get("train")!.push({ at: point(g.trainS, g.trainX, 0), renderTag: 17 })
+  if (g.trainS - s < 150 && g.trainX < 170) batch.get("train")!.push(pivot("train", { at: point(g.trainS, g.trainX, 0), renderTag: 17 }))
 
   const t = g.clock,
     sh = g.shake + (g.speed / 25) * 0.03 + (g.edge ? 0.05 : 0) + g.trainNear * 0.05
@@ -114,13 +120,13 @@ export function draw(self: Thing, world: World, force = false) {
   }
   if (!menu)
     for (const name of ["frame", "handlebar", "dash"] as const)
-      batch.get(name)!.push({
+      batch.get(name)!.push(pivot(name, {
         at: bike,
         rotation: [mount.pitch * deg + rot[0], mount.yaw * deg + (name === "frame" && !crash ? 0 : rot[1]), rot[2]],
         layers: 2,
         renderTag: name === "dash" ? 31 : 30,
-      })
-  for (const [model, a] of batch) self.show(copies(a.map((c) => pivot(model, c))), { model })
+      }))
+  for (const [model, a] of batch) self.show(copies(a), { model })
   turn += mount.yaw
   down -= mount.pitch
   const fov = g.fov
