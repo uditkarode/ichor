@@ -201,6 +201,8 @@ The server indexes public records and per-peer memberships, rechecks the audienc
 
 Poll `client.progress` for the initial total, records installed, snapshot bytes and whether this is a resume. The total can change as the world changes. Set `client.incremental = true` before the first poll to receive a `sync` event followed by state batches during catch-up. Keep the loading view separate from the live game until `ready`. A fresh sync replaces the old view. A resume continues from a completed batch. By default native clients receive the assembled view with `ready`. `client.value(owner, target, key)` reads an installed value after readiness. The server queues ordinary messages behind readiness and does not replay them after a connection break.
 
+At the end of the initial pass, the server marks the outstanding changes to finish before `ready`. Later independent writes can follow it so a busy world can keep changing during a join. A new commit touching an outstanding record travels with it. The server also completes pending removals of previously sent records before announcing readiness. The view may already be changing again by the time the client receives that announcement.
+
 A reconnect presents a per-session ticket and the last complete delivery position. The server discards unconfirmed delivery bookkeeping and rechecks queued names against current data. When history has expired the server takes a fresh snapshot. Pending record references are bounded per peer. The aggregate `subscriptions` limit counts one entry per visible record per member, including disconnected members retained for reconnection.
 
 ## Reading the counters

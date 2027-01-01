@@ -217,3 +217,71 @@ test "state queue delay starts at eligibility and includes waits before serializ
         assert std.f64.abs(s.links[0].wire.staged - (at + 2.1)) < 0.0001
     }
 }
+
+test "continuous updates cannot starve ready or split an overlapping commit at the catch-up boundary" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "live")?
+        defer s.close()
+        s.limits.message = 2048
+        s.limits.queue = 4096
+        let data = Vec.filled<u8>(920, 123)
+        for i in 0..24 { s.publish_bytes(0, "base-$i", data)? }
+        let c = Client.connect(s.address, "live")?
+        defer c.close()
+        c.incremental = true
+        let stop = now() + 3.0
+        let changed = false
+        let crossed = false
+        let turn: u64 = 0
+        let message = false
+        let ready = false
+        let group: u64 = 0
+        let grouped: u64 = 0
+        while now() < stop && !c.ready && turn < 2000 {
+            if !changed && c.progress.applied >= 4 {
+                s.publish_bytes(0, "base-0", [4])?
+                s.send_bytes(c.peer, [42])?
+                changed = true
+            }
+            if changed {
+                let busy = Vec.filled<u8>(1100, (turn % 251).to_u8())
+                s.publish_bytes(0, "busy-a", busy)?
+                s.publish_bytes(0, "busy-b", busy)?
+            }
+            if !crossed && s.views.get_view(c.peer) is .Some(v) && v.finishing {
+                s.commit([Change { key: "base-0", bytes: .Some([70]) }, Change { key: "side", bytes: .Some([71]) }])?
+                s.commit([Change { key: "side", bytes: .Some([72]) }, Change { key: "third", bytes: .Some([73]) }])?
+                s.visibility("base-1", .Only { peers: [] })?
+                crossed = true
+            }
+            let _ = s.poll()?
+            for e in move c.poll() {
+                if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+                if e.kind == "ready" { ready = true }
+                if e.kind == "message" { assert ready && e.bytes == [42]; message = true }
+                if (e.key == "base-0" && e.bytes == [70]) || e.key == "side" || e.key == "third" {
+                    assert !ready && e.batch != 0
+                    if group == 0 { group = e.batch }
+                    assert group == e.batch
+                    grouped += 1
+                }
+            }
+            turn += 1
+        }
+        assert changed && crossed && ready && c.ready && grouped == 3
+        assert c.value(0, 0, "base-1").is_none()
+        let .Some(side) = c.value(0, 0, "side") else { assert false; return }
+        assert side.bytes == [72]
+        s.publish_bytes(0, "busy-a", [8])?
+        s.publish_bytes(0, "busy-b", [9])?
+        while now() < stop {
+            let _ = s.poll()?
+            for e in move c.poll() {
+                if e.kind == "message" { assert !message && e.bytes == [42]; message = true }
+            }
+            if message && c.value(0, 0, "busy-a") is .Some(a) && a.bytes == [8] &&
+               c.value(0, 0, "busy-b") is .Some(b) && b.bytes == [9] { return }
+        }
+        assert false
+    }
+}

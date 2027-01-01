@@ -78,30 +78,42 @@ fn Replica.eligible(v: Replica, world: World, name: Name, dirty: Dirty) -> f64 {
     since
 }
 
-/// Prefer high-priority changes, promoting anything that has already waited
-/// a quarter second. Only dirty keys participate in scheduling.
-priv fn Replica.live_names(v: Replica, world: World, t: f64) -> Vec<Name> {
-    let out: Vec<Name> = []
+/// Start with the most overdue eligible record, giving urgent records a
+/// head start. An old group competes on the same terms as an old single
+/// value. Nothing is scheduled from the deferred side of a snapshot.
+priv fn Replica.live_names(mut v: Replica, world: World, t: f64) -> (Vec<Name>, bool) {
     let names = v.pending.keys_view()
     let work = v.pending.values_view()
+    let first = names.len
+    let score = std.f64.MAX
+    for i in 0..names.len {
+        if v.finishing && !work[i].required { continue }
+        let since = v.eligible(world, names[i], work[i])
+        if since > t { continue }
+        let due = since + work[i].priority.to_f64() * 0.015
+        if due < score { first = i; score = due }
+    }
+    if first == names.len { return ([], false) }
+    if work[first].group != 0 {
+        return (v.groups.remove(work[first].group) ?? [], true)
+    }
+    let out: Vec<Name> = [names[first].clone()]
     for priority in 0..3 {
         for i in 0..names.len {
-            let p: u64 = if t - work[i].since >= 0.25 { 0 } else { work[i].priority.to_u64() }
-            if p == priority && t >= v.eligible(world, names[i], work[i]) {
+            if i == first || work[i].group != 0 || (v.finishing && !work[i].required) { continue }
+            if work[i].priority.to_u64() == priority && t >= v.eligible(world, names[i], work[i]) {
                 out.push(names[i].clone())
-                if out.len() == 256 { return out }
+                if out.len() == 256 { return (move out, false) }
             }
         }
     }
-    out
+    (move out, false)
 }
 
 fn Replica.batch(mut v: Replica, world: World, max: u64, t: f64) -> Chunk fails { Error } {
     let chunk = Chunk { since: if v.initial.is_empty() { t } else { v.started } }
-    let atomic = !v.groups.is_empty()
     let initial = !v.initial.is_empty()
-    let candidates = if atomic { v.groups.pop() ?? [] }
-        else if initial { [] } else { v.live_names(world, t) }
+    let (candidates, atomic): (Vec<Name>, bool) = if initial { ([], false) } else { v.live_names(world, t) }
     let count = if initial { std.num.min(256, v.initial.len()) } else { candidates.len() }
     for i in 0..count {
         let name = if initial { v.initial[v.initial.len() - 1].clone() } else { candidates[i].clone() }
@@ -154,23 +166,26 @@ fn Server.replicate(mut s: Server, i: u64, t: f64) {
         s.links[i].wire.stop("pending state limit exceeded")
         return
     }
-    if views[index].idle() {
-        if views[index].syncing {
-            views[index].syncing = false
+    if views[index].finish_sync(s.world) {
+        let token = views[index].token
+        s.ready(i, token)
+        return
+    }
+    if views[index].idle() { return }
+    let chunk = try { views[index].batch(s.world, max, t)? } catch {
+        Error { why } => { s.links[i].wire.stop(why); return }
+    }
+    if chunk.names.is_empty() {
+        if views[index].finish_sync(s.world) {
             let token = views[index].token
             s.ready(i, token)
         }
         return
     }
-    let chunk = try { views[index].batch(s.world, max, t)? } catch {
-        Error { why } => { s.links[i].wire.stop(why); return }
-    }
-    if chunk.names.is_empty() { return }
     let history = views[index].history_limit
     views[index].commit(chunk, t, history)
     let token = views[index].token
-    let finished = views[index].syncing && views[index].idle()
-    if finished { views[index].syncing = false }
+    let finished = views[index].finish_sync(s.world)
     let header = Event { kind: "batch", sequence: token, binary: true }
     let frame = header.frame_with(chunk.data.view_of())
     let Chunk { names, saved, deltas, since, .. } = move chunk

@@ -13,7 +13,13 @@ namespace ichor.multiplayer
 struct Base { revision: u64, token: u64, at: f64 }
 struct Undo { name: Name, previous: Option<Base> }
 struct Receipt { token: u64, changes: Vec<Undo>, size: u64 }
-struct Dirty { priority: u8, since: f64, immediate: bool }
+struct Dirty {
+    priority: u8
+    since: f64
+    immediate: bool
+    required: bool = false
+    group: u64 = 0
+}
 
 struct Replica {
     peer: u64
@@ -23,11 +29,13 @@ struct Replica {
     oldest: u64 = 0
     online: bool = true
     syncing: bool = true
+    finishing: bool = false
+    required: u64 = 0
     started: f64 = now()
     reset: bool = false
     initial: Vec<Name> = []
     pending: Map<Name, Dirty> = Map.new()
-    groups: Vec<Vec<Name>> = []
+    groups: Map<u64, Vec<Name>> = Map.new()
     known: Map<Name, Base> = Map.new()
     history: std.VecDeque<Receipt> = std.VecDeque.new()
     bytes: u64 = 0
@@ -100,21 +108,53 @@ fn Server.check_in_flight(mut s: Server, name: Name) {
     }
 }
 
-/// Merge overlapping atomic writes that have not reached the wire yet.
-/// Initial catch-up is already atomic at the ready barrier.
-fn Replica.group(mut v: Replica, changes: [Name]) {
-    if !v.online || v.syncing || v.reset { return }
+/// Only visit overlapping groups. A later commit that changes one of
+/// their keys must carry the other keys across the same batch boundary.
+fn Replica.group(mut v: Replica, changes: [Name], id: u64) {
+    if !v.online || (v.syncing && !v.finishing) || v.reset { return }
     let keys: Set<Name> = Set.new()
-    for name in changes { if v.pending.contains(name) { let _ = keys.insert(name.clone()) } }
-    if keys.len() < 2 { return }
-    let i: u64 = 0
-    while i < v.groups.len() {
-        if v.groups[i].any(|n| keys.contains(n)) {
-            let group = v.groups.swap_remove(i) ?? break
-            for name in move group { let _ = keys.insert(move name) }
-        } else { i += 1 }
+    for name in changes {
+        let .Some(item) = v.pending.get_view(name) else { continue }
+        if item.group != 0 && v.groups.remove(item.group) is .Some(group) {
+            for member in move group { let _ = keys.insert(move member) }
+        }
+        let _ = keys.insert(name.clone())
     }
-    v.groups.push(keys.items())
+    if keys.len() < 2 { return }
+    for name in keys.items_view() {
+        let i = v.pending.index_of(name) ?? continue
+        let entries = v.pending.values_view_mut()
+        entries[i].group = id
+    }
+    v.groups.insert(id, keys.items())
+}
+
+/// Once the initial pass ends, finish the changes already waiting. New
+/// independent edits follow ready. A revocation of an installed value must
+/// still cross the barrier before the game can see its assembled view.
+fn Replica.finish_sync(mut v: Replica, world: World) -> bool {
+    if !v.syncing || !v.initial.is_empty() { return false }
+    if !v.finishing {
+        v.finishing = true
+        v.required = v.pending.len()
+        let entries = v.pending.values_view_mut()
+        for item in mut entries { item.required = true }
+    } else if v.required == 0 {
+        let names = v.pending.keys_view()
+        let revoked: Vec<u64> = []
+        for i in 0..names.len {
+            if !v.known.contains(names[i]) { continue }
+            if world.values.get_view(names[i]) is .Some(r) && r.audience.includes(v.peer) { continue }
+            revoked.push(i)
+        }
+        v.required = revoked.len()
+        let work = v.pending.values_view_mut()
+        for i in revoked { work[i].required = true }
+    }
+    if v.required != 0 { return false }
+    v.finishing = false
+    v.syncing = false
+    true
 }
 
 fn Replica.ack(mut v: Replica, token: u64) -> bool {
@@ -148,6 +188,10 @@ fn Replica.resume(mut v: Replica, epoch: u64, token: u64) -> bool {
     v.online = true
     v.paused_bytes = 0
     v.syncing = true
+    v.finishing = false
+    v.required = 0
+    let pending = v.pending.values_view_mut()
+    for item in mut pending { item.group = 0; item.required = false }
     v.started = now()
     v.groups.clear()
     while v.token > token {
@@ -184,7 +228,10 @@ fn Server.acknowledge(mut s: Server, peer: u64, token: u64) -> bool {
 }
 
 fn Replica.remove_dirty(mut v: Replica, name: Name) {
-    if v.pending.remove(name).is_some() { v.wait -= name.key.len() + 64 }
+    if v.pending.remove(name) is .Some(dirty) {
+        v.wait -= name.key.len() + 64
+        if dirty.required { v.required -= 1 }
+    }
 }
 
 fn Replica.idle(v: Replica) -> bool { v.initial.is_empty() && v.pending.is_empty() }

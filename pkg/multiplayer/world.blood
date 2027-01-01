@@ -225,7 +225,7 @@ priv fn Server.apply(mut s: Server, move edits: Vec<Edit>) fails { Error } {
     }
     if atomic {
         let views = s.views.values_view_mut()
-        for v in mut views { v.group(group.view_of()) }
+        for v in mut views { v.group(group.view_of(), s.world.revision) }
     }
 }
 
