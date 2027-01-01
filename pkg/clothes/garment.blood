@@ -1064,7 +1064,7 @@ pub struct MeshPart { pub material: str, pub pieces: Vec<u64> = [], pub trim: Ve
 pub struct MeshSource { pub parts: Vec<MeshPart>, pub bend_scale: f32 = 1.0, pub grips: Vec<MeshGrip> = [], pub fastenings: Vec<MeshFastening> = [] }
 
 /// A position on a fitted garment in the bind pose, in meters.
-pub struct MeshGrip { pub name: str, pub at: math.Vec3 }
+pub struct MeshGrip { pub name: str, pub at: math.Vec3, pub radius: f32 = 0.0 }
 
 /// Pairs of spots in bind space, in the order they close along a zip.
 pub struct MeshFastening { pub name: str, pub kind: str, pub pairs: Vec<[math.Vec3; 2]>, pub closed: f32 }
@@ -1120,7 +1120,15 @@ priv fn Reader.mesh_grips(mut r: Reader, mesh: std.json.Value) -> Vec<MeshGrip> 
         let path = "mesh.grips.${keys[i]}"
         if !is_plain(keys[i]) { r.wrong(path, "invalid grip name", "letters, digits, _ and -") }
         if out.any(|h| h.name == keys[i]) { r.wrong(path, "there are two of that name", "a name of its own for each place") }
-        out.push(MeshGrip { name: keys[i].clone(), at: r.mesh_point(values[i], path) })
+        let value = values[i]
+        let name = keys[i].clone()
+        if value.is_array() {
+            out.push(MeshGrip { name, at: r.mesh_point(value, path) })
+        } else if r.object(value, path, ["at", "radius"]) {
+            let at = r.mesh_point(value.get_view("at") ?? std.json.Value.Null, "$path.at")
+            let radius = r.number(value, path, "radius", 0.0, 1.0e6, .None).to_f32()
+            out.push(MeshGrip { name, at, radius })
+        }
     }
     out
 }

@@ -19,6 +19,8 @@ pub struct GarmentPlace {
     pub points: Vec<u32> = []
     /// For a point on a fitted triangle, the shares of its second and third corners.
     pub shares: Option<math.Vec2> = .None
+    /// Sheet triangles a hand can catch in place of the exact target.
+    pub area: Vec<u32> = []
 }
 
 /// The fingers aim at the authored spot while holding a triangle around it.
@@ -212,24 +214,44 @@ pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3]
 
 /// The points that a grip takes in hand, or nothing for one of a line, which only the graphics card finds, and for a place that this garment doesn't have. For
 /// one that takes what lies at a point of the world, they come with the meters from there to the cloth.
-pub fn Cloth.taken(c: Cloth, g: ClothGrip) -> (GarmentPlace, f32) {
+pub fn Cloth.taken(c: Cloth, g: ClothGrip, hand: Option<math.Vec3> = .None) -> (GarmentPlace, f32) {
     if g.near.len() == 3 {
         let to = vec(g.near, 0)
         let points = c.held_near(to)
         let off = c.gap(points, to)
         return (GarmentPlace { points: move points }, off)
     }
-    (c.patch(g.place, g.part), 0.0)
+    (c.patch(g.place, g.part, hand), 0.0)
 }
 
 /// Use the same patch for locating a grip and taking hold of it.
-priv fn Cloth.patch(c: Cloth, place: str, part: [f64]) -> GarmentPlace {
+priv fn Cloth.patch(c: Cloth, place: str, part: [f64], hand: Option<math.Vec3> = .None) -> GarmentPlace {
     if place != "" {
-        for p in c.places { if p.name == place { return p.clone() } }
+        for p in c.places {
+            if p.name != place { continue }
+            if hand is .Some(to) && p.area.len() > 0 { return c.closest_patch(p.area, to) }
+            return GarmentPlace { name: p.name.clone(), points: p.points.clone(), shares: p.shares }
+        }
         return GarmentPlace {}
     }
     if part.len() != 4 || c.spots.len() == 0 { return GarmentPlace {} }
     GarmentPlace { points: c.held_at(math.Vec2.new(part[0].to_f32(), part[1].to_f32()), math.Vec2.new(part[2].to_f32(), part[3].to_f32())) }
+}
+
+/// Aim at the named spot, but let the fingers take the first reachable
+/// triangle of its area. The resulting grip keeps those same three corners.
+priv fn Cloth.closest_patch(c: Cloth, area: [u32], to: math.Vec3) -> GarmentPlace {
+    let (least, face, shares) = (std.f32.INFINITY, 0u64, math.Vec2.ZERO)
+    for j in area {
+        let first = j.to_u64() * 3
+        let a = c.point(c.triangles[first].to_u64())
+        let b = c.point(c.triangles[first + 1].to_u64())
+        let d = c.point(c.triangles[first + 2].to_u64())
+        let (u, v) = ichor.cloth.nearest_on(a, b, d, to)
+        let off = a.sub(to).add(b.sub(a).scale(u)).add(d.sub(a).scale(v)).length_sq()
+        if off < least { least = off; face = first; shares = math.Vec2.new(u, v) }
+    }
+    GarmentPlace { points: c.triangles[face..face + 3].to_vec(), shares: .Some(shares) }
 }
 
 priv fn Cloth.cloth_at(c: Cloth, place: str, part: [f64]) -> Vec<f64> {

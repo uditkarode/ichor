@@ -193,8 +193,9 @@ priv fn Session.clasp(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.moti
 /// An animation can reach for the fabric at the hand itself. The normal
 /// distance check still applies and the same points stay held after contact.
 priv fn grip_points(c: ichor.game.Cloth, g: ichor.game.ClothGrip, to: Option<math.Transform>) -> (ichor.game.GarmentPlace, f32) {
-    if g.person is .Some(_) && g.part.len() == 0 && g.near.len() == 0 && g.place == "" {
-        if to is .Some(hand) { return (ichor.game.GarmentPlace { points: c.held_near(hand.translation) }, 0.0) }
+    if g.person is .Some(_) && to is .Some(hand) {
+        if g.place != "" { return c.taken(g, .Some(hand.translation)) }
+        if g.part.len() == 0 && g.near.len() == 0 { return (ichor.game.GarmentPlace { points: c.held_near(hand.translation) }, 0.0) }
     }
     c.taken(g)
 }

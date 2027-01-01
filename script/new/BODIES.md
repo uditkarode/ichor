@@ -53,6 +53,12 @@ Name a grip on the mesh when an action must catch a particular patch, for exampl
 
 Use `at: "left_cuff"` in a grip or a cloth cue. Add `reach: 0.1` to let the arm adjust when the animated hand comes within 10 cm of the patch. The elbow bends first. Near full extension the wrist can turn to bring the fingertips to the fabric. The grip still requires contact within 3 cm. After contact the hand carries the patch through the rest of the motion, keeping the adjustment until release. This lets the hand pause on the fabric without tugging it.
 
+When a patch can twist away from the fingers, give it a radius in meters.
+
+    "grips": { "left_cuff": { "at": [0.65, 1.43, -0.08], "radius": 0.08 } }
+
+The hand aims at `at` and can catch the nearest connected triangle inside that radius in the bind pose. The hand still has to come within 3 cm of the moving fabric. It keeps the triangle it catches until it lets go. Only whole triangles count, so use a radius that covers the intended patch. A plain point keeps the exact target.
+
 `ichor do cloths seconds=0` reports the world positions of named grips under `handles`. Compare those with `hands` from `ichor do wears 0` to time the contact for person 0.
 
 If two edges can open, keep them separate in the mesh. To join them, give `mesh.fastenings` a list of pairs of points in the same bind coordinates as grips. A button, snap, hook or tie uses one pair. A zip uses a row of pairs in the order they close.

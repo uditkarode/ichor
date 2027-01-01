@@ -250,10 +250,13 @@ priv fn Closet.cut(mut c: Closet, mut s: ichor.scene.Scene, mut made: Vec<Cut>, 
         let binding = c.bindings.len()
         c.bindings.push(move fitted.binding)
         let places: Vec<ichor.game.GarmentPlace> = []
-        for j in 0..m.grips.len() {
-            let at = fitted.grips[j]
+        for grip in mut fitted.grips {
+            let at = grip.spot
             let points = fitted.sheet.triangles[at.triangle.to_u64()].points
-            places.push(ichor.game.GarmentPlace { name: m.grips[j].name.clone(), points: points.to_vec(), shares: .Some(math.Vec2.new(at.second, at.third)) })
+            places.push(ichor.game.GarmentPlace {
+                name: grip.name.clone(), points: points.to_vec(), shares: .Some(math.Vec2.new(at.second, at.third))
+                area: std.mem.replace(mut grip.area, [])
+            })
         }
         made[k].sewn.push(Sewn { file: files[i].clone(), sheet: move fitted.sheet, details: move fitted.details,
             binding: .Some(binding), pieces: [], places: move places, fit: ichor.cloth.Fit {} })

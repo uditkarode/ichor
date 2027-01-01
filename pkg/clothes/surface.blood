@@ -8,8 +8,35 @@ pub struct FittedMesh {
     pub binding: ichor.scene.RigSolid
     pub sheet: ichor.cloth.Sheet
     pub details: Details
-    /// Position of each named grip on the simulation surface, in file order.
-    pub grips: Vec<ichor.cloth.Spot>
+    pub grips: Vec<FittedGrip>
+}
+
+/// Where the hand aims and which connected triangles it can take hold of.
+pub struct FittedGrip { pub name: str, pub spot: ichor.cloth.Spot, pub area: Vec<u32> = [] }
+
+/// Cut each grip area once in the bind pose. A folded panel can lie within
+/// the same radius but cannot be reached across the gap between panels.
+fn grip_areas(s: ichor.cloth.Sheet, grips: [MeshGrip], mut fitted: Vec<FittedGrip>) {
+    if !grips.any(|g| g.radius > 0.0) { return }
+    let incident: Vec<Vec<u32>> = [[] for _ in s.points]
+    for i in 0..s.triangles.len() {
+        for p in s.triangles[i].points { incident[p.to_u64()].push(i.to_u32()) }
+    }
+    let seen = std.Vec.filled(s.triangles.len(), grips.len())
+    for i in 0..grips.len() {
+        let g = grips[i]
+        if g.radius == 0.0 { continue }
+        let open: Vec<u32> = [fitted[i].spot.triangle]
+        while open.len() > 0 {
+            let .Some(j) = (try open.pop()).ok() else { break }
+            if seen[j.to_u64()] == i { continue }
+            seen[j.to_u64()] = i
+            let face = s.triangles[j.to_u64()].points
+            if face.any(|p| s.points[p.to_u64()].distance(g.at) > g.radius) { continue }
+            fitted[i].area.push(j)
+            for p in face { for k in incident[p.to_u64()] { if seen[k.to_u64()] != i { open.push(k) } } }
+        }
+    }
 }
 
 /// Whether removing an end of a short edge would join banks of a hole,
@@ -204,8 +231,12 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
     for piece in pieces {
         details.parts.push(on_surface(sheet, map, clothing[piece.mesh], if piece.trim { 0 } else { cloth })?)
     }
-    let grips: Vec<ichor.cloth.Spot> = []
-    for grip in m.grips { grips.push(mesh_spot(sheet, map, grip.at, "mesh.grips.${grip.name}")?) }
+    let grips: Vec<FittedGrip> = []
+    for grip in m.grips {
+        let spot = mesh_spot(sheet, map, grip.at, "mesh.grips.${grip.name}")?
+        grips.push(FittedGrip { name: grip.name.clone(), spot })
+    }
+    grip_areas(sheet, m.grips, mut grips)
     for i in 0..m.fastenings.len() {
         let f = m.fastenings[i]
         let pairs: Vec<(ichor.cloth.Spot, ichor.cloth.Spot)> = []
