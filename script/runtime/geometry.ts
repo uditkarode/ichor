@@ -3,28 +3,86 @@ import type { ModelDef } from "./defs.js"
 import type { V3, Q4 } from "./host.js"
 import { Copies } from "./kernels.js"
 import { Refusal } from "./refusal.js"
-import { add, byHeading, byTilt, RADIANS, sub, times, turned, unit } from "./vec.js"
+import { add, RADIANS, sub, turned, unit } from "./vec.js"
 
-const finite = (x: number) => typeof x === "number" && Number.isFinite(Math.fround(x))
+const { sin, cos, fround } = Math
+const finite = (x: number) => typeof x === "number" && Number.isFinite(fround(x))
 function vector(v: readonly number[], n: number, name: string) {
-  if (v.length !== n || !v.every(finite)) throw new Refusal(name + " needs " + n + " finite numbers")
+  if (v.length === n) {
+    let i = 0
+    while (i < n && finite(v[i]!)) i++
+    if (i === n) return
+  }
+  throw new Refusal(name + " needs " + n + " finite numbers")
 }
-export function scaleOf(s: number | Vec3 = 1): V3 {
-  const v: V3 = typeof s === "number" ? [s, s, s] : [...s]
-  vector(v, 3, "scale")
-  if (v.some(x => x <= 0)) throw new Refusal("scale needs positive numbers")
+
+type Output = number[] | Float32Array
+function writeScale(out: Output, i: number, s: number | Vec3 = 1) {
+  if (typeof s === "number") {
+    if (!finite(s)) throw new Refusal("scale needs 3 finite numbers")
+    if (s <= 0) throw new Refusal("scale needs positive numbers")
+    out[i] = out[i + 1] = out[i + 2] = s
+  } else {
+    vector(s, 3, "scale")
+    if (s[0] <= 0 || s[1] <= 0 || s[2] <= 0) throw new Refusal("scale needs positive numbers")
+    out[i] = s[0]
+    out[i + 1] = s[1]
+    out[i + 2] = s[2]
+  }
+}
+export function scaleOf(s?: number | Vec3): V3 {
+  const v: V3 = [1, 1, 1]
+  writeScale(v, 0, s)
   return v
 }
+
+// Heading * tilt * roll in the same order as Pose. Expand the two products
+// here to write directly into a batch without any intermediate quaternions.
+function writeRotation(out: Output, i: number, x: number, y: number, z: number) {
+  const a = x * RADIANS / 2, b = -y * RADIANS / 2
+  const sx = x === 0 ? 0 : sin(a), cx = x === 0 ? 1 : cos(a)
+  const sy = y === 0 ? 0 : sin(b), cy = y === 0 ? 1 : cos(b)
+  const qx = cy * sx, qy = sy * cx, qz = -sy * sx, qw = cy * cx
+  if (z === 0) {
+    out[i] = qx
+    out[i + 1] = qy
+    out[i + 2] = qz
+    out[i + 3] = qw
+  } else {
+    const c = z * RADIANS / 2, sz = sin(c), cz = cos(c)
+    out[i] = qx * cz + qy * sz
+    out[i + 1] = qy * cz - qx * sz
+    out[i + 2] = qw * sz + qz * cz
+    out[i + 3] = qw * cz - qz * sz
+  }
+}
 export function rotation(x: number, y: number, z: number): Q4 {
-  const q = times(byHeading(y * RADIANS), byTilt(x * RADIANS))
-  return z === 0 ? q : times(q, [0, 0, Math.sin(z * RADIANS / 2), Math.cos(z * RADIANS / 2)])
+  const q: Q4 = [0, 0, 0, 1]
+  writeRotation(q, 0, x, y, z)
+  return q
+}
+
+const tagNumber = (x: number): boolean => Number.isInteger(x) && x >= 0 && x <= 0xffffff
+function writeAttributes(out: Output, i: number, o: RenderData) {
+  const tag = o.renderTag ?? 0, layers = o.layers ?? 1
+  if (!tagNumber(tag) || !tagNumber(layers)) throw new Refusal("renderTag and layers need unsigned 24-bit integers")
+  out[i] = tag
+  out[i + 1] = layers
+  const data = o.shaderData
+  if (data == null) {
+    out[i + 2] = out[i + 3] = out[i + 4] = out[i + 5] = 0
+  } else {
+    vector(data, 4, "shaderData")
+    out[i + 2] = data[0]
+    out[i + 3] = data[1]
+    out[i + 4] = data[2]
+    out[i + 5] = data[3]
+  }
 }
 export function attributes(o: RenderData): number[] {
-  const tag = o.renderTag ?? 0, layers = o.layers ?? 1
-  for (const x of [tag, layers]) if (!Number.isInteger(x) || x < 0 || x > 0xffffff) throw new Refusal("renderTag and layers need unsigned 24-bit integers")
-  const data = o.shaderData ?? [0, 0, 0, 0]
-  vector(data, 4, "shaderData")
-  return [tag, layers, ...data]
+  const out: number[] = []
+  writeAttributes(out, 0, o)
+  return out
 }
 
 // Rust batches begin with their count. The high bit distinguishes interleaved TypeScript records.
@@ -34,13 +92,20 @@ export function copies(list: readonly Copy[], reuse?: Copies): Copies {
   new Uint32Array(buffer)[0] = 0x80000000 | count
   const out = new Float32Array(buffer, 4)
   for (let i = 0; i < count; i++) {
-    const item = list[i]!, r = item.rotation ?? [0, 0, 0]
-    vector(item.at, 3, "copy.at")
-    vector(r, 3, "copy.rotation")
-    out.set(item.at, 16 * i)
-    out.set(rotation(...r), 16 * i + 3)
-    out.set(scaleOf(item.scale), 16 * i + 7)
-    out.set(attributes(item), 16 * i + 10)
+    const item = list[i]!, { at, rotation: r } = item, k = 16 * i
+    vector(at, 3, "copy.at")
+    out[k] = at[0]
+    out[k + 1] = at[1]
+    out[k + 2] = at[2]
+    if (r == null) {
+      out[k + 3] = out[k + 4] = out[k + 5] = 0
+      out[k + 6] = 1
+    } else {
+      vector(r, 3, "copy.rotation")
+      writeRotation(out, k + 3, r[0], r[1], r[2])
+    }
+    writeScale(out, k + 7, item.scale)
+    writeAttributes(out, k + 10, item)
   }
   return new Copies(count, buffer)
 }
