@@ -219,7 +219,7 @@ export function clothTrack(w: World, cues: readonly ClothCue[], seconds: number)
     if (!t.cloth) throw new Refusal(`${t.name} is no cloth`)
     if ((c.take_off || c.put_on) && !isGarment(w.kindOf(t).model)) throw new Refusal(`${t.name} is no garment to ${c.take_off ? "take off" : "put on"}`)
     if ([c.grip || c.take_off, c.release, c.put_on, c.fastened].filter(Boolean).length !== 1) throw new Refusal("a cloth cue dresses, undresses, adjusts a fastening, takes hold or lets go")
-    if (c.until !== undefined && !(c.until >= c.time && c.until <= seconds)) throw new Refusal(`${c.put_on ? "put_on" : "a grip"} can try until a time from ${c.time} to ${seconds} seconds`)
+    if (c.until !== undefined && !(c.until >= c.time && c.until <= seconds)) throw new Refusal(`${c.grip ? "a grip" : c.put_on ? "put_on" : "a cloth cue"} can try until a time from ${c.time} to ${seconds} seconds`)
     if (c.if_held !== undefined && (!Array.isArray(c.if_held) || !c.if_held.length || c.if_held.some(n => typeof n !== "string" || !n))) throw new Refusal("if_held needs one or more grip names")
     if (c.fastened) fastenedIn(clothOf(w, t)!, w.files.garments, c.fastened)
     previous = c.time
@@ -233,15 +233,22 @@ export function moveCloth(w: World, p: PersonState, cues: ClothCue[], begun: num
   for (let i = 0; i < cues.length && begun + cues[i]!.time <= w.s.time;) {
     const c = cues[i]!
     const t = w.thingOf(c.thing)
+    const until = c.until === undefined ? null : begun + c.until
+    if (until !== null && w.s.time > until) { cues.splice(i, 1); continue }
     if (c.if_held && !c.if_held.every(name => w.s.grips.some(g =>
       g.of === t.name && g.name === name && g.holds && g.by && typeof g.by === "object" && "who" in g.by && g.by.who === p.name
-    ))) { cues.splice(i, 1); continue }
-    if (c.put_on && (c.until === undefined || w.s.time <= begun + c.until)) {
+    ))) {
+      // Grip feedback can arrive a step after the hand reaches the cloth.
+      if (until !== null && w.s.time < until) i++
+      else cues.splice(i, 1)
+      continue
+    }
+    if (c.put_on) {
       const model = w.kindOf(t).model
       if (!isGarment(model)) throw new Refusal(`${t.name} is no garment to put on`)
       const worn = putOn(w, p, [...(p.clothes?.worn ?? []), { garment: model.garment, thing: t.name, as_it_is: true }], true)
       // Keep trying a moving fit without delaying other hands or garments.
-      if (!worn && c.until !== undefined && w.s.time < begun + c.until) { i++; continue }
+      if (!worn && until !== null && w.s.time < until) { i++; continue }
     }
     cues.splice(i, 1)
     if (c.take_off) {
@@ -249,7 +256,7 @@ export function moveCloth(w: World, p: PersonState, cues: ClothCue[], begun: num
       putOn(w, p, p.clothes!.worn.filter(x => x.thing !== t.name))
     }
     if (c.fastened) adjust(w, t, c.fastened)
-    if (c.grip) grip(w, t, c.grip, { ...c, by: p.name }, { begun, until: c.until === undefined ? null : begun + c.until })
+    if (c.grip) grip(w, t, c.grip, { ...c, by: p.name }, { begun, until })
     if (c.release) release(w, t.name, c.release)
   }
 }

@@ -194,6 +194,28 @@ test "a cue can require the acting person to have caught both grips" {
     }
 }
 
+test "a guarded cue can wait for contact while other cloth cues continue" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let actions = """
+            bea.wear([...bea.wears, coat])
+            bea.act("hands_up", { seconds: 1, cloth: [
+              { time: 0, thing: "coat", grip: "neck", at: "collar" },
+              { time: 0.1, until: 0.2, thing: "coat", take_off: true, if_held: ["edge"] },
+              { time: 0.3, until: 0.7, thing: "coat", take_off: true, if_held: ["neck", "edge"] },
+              { time: 0.4, thing: "coat", grip: "edge", at: "hem", bone: "left_hand" },
+              { time: 0.8, thing: "coat", release: "neck" }
+            ] })
+            bot.wait(0.35)
+            expect(!!coat.holder && !!coat.grips["neck"]?.holds, "waiting for the second hand")
+            bot.wait(0.25)
+            expect(!coat.holder && !!coat.grips["edge"]?.holds, "the open window caught both hands")
+            bot.wait(0.3)
+            expect(!coat.grips["neck"], "the release still ran")
+            """
+        says(with_coat(COAT, actions)?, "\"ok\":true,\"passed\":1")
+    }
+}
+
 test "a gesture hands a worn jacket to the cloth solver and releases it on cue" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let actions = """
