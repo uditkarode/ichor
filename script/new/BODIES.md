@@ -28,6 +28,18 @@ For example, put this file in `assets/clothes/tee/tee.garment.json` and add `"te
 
 Omit `pieces` to use the whole material. List attached details such as buttons in `mesh.trim`, for example `"trim": [1]`. They follow the fabric without adding simulation points. Each piece can belong to only one of the two lists. Use a separate garment file for each item in a shared material. See the [shirt](../../games/wardrobe_alley/assets/clothes/fbx_jersey/fbx_jersey.garment.json) and [shorts](../../games/wardrobe_alley/assets/clothes/fbx_shorts/fbx_shorts.garment.json).
 
+If a garment uses several materials, list them together in `mesh.parts`. Mark each as `"layer": "garment"` in the figure. Piece numbers start at zero for each material.
+
+    "mesh": {
+      "parts": [
+        { "material": "Shell" },
+        { "material": "Sleeves", "pieces": [0, 1] },
+        { "material": "Hardware", "trim": [0, 1] }
+      ]
+    }
+
+Vertices shared along material boundaries stay sewn together in the simulation. Align the seam vertices in Blender. Leave a gap at an opening that should stay free. Each material keeps its own textures and shading. The garment's `fabric` controls how the cloth moves. Trim retains its original finish.
+
 The engine keeps the original triangles, UVs and textures for drawing and builds a lighter cloth surface for motion and contact. A mesh garment uses the fit of its source figure. Use a sewing pattern for clothing that needs to resize to different bodies.
 
 A fitted garment relaxes toward the bends in its bind pose. To give fabric a stiff lining, increase `mesh.bend_scale`. For example, a structured cap might use `"mesh": { "material": "Knit", "bend_scale": 25 }`. The default is 1. Values from 0.01 to 100 scale bending stiffness while keeping the fabric's weight and resistance to stretching.

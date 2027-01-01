@@ -8,7 +8,9 @@ test "a figure garment selects fabric and trim separately" {
     let source = check_garment(mesh_file("{\"material\":\"outfit\",\"pieces\":[2,3],\"trim\":[1]}"))
     assert source.faults == []
     let .Some(m) = source.garment.mesh else { assert false }
-    assert m.pieces == [2u64, 3] && m.trim == [1u64] && m.material == "outfit" && m.bend_scale == 1.0
+    assert m.parts.len() == 1
+    let p = m.parts[0]
+    assert p.pieces == [2u64, 3] && p.trim == [1u64] && p.material == "outfit" && m.bend_scale == 1.0
     assert check_garment(mesh_file("{\"material\":\"shell\",\"bend_scale\":0}")).faults.len() > 0
     for bad in ["{}", "{\"material\":\"a\",\"pieces\":[0,0]}", "{\"material\":\"a\",\"pieces\":[1],\"trim\":[1]}", "{\"material\":\"a\",\"pieces\":[-1]}"] {
         assert check_garment(mesh_file(bad)).faults.len() > 0
@@ -76,6 +78,48 @@ test "a fitted zip closes its pairs in order and a snap joins two points" {
     }
 }
 
+test "the solver joins material boundaries and keeps separate surface shading" {
+    let parts: Vec<ichor.scene.GarmentMesh> = []
+    for (name, texture, corners) in [
+        ("body", 7u32, [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y])
+        ("sleeve", 8u32, [math.Vec3.X, math.Vec3.ZERO, math.Vec3.NEG_Y])
+    ] {
+        let s = ichor.scene.Scene.new()
+        let material = s.add_material(name, ichor.scene.Material { base_texture: texture })
+        for i in 0..3u64 {
+            s.add_vertex(corners[i].scale(0.1), math.Vec3.Z, math.Vec3.X, 1.0, i.to_f32(), 0.0)
+            s.indices.push(i.to_u32())
+        }
+        let mesh = s.add_mesh(0, 0, material)
+        let piece = s.garment_meshes(ichor.scene.RigPart { mesh, detail: 0, joints: [1, 1, 1], weights: [255, 255, 255] })
+        parts.push(piece[0].clone())
+    }
+    let read = check_garment(mesh_file("{\"parts\":[{\"material\":\"body\"},{\"material\":\"sleeve\",\"pieces\":0}]}"))
+    assert read.faults == []
+    let .Some(m) = read.garment.mesh else { assert false }
+    let f = m.fit(parts, "linen", "shirt")?
+    assert f.sheet.points.len() == 4 && f.sheet.triangles.len() == 2 && f.sheet.folds.len() == 1
+    assert f.details.parts.len() == 2
+    for i in 0..2u64 {
+        let part = f.details.parts[i]
+        assert part.stuff is .Figure { look } && look.base_texture == 7 + i.to_u32() && look.is_cloth()
+        assert part.uv[0] == math.Vec2.ZERO && part.uv[1] == math.Vec2.X
+    }
+    let _ = parts.pop()?
+    assert (try m.fit(parts, "linen", "shirt")).ok() is .None
+}
+
+test "a list of garment materials names each material once and owns its piece numbers" {
+    for bad in [
+        "{\"parts\":[]}"
+        "{\"parts\":[{\"material\":\"a\"},{\"material\":\"a\"}]}"
+        "{\"parts\":[{\"material\":\"a\",\"trim\":[0],\"pieces\":[0]}]}"
+        "{\"parts\":[{\"material\":\"a\"}],\"material\":\"b\"}"
+        "{\"parts\":[{\"material\":\"a\"}],\"pieces\":[0]}"
+        "{\"parts\":[{\"material\":\"a\",\"missing\":0}]}"
+    ] { assert check_garment(mesh_file(bad)).faults.len() > 0 }
+}
+
 test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let s = ichor.scene.Scene.new()
     let original = ichor.scene.Material { base_texture: 7, normal_texture: 4, base: math.Vec3.splat(0.65), flags: ichor.scene.MATERIAL_METAL_ROUGH | ichor.scene.MATERIAL_WORN }
@@ -99,7 +143,7 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let mesh = s.add_mesh(0, 0, material)
     let pieces = s.garment_meshes(ichor.scene.RigPart { mesh, detail: 0, joints: std.Vec.filled(35, 1u32), weights: std.Vec.filled(35, 255u32) })
     assert pieces.len() == 2
-    let source = MeshSource { material: "outfit", pieces: [0], trim: [1], grips: [MeshGrip { name: "corner", at: math.Vec3.ZERO }] }
+    let source = MeshSource { parts: [MeshPart { material: "outfit", pieces: [0], trim: [1] }], grips: [MeshGrip { name: "corner", at: math.Vec3.ZERO }] }
     let fitted = source.fit(pieces, "jersey", "shirt")?
     let sheet = fitted.sheet
     assert sheet.points.len() < 28 && sheet.triangles.len() < 36 && sheet.folds.len() > 0
@@ -145,6 +189,6 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
     let now = shown.hung()
     assert now[0].at.distance(pieces[1].shape.points[0].add(math.Vec3.Y)) < 0.00001
     assert (try source.fit([], "jersey", "shirt")).ok() is .None
-    let wrong = MeshSource { material: "outfit", pieces: [2], trim: [] }
+    let wrong = MeshSource { parts: [MeshPart { material: "outfit", pieces: [2] }] }
     assert (try wrong.fit(pieces, "jersey", "shirt")).ok() is .None
 }

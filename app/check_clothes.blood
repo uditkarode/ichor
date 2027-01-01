@@ -56,7 +56,12 @@ fn tell_garment(text: str) -> str {
         j.begin_object()
         j.field_bool("ok", true)
         j.field_str("title", read.garment.title)
-        j.field_str("material", mesh.material)
+        if mesh.parts.len() == 1 { j.field_str("material", mesh.parts[0].material) } else {
+            j.key("materials")
+            j.begin_array()
+            for part in mesh.parts { j.str(part.material) }
+            j.end_array()
+        }
         j.end_object()
         return j.finish()
     }

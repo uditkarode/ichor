@@ -1058,7 +1058,10 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
 
 /// Connected pieces under one material, as listed by `check clothes FILE.fbx`.
 /// With no selection, all pieces except the trim are simulated.
-pub struct MeshSource { pub material: str, pub pieces: Vec<u64>, pub trim: Vec<u64>, pub bend_scale: f32 = 1.0, pub grips: Vec<MeshGrip> = [], pub fastenings: Vec<MeshFastening> = [] }
+pub struct MeshPart { pub material: str, pub pieces: Vec<u64> = [], pub trim: Vec<u64> = [] }
+
+/// One garment can cross material boundaries on a figure.
+pub struct MeshSource { pub parts: Vec<MeshPart>, pub bend_scale: f32 = 1.0, pub grips: Vec<MeshGrip> = [], pub fastenings: Vec<MeshFastening> = [] }
 
 /// A position on a fitted garment in the bind pose, in meters.
 pub struct MeshGrip { pub name: str, pub at: math.Vec3 }
@@ -1122,16 +1125,42 @@ priv fn Reader.mesh_grips(mut r: Reader, mesh: std.json.Value) -> Vec<MeshGrip> 
     out
 }
 
-priv fn Reader.components(mut r: Reader, mesh: std.json.Value, key: str) -> Vec<u64> {
+priv fn Reader.components(mut r: Reader, mesh: std.json.Value, at: str, key: str) -> Vec<u64> {
     let .Some(v) = mesh.get_view(key) else { return [] }
     let list = seam_numbers(v)
     if list is .Some(ids) {
         let seen: Set<u64> = Set.new()
-        for i in ids { if !seen.insert(i) { r.wrong("mesh.$key", "piece $i is repeated", "each piece once") } }
+        for i in ids { if !seen.insert(i) { r.wrong("$at.$key", "piece $i is repeated", "each piece once") } }
         return ids
     }
-    r.wrong("mesh.$key", "it is ${told(v)}", "a piece number from 0 or a nonempty list of them")
+    r.wrong("$at.$key", "it is ${told(v)}", "a piece number from 0 or a nonempty list of them")
     []
+}
+
+priv fn Reader.mesh_part(mut r: Reader, v: std.json.Value, at: str) -> MeshPart {
+    let material = r.text(v, at, "material", "a garment material on the figure")
+    let pieces = r.components(v, at, "pieces")
+    let trim = r.components(v, at, "trim")
+    if pieces.any(|p| trim.contains(p)) { r.wrong("$at.trim", "a piece is also in $at.pieces", "separate pieces for the trim") }
+    MeshPart { material, pieces, trim }
+}
+
+priv fn Reader.mesh_parts(mut r: Reader, mesh: std.json.Value) -> Vec<MeshPart> {
+    if mesh.get_view("parts") is .None { return [r.mesh_part(mesh, "mesh")] }
+    for key in ["material", "pieces", "trim"] {
+        if mesh.get_view(key) is .Some(_) { r.wrong("mesh.$key", "it is outside the parts list", "put it on the appropriate part") }
+    }
+    let list = r.items(mesh, "mesh", "parts", "garment materials")
+    if list.len() == 0 { r.wrong("mesh.parts", "no parts given", "one or more garment materials") }
+    let parts: Vec<MeshPart> = []
+    for i in 0..list.len() {
+        let at = "mesh.parts[$i]"
+        if !r.object(list[i], at, ["material", "pieces", "trim"]) { continue }
+        let part = r.mesh_part(list[i], at)
+        if parts.any(|p| p.material == part.material) { r.wrong("$at.material", "material is repeated", "one entry per material") }
+        parts.push(move part)
+    }
+    parts
 }
 
 /// Reads the text of a garment file.
@@ -1148,13 +1177,10 @@ pub fn read_garment(text: str) -> Reading {
     if v.get_view("mesh") is .Some(mesh) {
         if r.object(v, "", ["ichor", "title", "source", "license", "order", "fabric", "mesh"]) {
             r.head(v, mut g)
-            if r.object(mesh, "mesh", ["material", "pieces", "trim", "bend_scale", "grips", "fastenings"]) {
-                let material = r.text(mesh, "mesh", "material", "a garment material on the figure")
-                let pieces = r.components(mesh, "pieces")
-                let trim = r.components(mesh, "trim")
-                if pieces.any(|p| trim.contains(p)) { r.wrong("mesh.trim", "a piece is also in mesh.pieces", "separate pieces for the trim") }
+            if r.object(mesh, "mesh", ["material", "pieces", "trim", "parts", "bend_scale", "grips", "fastenings"]) {
+                let parts = r.mesh_parts(mesh)
                 let bend_scale = r.number(mesh, "mesh", "bend_scale", 0.01, 100.0, .Some(1.0)).to_f32()
-                g.mesh = .Some(MeshSource { material, pieces, trim, bend_scale, grips: r.mesh_grips(mesh), fastenings: r.mesh_fastenings(mesh) })
+                g.mesh = .Some(MeshSource { parts, bend_scale, grips: r.mesh_grips(mesh), fastenings: r.mesh_fastenings(mesh) })
             }
         }
         return Reading { garment: g, faults: r.faults }

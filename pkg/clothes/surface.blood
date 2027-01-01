@@ -79,17 +79,28 @@ priv fn reduce_surface(points: [math.Vec3], mut faces: Vec<[u32; 3]>, spacing: f
     }
 }
 
-/// Weld texture seams for physics only. Keep the rest metric in meters even
-/// where an artist mirrored or rescaled a UV island to fit it into an atlas.
-priv fn add_surface(mesh: ichor.scene.GarmentMesh, fabric: u32, mut body: ichor.scene.RigSolid, mut sheet: ichor.cloth.Sheet) fails { Fault } {
-    let (of, points) = ichor.cloth.weld(mesh.shape.points)
-    let source = std.Vec.filled(points.len(), 0u64)
-    for i in 0..of.len() { source[of[i].to_u64()] = i }
+priv struct Piece { mesh: u64, trim: bool }
+
+/// Weld texture and material seams for physics only. Simplifying each
+/// material separately could leave the two sides with different edges.
+priv fn add_surface(clothing: [ichor.scene.GarmentMesh], pieces: [Piece], fabric: u32, mut body: ichor.scene.RigSolid, mut sheet: ichor.cloth.Sheet) fails { Fault } {
+    let vertices: Vec<math.Vec3> = []
+    for p in pieces { if !p.trim { for v in clothing[p.mesh].shape.points { vertices.push(v) } } }
+    if vertices.len() == 0 { fail Fault { at: "mesh", why: "there is only trim", right: "at least one piece of fabric" } }
+    let (of, points) = ichor.cloth.weld(vertices)
+    let source = std.Vec.filled(points.len(), (0u64, 0u64))
     let faces: Vec<[u32; 3]> = []
-    for triangle in mesh.shape.triangles {
-        let (a, b, c) = (of[triangle[0].to_u64()], of[triangle[1].to_u64()], of[triangle[2].to_u64()])
-        let p = points[a.to_u64()]
-        if points[b.to_u64()].sub(p).cross(points[c.to_u64()].sub(p)).length() > 2.0e-10 { faces.push([a, b, c]) }
+    let first = 0u64
+    for piece in pieces {
+        if piece.trim { continue }
+        let mesh = clothing[piece.mesh].shape
+        for i in 0..mesh.points.len() { source[of[first + i].to_u64()] = (piece.mesh, i) }
+        for triangle in mesh.triangles {
+            let (a, b, c) = (of[first + triangle[0].to_u64()], of[first + triangle[1].to_u64()], of[first + triangle[2].to_u64()])
+            let p = points[a.to_u64()]
+            if points[b.to_u64()].sub(p).cross(points[c.to_u64()].sub(p)).length() > 2.0e-10 { faces.push([a, b, c]) }
+        }
+        first += mesh.points.len()
     }
     reduce_surface(points, mut faces, SIZE)
     if faces.len() == 0 { fail Fault { at: "mesh.pieces", why: "a piece is too small to simulate", right: "a fabric surface, with small details in mesh.trim" } }
@@ -100,13 +111,15 @@ priv fn add_surface(mesh: ichor.scene.GarmentMesh, fabric: u32, mut body: ichor.
             if index[i] != std.u32.MAX { continue }
             index[i] = body.points.len().to_u32()
             body.points.push(points[i])
-            body.joints.push(mesh.shape.joints[source[i]])
-            body.weights.push(mesh.shape.weights[source[i]])
+            let (m, v) = source[i]
+            body.joints.push(clothing[m].shape.joints[v])
+            body.weights.push(clothing[m].shape.weights[v])
         }
         let (i, j, k) = (t[0].to_u64(), t[1].to_u64(), t[2].to_u64())
         let (u, v) = (points[j].sub(points[i]), points[k].sub(points[i]))
         let n = u.cross(v).normalize_or_zero()
-        let tangent = ichor.scene.unpack_direction(mesh.attributes[source[i] * ichor.scene.ATTRIBUTE_WORDS + 1] & 0xfffe_ffff)
+        let (mesh, vertex) = source[i]
+        let tangent = ichor.scene.unpack_direction(clothing[mesh].attributes[vertex * ichor.scene.ATTRIBUTE_WORDS + 1] & 0xfffe_ffff)
         let warp = n.cross(tangent).normalize_or_zero()
         if warp == math.Vec3.ZERO { warp = n.cross(u).normalize_or_zero() }
         let weft = warp.cross(n)
@@ -166,29 +179,30 @@ priv fn mesh_spot(sheet: ichor.cloth.Sheet, map: ichor.cloth.WrapMap, at: math.V
 
 /// Convert an explicitly selected, already fitted garment into a sheet and its drawn pieces.
 pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric: str, name: str) -> FittedMesh fails { Fault } {
-    let which = [i for i in 0..clothing.len() if clothing[i].material == m.material]
-    if which.len() == 0 { fail Fault { at: "mesh.material", why: "no garment material named ${m.material} on this figure", right: "a material with layer garment in figure.json" } }
-    for ids in [m.pieces.clone(), m.trim.clone()] { for i in ids {
-        if i >= which.len() { fail Fault { at: "mesh", why: "no piece $i of ${m.material}", right: "a number from 0 to ${which.len() - 1}" } }
-    } }
+    let pieces: Vec<Piece> = []
+    for part in m.parts {
+        let which = [i for i in 0..clothing.len() if clothing[i].material == part.material]
+        if which.len() == 0 { fail Fault { at: "mesh", why: "no garment material named ${part.material} on this figure", right: "a material with layer garment in figure.json" } }
+        for ids in [part.pieces.clone(), part.trim.clone()] { for i in ids {
+            if i >= which.len() { fail Fault { at: "mesh", why: "no piece $i of ${part.material}", right: "a number from 0 to ${which.len() - 1}" } }
+        } }
+        for i in 0..which.len() {
+            let trim = part.trim.contains(i)
+            if trim || part.pieces.len() == 0 || part.pieces.contains(i) { pieces.push(Piece { mesh: which[i], trim }) }
+        }
+    }
     let sheet = ichor.cloth.Sheet { name: name.clone(), wearer: 1, bend_scale: m.bend_scale }
     let binding = ichor.scene.RigSolid { points: [], triangles: [], joints: [], weights: [] }
     let details = Details { parts: [], atlas: Atlas {} }
     let cloth = ichor.scene.fabric_number(fabric)
-    for i in 0..which.len() {
-        if m.trim.contains(i) || (m.pieces.len() > 0 && !m.pieces.contains(i)) { continue }
-        add_surface(clothing[which[i]], cloth, mut binding, mut sheet)?
-    }
-    if binding.points.len() == 0 { fail Fault { at: "mesh", why: "there is only trim", right: "at least one piece of fabric" } }
+    add_surface(clothing, pieces, cloth, mut binding, mut sheet)?
     sheet.points = binding.points.clone()
     sheet.bindings = [ichor.cloth.Binding { at: binding.points[i], joints: binding.joints[i], weights: binding.weights[i] } for i in 0..binding.points.len()]
     set_rest_bends(mut sheet)
     if sheet.fault(ichor.scene.FABRICS.len()) is .Some(why) { fail Fault { at: "mesh", why } }
     let map = ichor.cloth.WrapMap.new(sheet)
-    for i in 0..which.len() {
-        if m.pieces.len() == 0 || m.pieces.contains(i) || m.trim.contains(i) {
-            details.parts.push(on_surface(sheet, map, clothing[which[i]], if m.trim.contains(i) { 0 } else { cloth })?)
-        }
+    for piece in pieces {
+        details.parts.push(on_surface(sheet, map, clothing[piece.mesh], if piece.trim { 0 } else { cloth })?)
     }
     let grips: Vec<[u32; 3]> = []
     for grip in m.grips {
