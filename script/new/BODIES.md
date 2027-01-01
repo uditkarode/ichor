@@ -101,12 +101,12 @@ A hand can straighten a collar or tug on a sleeve while the garment is worn. Gri
 Use `take_off` to free the garment while the hand keeps its grip.
 
     self.act("remove_coat", { cloth: [
-      { time: 0.4, thing: "coat", grip: "cuff", bone: "right_hand", at: "left_cuff", reach: 0.1 },
+      { time: 0.4, until: 0.6, thing: "coat", grip: "cuff", bone: "right_hand", at: "left_cuff", reach: 0.1 },
       { time: 0.6, thing: "coat", take_off: true },
       { time: 1.6, thing: "coat", release: "cuff" }
     ] })
 
-At 0.4 seconds the right hand starts reaching for the left cuff while the coat is still worn. At 0.6 seconds the coat stops following the pose and moves as loose cloth. At 1.6 seconds the hand lets go. The clip supplies the body motion, so an arm still in a sleeve has to slide out of it.
+The right hand tries to catch the cuff from 0.4 to 0.6 seconds. Omit `until` to let the hand try until the gesture ends or is interrupted. A successful grip can continue across gestures. At 0.6 seconds the coat leaves the body even if the hand missed. At 1.6 seconds the hand lets go. The clip supplies the body motion, so an arm still in a sleeve has to slide out of it.
 
 Before starting another gesture, check where the fabric ended up. `cloth_at` gives the center of the patch the hand would grip in the last measured frame, even after release. It takes a named place on a garment, or a corner, edge or pair of fabric coordinates on a flat sheet. It returns `null` before the first measurement and in `ichor try`.
 

@@ -861,7 +861,8 @@ declare module "ichor" {
    * A grip takes hold when the hand reaches the fabric. Omit `at` to catch the part touching the hand.
    * On a garment, the fingers hold a connected patch. Other folds stay free.
    * To adjust a worn garment, grip it and release it. A later `take_off` keeps any active grips.
-   * A grip continues until released or pulled loose. Replacing the gesture cancels its remaining cues.
+   * A hand stops trying when the gesture ends or is replaced. Set `until` in seconds from the start
+   * of the gesture for a shorter reach. Once caught, the grip lasts until released or pulled loose.
    * Use `fastened` to change a button or the closed fraction of a zip. It changes only the named
    * fastenings and lasts beyond the gesture. A pose can still drive the fastenings it sets explicitly.
    *
@@ -874,7 +875,7 @@ declare module "ichor" {
     | { readonly fastened: Fastened; readonly put_on?: never; readonly take_off?: never; readonly grip?: never; readonly release?: never }
     | { readonly put_on: true; readonly take_off?: never; readonly grip?: never; readonly release?: never; readonly fastened?: never }
     | { readonly take_off: true; readonly put_on?: never; readonly grip?: never; readonly release?: never; readonly fastened?: never }
-    | ({ readonly take_off?: true; readonly grip: string; readonly put_on?: never; readonly release?: never; readonly fastened?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength" | "reach">)
+    | ({ readonly take_off?: true; readonly grip: string; readonly until?: number; readonly put_on?: never; readonly release?: never; readonly fastened?: never } & Pick<Grip, "at" | "bone" | "shift" | "strength" | "reach">)
     | { readonly release: string; readonly grip?: never; readonly take_off?: never; readonly put_on?: never; readonly fastened?: never }
   )
 

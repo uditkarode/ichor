@@ -80,6 +80,8 @@ export interface GripState {
   shift: V3
   strength: number | null
   reach?: number
+  /** Time in the gesture during which this hand may still take hold. */
+  seeking?: { begun: number; until: number | null; sent?: boolean } | undefined
   /** Meters that the wheel moved it toward whoever points. */
   nearer: number
   /** Whether it has taken hold, and the meters that are left between what holds it and its place on the cloth, or nothing as long as nobody has measured that. */
@@ -250,7 +252,7 @@ function goesOn(was: GripState["by"], by: GripState["by"]): boolean {
  * Lets something take hold of a cloth, or goes on with a grip that has this name already. `t` is the cloth, or nothing for the one
  * that a line meets first. Returns the cloth.
  */
-export function grip(w: World, t: ThingState | null, name: string, how: GripDef, contact = false): ThingState | null {
+export function grip(w: World, t: ThingState | null, name: string, how: GripDef, seeking?: GripState["seeking"]): ThingState | null {
   if (t && !t.cloth) throw new Refusal(`${t.name} is no cloth, and only a cloth can be gripped`, { example: EXAMPLE })
   if (t?.gone) return null
   const of = t?.name ?? null, was = w.s.grips.find(g => same(g, of, name)), by = how.by === undefined && was ? was.by : holderIn(w, how)
@@ -262,10 +264,10 @@ export function grip(w: World, t: ThingState | null, name: string, how: GripDef,
   const reach = how.reach ?? (hand ? was?.reach : undefined)
   if (reach !== undefined) {
     if (!(reach > 0 && Number.isFinite(reach))) throw new Refusal("reach needs a positive distance in meters")
-    if (!hand || (at === undefined && (!was || contact))) throw new Refusal("reach needs a hand and a place on the cloth to reach for")
+    if (!hand || (at === undefined && (!was || seeking))) throw new Refusal("reach needs a hand and a place on the cloth to reach for")
   }
-  const gripBy = { by, shift, strength, nearer, ...(reach === undefined ? {} : { reach }) }
-  if (contact && t && at === undefined) return takeHold(w, name, of, t, { part: null, near: null }, gripBy)
+  const gripBy = { by, shift, strength, nearer, seeking, ...(reach === undefined ? {} : { reach }) }
+  if (seeking && t && at === undefined) return takeHold(w, name, of, t, { part: null, near: null }, gripBy)
   const place = (c: ThingState): Pick<GripState, "part" | "place" | "near"> => (at === undefined || isPoint(at) ? { part: null, near: isPoint(at) ? [...at] : null } : { ...partOf(clothOf(w, c)!, at, w.files.garments), near: null })
   if (was) {
     const cloth = t ?? (was.cloth === null ? null : w.thing(was.cloth)), now = at === undefined || !cloth ? was : place(cloth)
@@ -282,7 +284,7 @@ export function grip(w: World, t: ThingState | null, name: string, how: GripDef,
   const cloth = t ?? met!.thing
   return takeHold(w, name, of, cloth, place(cloth), gripBy)
 }
-function takeHold(w: World, name: string, of: string | null, cloth: ThingState, where: Pick<GripState, "part" | "place" | "near">, how: Pick<GripState, "by" | "shift" | "strength" | "nearer" | "reach">): ThingState {
+function takeHold(w: World, name: string, of: string | null, cloth: ThingState, where: Pick<GripState, "part" | "place" | "near">, how: Pick<GripState, "by" | "shift" | "strength" | "nearer" | "reach" | "seeking">): ThingState {
   release(w, of, name)
   w.s.grips.push({ id: ++w.s.grips_made, name, of, cloth: cloth.name, ...where, ...how, holds: false, off: null })
   return cloth
@@ -337,17 +339,27 @@ const told = new WeakMap<World, string>()
 /** Tells the engine what holds what now. */
 export function tellGrips(w: World, always = false): void {
   const place = (x: ThingState | PersonState): number => ("home" in x ? x.slot : x === w.s.player ? 1 : x.slot + 2)
-  const all = w.s.grips.flatMap(g => {
+  const all = []
+  for (const g of w.s.grips) {
     const cloth = g.cloth === null ? null : w.thing(g.cloth), line = lineOfGrip(w, g.by)
-    if (!cloth || cloth.gone) return []
+    if (!cloth || cloth.gone) continue
     const who = g.by && typeof g.by === "object" && "who" in g.by ? w.meant(g.by.who) : null
-    return [{
+    if (g.seeking) {
+      // Even a cue on the last frame gets a chance to make contact.
+      if (g.holds) delete g.seeking
+      else if (!g.seeking.sent) g.seeking.sent = true
+      else if (!who || !("act" in who) || who.act?.begun !== g.seeking.begun || (g.seeking.until !== null && w.s.time > g.seeking.until)) {
+        release(w, g.of, g.name)
+        continue
+      }
+    }
+    all.push({
       id: g.id, cloth: cloth.slot, part: g.part ?? [], ...(g.place === undefined ? {} : { place: g.place }), holds: g.holds, near: g.near ?? [], strength: g.strength, nearer: g.nearer, reach: g.reach,
       ...(line ? { eye: line.from, way: line.way } : {}),
       ...(who && g.by && typeof g.by === "object" && "bone" in g.by ? { [g.by.bone === null ? "thing" : "person"]: place(who), bone: g.by.bone ?? "", shift: g.shift } : {}),
       ...(g.by && typeof g.by === "object" && "at" in g.by ? { at: add(g.by.at, g.shift) } : {}),
-    }]
-  })
+    })
+  }
   const text = JSON.stringify({ grips: all })
   if (!always && told.get(w) === text) return
   told.set(w, text)

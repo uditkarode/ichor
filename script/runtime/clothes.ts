@@ -204,6 +204,7 @@ export interface ClothCue extends Pick<GripDef, "at" | "bone" | "shift" | "stren
   put_on?: true
   fastened?: Record<string, number | boolean>
   grip?: string
+  until?: number
   release?: string
 }
 
@@ -216,6 +217,7 @@ export function clothTrack(w: World, cues: readonly ClothCue[], seconds: number)
     if (!t.cloth) throw new Refusal(`${t.name} is no cloth`)
     if ((c.take_off || c.put_on) && !isGarment(w.kindOf(t).model)) throw new Refusal(`${t.name} is no garment to ${c.take_off ? "take off" : "put on"}`)
     if ([c.grip || c.take_off, c.release, c.put_on, c.fastened].filter(Boolean).length !== 1) throw new Refusal("a cloth cue dresses, undresses, adjusts a fastening, takes hold or lets go")
+    if (c.grip && c.until !== undefined && !(c.until >= c.time && c.until <= seconds)) throw new Refusal(`a grip can try until a time from ${c.time} to ${seconds} seconds`)
     if (c.fastened) fastenedIn(clothOf(w, t)!, w.files.garments, c.fastened)
     previous = c.time
     return { ...c, thing: t.name, ...(c.fastened && { fastened: { ...c.fastened } }) }
@@ -238,7 +240,7 @@ export function moveCloth(w: World, p: PersonState, cues: ClothCue[], begun: num
       putOn(w, p, p.clothes!.worn.filter(x => x.thing !== t.name))
     }
     if (c.fastened) adjust(w, t, c.fastened)
-    if (c.grip) grip(w, t, c.grip, { ...c, by: p.name }, true)
+    if (c.grip) grip(w, t, c.grip, { ...c, by: p.name }, { begun, until: c.until === undefined ? null : begun + c.until })
     if (c.release) release(w, t.name, c.release)
   }
 }

@@ -80,6 +80,40 @@ test "a player's gesture can pick up and release loose fabric" {
     }
 }
 
+test "only successful hand contacts survive the end of a gesture" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let start = """
+              on: { start({ player, world }) {
+                world.thing("shawl").grip("hook", { at: "bottom_left" })
+                player.act("wave", { seconds: 0.4, cloth: [
+                  { time: 0, until: 0.1, thing: "shawl", grip: "left", at: "top_left", bone: "left_hand" },
+                  { time: 0, until: 0.1, thing: "shawl", grip: "short", at: "bottom_right", bone: "right_hand" },
+                  { time: 0, thing: "shawl", grip: "right", at: "top_right", bone: "right_hand" }
+                ] })
+              } },
+            """
+        let yard = PARLOR.replace("  start:", "$start\n  start:")
+        let folders = write_game([("game.ts", GAME), ("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", yard)])?
+        let l = live(folders)?
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        l.set.stage.cloth_measured = true
+        let hands = [g.clone() for g in l.set.stage.cloth_grips if g.person == .Some(1)]
+        assert hands.len() == 3
+        let (held, short, missed) = (hands[0].id, hands[1].id, hands[2].id)
+        l.set.stage.cloth_grasps = [Grasp { id: held, holds: true, off: 0.0 }, Grasp { id: missed, holds: false, off: 1.0 }]
+        l.ticks(3)?
+        assert l.set.stage.cloth_grips.any(|g| g.id == short)
+        l.ticks(7)?
+        assert !l.set.stage.cloth_grips.any(|g| g.id == short)
+        assert l.set.stage.cloth_grips.any(|g| g.id == missed)
+        l.ticks(20)?
+        assert l.set.stage.cloth_grips.any(|g| g.id == held && g.holds)
+        assert !l.set.stage.cloth_grips.any(|g| g.id == missed)
+        assert l.set.stage.cloth_grips.len() == 4
+        says(parlor("    player.act(\"wave\", { seconds: 1, cloth: [{ time: 0.5, until: 0.1, thing: \"shawl\", grip: \"edge\" }] })")?, "a grip can try until")
+    }
+}
+
 test "what a cloth can't have is told with what would fit" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         says(told("", "", "    shawl.pieces_off(player)")?, "shawl is no garment")
