@@ -78,3 +78,54 @@ test "a dedicated TLS connection checks the issuer and name before transferring 
         }
     }
 }
+
+test "certificate renewal retains established and pending clients and checks the replacement before use" {
+    provide { std.sys.Host, ichor.multiplayer.Native } {
+        let wall = std.sys.Clock.wall()
+        let validity = tls.CertValidity {
+            not_before: std.time.add(wall, std.time.seconds(-60))?
+            not_after: std.time.add(wall, std.time.seconds(3600))?
+        }
+        let ca = tls.cert_ca_p256(tls.CertAuthority { common_name: "Rotation CA", key: [1; 32], serial: [1; 16], validity })?
+        let old = tls.cert_pem(tls.cert_leaf_p256("first.test", validity, ca.view_of(), [1; 32], [2; 32], [2; 16])?)
+        let new = tls.cert_pem(tls.cert_leaf_p256("next.test", validity, ca.view_of(), [1; 32], [3; 32], [3; 16])?)
+        let expired = tls.CertValidity {
+            not_before: std.time.add(wall, std.time.seconds(-120))?
+            not_after: std.time.add(wall, std.time.seconds(-30))?
+        }
+        let stale = tls.cert_pem(tls.cert_leaf_p256("next.test", expired, ca.view_of(), [1; 32], [3; 32], [4; 16])?)
+        let first_key = tls.p256_pkcs8_pem([2; 32])?
+        let next_key = tls.p256_pkcs8_pem([3; 32])?
+        let roots = std.sys.RootSource.Der { certs: [move ca], denied: [] }
+        let s = ichor.multiplayer.Server.listen_tls(std.sys.SocketAddr.localhost(0), "roll", old, first_key)?
+        defer s.close()
+        assert (try s.reload_tls(new, first_key)) is .Err(_)
+        assert (try s.reload_tls(stale, next_key)) is .Err(_)
+        let a = ichor.multiplayer.Client.connect_trusted(s.address, "roll", "first.test", roots)?
+        defer a.close()
+        assert handshake(mut s, mut a)?.kind == "ready"
+        let pending = ichor.multiplayer.Client.connect_trusted(s.address, "roll", "first.test", roots)?
+        defer pending.close()
+        let end = ichor.multiplayer.now() + 2.0
+        while s.health().pending == 0 && ichor.multiplayer.now() < end {
+            let _ = pending.poll()
+            s.pump()?
+        }
+        assert s.health().pending == 1
+        s.reload_tls(new, next_key)?
+        assert handshake(mut s, mut pending)?.kind == "ready"
+        let obsolete = ichor.multiplayer.Client.connect_trusted(s.address, "roll", "first.test", roots)?
+        defer obsolete.close()
+        assert handshake(mut s, mut obsolete)?.key.contains("NameMismatch")
+        let b = ichor.multiplayer.Client.connect_trusted(s.address, "roll", "next.test", roots)?
+        defer b.close()
+        assert handshake(mut s, mut b)?.kind == "ready"
+        b.send_bytes(a.peer, [99])?
+        while ichor.multiplayer.now() < end {
+            let _ = b.poll()
+            s.pump()?
+            if a.poll().any(|e| e.kind == "message" && e.peer == b.peer && e.bytes == [99]) { return }
+        }
+        assert false
+    }
+}

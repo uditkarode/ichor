@@ -57,7 +57,9 @@ Context *ichor_net_server(const uint8_t *chain, size_t nc, const uint8_t *key, s
     BIO *secret = BIO_new_mem_buf(key, (int)nk);
     EVP_PKEY *pk = secret ? PEM_read_bio_PrivateKey(secret, NULL, no_password, NULL) : NULL;
     X509 *cert = pem ? PEM_read_bio_X509(pem, NULL, no_password, NULL) : NULL;
-    int ok = pk && cert && SSL_CTX_use_certificate(c->ctx, cert) &&
+    int ok = pk && cert && X509_cmp_current_time(X509_get0_notBefore(cert)) < 0 &&
+             X509_cmp_current_time(X509_get0_notAfter(cert)) > 0 &&
+             SSL_CTX_use_certificate(c->ctx, cert) &&
              SSL_CTX_use_PrivateKey(c->ctx, pk) && SSL_CTX_check_private_key(c->ctx);
     X509_free(cert);
     while (ok && BIO_ctrl_pending(pem)) {
@@ -184,10 +186,12 @@ SSL *ichor_net_begin(Context *c) {
     }
     BIO_set_mem_eof_return(in, -1);
     SSL_set_bio(ssl, in, out);
-    SSL_set_app_data(ssl, c);
     if (!c->hostname[0]) {
+        // SSL_new owns its reference to SSL_CTX. A server can replace
+        // its identity while handshakes using the old one finish.
         SSL_set_accept_state(ssl);
     } else {
+        SSL_set_app_data(ssl, c);
         SSL_set_connect_state(ssl);
         X509_VERIFY_PARAM *params = SSL_get0_param(ssl);
         X509_VERIFY_PARAM_set_hostflags(params, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
@@ -201,8 +205,9 @@ SSL *ichor_net_begin(Context *c) {
 }
 
 static int verify_chain(SSL *ssl) {
+    if (SSL_is_server(ssl)) return 1;
     Context *ctx = SSL_get_app_data(ssl);
-    if (!ctx->hostname[0]) return 1;
+    if (!ctx || !ctx->hostname[0]) return 0;
     STACK_OF(X509) *chain = SSL_get0_verified_chain(ssl);
     if (!chain || !sk_X509_num(chain) || SSL_get_verify_result(ssl) != X509_V_OK) return 0;
     if (ctx->pinned && X509_cmp(sk_X509_value(chain, 0), ctx->pinned)) return 0;

@@ -1,11 +1,24 @@
 namespace ichor.host
 
-fn secure_server(address: std.sys.SocketAddr, protocol: str, chain_path: str, key_path: str) -> ichor.multiplayer.Server
-    needs { std.sys.Net, std.sys.Fs, ichor.multiplayer.Native } fails { ichor.multiplayer.Error } {
+priv fn identity_files(chain_path: str, key_path: str) -> (Vec<u8>, Vec<u8>)
+    needs { std.sys.Fs } fails { ichor.multiplayer.Error } {
     let chain = std.sys.Fs.read(chain_path) ?? fail ichor.multiplayer.Error { why: "could not read TLS certificate chain" }
     let key = std.sys.Fs.read(key_path) ?? fail ichor.multiplayer.Error { why: "could not read TLS private key" }
+    (move chain, move key)
+}
+
+fn secure_server(address: std.sys.SocketAddr, protocol: str, chain_path: str, key_path: str) -> ichor.multiplayer.Server
+    needs { std.sys.Net, std.sys.Fs, ichor.multiplayer.Native } fails { ichor.multiplayer.Error } {
+    let (chain, key) = identity_files(chain_path, key_path)?
     defer key.zeroize()
     ichor.multiplayer.Server.listen_tls(address, protocol, chain.view_of(), key.view_of())?
+}
+
+priv fn reload(mut server: ichor.multiplayer.Server, chain_path: str, key_path: str)
+    needs { std.sys.Fs, ichor.multiplayer.Native } fails { ichor.multiplayer.Error } {
+    let (chain, key) = identity_files(chain_path, key_path)?
+    defer key.zeroize()
+    server.reload_tls(chain, key)?
 }
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
@@ -64,7 +77,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random
             defer server.close()
             server.capacity = capacity
             if udp { server.enable_datagrams()? }
-            let signals = std.sys.Signals.open([.Int, .Term]) ?? fail ichor.multiplayer.Error { why: "could not watch shutdown signals" }
+            let watched: Vec<std.sys.Signal> = [.Int, .Term]
+            if identity != 0 && !std.os.windows() { watched.push(.Hup) }
+            let signals = std.sys.Signals.open(watched) ?? fail ichor.multiplayer.Error { why: "could not watch shutdown signals" }
             defer { let _ = try signals.close() }
             let mode = if identity != 0 {
                 if udp { "TLS 1.3 + DTLS" } else { "TLS 1.3" }
@@ -76,12 +91,23 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random
             let deadline: f64 = 0.0
             loop {
                 let t = ichor.multiplayer.now()
-                if (std.sys.Signals.try_recv(signals) ?? .None).is_some() {
-                    if server.draining { break }
-                    server.draining = true
-                    deadline = t + 30.0
-                    next = 0.0
-                    std.sys.Stdio.eprintln("draining for up to 30 seconds, signal again to stop immediately")
+                if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(signal) {
+                    if signal is .Hup {
+                        try {
+                            reload(mut server, args[identity], args[identity + 1])?
+                            std.sys.Stdio.eprintln("TLS certificate reloaded")
+                        } catch {
+                            ichor.multiplayer.Error { why } => {
+                                std.sys.Stdio.eprintln("kept previous TLS certificate after reload failed ($why)")
+                            }
+                        }
+                    } else {
+                        if server.draining { break }
+                        server.draining = true
+                        deadline = t + 30.0
+                        next = 0.0
+                        std.sys.Stdio.eprintln("draining for up to 30 seconds, signal again to stop immediately")
+                    }
                 }
                 server.pump()?
                 if health && t >= next {
