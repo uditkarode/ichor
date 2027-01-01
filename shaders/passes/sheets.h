@@ -331,13 +331,7 @@ bool open_ring(FRAME, uint i) {
     SheetPoint p = F.points[i];
     for (uint part = 0u; part <= (p.more >> 24); part++) {
         SheetRing ring = F.rings[ring_of(F, i, p.more, part)];
-        for (uint k = 0u; k < 8u; k++) {
-            uint v = ring.to[k];
-            if ((v & RING_JOINED) != 0u || v == i) continue;
-            bool ends = true;
-            for (uint n = 0u; n < 8u; n++) if (ring.to[n] == (v | RING_JOINED)) ends = false;
-            if (ends) return true;
-        }
+        for (uint k = 0u; k < 8u; k++) if ((ring.to[k] & RING_END) != 0u) return true;
     }
     return false;
 }
@@ -2954,15 +2948,19 @@ KERNEL_LINE(sheet_wear) {
             uint stiff = part == 0u ? i : F.cloth_points + (p.more & 0xffffffu) + part - 1u;
             RingStiff a = ring_stiff(F, ring_of(F, i, p.more, part), stiff);
             for (uint k = 0u; k < 8u; k++) {
-                if ((a.r.to[k] & RING_JOINED) == 0u) continue;
-                float2 kb = stiff_halves(a.q[k].b) * p.slope, kc = stiff_halves(a.q[k].c) * p.slope;
-                float area = 1.0f / max(abs(kb.x * kc.y - kb.y * kc.x), 1e-9f);
-                float rest = length(kc) * area;
+                // At a hem the last neighbour has no following triangle.
+                // Its rest length comes from the other side of the last face.
+                bool joined = (a.r.to[k] & RING_JOINED) != 0u;
                 uint j = a.r.to[k] & RING_POINT;
+                if ((a.r.to[k] & (RING_JOINED | RING_END)) == 0u) continue;
+                uint face = joined ? k : (k + 7u) & 7u;
+                float2 kb = stiff_halves(a.q[face].b) * p.slope, kc = stiff_halves(a.q[face].c) * p.slope;
+                float area = 1.0f / max(abs(kb.x * kc.y - kb.y * kc.x), 1e-9f);
+                float rest = length(joined ? kc : kb) * area;
                 float3 way = way_to(s, F.states[from_ + j]);
                 // Cotangent weights cancel on a flat panel, even on an uneven mesh.
                 // Ease sharp kinks once per frame, leaving open edges free.
-                if (soften || loose) {
+                if (joined && (soften || loose)) {
                     float3 next = way_to(s, F.states[from_ + (a.r.to[(k + 1u) & 7u] & RING_POINT)]);
                     facing += cross(way, next);
                     float wb = dot(kb, kb + kc) * area, wc = dot(kc, kb + kc) * area;
@@ -2970,10 +2968,9 @@ KERNEL_LINE(sheet_wear) {
                     weights += abs(wb) + abs(wc);
                 }
                 float d = max(length(way), 1e-7f);
-                float strain = (d - rest) / d;
-                // A snug panel can wrinkle as the inside of a joint shortens.
-                // Forcing the full length back into that crease turns folds inward.
-                if (strain < 0.0f) strain *= smoothstep(0.004f, 0.06f, skin.shared);
+                // Wrinkles take up slack on the inside of a joint. Forcing
+                // the full length back into that crease pushes hems through it.
+                float strain = max(0.0f, (d - rest) / d);
                 // Neighbouring points can be bound to different limbs. Give
                 // the seam priority over the fit while the limbs pull apart.
                 tension = max(tension, strain);
@@ -3001,7 +2998,7 @@ KERNEL_LINE(sheet_wear) {
                         limit = rest * 0.2f;
                     }
                 }
-                float weight = abs(strain) + 0.01f;
+                float weight = strain + 0.01f;
                 shift += way * (strain * weight);
                 count += weight;
             }

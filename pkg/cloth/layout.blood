@@ -35,6 +35,9 @@ pub const CREASE_WORDS: u64 = 5
 priv const NO_RANK: u32 = 0xffff_ffff
 /// In a ring, says that a triangle lies between this neighbour and the next one.
 priv const JOINED: u32 = 0x8000_0000
+/// The last neighbour at an opening, even when a fan spans several rings.
+priv const RING_END: u32 = 0x4000_0000
+priv const NEIGHBOUR: u32 = 0x3fff_ffff
 /// The rank of points between pieces of different ones.
 priv const MIXED: u32 = 0xffff
 
@@ -686,7 +689,10 @@ priv fn Layout.put_rings(mut l: Layout, a: Around, order: [u32], first: u32, me:
     let begins = l.more_rings.len() / RING
     for n in 0..rings.len() {
         for (to, triangle) in rings[n] {
-            let word = (first + order[to.to_u64()]) | (if triangle is .Some { JOINED } else { 0 })
+            // A ring may end because it ran out of slots. Only the last
+            // neighbour of an open fan has no triangle starting from it.
+            let edge = if triangle is .Some { JOINED } else if to != me && !a.fans.any(|f| f.0 == to) { RING_END } else { 0 }
+            let word = (first + order[to.to_u64()]) | edge
             if n == 0 { l.rings.push(word) } else { l.more_rings.push(word) }
             // Solids have no stiffness.
             if a.stiff.len() == 0 { continue }
@@ -853,16 +859,19 @@ test "a squeezed triangle pushes back as hard as a strip of its side that buckle
     }
 }
 
-/// The triangles in the rings of a point, as the two corners beside it.
-priv fn Layout.ring_triangles(l: Layout, i: u64) -> Vec<(u32, u32)> {
+/// The triangles and the unpaired ends in the rings of a point.
+priv fn Layout.ring_triangles(l: Layout, i: u64) -> (Vec<(u32, u32)>, Vec<u32>) {
     let more = l.points[i * POINT_WORDS + 8]
     let blocks: Vec<u64> = [i]
     for k in 0..(more >> 24).to_u64() { blocks.push(l.all_points.to_u64() + (more & 0xff_ffff).to_u64() + k) }
     let out: Vec<(u32, u32)> = []
-    for b in blocks {
-        for k in 0..RING { if l.rings[b * RING + k] & JOINED != 0 { out.push((l.rings[b * RING + k] & 0x7fff_ffff, l.rings[b * RING + (k + 1) % RING] & 0x7fff_ffff)) } }
-    }
-    out
+    let ends: Vec<u32> = []
+    for b in blocks { for k in 0..RING {
+        let v = l.rings[b * RING + k]
+        if v & JOINED != 0 { out.push((v & NEIGHBOUR, l.rings[b * RING + (k + 1) % RING] & NEIGHBOUR)) }
+        if v & RING_END != 0 { ends.push(v & NEIGHBOUR) }
+    } }
+    (out, ends)
 }
 
 test "all triangles of a point are in its rings once, however many it has" {
@@ -884,7 +893,8 @@ test "all triangles of a point are in its rings once, however many it has" {
             let cloth = Cloth { sheets: [move s], fabrics: [Fabric {}] }
             let l = cloth.layout(1.0 / 7200.0)
             let me = l.order[0][0].to_u64()
-            let there = l.ring_triangles(me)
+            let (there, ends) = l.ring_triangles(me)
+            if closed { assert ends.len() == 0 } else { assert ends == [l.order[0][n.to_u64()]] }
             assert there.len() == count.to_u64()
             for t in cloth.sheets[0].triangles { assert there.contains((l.order[0][t.points[1].to_u64()], l.order[0][t.points[2].to_u64()])) }
         }

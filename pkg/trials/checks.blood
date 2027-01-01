@@ -1266,6 +1266,7 @@ priv fn Checks.stride(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
 /// shortens. A looser panel should slide over the outside without tearing.
 priv fn Checks.knee(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     c.crease("inside", 0.004, 0.9)?
+    c.crease("loose inside", 0.020, 0.9)?
     c.crease("outside", 0.020, -0.9)?
 }
 

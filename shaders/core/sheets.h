@@ -26,11 +26,13 @@ struct SheetPoint {
 #define SHEET_MIXED 0xffffu
 #define NO_POINT 0xffffffffu
 
-// Eight neighbours that go around a point counterclockwise, seen from the outside. RING_JOINED says that a triangle lies between one and the next. Places that are
-// not needed have the point itself. The first rings of all points come first, by their numbers, and then those of `more`.
+// Eight neighbours counterclockwise from the outside. RING_JOINED starts
+// a triangle with the next neighbour. RING_END finishes an open fan. A fan
+// may continue in another ring. Unused places hold the point itself.
 struct SheetRing { uint to[8]; };
 #define RING_JOINED 0x80000000u
-#define RING_POINT 0x7fffffffu
+#define RING_END 0x40000000u
+#define RING_POINT 0x3fffffffu
 // The triangle between a neighbour in a ring and the next one: how the shares of these two change over the bolt, across the warp and along it, and its stiffness
 // times its area along the weft and the warp. Each has two numbers of 16 bits. `aslant` has that for `both` in 10 bits, for shear in 12, and in 10 how hard the triangle can push
 // back when it is squeezed.
