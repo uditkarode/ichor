@@ -266,7 +266,7 @@ export function grip(w: World, t: ThingState | null, name: string, how: GripDef,
   const reach = how.reach ?? (hand ? was?.reach : undefined)
   if (reach !== undefined) {
     if (!(reach > 0 && Number.isFinite(reach))) throw new Refusal("reach needs a positive distance in meters")
-    if (!hand || (at === undefined && (!was || seeking))) throw new Refusal("reach needs a hand and a place on the cloth to reach for")
+    if (!hand) throw new Refusal("reach needs a hand")
   }
   const gripBy = { by, shift, strength, nearer, seeking, ...(reach === undefined ? {} : { reach }) }
   if (seeking && t && at === undefined) return takeHold(w, name, of, t, { part: null, near: null }, gripBy)

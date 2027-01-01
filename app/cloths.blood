@@ -231,10 +231,7 @@ priv fn Session.clasp(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.moti
 /// An animation can reach for the fabric at the hand itself. The normal
 /// distance check still applies and the same points stay held after contact.
 priv fn grip_points(c: ichor.game.Cloth, g: ichor.game.ClothGrip, to: Option<math.Transform>) -> (ichor.game.GarmentPlace, f32) {
-    if g.person is .Some(_) && to is .Some(hand) {
-        if g.place != "" { return c.taken(g, .Some(hand.translation)) }
-        if g.part.len() == 0 && g.near.len() == 0 { return (ichor.game.GarmentPlace { points: c.held_near(hand.translation) }, 0.0) }
-    }
+    if g.person is .Some(_) && to is .Some(hand) { return c.taken(g, .Some(hand.translation)) }
     c.taken(g)
 }
 
@@ -273,10 +270,10 @@ fn Session.hand_targets(s: Session, who: u64) -> [ichor.people.HandTarget; 2] {
         let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { continue }
         let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
         let shift = if g.shift.len() == 3 { vec_of(g.shift) } else { math.Vec3.ZERO }
-        // A cuff may turn its center out of reach while its edge is close.
-        // Aim at the same connected area that the fingers can actually catch.
+        // An unmarked grip searches the whole garment. A named area
+        // limits which of its folds the fingers can catch.
         let from_: Option<math.Vec3> = .None
-        if g.place != "" && c.places.any(|p| p.name == g.place && p.area.len() > 0) {
+        if g.part.len() == 0 && g.near.len() == 0 && (g.place == "" || c.places.any(|p| p.name == g.place && p.area.len() > 0)) {
             if s.body_grip(who, g.bone, shift) is .Some(at) { from_ = .Some(at.translation) }
         }
         let (patch, beside) = c.taken(g, from_)

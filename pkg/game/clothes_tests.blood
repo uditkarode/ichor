@@ -199,7 +199,7 @@ test "a gesture hands a worn jacket to the cloth solver and releases it on cue" 
         let actions = """
             bea.wear([...bea.wears, coat])
             bea.act("hands_up", { seconds: 1, cloth: [
-              { time: 0.2, thing: "coat", take_off: true, grip: "cuff", bone: "left_hand" },
+              { time: 0.2, thing: "coat", take_off: true, grip: "cuff", bone: "left_hand", reach: 0.08 },
               { time: 0.2, thing: "coat", grip: "neck", at: "collar" },
               { time: 0.5, thing: "coat", release: "neck" },
               { time: 0.8, thing: "coat", release: "cuff" }

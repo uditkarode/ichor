@@ -863,7 +863,8 @@ declare module "ichor" {
    * stay on and the outfit stays as it was. Give `put_on` an `until` time to let it fit as the cloth
    * settles. Other cues still run on time. Check `pieces_off` or `wears` after the cue.
    * A grip takes hold when the hand reaches the fabric. Omit `at` to catch the part touching the hand.
-   * On a garment, the fingers hold a connected patch. Other folds stay free.
+   * With `reach` and no `at`, the hand aims for the nearest fabric within reach. On a garment,
+   * the fingers hold the triangle they touched. Other folds stay free.
    * To adjust a worn garment, grip it and release it. A later `take_off` keeps any active grips.
    * A hand stops trying when the gesture ends or is replaced. Set `until` in seconds from the start
    * of the gesture for a shorter reach. Once caught, the grip lasts until released or pulled loose.

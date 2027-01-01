@@ -234,16 +234,22 @@ priv fn Cloth.patch(c: Cloth, place: str, part: [f64], hand: Option<math.Vec3> =
         }
         return GarmentPlace {}
     }
+    if part.len() == 0 && hand is .Some(to) {
+        if c.weave.garment != "" { return c.closest_patch([], to) }
+        return GarmentPlace { points: c.held_near(to) }
+    }
     if part.len() != 4 || c.spots.len() == 0 { return GarmentPlace {} }
     GarmentPlace { points: c.held_at(math.Vec2.new(part[0].to_f32(), part[1].to_f32()), math.Vec2.new(part[2].to_f32(), part[3].to_f32())) }
 }
 
-/// Reach for the closest triangle in the authored area. The resulting
-/// grip keeps those same three corners when the fabric moves.
+/// Reach for the nearest triangle, restricted to the named area when supplied.
+/// A hand can touch the middle of a face without reaching any of its corners.
 priv fn Cloth.closest_patch(c: Cloth, area: [u32], to: math.Vec3) -> GarmentPlace {
     let (least, face, shares) = (std.f32.INFINITY, 0u64, math.Vec2.ZERO)
-    for j in area {
-        let first = j.to_u64() * 3
+    let count = if area.len() == 0 { c.triangles.len() / 3 } else { area.len() }
+    if count == 0 { return GarmentPlace {} }
+    for j in 0..count {
+        let first = (if area.len() == 0 { j } else { area[j].to_u64() }) * 3
         let a = c.point(c.triangles[first].to_u64())
         let b = c.point(c.triangles[first + 1].to_u64())
         let d = c.point(c.triangles[first + 2].to_u64())

@@ -123,6 +123,8 @@ Use `take_off` to free the garment while the hand keeps its grip.
 
 The right hand tries to catch the cuff from 0.4 to 0.6 seconds. Omit `until` to let the hand try until the gesture ends or is interrupted. A successful grip can continue across gestures. At 0.6 seconds the coat leaves the body even if the hand missed. At 1.6 seconds the hand lets go. The clip supplies the body motion, so an arm still in a sleeve has to slide out of it.
 
+For a garment without named grips, omit `at` in the gesture. The hand catches the closest part of the surface. Add `reach: 0.08` to let the hand adjust by up to 8 cm as the fabric moves. Use a named grip when it matters which fold or layer the hand catches.
+
 Before starting another gesture, check where the fabric ended up. `cloth_at` gives the position of the mark on an imported mesh or the center of a grip region on a pattern. It uses the last measured frame, even after release. It takes a named place on a garment, or a corner, edge or pair of fabric coordinates on a flat sheet. It returns `null` before the first measurement and in `ichor try`.
 
 For example, at the end of a pull, play the next clip only if the other cuff is still above knee height. Here the character's knees are about half a meter above their feet.

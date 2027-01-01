@@ -256,6 +256,24 @@ test "a hand can catch a moving grip area away from its center" {
     assert c.taken(g, .Some(at)).0.gap(c, at) < caught.gap(c, at)
 }
 
+test "a hand without a named grip reaches the surface between vertices" {
+    let weave = Weave { name: "wrap", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "wrap" }
+    let c = Cloth.new(0, weave, math.Vec3.ZERO, math.Quat.IDENTITY)
+    let g = ClothGrip { id: 1, cloth: 0 }
+    let at = math.Vec3.new(0.04, 0.04, 0.01)
+    assert c.taken(g, .Some(at)).0.points == []
+    // A corner of the other fold is closer than any corner of the face under the fingers.
+    let points = [math.Vec3.ZERO, math.Vec3.X.scale(0.12), math.Vec3.Y.scale(0.12),
+                  math.Vec3.new(0.04, 0.04, 0.03), math.Vec3.new(0.1, 0.04, 0.03), math.Vec3.new(0.04, 0.1, 0.03)]
+    c.sew(0, math.Vec3.ONE, points, [0, 1, 2, 3, 4, 5], [], [], [])
+    c.now = points.to_vec()
+    let grip = c.taken(g, .Some(at)).0
+    assert grip.points == [0u32, 1, 2] && (grip.gap(c, at) - 0.01).abs() < 1.0e-6
+    c.now[0].z = -0.15
+    assert c.taken(g, .Some(at)).0.points == [3u32, 4, 5]
+    assert (grip.at(c).z + 0.05).abs() < 1.0e-6
+}
+
 test "a hand catches adjacent fabric and leaves another fold free" {
     let weave = Weave { name: "wrap", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "wrap" }
     let c = Cloth.new(0, weave, math.Vec3.ZERO, math.Quat.IDENTITY)
