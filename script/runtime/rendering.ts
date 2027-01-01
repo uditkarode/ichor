@@ -84,7 +84,7 @@ function plan(def: RenderPlan, files: Record<string, string>, raster: boolean, a
   const steps = sorted.map((p, i) => {
     if (p.inputs.length > 128) refuse(p.name + " has more than 128 inputs")
     const words = p.words ?? 0
-    const direct = !words && p.output === "display" && !history.has(p.name) && !p.inputs.includes("color") && i === sorted.length - 1
+    const direct = !words && p.output === "display" && !history.has(p.name) && (raster || !p.inputs.includes("color")) && i === sorted.length - 1
     const step = { name: p.name, shader: shader(p.shader), inputs: p.inputs, compute: p.compute === true }
     if (direct) return { ...step, slot: 0, keep: false, display: true }
     const scale = p.scale ?? 1, keep = history.has(p.name)

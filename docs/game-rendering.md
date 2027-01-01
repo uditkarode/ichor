@@ -165,7 +165,7 @@ float4 paint(FRAME, float2 uv) {
 
 A compute pass can also request `words: 256` to write 256 unsigned 32-bit values with `F.words[i]`. A consumer of `signal` then reads `F.words_signal[i]`. A consumer of `previous_signal` reads `F.words_previous_signal[i]`. Initialize every element you read and keep indices in range. Scratch memory has no defined initial contents.
 
-Intermediate images use RGBA16F. Scale is a fraction of display width and height up to 1. The final display is full resolution. The planner reuses compatible storage after the last reader. History uses two slots. When the final pass samples the display, the engine uses a separate output and a copy to avoid reading and writing the same texture.
+Intermediate images use RGBA16F. Scale is a fraction of display width and height up to 1. The final display is full resolution. The planner reuses compatible storage after the last reader. History uses two slots. A final raster pass that reads `color` can write directly to the display. Ichor supplies a separate full-resolution color input. Passes that need history or buffer storage keep their own outputs and use a final copy.
 
 ## Scene hooks
 

@@ -21,6 +21,9 @@ struct Drawing {
     captures: Vec<CaptureDef> = []
     targets: Vec<CaptureTarget> = []
     blank: ichor.gpu.Texture = ichor.gpu.Texture {}
+    /// The raster resolve writes here when a final pass samples the resolved
+    /// color and writes directly to the display. Never bind one image as both.
+    resolved: ichor.gpu.Texture = ichor.gpu.Texture {}
     capture_frames: u64 = 0
     plan: ImagePlan = ImagePlan {}
     parameters: Vec<str> = []
@@ -154,7 +157,7 @@ fn Drawing.image_block(d: Drawing, step: ImageStep, f: ImageFrame, values: [f32]
             d.bind_words(mut b, slot, if describe { "words_${x.name}" } else { "" }, describe)
         } else {
             match x.name {
-                "color" => b.texture(field, f.color)
+                "color" => b.texture(field, if d.resolved.width > 0 { d.resolved } else { f.color })
                 "normal" => b.texture(field, f.normal)
                 "motion" => b.texture(field, f.motion)
                 "hdr" => b.texture(field, f.hdr)
@@ -192,6 +195,7 @@ fn Drawing.free(d: Drawing, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
         for x in [t.color, t.depth, t.ids, t.output] { if x.raw != 0 { ichor.gpu.Gpu.free_texture(dev, x) } }
     }
     if d.blank.raw != 0 { ichor.gpu.Gpu.free_texture(dev, d.blank) }
+    if d.resolved.raw != 0 { ichor.gpu.Gpu.free_texture(dev, d.resolved) }
     for t in d.textures { ichor.gpu.Gpu.free_texture(dev, t) }
     for b in d.buffers { if b.raw != 0 { ichor.gpu.Gpu.free_buffer(dev, b) } }
     if d.blocks.raw != 0 { ichor.gpu.Gpu.free_buffer(dev, d.blocks) }
@@ -208,6 +212,9 @@ fn Drawing.prepare(mut d: Drawing, dev: ichor.gpu.Device, set: Settings, shaders
         for c in d.captures { d.targets.push(c.target_for(dev)?) }
     }
     if d.plan.steps.len() == 0 { return }
+    if dev.raster && d.plan.steps.any(|p| p.display && p.inputs.any(|x| x.name == "color")) {
+        d.resolved = storage(dev, set.width, set.height, .BGRA8)?
+    }
     d.blocks = ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES * d.plan.steps.len(), .Shared)?
     for slot in d.plan.slots {
         let scale = slot.scale

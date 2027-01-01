@@ -440,6 +440,7 @@ priv struct Store {
     settles: bool = false
     /// How many pictures show this step of the world, with the made-up ones.
     pictures: u32 = 1
+    resolved: ichor.gpu.Texture = ichor.gpu.Texture {}
 }
 
 /// Pictures of the clouds. While a new one is being drawn, the last one fades in over the one before it. A picture shows
@@ -981,7 +982,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // The upscaler has finished with the previous picture. Keep both
     // radius histories across frames with the lens closed.
     b.image("blurred_out", s.linear[previous])
-    b.image("display_out", if secondary { capture.output } else { s.display[now] })
+    b.image("display_out", if secondary { capture.output } else if m.resolved.width > 0 { m.resolved } else { s.display[now] })
     b.read_write("display_both", s.display[now])
     b.texture("painted", s.paint[0])
     b.image("painted_out", s.paint[0])
@@ -1794,7 +1795,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
 priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.wait_turn()?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, indoors: r.indoors, photo: if !r.photo { 0 } else if r.photo_cleaner.raw != 0 { PHOTO_CLEANED } else { 1 }, sky: r.clouds, drift: r.drift(), settles: r.settles, pictures: r.between + 1 }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, indoors: r.indoors, photo: if !r.photo { 0 } else if r.photo_cleaner.raw != 0 { PHOTO_CLEANED } else { 1 }, sky: r.clouds, drift: r.drift(), settles: r.settles, pictures: r.between + 1, resolved: r.drawing.resolved }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     if r.drawing.hooks != "" { r.drawing.parameters_into(mut b, r.shader_values, false) }
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
