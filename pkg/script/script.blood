@@ -64,6 +64,9 @@ pub fn Script.call(mut s: Script, function: str, argument: str, patience: i64) -
 /// Answers a question with numbers.
 pub fn Script.answer(mut s: Script, numbers: [f64]) -> Event needs { Js } { s.told(Js.answer(s.at, numbers, [], 0)) }
 
+/// Check a request against its allocation budget before copying the buffers.
+pub fn Script.asked_size(s: Script) -> u64 needs { Js } { Js.bytes_length(s.at) }
+
 /// The bytes of the question that waits: those of all `ArrayBuffer`s that it came with, one after the other.
 pub fn Script.asked_bytes(s: Script) -> Vec<u8> needs { Js } {
     let out: Vec<u8> = std.Vec.filled(Js.bytes_length(s.at), 0u8)

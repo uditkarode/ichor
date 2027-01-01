@@ -53,6 +53,14 @@ pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.
     if std.mem.replace(mut c.dialing, .Some(move dial)) is .Some(old) { old.close() }
 }
 
+/// When a background client ran ahead of the view installed by the game,
+/// an interrupted handoff must not skip changes on the next connection.
+/// Pass the last complete batch the application actually applied.
+pub fn Client.reconnect_from(mut c: Client, batch: u64) needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
+    if batch != c.cache.token { c.cache = Cache {} }
+    c.reconnect()?
+}
+
 /// Interrupt the connection without relinquishing the session.
 pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
     if c.udp.take() is .Some(fd) { std.sys.Net.close_quiet(move fd) }
@@ -98,7 +106,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
         if !c.welcomed {
             c.accept(mut w, e)?
             if c.incremental {
-                out.push(Event { kind: "sync", peer: c.peer, sequence: c.progress.total, received: e.received,
+                out.push(Event { kind: "sync", peer: c.peer, sequence: c.progress.total, batch: c.cache.token, received: e.received,
                     key: if c.progress.resumed { "resume" } else { "fresh" } })
             }
             continue

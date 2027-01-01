@@ -142,6 +142,17 @@ pub fn Client.transfer(mut c: Client, target: u64, stream: u16, bytes: [u8]) -> 
     w.transfer(0, target, stream, bytes)?
 }
 
+/// Choose an increasing connection-local ID when submission and cancellation
+/// are queued by a separate application thread. Gaps are allowed.
+pub fn Client.transfer_as(mut c: Client, id: u64, target: u64, stream: u16, bytes: [u8]) fails { Error } {
+    if !c.ready { fail Error { why: "not connected" } }
+    let .Some(w) = move c.wire else { c.wire = .None; fail Error { why: "not connected" } }
+    defer { c.wire = .Some(move w) }
+    if id < w.transfer_id || id > MAX_ID { fail Error { why: "invalid transfer ID" } }
+    w.transfer_id = id
+    let _ = w.transfer(0, target, stream, bytes)?
+}
+
 pub fn Client.cancel(mut c: Client, id: u64) -> bool {
     let .Some(w) = move c.wire else { c.wire = .None; return false }
     defer { c.wire = .Some(move w) }

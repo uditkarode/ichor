@@ -100,16 +100,46 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scen
 pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None, pub timeout: Option<u64> = .None, pub help: Option<Help> = .None }
 
 /// The first line of the file of a mark. What was done at the keys follows, one line for each step.
-@derive(std.Json) pub struct Mark { pub place: str, pub how: str, pub brought: str, pub ticks: u64 }
+@derive(std.Json) pub struct Mark {
+    pub place: str
+    pub how: str
+    pub brought: str
+    pub ticks: u64
+    pub binary: u64 = 0
+}
+
+pub const MARK_NETWORK_LIMIT: u64 = 67108864
+
+/// The header locates a raw tail at the end of the mark. Bytes containing
+/// newlines or invalid UTF-8 never pass through the line parser.
+pub fn mark_bytes(mark: Mark, lines: [str], binary: [u8]) -> std.bytes.Bytes {
+    let m = mark.clone()
+    m.binary = binary.len
+    let out = std.bytes.Bytes.new()
+    out.push_str(std.json.encode(m))
+    out.push_byte(10)
+    for i in 0..lines.len {
+        if i != 0 { out.push_byte(10) }
+        out.push_str(lines[i])
+    }
+    out.push_bytes(binary)
+    move out
+}
 
 /// Reads the file of a mark: how the place began, and what was done since.
-pub fn read_mark(folders: Folders, n: u64) -> Option<(Mark, Vec<str>)> needs { std.sys.Fs } {
-    let .Some(text) = (try std.sys.Fs.read_text(folders.out("marks/$n.play"))).ok() else { return .None }
-    let lines = text.split("\n")
-    match (try std.json.decode<Mark>(lines[0])).ok() {
-        .Some(m) => .Some((m, [l.clone() for l in lines[1..]]))
-        .None => .None
-    }
+pub fn read_mark(folders: Folders, n: u64) -> Option<(Mark, Vec<str>, std.bytes.Bytes)> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read(folders.out("marks/$n.play")) ?? return .None
+    let i: u64 = 0
+    while i < raw.len() && raw[i] != 10 { i += 1 }
+    let m = std.json.decode_bytes<Mark>(raw.view_range(0, i)) ?? return .None
+    let first = std.num.min(i + 1, raw.len())
+    if m.binary > MARK_NETWORK_LIMIT || m.binary > raw.len() - first { return .None }
+    let end = raw.len() - m.binary
+    let text = std.text.from_utf8_slice(raw.view_range(first, end)) ?? return .None
+    let lines: Vec<str> = if text == "" { [] } else { text.split("\n") }
+    let tail = std.bytes.Bytes.new()
+    tail.push_bytes(raw.view_range(end, raw.len()))
+    .Some((move m, move lines, move tail))
 }
 
 /// The numbers of the marks that are there.
@@ -238,10 +268,11 @@ pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs {
         let mistakes = g.check_types()?
         if g.tell("engine_runs", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
         if aim.mark is .Some(n) {
-            let .Some((m, lines)) = read_mark(folders, n) else { return "{\"ok\":false,\"failed\":[{\"why\":\"there is no mark $n\",\"valid\":${std.json.encode(marks_of(folders)?)}}]}" }
+            let .Some((m, lines, binary)) = read_mark(folders, n) else { return "{\"ok\":false,\"failed\":[{\"why\":\"there is no mark $n\",\"valid\":${std.json.encode(marks_of(folders)?)}}]}" }
             if m.brought != "" { let _ = g.tell("engine_bring", m.brought, library)? }
             let set = g.set(g.place_named(.Some(m.place.clone()))?, library)?
             let _ = g.call(mut set.stage, mut set.motion, "engine_begin", m.how)?
+            g.receive_bytes(move binary)
             for l in lines { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", l)? }
             return g.call(mut set.stage, mut set.motion, "engine_run", "{\"marked\":true,\"timeout\":${aim.timeout ?? 0}}")?
         }

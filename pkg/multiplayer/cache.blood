@@ -129,5 +129,5 @@ fn Client.complete(mut c: Client, e: Event, mut out: Vec<Event>) fails { Error }
     c.progress.applied = c.cache.records.len()
     c.progress.total = c.progress.applied
     c.ready = true
-    out.push(Event { kind: "ready", peer: e.peer, server: e.server, received: e.received })
+    out.push(Event { kind: "ready", peer: e.peer, batch: c.cache.token, server: e.server, received: e.received })
 }

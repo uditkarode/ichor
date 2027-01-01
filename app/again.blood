@@ -8,11 +8,12 @@ struct Played {
     brought: str = ""
     /// What `engine_tick` got, one entry for each step.
     lines: Vec<str> = []
+    binary: std.bytes.Bytes = std.bytes.Bytes.new()
     /// A remote sender must not be able to grow the debugger's log indefinitely.
     network_bytes: u64 = 0
 }
 
-const MARK_NETWORK_LIMIT: u64 = 64 * 1024 * 1024
+const MARK_NETWORK_LIMIT: u64 = ichor.game.MARK_NETWORK_LIMIT
 
 /// Where the inputs of the next steps come from.
 @derive(Eq) enum Source {
@@ -43,10 +44,9 @@ fn Session.mark(mut s: Session, key: str) -> Option<u64> needs { ichor.gpu.Gpu, 
     let n: u64 = 1
     while std.sys.Fs.exists(std.path.join(folder, "$n.play"))? { n += 1 }
     let p = s.plays[0].played
-    let text = std.json.encode(ichor.game.Mark { place: s.plays[0].place.clone(), how: p.how.clone(), brought: p.brought.clone(), ticks: p.lines.len() })
-    text.push("\n")
-    text.push(std.text.join(p.lines, "\n"))
-    std.sys.Fs.write(std.path.join(folder, "$n.play"), std.bytes.of_str(text))?
+    let mark = ichor.game.Mark { place: s.plays[0].place.clone(), how: p.how.clone(), brought: p.brought.clone(), ticks: p.lines.len() }
+    let data = ichor.game.mark_bytes(mark, p.lines, p.binary.view_of())
+    std.sys.Fs.write(std.path.join(folder, "$n.play"), data.into_vec())?
     std.sys.Fs.write(std.path.join(folder, "$n.json"), std.bytes.of_str(now))?
     let picture = s.r.picture()?
     let _ = save_png(std.path.join(folder, "$n.png"), s.r.settings.width, s.r.settings.height, picture, 0)?
@@ -66,12 +66,15 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.sc
     s.plays[0].stage.news = ichor.game.News {}
     if w.text("mark") is .Some(_) {
         let n = w.count("mark", 1, 1000000)?
-        let .Some((m, all)) = ichor.game.read_mark(s.plays[0].folders, n) else { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } }
+        let .Some((m, all, binary)) = ichor.game.read_mark(s.plays[0].folders, n) else { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } }
         if m.place != s.plays[0].place { s.go_to(m.place, false)? }
         let _ = s.ask_play("engine_bring", m.brought)?
         s.plays[0].played.brought = m.brought.clone()
         s.plays[0].stage.keeps = ichor.game.Folders { engine: "", game: "" }
         try { s.begin_with(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+        s.plays[0].played.network_bytes = binary.len()
+        s.plays[0].played.binary = binary.clone()
+        s.plays[0].game.receive_bytes(move binary)
         let steps: Vec<f32> = []
         for l in all {
             if !is_step(l) { continue }

@@ -19,19 +19,17 @@ pub struct Game {
     /// Nanoseconds that the kernels took so far.
     pub kernels_ns: u64 = 0
     /// Client requests leave the script only through the live play loop.
-    outbound: Vec<str> = []
+    outbound: Vec<NetworkCommand> = []
+    incoming: std.bytes.Bytes = std.bytes.Bytes.new()
+    byte_at: u64 = 0
     /// Live host credentials stay outside the world and its replay stream.
     pub invite: str = ""
     queued: u64 = 0
+    transfer_bytes: u64 = 0
     /// The model files that the places had so far which `set` laid.
     used: std.Set<str> = std.Set.new()
     /// What is cut for whom in these places.
     fittings: Vec<Fitting> = []
-}
-
-pub fn Game.take_outbound(mut g: Game) -> Vec<str> {
-    g.queued = 0
-    std.mem.replace(mut g.outbound, [])
 }
 
 /// How often a call is looked at before it counts as endless: some seconds of work, or minutes for a whole test.
@@ -327,17 +325,8 @@ priv fn Game.drive(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, move 
                 if what == "frame" { return .Frame { yaw: numbers[0], pitch: numbers[1] } }
                 e = match what {
                     "multiplayer_invite" => g.script.answer_text(if st.keeps.user == "" { "" } else { g.invite })
-                    "multiplayer" => {
-                        if st.keeps.user == "" {
-                            g.script.answer_text("network unavailable during tests and replay")
-                        } else if text.len() > 262144 || g.queued + text.len() > 4194304 || g.outbound.len() >= 4096 {
-                            g.script.answer_text("multiplayer request or frame queue too large")
-                        } else {
-                            g.outbound.push(text.clone())
-                            g.queued += text.len()
-                            g.script.answer_text("")
-                        }
-                    }
+                    "multiplayer_bytes" => g.network_bytes()
+                    "multiplayer" | "multiplayer_transfer" => g.network_send(what, text, st.keeps.user != "")
                     "land" | "land_at" => g.answer_land(what, text, numbers)
                     "kernel" | "keep_call" | "kept_call" => g.answer_kernel(what, text)
                     "deform" => {

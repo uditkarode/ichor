@@ -1,10 +1,23 @@
-/** Live client state. Worlds can change without reopening the connection. */
-import type { Data, Multiplayer, MultiplayerEvent } from "ichor"
+/** A connection belongs to the running client. It can outlive a place. */
+import type {
+  Data, Multiplayer, MultiplayerClock, MultiplayerEvent, MultiplayerOptions, MultiplayerPayload,
+  MultiplayerProgress, MultiplayerStats, MultiplayerStream, SendOptions,
+} from "ichor"
 import { host } from "./host.js"
 import { Refusal } from "./refusal.js"
 
+export type NetworkInput = Omit<MultiplayerEvent, "kind" | "bytes"> & { kind: MultiplayerEvent["kind"] | "quality" }
+type Quality = {
+  stats: MultiplayerStats
+  streams: readonly MultiplayerStream[]
+  estimate: MultiplayerClock | null
+  progress: MultiplayerProgress
+  features: number
+}
+
 let available = false, title = "", status: Multiplayer["status"] = "offline"
-let peer = 0, address = "", hosting = false, generation = 0
+let peer = 0, address = "", hosting = false, generation = 0, checkpoint = 0, nextTransfer = 1
+let now = 0, quality: Quality | null = null, mtu = 0
 const peers = new Set<number>()
 const states = new Map<string, MultiplayerEvent>()
 const slot = (key: string, owner: number, target: number) => owner + ":" + target + ":" + key
@@ -13,7 +26,8 @@ function reset(): void {
   generation++
   peers.clear()
   states.clear()
-  peer = 0
+  peer = checkpoint = mtu = now = 0
+  quality = null
   address = ""
   hosting = false
   status = "offline"
@@ -25,9 +39,12 @@ export function useMultiplayer(live: boolean, game: string): void {
   title = game
 }
 
-function open(kind: "join" | "host", where: string, protocol = title, secure = false, serverName = "", invite = ""): boolean {
-  if (!available) return false
-  host.multiplayer({ kind, address: where, protocol, secure, server_name: serverName, invite })
+function open(kind: "join" | "host", where: string, protocol = title, secure = false, options?: MultiplayerOptions,
+              serverName = "", invite = ""): boolean {
+  if (!available || !host.multiplayer({
+    kind, address: where, protocol, secure, server_name: serverName, invite,
+    datagrams: !!options?.datagrams, required: options?.datagrams === "required", credentials: options?.credentials ?? null,
+  })) return false
   reset()
   status = "connecting"
   hosting = kind === "host"
@@ -35,11 +52,31 @@ function open(kind: "join" | "host", where: string, protocol = title, secure = f
   return true
 }
 
-function request(command: { kind: string; target: number; key?: string; data?: Data }): boolean {
+function id(n: number, name: string, max = Number.MAX_SAFE_INTEGER): number {
+  if (!Number.isSafeInteger(n) || n < 0 || n > max) throw new Refusal(name + " must be an integer from 0 to " + max)
+  return n
+}
+
+function bytesOf(data: MultiplayerPayload): Uint8Array | undefined {
+  if (data instanceof Uint8Array) return data
+  if (data instanceof ArrayBuffer) return new Uint8Array(data)
+  return undefined
+}
+
+function request(kind: "message" | "update" | "state" | "remove", target: number, payload: MultiplayerPayload,
+                 key = "", options?: SendOptions, lifetime = 0): boolean {
   if (!available || status !== "connected") return false
-  if (!Number.isSafeInteger(command.target) || command.target < 0) throw new Refusal("a recipient must be a peer number or zero")
-  host.multiplayer(command)
-  return true
+  if (kind === "update") {
+    if (mtu === 0) return false
+    if (!(lifetime > 0 && Number.isFinite(lifetime))) throw new Refusal("an update needs a positive lifetime in seconds")
+  }
+  const bytes = bytesOf(payload)
+  if (kind === "update" && bytes && bytes.byteLength > mtu) throw new Refusal("datagram payload exceeds " + mtu + " bytes")
+  const priority = options?.priority === "urgent" ? 0 : options?.priority === "background" ? 2 : 1
+  return host.multiplayer({
+    kind, target: id(target, "target"), key, data: bytes ? null : payload as Data, binary: !!bytes,
+    stream: id(options?.stream ?? 0, "stream", 65535), priority, lifetime, id: id(options?.tag ?? 0, "tag"),
+  }, bytes)
 }
 
 export const multiplayer: Multiplayer = {
@@ -49,64 +86,130 @@ export const multiplayer: Multiplayer = {
   get address() { return address },
   get hosting() { return hosting },
   get invite() { return available && hosting && status === "connected" ? host.multiplayerInvite() : "" },
-  get peers() { return [...peers] },
-  get states() { return [...states.values()] },
-  get(key, owner = 0, target = 0) { return states.get(slot(key, owner, target))?.data },
-  host(where, protocol) { return open("host", where, protocol) },
-  join(where, protocol) { return open("join", where, protocol) },
-  hostTLS(where, protocol) { return open("host", where, protocol, true) },
-  joinTLS(where, trust, protocol) { return open("join", where, protocol, true, trust.serverName, trust.invite) },
-  reconnect() {
+  get peers() { return status === "connected" ? [...peers] : [] },
+  get states() { return status === "connected" ? [...states.values()] : [] },
+  get progress() {
+    if (!quality || status === "disconnected") return null
+    return { ...quality.progress, applied: states.size }
+  },
+  get now() { return now },
+  get clock() {
+    const e = quality?.estimate
+    if (status !== "connected" || !e) return null
+    const age = now - e.local
+    if (age < 0 || age > 10) return null
+    return { local: now, remote: e.remote + age * (1 + e.drift), uncertainty: e.uncertainty + age * 0.001, drift: e.drift }
+  },
+  get stats() { return quality?.stats ?? null },
+  get streams() { return quality?.streams ?? [] },
+  get supportsDatagrams() { return !!((quality?.features ?? 0) & 1) },
+  get maxDatagramBytes() { return status === "connected" ? mtu : 0 },
+  get(key, owner = 0, target = 0) {
+    if (status !== "connected") return undefined
+    const event = states.get(slot(key, owner, target))
+    return event?.bytes ?? event?.data
+  },
+  host(where, protocol, options) { return open("host", where, protocol, false, options) },
+  join(where, protocol, options) { return open("join", where, protocol, false, options) },
+  hostTLS(where, protocol, options) { return open("host", where, protocol, true, options) },
+  joinTLS(where, trust = {}, protocol, options) {
+    return open("join", where, protocol, true, options, trust.serverName, trust.invite)
+  },
+  reconnect(credentials) {
     if (!available || peer === 0 || status === "connecting") return false
-    host.multiplayer({ kind: "reconnect" })
+    if (!host.multiplayer({ kind: "reconnect", checkpoint, renew: credentials !== undefined, credentials: credentials ?? null })) return false
     generation++
     peers.clear()
-    states.clear()
+    quality = null
+    mtu = 0
     status = "connecting"
     return true
   },
   leave() {
-    if (available && status !== "offline") host.multiplayer({ kind: "leave" })
+    if (available && status !== "offline" && !host.multiplayer({ kind: "leave" })) throw new Refusal("multiplayer command queue full")
     reset()
   },
-  send(data, target = 0) { return request({ kind: "message", target, data }) },
-  publish(key, data, target = 0) { return request({ kind: "state", key, target, data }) },
-  remove(key, target = 0) { return request({ kind: "remove", key, target }) },
+  send(data, target = 0, options) { return request("message", target, data, "", options) },
+  update(data, target = 0, options) { return request("update", target, data, "", options, options?.lifetime ?? 0.1) },
+  publish(key, data, target = 0) { return request("state", target, data, key) },
+  remove(key, target = 0) { return request("remove", target, null, key) },
+  transfer(data, target = 0, stream = 0) {
+    if (!available || status !== "connected") return false
+    const bytes = bytesOf(data)
+    if (!bytes?.byteLength) throw new Refusal("a transfer needs a nonempty binary payload")
+    const command = { kind: "transfer", id: nextTransfer, stream: id(stream, "stream", 65535), target: id(target, "target"), binary: true }
+    if (!host.multiplayer(command, bytes, true)) return false
+    return nextTransfer++
+  },
+  cancel(transfer) {
+    return available && status === "connected" && host.multiplayer({ kind: "cancel", id: id(transfer, "transfer ID") })
+  },
 }
 
-/** The native client withholds a snapshot until ready. Install that prefix
- * without firing callbacks for historical joins or state. Only live changes
- * after ready produce individual notifications. */
-export function receive(events: readonly MultiplayerEvent[], notify: (event: MultiplayerEvent) => void): void {
+const change = (e: NetworkInput) => e.kind === "state" || e.kind === "remove"
+
+/** Consume all buffers before a callback can leave this session. On replay the
+ * next tick must read the same buffers even if a callback ends this batch. */
+export function receive(input: readonly NetworkInput[], at: number, notify: (event: MultiplayerEvent) => void): void {
+  now = at
   const session = generation
-  const ready = events.findIndex(e => e.kind === "ready")
-  if (ready >= 0) { peers.clear(); states.clear() }
+  const events = input.map(e => ({ ...e, bytes: e.binary ? host.multiplayerBytes() : null }))
   for (let i = 0; i < events.length && session === generation; i++) {
-    const event = events[i]!
-    const { kind, peer: id, key, target } = event
+    const current = events[i]!
+    if (current.kind === "quality") {
+      quality = current.data as unknown as Quality
+      mtu = quality?.stats.mtu ?? 0
+      continue
+    }
+    const event = current as MultiplayerEvent
+    const { kind, peer: sender, key } = event
+    if (change(event)) {
+      let end = i
+      while (end < events.length && change(events[end]!) && events[end]!.batch === event.batch) {
+        const record = events[end++]! as MultiplayerEvent
+        const name = slot(record.key, record.peer, record.target)
+        if (record.kind === "remove") states.delete(name)
+        else states.set(name, record)
+      }
+      checkpoint = event.batch
+      if (status === "connected") for (let j = i; j < end && session === generation; j++) notify(events[j]! as MultiplayerEvent)
+      i = end - 1
+      continue
+    }
     switch (kind) {
+      case "sync":
+        status = "connecting"
+        peer = sender
+        peers.clear()
+        checkpoint = event.batch
+        if (key !== "resume") states.clear()
+        break
       case "ready":
         status = "connected"
-        peer = id
+        peer = sender
         address = key
-        peers.add(id)
+        checkpoint = event.batch
+        peers.add(sender)
         break
-      case "join": case "resume": peers.add(id); break
-      case "disconnect": peers.delete(id); break
+      case "join": case "resume":
+        peers.add(sender)
+        if (status !== "connected") continue
+        break
+      case "disconnect": peers.delete(sender); break
       case "leave":
-        peers.delete(id)
-        for (const [name, entry] of states) if (entry.peer === id || entry.target === id) states.delete(name)
+        peers.delete(sender)
+        for (const [name, entry] of states) if (entry.peer === sender || entry.target === sender) states.delete(name)
         break
-      case "state": states.set(slot(key, id, target), event); break
-      case "remove": states.delete(slot(key, id, target)); break
+      case "transport": mtu = event.sequence; break
       case "disconnected":
         status = "disconnected"
-        peer = id
-        if (id === 0) hosting = false
+        peer = sender
+        if (sender === 0) { hosting = false; states.clear() }
         peers.clear()
-        states.clear()
+        quality = null
+        mtu = 0
         break
     }
-    if (i >= ready) notify(event)
+    notify(event)
   }
 }

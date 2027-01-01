@@ -46,8 +46,6 @@ test "live multiplayer callbacks can host with TLS, read independent controls, r
         let n = Network {}
         defer n.close()
         let h = Hands {}
-        h.take([ichor.gpu.Pad { id: 3, buttons: 1 }, ichor.gpu.Pad { id: 9 }])
-        h.take([ichor.gpu.Pad { id: 9, buttons: 2 }, ichor.gpu.Pad { id: 3 }])
         let events: Vec<ichor.multiplayer.Event> = []
         let end = ichor.multiplayer.now() + 3.0
         let ready: u32 = 0
@@ -56,11 +54,17 @@ test "live multiplayer callbacks can host with TLS, read independent controls, r
             n.step(commands, mut events, mut g.invite)
             if events.len() == 0 { continue }
             assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
-            if events.any(|e| e.kind == "ready") { ready += 1 }
+            if events.any(|e| e.kind == "ready") {
+                ready += 1
+                // sync and quality samples may precede the first playable tick.
+                if ready == 1 {
+                    h.take([ichor.gpu.Pad { id: 3, buttons: 1 }, ichor.gpu.Pad { id: 9 }])
+                    h.take([ichor.gpu.Pad { id: 9, buttons: 2 }, ichor.gpu.Pad { id: 3 }])
+                }
+            }
             let j = std.json.Writer.new()
             j.begin_object()
-            j.key("network")
-            j.value(events)
+            network_input(mut j, mut g, mut events)
             h.put_pads(mut j)
             j.end_object()
             let extra = j.finish()
@@ -77,5 +81,138 @@ test "live multiplayer callbacks can host with TLS, read independent controls, r
         set.stage.keeps = ichor.game.Folders { engine: "", game: "" }
         let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?
         assert g.take_outbound().len() == 0
+    }
+}
+
+priv fn network_tick(mut g: ichor.game.Game, mut events: Vec<ichor.multiplayer.Event>) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    network_input(mut j, mut g, mut events)
+    j.end_object()
+    let extra = j.finish()
+    "{\"dt\":0.016,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"size\":[640,480],${extra[1..]}"
+}
+
+test "script multiplayer exchanges binary streams with a standalone Blood server and replays the exact input offline" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx, ichor.multiplayer.Native } {
+        let s = ichor.multiplayer.Server.listen_invite(std.sys.SocketAddr.localhost(0), "wire")?
+        defer s.close()
+        s.approval = true
+        s.enable_datagrams()?
+        s.publish_bytes(0, "seed", [255, 0, 10, 13])?
+        let tmp = std.r#test.TempDir.with_prefix("ichor-wire")?
+        defer tmp.close_quiet()
+        let files = ichor.game.Folders { engine: std.path.resolve(".")?, game: tmp.path().clone(), user: tmp.path().clone() }
+        std.sys.Fs.make_dir_all(tmp.join("places")?)?
+        std.sys.Fs.write(tmp.join("places/empty.ts")?, std.bytes.of_str("import { place } from 'ichor'\nexport default place({ start: { at: [0, 0, 0] }, things: {} })"))?
+        let callbacks = """
+            import { game, multiplayer as net } from "ichor"
+            export default game({
+              title: "wire", first: "empty", state: { mask: 0 },
+              start() {
+                net.joinTLS("localhost:${s.address.port()}", { invite: "${s.invite}" }, "wire", {
+                  datagrams: "required", credentials: "credential-stays-out",
+                })
+              },
+              network({ event: e, world }) {
+                if (e.kind === "ready") {
+                  const seed = net.get("seed")
+                  if (seed instanceof Uint8Array && seed.length === 4 && seed[0] === 255 && seed[2] === 10 &&
+                      net.progress?.applied === 1 && net.stats?.secure && net.supportsDatagrams) world.state.mask |= 1
+                  net.send(new Uint8Array([11, 0, 254, 10, 12]).subarray(1, 4), 0, { stream: 17, priority: "urgent" })
+                  net.send(new ArrayBuffer(0), 0, { stream: 18 })
+                  const large = new Uint8Array(300001)
+                  large[0] = 128
+                  large[300000] = 255
+                  const first = net.transfer(large, 0, 19)
+                  if (first) net.cancel(first)
+                  net.transfer(large, 0, 19)
+                }
+                if (e.kind === "transport" && net.maxDatagramBytes > 0) {
+                  net.update(new Uint8Array([0, 10, 255]), 0, { stream: 20, lifetime: 1 })
+                }
+                if (e.kind === "update" && e.stream === 20 && e.bytes?.[2] === 255 && net.now >= e.received) world.state.mask |= 2
+                if (e.kind === "message" && e.stream === 18 && e.bytes?.length === 0) world.state.mask |= 4
+                if (e.kind === "transfer" && e.bytes?.length === 300001 && e.bytes[0] === 128 && e.bytes[300000] === 255) world.state.mask |= 8
+                if (e.kind === "state" && e.batch && net.get("b") === true) {
+                  const a = net.get("a")
+                  if (a instanceof Uint8Array && a[1] === 254) world.state.mask |= 16
+                }
+              },
+            })
+            """
+        std.sys.Fs.write(tmp.join("game.ts")?, std.bytes.of_str(callbacks))?
+        let library = "{\"models\":{},\"figures\":[]}"
+        let g = ichor.game.Game.open(files, library, .None)?
+        defer g.close()
+        assert g.check_types()? == ""
+        let set = g.set("empty", library)?
+        set.stage.keeps = files.clone()
+        let how = "{\"person\":{}}"
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", how)?
+        let n = Network {}
+        defer n.close()
+        let events: Vec<ichor.multiplayer.Event> = []
+        let lines: Vec<str> = []
+        let raw = std.bytes.Bytes.new()
+        let peer: u64 = 0
+        let transfers: u64 = 0
+        let done = false
+        let until = ichor.multiplayer.now() + 4.0
+        while ichor.multiplayer.now() < until && !done {
+            let commands = g.take_outbound()
+            n.step(commands, mut events, mut g.invite)
+            assert n.host.is_none() && g.invite == ""
+            for e in move s.poll()? {
+                match e.kind {
+                    "request" => {
+                        assert e.data.as_str_view() == .Some("credential-stays-out")
+                        peer = s.approve(e.sequence)?
+                    }
+                    "message" if e.stream == 17 => {
+                        assert e.peer == peer && e.priority == 0 && e.bytes == [0, 254, 10]
+                        s.commit([
+                            ichor.multiplayer.Change { key: "a", bytes: .Some(e.bytes.clone()) },
+                            ichor.multiplayer.Change { key: "b", data: .Bool { value: true } }
+                        ])?
+                    }
+                    "message" if e.stream == 18 => {
+                        assert e.peer == peer && e.binary && e.bytes.len() == 0
+                        let _ = s.post(.Only { peers: [peer] }, ichor.multiplayer.Message { stream: 18, bytes: .Some([]) })?
+                    }
+                    "update" => {
+                        assert e.peer == peer && e.stream == 20 && e.bytes == [0, 10, 255]
+                        let _ = s.update(.Only { peers: [peer] }, ichor.multiplayer.Message { stream: 20, bytes: .Some(e.bytes.clone()) }, 1.0)?
+                    }
+                    "transfer" => {
+                        assert e.sequence == 2 && e.peer == peer && e.stream == 19
+                        transfers += 1
+                        let _ = s.transfer(peer, 19, e.bytes)?
+                    }
+                    _ => {}
+                }
+            }
+            if events.is_empty() { continue }
+            assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
+            let input = network_tick(mut g, mut events)
+            assert !input.contains("credential-stays-out") && !input.contains(s.invite) && input.len() < 16384
+            raw.push_bytes(g.incoming_bytes())
+            let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)?
+            lines.push(move input)
+            done = g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":31")
+        }
+        assert done && transfers == 1 && raw.len() > 300001
+        n.reset()
+        let mark = ichor.game.Mark { place: "empty", how, brought: "", ticks: lines.len() }
+        let packed = ichor.game.mark_bytes(mark, lines, raw.view_of())
+        std.sys.Fs.make_dir_all(files.out("marks"))?
+        std.sys.Fs.write(files.out("marks/1.play"), packed.into_vec())?
+        let .Some((header, replay, tail)) = ichor.game.read_mark(files, 1) else { assert false; return }
+        set.stage.keeps = ichor.game.Folders { engine: "", game: "" }
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", header.how)?
+        g.receive_bytes(move tail)
+        for input in replay { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)? }
+        assert g.take_outbound().is_empty()
+        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":31")
     }
 }

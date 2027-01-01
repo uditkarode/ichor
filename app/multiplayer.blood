@@ -1,23 +1,33 @@
-/// One live client per running game, optionally sharing the process with the
-/// same Blood server used by ichor-host. Sockets stay outside saved worlds.
+/// A client and an optional Blood listener. Neither lives in a saved world.
 namespace ichor
 
 struct Network {
     client: Option<ichor.multiplayer.Client> = .None
     host: Option<ichor.multiplayer.Server> = .None
     address: str = ""
+    report_at: f64 = 0.0
 }
 
-@derive(std.Json) priv struct Request {
+@derive(std.Json) struct Request {
     kind: str
     address: str = ""
     protocol: str = ""
     secure: bool = false
     server_name: str = ""
     invite: str = ""
+    datagrams: bool = false
+    required: bool = false
+    credentials: std.json.Value = .Null
+    renew: bool = false
+    checkpoint: u64 = 0
     target: u64 = 0
     key: str = ""
     data: std.json.Value = .Null
+    binary: bool = false
+    stream: u16 = 0
+    priority: u8 = 1
+    lifetime: f64 = 0.0
+    id: u64 = 0
 }
 
 fn Network.close(move n: Network) needs { std.sys.Net, ichor.multiplayer.Native } {
@@ -28,36 +38,41 @@ fn Network.close(move n: Network) needs { std.sys.Net, ichor.multiplayer.Native 
 
 fn Network.reset(mut n: Network) needs { std.sys.Net, ichor.multiplayer.Native } { std.mem.replace(mut n, Network {}).close() }
 
-priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
-    let address = std.sys.SocketAddr.parse(r.address) ?? fail ichor.multiplayer.Error { why: "expected an address like 127.0.0.1:9000 or [::1]:9000" }
+priv fn Network.open(mut n: Network, r: Request)
+    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
+    fails { ichor.multiplayer.Error } {
+    let address = r.address.clone()
     let invite = r.invite.clone()
     if r.kind == "host" {
+        let bind = std.sys.SocketAddr.parse(address) ?? fail ichor.multiplayer.Error { why: "a host needs an IP address and port" }
         let s = if r.secure {
-            ichor.multiplayer.Server.listen_invite(address, r.protocol)?
-        } else {
-            ichor.multiplayer.Server.listen(address, r.protocol)?
-        }
+            ichor.multiplayer.Server.listen_invite(bind, r.protocol)?
+        } else { ichor.multiplayer.Server.listen(bind, r.protocol)? }
+        if r.datagrams { try { s.enable_datagrams()? } catch { e => { s.close(); fail e } } }
         invite = s.invite.clone()
         n.address = s.address.text()
-        // A wildcard bind is useful to other machines. Dial it via loopback locally.
-        address = s.address
-        if address == std.sys.SocketAddr.unspecified(address.port()) { address = std.sys.SocketAddr.localhost(address.port()) }
-        if address == std.sys.SocketAddr.unspecified_v6(address.port()) { address = std.sys.SocketAddr.localhost_v6(address.port()) }
+        // Wildcard binds are useful to other machines. Dial via loopback locally.
+        let local = s.address
+        if local == std.sys.SocketAddr.unspecified(local.port()) { local = std.sys.SocketAddr.localhost(local.port()) }
+        if local == std.sys.SocketAddr.unspecified_v6(local.port()) { local = std.sys.SocketAddr.localhost_v6(local.port()) }
+        address = local.text()
         if std.mem.replace(mut n.host, .Some(move s)) is .Some(old) { old.close() }
-    } else { n.address = address.text() }
-    let c = if !r.secure {
-        ichor.multiplayer.Client.connect(address, r.protocol)?
-    } else if invite != "" && r.server_name == "" {
-        ichor.multiplayer.Client.connect_invite(address, r.protocol, invite)?
-    } else if r.server_name != "" && invite == "" {
-        ichor.multiplayer.Client.connect_tls(address, r.protocol, r.server_name)?
-    } else {
-        fail ichor.multiplayer.Error { why: "TLS requires a server name or an invite" }
-    }
+    } else { n.address = address.clone() }
+    let security = if !r.secure { ichor.multiplayer.Security.Plain }
+        else if invite != "" && r.server_name == "" { ichor.multiplayer.Security.Invite { code: move invite } }
+        else if invite == "" { ichor.multiplayer.Security.Tls { name: r.server_name.clone() } }
+        else { fail ichor.multiplayer.Error { why: "use a server name or an invite" } }
+    let c = ichor.multiplayer.Client.dial(address, r.protocol, security)?
+    c.credentials = r.credentials.clone()
+    c.datagrams = r.datagrams
+    c.required = if r.required { ichor.multiplayer.DATAGRAMS } else { 0 }
+    c.incremental = true
     if std.mem.replace(mut n.client, .Some(move c)) is .Some(old) { old.close() }
 }
 
-priv fn Network.request(mut n: Network, r: Request) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random } fails { ichor.multiplayer.Error } {
+fn Network.request(mut n: Network, r: Request, command: ichor.game.NetworkCommand)
+    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
+    fails { ichor.multiplayer.Error } {
     if r.kind == "host" || r.kind == "join" || r.kind == "leave" {
         n.reset()
         if r.kind != "leave" {
@@ -66,43 +81,76 @@ priv fn Network.request(mut n: Network, r: Request) needs { std.sys.Net, std.sys
         }
         return
     }
-    let .Some(c) = move n.client else {
-        n.client = .None
-        fail ichor.multiplayer.Error { why: "no session" }
-    }
+    let .Some(c) = move n.client else { n.client = .None; fail ichor.multiplayer.Error { why: "no session" } }
     defer { n.client = .Some(move c) }
     match r.kind {
-        "reconnect" => c.reconnect()?
-        "message" => c.send(r.target, r.data)?
-        "state" => c.publish(r.target, r.key, r.data)?
+        "reconnect" => {
+            if r.renew { c.credentials = r.credentials.clone() }
+            c.reconnect_from(r.checkpoint)?
+        }
+        "message" | "update" => {
+            let m = ichor.multiplayer.Message { target: r.target, stream: r.stream, priority: r.priority, data: r.data.clone() }
+            if r.binary { m.bytes = .Some(command.bytes.clone()) }
+            if r.kind == "update" {
+                let remaining = command.at + r.lifetime - ichor.multiplayer.now()
+                if remaining <= 0.0 { fail ichor.multiplayer.Error { why: "update expired before network poll" } }
+                c.update(m, remaining)?
+            } else { c.post(m)? }
+        }
+        "state" => {
+            if r.binary { c.publish_bytes(r.target, r.key, command.bytes)? }
+            else { c.publish(r.target, r.key, r.data)? }
+        }
         "remove" => c.remove(r.target, r.key)?
+        "transfer" => c.transfer_as(r.id, r.target, r.stream, command.bytes)?
+        "cancel" => {
+            if !c.cancel(r.id) { fail ichor.multiplayer.Error { why: "transfer no longer queued" } }
+        }
         _ => fail ichor.multiplayer.Error { why: "unknown multiplayer request" }
     }
 }
 
-priv fn problem(why: str, lost: bool) -> ichor.multiplayer.Event {
+fn problem(why: str, lost: bool) -> ichor.multiplayer.Event {
     ichor.multiplayer.Event { kind: if lost { "disconnected" } else { "error" }, key: why.clone(), received: ichor.multiplayer.now() }
 }
 
-/// Commands are drained in order. Switching sessions discards pending notices
-/// from the previous connection, including those queued before a failed dial.
-fn Network.step(mut n: Network, commands: [str], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
-    // The host's private invite is available to the live script only. Keep
-    // it out of network events, which are part of a development recording.
+@derive(std.Json) struct LinkQuality {
+    stats: ichor.multiplayer.Stats
+    streams: Vec<ichor.multiplayer.StreamStats>
+    estimate: Option<ichor.multiplayer.Estimate>
+    progress: ichor.multiplayer.Progress
+    features: u64
+}
+
+priv fn link_quality(c: ichor.multiplayer.Client) -> ichor.multiplayer.Event {
+    let q = LinkQuality { stats: c.stats(), streams: c.streams(), estimate: c.server_time(),
+        progress: c.progress.clone(), features: c.features }
+    ichor.multiplayer.Event {
+        kind: "quality", peer: c.peer, received: ichor.multiplayer.now(),
+        data: std.json.decode<std.json.Value>(std.json.encode(q)) ?? .Null
+    }
+}
+
+/// Switching sessions invalidates any unsent notices from the previous one.
+fn Network.step(mut n: Network, commands: [ichor.game.NetworkCommand], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str)
+    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
     defer {
         if n.host is .Some(s) {
             if invite != s.invite { invite = s.invite.clone() }
         } else { invite = "" }
     }
-    let waiting = inbox.len() != 0
-    for text in commands {
-        let r = std.json.decode<Request>(text) ?? { inbox.push(problem("invalid multiplayer request", false)); continue }
+    let waiting = !inbox.is_empty()
+    for command in commands {
+        let r = std.json.decode<Request>(command.text) ?? { inbox.push(problem("invalid multiplayer request", false)); continue }
         let opening = r.kind == "host" || r.kind == "join" || r.kind == "reconnect"
-        if opening || r.kind == "leave" { inbox.clear(); waiting = false }
-        try { n.request(r)? } catch {
+        if opening || r.kind == "leave" { inbox.clear(); waiting = false; n.report_at = 0.0 }
+        try { n.request(r, command)? } catch {
             ichor.multiplayer.Error { why } => {
                 let e = problem(why, opening)
                 if n.client is .Some(c) { e.peer = c.peer }
+                e.sequence = r.id
+                e.target = r.target
+                e.stream = r.stream
                 inbox.push(move e)
             }
         }
@@ -119,18 +167,40 @@ fn Network.step(mut n: Network, commands: [str], mut inbox: Vec<ichor.multiplaye
         }
         n.host = .Some(move s)
     } else { n.host = .None }
-    // A debugger can stop the simulation for an arbitrary time. Keep serving
-    // other peers, but let TCP apply backpressure until this batch is consumed.
     if waiting { return }
     if move n.client is .Some(c) {
         let failed = false
-        for e in move c.poll() {
+        let events = c.poll()
+        let t = ichor.multiplayer.now()
+        if t >= n.report_at || events.any(|e| e.kind == "ready" || e.kind == "sync" || e.kind == "transport") {
+            inbox.push(link_quality(c))
+            n.report_at = t + 0.25
+        }
+        for e in move events {
             if e.kind == "ready" { e.key = n.address.clone() }
             if e.kind == "disconnected" && e.peer == 0 { failed = true }
             inbox.push(move e)
         }
         n.client = .Some(move c)
-        // With no identity there is nothing to resume. Close a local listener too.
         if failed { n.reset() }
     } else { n.client = .None }
+}
+
+/// Store only metadata in the JSON tick. Each binary event consumes one
+/// length-prefixed buffer via the native ArrayBuffer bridge, including
+/// empty buffers and any byte sequence that is invalid UTF-8.
+fn network_input(mut j: std.json.Writer, mut game: ichor.game.Game, mut inbox: Vec<ichor.multiplayer.Event>) {
+    if inbox.is_empty() { return }
+    let bytes = std.bytes.Bytes.new()
+    for event in mut inbox {
+        if !event.binary { continue }
+        bytes.push_u32_le(event.bytes.len().to_u32())
+        bytes.push_bytes(event.bytes)
+        event.bytes.clear()
+    }
+    game.receive_bytes(move bytes)
+    j.field_f64("networkNow", ichor.multiplayer.now())
+    j.key("network")
+    j.value(inbox)
+    inbox.clear()
 }

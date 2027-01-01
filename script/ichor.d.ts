@@ -197,62 +197,162 @@ declare module "ichor" {
    * start() { multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.org" }, "my-game/1") }
    */
   export const multiplayer: Multiplayer
-  /** Messages and state travel as JSON over an ordered TCP connection. A custom Blood server decides how to handle each request. */
+  /** A JSON value or an exact range of bytes. Empty buffers are valid messages. */
+  export type MultiplayerPayload = Data | Uint8Array | ArrayBuffer
+  /** Negotiated at connection time. A required capability can still be blocked on the network. */
+  export interface MultiplayerOptions {
+    /** Opt into sequenced UDP updates, encrypted with DTLS in secure sessions. "required" rejects an incompatible server. */
+    readonly datagrams?: boolean | "required"
+    /** Application-defined join data, also reused on reconnect unless replaced. Use TLS for secrets. */
+    readonly credentials?: Data
+  }
+  /** Independent stream IDs range from 0 to 65535. Priority schedules queued work across streams. */
+  export interface SendOptions {
+    readonly stream?: number
+    readonly priority?: "urgent" | "normal" | "background"
+    /** Optional nonnegative safe integer copied to event.sequence on a local asynchronous error. */
+    readonly tag?: number
+  }
+  export interface UpdateOptions extends SendOptions {
+    /** Seconds of useful life in local queues. Defaults to 0.1. */
+    readonly lifetime?: number
+  }
+  /** All clock values are monotonic seconds. An estimate expires after ten seconds without a fresh sample. */
+  export interface MultiplayerClock {
+    readonly local: number
+    readonly remote: number
+    readonly uncertainty: number
+    readonly drift: number
+  }
+  /** The initial record count is an estimate while the world keeps changing. */
+  export interface MultiplayerProgress {
+    readonly resumed: boolean
+    readonly total: number
+    readonly applied: number
+    readonly bytes: number
+  }
+  /** Cumulative frame measurements on one stream. Datagrams count individual updates. */
+  export interface MultiplayerStream {
+    readonly stream: number
+    readonly bytes: number
+    readonly frames: number
+    readonly datagrams: number
+    readonly received_bytes: number
+    readonly received_frames: number
+    readonly received_datagrams: number
+    readonly replaced: number
+    readonly expired: number
+    readonly stale: number
+    readonly refused: number
+  }
+  /** Sampled connection statistics. Times are seconds, sizes in bytes, packet loss a fraction from 0 to 1. */
+  export interface MultiplayerStats {
+    readonly connected: boolean
+    readonly secure: boolean
+    readonly datagrams: boolean
+    readonly mtu: number
+    readonly rtt: number
+    readonly jitter: number
+    readonly loss: number
+    readonly read: number
+    readonly written: number
+    readonly queued: number
+    readonly peak: number
+    readonly waiting: number
+    readonly queue_p99: number
+    readonly queue_max: number
+    readonly queue_samples: number
+    readonly refused: number
+    /** Unreliable updates sent and received. */
+    readonly sent: number
+    readonly received: number
+    readonly replaced: number
+    readonly expired: number
+    readonly stale: number
+    readonly invalid: number
+    readonly lost: number
+    readonly throttled: number
+    readonly read_limited: number
+    readonly last_poll: number
+    readonly max_poll_gap: number
+  }
+  /** One live client. A Blood server decides how to process requests. Sending reports admission to a local queue.
+   * Check error and disconnected events for later failures. A successful enqueue cannot guarantee remote delivery. */
   export interface Multiplayer {
     /** False outside live play, including tests and replays. */
     readonly available: boolean
     readonly status: "offline" | "connecting" | "connected" | "disconnected"
-    /** This client's ID once connected. Zero identifies the server in incoming data. */
+    /** This client's ID. Zero identifies the server in incoming data. */
     readonly peer: number
-    /** Currently connected peers, including this client. */
     readonly peers: readonly number[]
     /** The requested address, updated with the assigned port when hosting on port zero. */
     readonly address: string
     readonly hosting: boolean
     /** Private invite to share securely after hostTLS reaches ready. Empty on other clients and outside live play. */
     readonly invite: string
-    /** Start a TLS 1.3 host with a temporary certificate and connect locally. No certificate files needed.
-     * Share the reachable IP, port and multiplayer.invite with the intended players. */
-    hostTLS(address: string, protocol?: string): boolean
-    /** Connect with TLS 1.3. Supply the expected certificate name for a dedicated server or the private invite from hostTLS.
-     * The address is still an IP and port. Verification failures disconnect without retrying in plaintext. */
-    joinTLS(address: string, trust: { serverName: string; invite?: never } | { invite: string; serverName?: never }, protocol?: string): boolean
-    /** Start a plain TCP Blood server and connect a local client. Bind an IP and port, for example "0.0.0.0:9000".
-     * The protocol name defaults to the game title and must match on both ends. Returns false outside live play. */
-    host(address: string, protocol?: string): boolean
-    /** Connect without encryption to an IPv4 or bracketed IPv6 address with a port. A new join leaves any previous session. */
-    join(address: string, protocol?: string): boolean
-    /** Resume an established session during the server's grace period. Returns false without a peer ID or while connecting. Wait for ready again. */
-    reconnect(): boolean
-    /** Leave and stop any server hosted here. */
+    /** Start a TLS 1.3 host with a temporary certificate and connect locally. Share the address and invite privately. */
+    hostTLS(address: string, protocol?: string, options?: MultiplayerOptions): boolean
+    /** Verify the hostname or IP in the address against system trust. Supply an explicit certificate name or hostTLS invite when needed. */
+    joinTLS(address: string, trust?: { serverName?: string; invite?: never } | { invite: string; serverName?: never }, protocol?: string, options?: MultiplayerOptions): boolean
+    /** Start a plain TCP Blood listener on an IP and port. All credentials and data travel in plaintext. */
+    host(address: string, protocol?: string, options?: MultiplayerOptions): boolean
+    /** Connect without encryption to a hostname, IPv4 or bracketed IPv6 address with a port. A join leaves the previous session. */
+    join(address: string, protocol?: string, options?: MultiplayerOptions): boolean
+    /** Resume the same peer during the grace period. Supply new credentials if needed. Wait for ready again. */
+    reconnect(credentials?: Data): boolean
+    /** Cancel connection setup, leave a session and stop any local host. */
     leave(): void
-    /** Send a one-time message. The built-in server forwards to one peer or, by default, all other peers.
-     * send, publish and remove return false when disconnected. A true result means queued locally. */
-    send(data: Data, target?: number): boolean
-    /** Retain a value under your peer ID. The built-in server sends it to everyone including you, or only to the target peer. */
-    publish(key: string, data: Data, target?: number): boolean
-    /** Request deletion of your retained value for the same target. */
+    /** Send a reliable message. The built-in server forwards to the target, or by default all other peers. */
+    send(data: MultiplayerPayload, target?: number, options?: SendOptions): boolean
+    /** Send a replaceable update. Returns false without a usable datagram path. Newer updates supersede older ones on a stream. */
+    update(data: MultiplayerPayload, target?: number, options?: UpdateOptions): boolean
+    /** Queue a large reliable send. Returns a local transfer ID or false. Use a separate stream for urgent messages. */
+    transfer(data: ArrayBuffer | Uint8Array, target?: number, stream?: number): number | false
+    /** Request cancellation of the unsent remainder. A late cancellation produces an error with the transfer ID. */
+    cancel(id: number): boolean
+    /** Request a retained value. The forwarding host scopes it by sender, target and key. */
+    publish(key: string, data: MultiplayerPayload, target?: number): boolean
     remove(key: string, target?: number): boolean
-    /** Current confirmed value, or undefined. Defaults to public server state. For a private value use your peer ID as target. */
-    get(key: string, peer?: number, target?: number): Data | undefined
-    /** All current state visible to this client, including the snapshot installed before ready. */
+    /** A current JSON value or Uint8Array, or undefined. Owner and target default to public server state.
+     * Treat values from the network as read-only. A positive target identifies a separate private record. */
+    get(key: string, peer?: number, target?: number): Data | Uint8Array | undefined
+    /** Current visible data. Catch-up becomes visible at ready, and whole batches are installed before callbacks. */
     readonly states: readonly MultiplayerEvent[]
+    readonly progress: MultiplayerProgress | null
+    /** Local network time at the current tick. Zero before the first network sample. */
+    readonly now: number
+    /** Estimated server time, uncertainty and drift at this tick. Null before synchronization or after disconnect. */
+    readonly clock: MultiplayerClock | null
+    readonly stats: MultiplayerStats | null
+    readonly streams: readonly MultiplayerStream[]
+    /** True when the session negotiated datagrams, even if the network blocks them. */
+    readonly supportsDatagrams: boolean
+    /** Current usable payload bytes for update, or zero while unavailable. Watch transport events for changes. */
+    readonly maxDatagramBytes: number
   }
-  /** The snapshot arrives as a single ready notification. A peer can disconnect temporarily, resume, or leave permanently. */
+  /** sync starts catch-up. ready exposes the full view. Later changes from one batch are applied together. */
   export interface MultiplayerEvent {
-    readonly kind: "ready" | "join" | "disconnect" | "resume" | "leave" | "message" | "state" | "remove" | "disconnected" | "error"
-    /** Origin of a message or value, or the peer whose presence changed. */
+    readonly kind: "sync" | "ready" | "join" | "disconnect" | "resume" | "leave" | "message" | "update" | "state" | "remove" | "transfer" | "cancel" | "transport" | "disconnected" | "error"
     readonly peer: number
-    /** Zero for public data, otherwise the recipient. */
     readonly target: number
-    /** State name, address on ready, or explanation on error or disconnected. */
+    /** State name, address on ready, fresh or resume on sync, transport status, or failure reason. */
     readonly key: string
+    /** JSON payload. Null for a binary event. */
     readonly data: Data
+    readonly binary: boolean
+    /** Raw payload including an empty Uint8Array, or null for a JSON event. */
+    readonly bytes: Uint8Array | null
+    readonly stream: number
+    readonly priority: 0 | 1 | 2
+    /** Update sequence, record revision, transfer ID, initial record count on sync, or usable payload bytes on transport. */
+    readonly sequence: number
+    /** Groups related state changes. Orders state only within a connection's view. */
+    readonly batch: number
     /** Monotonic seconds on the sender's clock, as claimed by that sender. */
     readonly sent: number
     /** When the server received the request or created the event, on its own clock. */
     readonly server: number
-    /** When this client read the event, on its local clock. Clocks on different machines have independent origins. */
+    /** Local network read time. Compare with multiplayer.now to measure local callback delay. */
     readonly received: number
   }
   export interface GameDef<S> {

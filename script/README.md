@@ -100,19 +100,43 @@ Call storage from callbacks after the modules have loaded. Reads return a copy o
 
 For shared-device play, read `input.keyboard` and `input.gamepads` in a callback. Each pad has an ID, button presses, held buttons, two sticks and two trigger amounts. Set `input.primaryPad` to one ID to reserve the built-in controls for it, or to `null` to handle every pad yourself. The default is `"auto"`. This works offline and alongside a network connection.
 
-Import `multiplayer` from `"ichor"` on the client. Call one of the following from a live callback. Connections start asynchronously. Use the same protocol name on both ends. Omitting it uses the game title.
+### Connecting
 
-- **Player host with TLS** — Call `multiplayer.hostTLS("0.0.0.0:9000", "my-game/1")`. After `ready`, share the reachable address and `multiplayer.invite` privately. Players call `multiplayer.joinTLS("192.168.1.10:9000", { invite }, "my-game/1")`. Ichor creates a temporary certificate for this host. Starting a new host replaces the invite. Keep invites out of logs and saved worlds.
-- **Dedicated server with TLS** — Call `multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.org" }, "my-game/1")`. The address selects the socket. The name must match the server or TCP proxy certificate, verified against system trust. A TLS failure disconnects without falling back to plaintext.
+Import `multiplayer` from `"ichor"` in a client callback. Use the same protocol name on both ends or configure compatible names on your Blood server. Omitting the protocol uses the game title. Joining accepts a hostname, IPv4 address or bracketed IPv6 address followed by a port. Hosting requires a bind address. Port zero asks the OS to choose a host port.
+
+- **Player host with TLS** — Call `multiplayer.hostTLS("0.0.0.0:9000", "my-game/1")`. After `ready`, share the reachable address and `multiplayer.invite` privately. Players call `multiplayer.joinTLS("192.168.1.10:9000", { invite }, "my-game/1")`. Ichor creates a temporary certificate. Starting a new host replaces the invite. Keep invites out of logs and saved worlds.
+- **Dedicated server with TLS** — Call `multiplayer.joinTLS("play.example.org:9000", {}, "my-game/1")`. Verification uses system trust and the address name. You can supply an explicit certificate name such as `{ serverName: "play.example.org" }` when dialing a different address. A certificate failure ends the connection.
 - **Plain TCP** — Call `multiplayer.host("0.0.0.0:9000", "my-game/1")` and `multiplayer.join("192.168.1.10:9000", "my-game/1")`. All data, including private state and reconnect tickets, travels unencrypted.
 
-- Define `network({ world, player, event })` in `game.ts`. It runs before the simulation step, even while a local menu pauses the world. `ready` means the full current snapshot is available in `multiplayer.states` and `multiplayer.peers`.
-- Use `send(data, target?)` for one-time messages. With the built-in server, omitting the target sends to all other peers. `publish(key, data, target?)` and `remove(key, target?)` request changes to your own retained state. Only the target receives a private change. A public change comes back to you too as a `state` or `remove` event. A custom server decides which requests it accepts.
-- `multiplayer.get(key, owner, target)` reads current state. Owner and target default to zero for public server state. Use `multiplayer.peer` as the target for private server data. A missing value returns `undefined`. Each client manages its own input, camera, audio and screens.
-- On `disconnected`, call `multiplayer.reconnect()` to retry with the same session ticket. The next `ready` installs a fresh snapshot. On `error`, read `event.key` for the failed request's reason. `leave()` ends the session on this client and stops any local host.
-- `multiplayer.available` is false for tests, bots and replay. Replays read recorded network input without sending anything. Development marks can include received data, including private values, so treat them accordingly. Recording stops for that place after 64 MiB of network input. Packed games skip recording.
+The optional final argument takes `datagrams` and application-defined `credentials`. A custom Blood server can inspect the credentials before admitting the client. Use TLS to keep credentials confidential in transit. The built-in host trusts participants and forwards requests. Game-specific validation belongs to the Blood server.
 
-See `ichor help multiplayer`, `ichor help MultiplayerEvent` and the [Blood server guide](../pkg/multiplayer/README.md) for peer identity, timestamps, limits, the dedicated executable and custom server logic.
+```ts
+multiplayer.joinTLS("play.example.org:9000", {}, "my-game/1", { datagrams: true })
+```
+
+Enable datagrams on the server too, with `--udp` or the same hosting option. TLS sessions use authenticated DTLS datagrams. Plain sessions use plain UDP. `datagrams: "required"` rejects a server that lacks the capability. Firewalls can still block the path. Check `supportsDatagrams` for negotiation and `maxDatagramBytes` for actual usability. A `transport` event reports a change. Its `sequence` is the payload budget, or zero when unavailable. Reliable traffic works independently. The game chooses whether to wait, switch to a reliable message or continue without updates.
+
+### Receiving and sending
+
+Define `network({ world, player, event })` in `game.ts`. It runs before the simulation step, including while a local menu pauses the world. A `sync` event begins fresh or resumed catch-up. `multiplayer.progress` shows records applied and snapshot bytes. At `ready`, the full view is available in `multiplayer.states` and `multiplayer.peers`. Historical state and roster entries generate no individual game callbacks.
+
+- `send(data, target?, options?)` queues a reliable one-time message. The built-in server forwards to the target or, by default, all other peers. `options` can set a `stream` from 0 to 65535, `priority` of `"urgent"`, `"normal"` or `"background"`, and a numeric `tag` to identify local errors. Ordering holds within each stream. Priority applies before handoff to TCP. Already-written bytes and retransmission of missing TCP data can delay every stream.
+- `update(data, target?, options?)` sends a replaceable, sequenced datagram. A newer unsent update supersedes the previous one on its stream. Use distinct stream IDs for independent updates. Set `lifetime` in seconds to control expiry in local queues. The default is 0.1. Over-budget payloads are refused. Applications decide how to respond to gaps.
+- `publish(key, data, target?)` and `remove(key, target?)` request changes to retained state. The forwarding host associates a record with its sender, key and target. Public changes also reach the sender. Only the target receives a private change. A custom server chooses what to accept and who sees it. `multiplayer.get(key, owner, target)` defaults to public server data. Use `multiplayer.peer` as target for private server data. A missing or unavailable value returns `undefined`.
+- Supply plain JSON, an `ArrayBuffer` or a `Uint8Array`. Read JSON in `event.data` and binary data in `event.bytes`. `get` returns the value or a `Uint8Array`. Treat installed values as read-only. A binary view sends only the selected slice.
+- `transfer(bytes, target?, stream?)` returns a local transfer ID or `false`. A separate stream leaves room for other traffic. `cancel(id)` requests cancellation of unsent data. A late cancellation produces an `error`. Only complete transfers produce `transfer` events. The default aggregate transfer limit per connection and direction is 16 MiB.
+
+A successful send means the command entered the local queue. A full command queue or unavailable connection returns `false`. Invalid arguments can raise a refusal. Later failures arrive as `error` events with a reason in `event.key`. Related state changes from a server commit share a `batch` and are installed together before callbacks. There is no ordering guarantee between ordinary messages, state and datagrams.
+
+On `disconnected`, call `multiplayer.reconnect()` during the grace period to recover the same peer. Pass refreshed credentials if needed. A complete checkpoint can resume. If either side lacks the matching view, the next `ready` follows a fresh snapshot. `leave()` cancels setup or ends a session, including any local host.
+
+### Timing and recording
+
+`multiplayer.now` and `event.received` use the local monotonic clock. Their difference includes time waiting for the game callback. `multiplayer.clock` estimates server time with drift and uncertainty and becomes null on disconnect or stale samples. `event.server` uses the server's clock. Treat `event.sent` as a claim by the sender. Read `multiplayer.stats` and `multiplayer.streams` for sampled queue, byte and loss counters.
+
+`multiplayer.available` is false for tests, bots and replay. Development marks store incoming event metadata, timing and raw bytes. Outgoing commands, invites and native reconnect tickets are excluded. Received application data may include private values, so protect the marks. Recording stops for the place after 64 MiB of network input. Packed games skip recording. Replay reads the original inputs without opening connections or sending requests.
+
+See `ichor help multiplayer`, `ichor help MultiplayerEvent` and the [Blood server guide](../pkg/multiplayer/README.md) for deployment options, limits, admission and custom server logic.
 
 ## Optional pause screen
 

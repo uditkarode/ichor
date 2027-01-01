@@ -1,0 +1,56 @@
+/// The game boundary accepts metadata plus a raw ArrayBuffer. Only the
+/// live app owns networking. Commands can contain credentials and must
+/// never be included in an input recording.
+namespace ichor.game
+
+pub struct NetworkCommand {
+    pub text: str
+    pub bytes: Vec<u8> = []
+    pub at: f64
+}
+
+pub fn Game.take_outbound(mut g: Game) -> Vec<NetworkCommand> {
+    g.queued = 0
+    g.transfer_bytes = 0
+    std.mem.replace(mut g.outbound, [])
+}
+
+fn Game.network_send(mut g: Game, what: str, text: str, live: bool) -> ichor.script.Event needs { ichor.script.Js } {
+    if !live { return g.script.answer_text("network unavailable during tests and replay") }
+    let size = g.script.asked_size()
+    let large = what == "multiplayer_transfer"
+    let ordinary = text.len() + if large { 0 } else { size }
+    if ordinary > 262144 || size > 16777216 {
+        return g.script.answer_text("multiplayer request too large")
+    }
+    if g.outbound.len() >= 4096 || g.queued + ordinary > 4194304 || (large && g.transfer_bytes + size > 16777216) {
+        return g.script.answer_text("full")
+    }
+    g.queued += ordinary
+    if large { g.transfer_bytes += size }
+    g.outbound.push(NetworkCommand {
+        text: text.clone(), bytes: g.script.asked_bytes(), at: std.perf.now_ns().to_f64() / 1.0e9
+    })
+    g.script.answer_text("")
+}
+
+/// The same length-prefixed binary stream accompanies a live poll or an
+/// entire mark. There is no JSON representation of the payload.
+pub fn Game.receive_bytes(mut g: Game, move incoming: std.bytes.Bytes) {
+    g.incoming = move incoming
+    g.byte_at = 0
+}
+
+pub fn Game.incoming_bytes(g: Game) -> [u8] { g.incoming.view_of() }
+
+fn Game.network_bytes(mut g: Game) -> ichor.script.Event needs { ichor.script.Js } {
+    if g.incoming.len() - g.byte_at >= 4 {
+        let n = std.bytes.load_u32_le(g.incoming.view_of(), g.byte_at).to_u64()
+        let start = g.byte_at + 4
+        if n <= g.incoming.len() - start {
+            g.byte_at = start + n
+            return g.script.answer_bytes(g.incoming.view_range(start, g.byte_at))
+        }
+    }
+    g.script.answer_text("missing binary multiplayer input")
+}
