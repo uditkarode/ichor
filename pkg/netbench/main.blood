@@ -8,8 +8,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, 
                 let address = std.sys.SocketAddr.parse(args[1]) ?? fail ichor.multiplayer.Error { why: "invalid address" }
                 let pem = std.sys.Fs.read(args[3]) ?? fail ichor.multiplayer.Error { why: "cannot read certificate" }
                 probe(address, args[2], .Pem { bytes: std.bytes.Bytes.from_vec(move pem) })?
+            } else if args.len() >= 3 && args.len() <= 6 && args[0] == "load" {
+                if args.len() == 6 && args[5] != "secure" && args[5] != "plain" {
+                    fail ichor.multiplayer.Error { why: "expected secure or plain" }
+                }
+                let workload = Workload {
+                    records: std.num.parse_u64(args[1]) ?? 0, seconds: std.num.parse_u64(args[2]) ?? 0,
+                    changes: if args.len() > 3 { std.num.parse_u64(args[3]) ?? 0 } else { 16 },
+                    clients: if args.len() > 4 { std.num.parse_u64(args[4]) ?? 0 } else { 64 },
+                    secure: args.len() < 6 || args[5] == "secure"
+                }
+                let result = load_run(workload)?
+                let _ = try std.sys.Stdio.write_out("${std.json.encode(result)}\n")
             } else {
-                std.sys.Stdio.eprintln("usage: netbench probe IP:PORT NAME ROOT.pem")
+                std.sys.Stdio.eprintln("usage: netbench probe IP:PORT NAME ROOT.pem\n       netbench load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain]]]")
                 return 1
             }
             0

@@ -1,0 +1,163 @@
+/// Real TCP/TLS and UDP/DTLS loopback workload. All endpoints share one
+/// thread and monotonic clock. Missed simulation slots are reported and
+/// skipped, so a slow run cannot masquerade as an on-time 60 Hz run.
+namespace ichor.netbench
+
+@derive(std.Json) struct Workload {
+    records: u64
+    seconds: u64
+    changes: u64
+    clients: u64
+    secure: bool
+}
+
+struct Bench {
+    server: ichor.multiplayer.Server
+    config: Workload
+    players: Vec<Player> = []
+    records: Records = Records {}
+    m: Measures = Measures {}
+}
+
+fn Bench.close(move b: Bench) needs { std.sys.Net, ichor.multiplayer.Native } {
+    let Bench { server, players, .. } = move b
+    Vec.drain_with(move players) { move p =>
+        let Player { client, .. } = move p
+        client.close()
+    }
+    server.close()
+}
+
+fn Bench.server_step(mut b: Bench, tick: u64, measured: bool)
+    needs { std.sys.Net, std.sys.Random, ichor.multiplayer.Native } fails { ichor.multiplayer.Error } {
+    let start = ichor.multiplayer.now()
+    let changed = tick > b.m.latest_tick
+    if changed {
+        b.m.written += b.records.write(mut b.server, tick, b.config.changes)?
+        b.m.latest_tick = tick
+        b.m.intervals += 1
+        b.m.peak_dirty = std.num.max(b.m.peak_dirty, b.server.health().state_waiting)
+    }
+    let events = b.server.poll()?
+    let dispatch = ichor.multiplayer.now()
+    for e in move events {
+        if e.kind == "join" { b.records.join(mut b.server, e.peer)? }
+        if e.kind == "update" {
+            if !e.binary || e.bytes.len() != 32 || std.bytes.load_u64_le(e.bytes, 0) != e.peer {
+                fail ichor.multiplayer.Error { why: "wrong input identity or content" }
+            }
+            b.m.upstream.add(dispatch - e.sent)
+            b.m.input_dispatch.add(dispatch - e.received)
+            let submitted = b.m.handoffs[e.peer]
+            if submitted.slot == std.bytes.load_u64_le(e.bytes, 8) && submitted.at >= e.sent {
+                b.m.to_socket.add(submitted.at - e.sent)
+                b.m.socket_to_decode.add(e.received - submitted.at)
+            }
+        }
+    }
+    if measured {
+        let elapsed = ichor.multiplayer.now() - start
+        b.m.server.add(elapsed)
+        if changed { b.m.publication.add(elapsed) }
+        b.m.peak_queue = std.num.max(b.m.peak_queue, b.server.health().queued)
+    }
+}
+
+fn Bench.sample(mut b: Bench) {
+    b.m.samples.push(std.perf.rss_bytes() ?? 0)
+}
+
+fn Bench.start(mut b: Bench, group: u64)
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.Poll, ichor.multiplayer.Native }
+    fails { ichor.multiplayer.Error } {
+    b.server.capacity = b.config.clients
+    b.m.handoffs = Vec.filled<Handoff>(b.config.clients + 1, Handoff {})
+    b.server.enable_datagrams()?
+    b.records.seed(mut b.server, b.config)?
+    for i in 0..(b.config.clients - group) {
+        b.players.push(player(b.server, b.config, i < b.config.clients - 3 * group, 0)?)
+    }
+    let stop = ichor.multiplayer.now() + 15.0
+    loop {
+        b.server_step(0, false)?
+        for p in mut b.players { p.step(0, mut b.m)? }
+        if b.players.all(|p| p.online && p.path) { break }
+        if ichor.multiplayer.now() >= stop { fail ichor.multiplayer.Error { why: "initial connections timed out" } }
+        std.sys.Clock.sleep(std.time.nanos(500000))
+    }
+}
+
+fn Bench.run(mut b: Bench, group: u64) -> Result
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.Poll, ichor.multiplayer.Native }
+    fails { ichor.multiplayer.Error } {
+    let n = b.config.clients
+    let before = b.server.health().traffic
+    let start = ichor.multiplayer.now()
+    let previous = start
+    let sample = start
+    let churn = 1.5
+    loop {
+        let now = ichor.multiplayer.now()
+        let age = now - start
+        if age >= b.config.seconds.to_f64() { break }
+        b.m.cycle.add(now - previous)
+        previous = now
+        let slot = 1 + (age * 60.0).to_u64()
+        if age >= 0.75 && b.players.len() < n {
+            for _ in 0..group { b.players.push(player(b.server, b.config, false, slot)?) }
+        }
+        if age >= churn {
+            for i in (n - 2 * group)..(n - group) { b.players[i].resume(mut b.m)? }
+            churn += 3.0
+        }
+        let cycle = age - (age / 3.0).to_u64().to_f64() * 3.0
+        for i in 0..b.players.len() {
+            if i >= n - 3 * group && i < n - 2 * group && cycle >= 1.0 && cycle < 1.4 { continue }
+            b.players[i].step(slot, mut b.m)?
+        }
+        b.server_step(1 + (slot - 1) / 3, true)?
+        if now >= sample { b.sample(); sample += 1.0 }
+        std.sys.Clock.sleep(std.time.nanos(500000))
+    }
+    let end = ichor.multiplayer.now()
+    let after = b.server.health().traffic
+    let barrier = false
+    loop {
+        // Commit a final marker only after the last eligible state batch
+        // entered the stream. No cross-lane ordering is assumed before that.
+        b.server_step(0, false)?
+        for p in mut b.players { p.step(0, mut b.m)? }
+        if !barrier && b.players.all(|p| p.online && p.path) && b.server.health().state_waiting == 0 {
+            b.server.send_bytes(0, [7])?
+            barrier = true
+        }
+        if b.players.all(|p| p.finished) { break }
+        if ichor.multiplayer.now() - end > 10.0 { fail ichor.multiplayer.Error { why: "clients did not settle" } }
+        std.sys.Clock.sleep(std.time.nanos(500000))
+    }
+    b.m.settle = ichor.multiplayer.now() - end
+    b.sample()
+    for p in b.players {
+        p.verify(b.records)?
+        b.m.account(p.client.stats())
+    }
+    report(b.players.view_of(), b.server, b.config, b.m, end - start, before, after)?
+}
+
+fn load_run(config: Workload) -> Result
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.Poll, ichor.multiplayer.Native }
+    fails { ichor.multiplayer.Error } {
+    if config.seconds < 2 || config.seconds > 86400 || config.clients < 8 || config.clients > 256 ||
+        config.changes == 0 || config.changes > SHARED ||
+        config.records < PUBLIC + config.clients * SLOTS || config.records > 131072 {
+        fail ichor.multiplayer.Error { why: "choose 2..86400 seconds, 8..256 clients, 1..128 writes and (32 + clients * 129)..131072 records" }
+    }
+    let address = std.sys.SocketAddr.localhost(0)
+    let s = if config.secure { ichor.multiplayer.Server.listen_invite(address, "load")? }
+        else { ichor.multiplayer.Server.listen(address, "load")? }
+    let b = Bench { server: move s, config: config.clone() }
+    defer b.close()
+    let group = std.num.max(1, config.clients / 16)
+    b.start(group)?
+    b.run(group)?
+}

@@ -1,0 +1,101 @@
+/// The benchmark keeps its own independent view of who should receive
+/// each value. Every value describes the audience it was written for, so
+/// even a transient leak fails the run before the convergence check.
+namespace ichor.netbench
+
+const PUBLIC: u64 = 32
+const SHARED: u64 = 128
+const SLOTS: u64 = SHARED + 1
+
+struct Expected {
+    primary: u64
+    second: u64
+    tick: u64
+}
+
+fn Expected.visible(r: Expected, peer: u64) -> bool {
+    r.primary == 0 || r.primary == peer || r.second == peer
+}
+
+fn Expected.bytes(r: Expected, id: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(64)
+    b.push_u64_le(id)
+    b.push_u64_le(r.primary)
+    b.push_u64_le(r.second)
+    b.push_u64_le(r.tick)
+    for i in 0..4 { b.push_u64_le(id + i) }
+    b.into_vec()
+}
+
+fn Expected.send(r: Expected, mut s: ichor.multiplayer.Server, id: u64) fails { ichor.multiplayer.Error } {
+    let recipients = if r.primary == 0 { ichor.multiplayer.Audience.All }
+        else if r.primary == std.u64.MAX { ichor.multiplayer.Audience.Only { peers: [] } }
+        else if r.second == 0 { ichor.multiplayer.Audience.Only { peers: [r.primary] } }
+        else { ichor.multiplayer.Audience.Only { peers: [r.primary, r.second] } }
+    s.commit([ichor.multiplayer.Change { key: "$id", audience: move recipients, bytes: .Some(r.bytes(id)) }])?
+}
+
+struct Records {
+    values: Vec<Expected> = []
+    members: u64 = 0
+}
+
+fn Records.seed(mut w: Records, mut s: ichor.multiplayer.Server, config: Workload) fails { ichor.multiplayer.Error } {
+    for id in 0..config.records {
+        let value = Expected { primary: if id < PUBLIC { 0 } else { std.u64.MAX }, second: 0, tick: 0 }
+        value.send(mut s, id)?
+        // Irrelevant records occupy real server storage but no client side
+        // slot. Verification cost depends only on the potentially visible set.
+        if id < PUBLIC + SLOTS * config.clients { w.values.push(move value) }
+    }
+}
+
+fn Records.join(mut w: Records, mut s: ichor.multiplayer.Server, peer: u64) fails { ichor.multiplayer.Error } {
+    if peer != w.members + 1 { fail ichor.multiplayer.Error { why: "unexpected peer identity" } }
+    w.members += 1
+    let start = PUBLIC + (peer - 1) * SLOTS
+    for i in 0..SLOTS {
+        let id = start + i
+        let previous = if i == SHARED || peer == 1 { 0 } else { peer - 1 }
+        w.values[id] = Expected { primary: peer, second: previous, tick: 0 }
+        w.values[id].send(mut s, id)?
+    }
+}
+
+fn Records.write(mut w: Records, mut s: ichor.multiplayer.Server, tick: u64, changes: u64) -> u64 fails { ichor.multiplayer.Error } {
+    let written: u64 = 0
+    for n in 0..w.members {
+        let start = PUBLIC + n * SLOTS
+        for j in 0..changes {
+            let id = start + ((tick * changes + j) % SHARED)
+            w.values[id].tick = tick
+            // Move one shared record per member each interval. New readers
+            // may join while writes, revocations and catch-up are concurrent.
+            if j == 0 && w.members > 1 {
+                w.values[id].second = 1 + (n + 1 + (tick / 3) % (w.members - 1)) % w.members
+                w.values[id].send(mut s, id)?
+            } else { s.publish_bytes(0, "$id", w.values[id].bytes(id))? }
+            written += 1
+        }
+        let id = start + SHARED
+        w.values[id].tick = tick
+        s.publish_bytes(0, "$id", w.values[id].bytes(id))?
+        written += 1
+    }
+    let id = tick % PUBLIC
+    w.values[id].tick = tick
+    s.publish_bytes(0, "$id", w.values[id].bytes(id))?
+    written + 1
+}
+
+fn record_id(e: ichor.multiplayer.Event, peer: u64) -> u64 fails { ichor.multiplayer.Error } {
+    if !e.binary || e.bytes.len() != 64 || e.peer != 0 { fail ichor.multiplayer.Error { why: "unexpected state payload" } }
+    let id = std.bytes.load_u64_le(e.bytes, 0)
+    let r = Expected {
+        primary: std.bytes.load_u64_le(e.bytes, 8),
+        second: std.bytes.load_u64_le(e.bytes, 16),
+        tick: std.bytes.load_u64_le(e.bytes, 24)
+    }
+    if !r.visible(peer) || e.key != "$id" { fail ichor.multiplayer.Error { why: "unauthorized record $id reached peer $peer" } }
+    id
+}

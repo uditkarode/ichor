@@ -1,0 +1,130 @@
+/// A fixed memory histogram so the measurement itself does not make the
+/// resident set grow during a long run. Keep resolution near zero for
+/// loopback, with wider bins above 100 ms for slow readers and handshakes.
+namespace ichor.netbench
+
+struct Samples {
+    bins: Vec<u64> = Vec.filled<u64>(5000, 0)
+    count: u64 = 0
+    total: f64 = 0.0
+    worst: f64 = 0.0
+}
+
+@derive(std.Json) struct Distribution {
+    count: u64
+    mean_ms: f64
+    p50_ms: f64
+    p99_ms: f64
+    max_ms: f64
+}
+
+fn Samples.add(mut s: Samples, seconds: f64) {
+    let ms = std.f64.max(0.0, seconds * 1000.0)
+    let i: u64 = if ms < 100.0 { (ms * 40.0).to_u64() }
+        else if ms < 10090.0 { 4000 + ((ms - 100.0) * 0.1).to_u64() } else { 4999 }
+    s.bins[i] += 1
+    s.count += 1
+    s.total += ms
+    s.worst = std.f64.max(s.worst, ms)
+}
+
+fn Samples.percentile(s: Samples, p: u64) -> f64 {
+    let rank = (s.count * p + 99) / 100
+    let n: u64 = 0
+    for i in 0..4999 {
+        n += s.bins[i]
+        if n >= rank {
+            let end = if i < 4000 { (i + 1).to_f64() * 0.025 } else { (i - 3999).to_f64() * 10.0 + 100.0 }
+            return std.f64.min(s.worst, end)
+        }
+    }
+    s.worst
+}
+
+fn Samples.report(s: Samples) -> Distribution {
+    Distribution {
+        count: s.count, mean_ms: s.total / std.num.max(s.count, 1).to_f64(),
+        p50_ms: s.percentile(50), p99_ms: s.percentile(99), max_ms: s.worst
+    }
+}
+
+struct Handoff { slot: u64 = 0, at: f64 = 0.0 }
+
+struct Measures {
+    handoffs: Vec<Handoff> = []
+    first: Samples = Samples {}
+    returning: Samples = Samples {}
+    upstream: Samples = Samples {}
+    to_socket: Samples = Samples {}
+    socket_to_decode: Samples = Samples {}
+    downstream: Samples = Samples {}
+    input_dispatch: Samples = Samples {}
+    state_dispatch: Samples = Samples {}
+    cycle: Samples = Samples {}
+    publication: Samples = Samples {}
+    server: Samples = Samples {}
+    settle: f64 = 0.0
+    resumed: u64 = 0
+    generated: u64 = 0
+    attempted: u64 = 0
+    healthy_inputs: u64 = 0
+    intervals: u64 = 0
+    sent: u64 = 0
+    replaced: u64 = 0
+    expired: u64 = 0
+    inferred_lost: u64 = 0
+    state_events: u64 = 0
+    written: u64 = 0
+    samples: Vec<u64> = []
+    peak_queue: u64 = 0
+    peak_dirty: u64 = 0
+    latest_tick: u64 = 0
+}
+
+fn Measures.account(mut m: Measures, stats: ichor.multiplayer.Stats) {
+    m.sent += stats.sent
+    m.replaced += stats.replaced
+    m.expired += stats.expired
+    m.inferred_lost += stats.lost
+}
+
+@derive(std.Json) struct Result {
+    config: Workload
+    seconds: f64
+    publish_ticks: u64
+    server_writes: u64
+    server_poll: Distribution
+    server_publish: Distribution
+    drive_interval: Distribution
+    ready: Distribution
+    reconnect: Distribution
+    resumed: u64
+    input_slots: u64
+    inputs_queued: u64
+    healthy_inputs: u64
+    inputs_sent: u64
+    inputs_replaced: u64
+    inputs_expired: u64
+    inferred_loss: u64
+    input_age: Distribution
+    input_to_socket: Distribution
+    socket_to_decode: Distribution
+    input_dispatch: Distribution
+    state_age: Distribution
+    state_dispatch: Distribution
+    state_delivered: u64
+    socket_up_bytes_per_client_sec: f64
+    socket_down_bytes_per_client_sec: f64
+    healthy: u64
+    max_client_queue_p99_ms: f64
+    max_server_queue_p99_ms: f64
+    max_client_queue_ms: f64
+    max_server_queue_ms: f64
+    healthy_deltas: u64
+    healthy_saved: u64
+    peak_queue: u64
+    peak_dirty: u64
+    rss_bytes: Vec<u64>
+    settle_ms: f64
+    health: ichor.multiplayer.Health
+}

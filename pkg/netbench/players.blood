@@ -1,0 +1,152 @@
+namespace ichor.netbench
+
+struct Player {
+    client: ichor.multiplayer.Client
+    seen: Set<u64> = Set.new()
+    started: f64
+    online: bool = false
+    path: bool = false
+    returning: bool = false
+    finished: bool = false
+    healthy: bool
+    next: u64 = 1
+}
+
+fn player(server: ichor.multiplayer.Server, config: Workload, healthy: bool, slot: u64) -> Player
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, ichor.multiplayer.Native }
+    fails { ichor.multiplayer.Error } {
+    let started = ichor.multiplayer.now()
+    let c = if config.secure { ichor.multiplayer.Client.connect_invite(server.address, "load", server.invite)? }
+        else { ichor.multiplayer.Client.connect(server.address, "load")? }
+    c.incremental = true
+    c.datagrams = true
+    c.required = ichor.multiplayer.DATAGRAMS
+    Player { client: move c, healthy, started, next: slot + 1 }
+}
+
+fn Player.resume(mut p: Player, mut m: Measures)
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, ichor.multiplayer.Native }
+    fails { ichor.multiplayer.Error } {
+    m.account(p.client.stats())
+    p.returning = true
+    p.online = false
+    p.path = false
+    p.started = ichor.multiplayer.now()
+    p.client.reconnect()?
+}
+
+fn Player.step(mut p: Player, slot: u64, mut m: Measures)
+    needs { std.sys.Net, std.sys.Poll, ichor.multiplayer.Native }
+    fails { ichor.multiplayer.Error } {
+    let queued = false
+    if p.next <= slot {
+        m.generated += slot + 1 - p.next
+        p.next = slot + 1
+        if p.path && p.online {
+            let input = std.bytes.Bytes.with_capacity(32)
+            input.push_u64_le(p.client.peer)
+            input.push_u64_le(slot)
+            input.push_u64_le(slot + 1)
+            input.push_u64_le(slot + 2)
+            p.client.update(ichor.multiplayer.Message { stream: 1, bytes: .Some(input.into_vec()) }, 0.050)?
+            m.attempted += 1
+            if p.healthy { m.healthy_inputs += 1 }
+            queued = true
+        }
+    }
+    let events = p.client.poll()
+    let dispatch = ichor.multiplayer.now()
+    // Use the end of the sending poll as the handoff boundary. If the
+    // update is still queued we cannot attribute a time to the socket.
+    if queued && p.client.stats().queued == 0 {
+        m.handoffs[p.client.peer] = Handoff { slot, at: dispatch }
+    }
+    for e in move events {
+        match e.kind {
+            "disconnected" | "error" => fail ichor.multiplayer.Error { why: "client ${p.client.peer} failed: ${e.key}" }
+            "sync" => { if e.key == "fresh" { p.seen.clear() } }
+            "transport" => { p.path = e.sequence != 0 }
+            "ready" => {
+                p.online = true
+                if p.returning {
+                    m.returning.add(dispatch - p.started)
+                    if p.client.progress.resumed { m.resumed += 1 }
+                } else { m.first.add(dispatch - p.started) }
+            }
+            "state" => {
+                let id = record_id(e, p.client.peer)?
+                let _ = p.seen.insert(id)
+                m.state_events += 1
+                if p.healthy && p.online && std.bytes.load_u64_le(e.bytes, 24) != 0 {
+                    m.downstream.add(dispatch - e.server)
+                    m.state_dispatch.add(dispatch - e.received)
+                }
+            }
+            "remove" => {
+                let id = std.num.parse_u64(e.key) ?? fail ichor.multiplayer.Error { why: "invalid removal" }
+                let _ = p.seen.remove(id)
+            }
+            "message" => { if e.binary && e.bytes == [7] { p.finished = true } }
+            _ => {}
+        }
+    }
+}
+
+/// Verify both incremental events and the actual client cache after a final
+/// reliable barrier. Count mismatches also catch stale keys after removals.
+fn Player.verify(p: Player, records: Records) fails { ichor.multiplayer.Error } {
+    let peer = p.client.peer
+    let expected: u64 = 0
+    for id in 0..records.values.len() {
+        let r = records.values[id]
+        let want = r.visible(peer)
+        if p.seen.contains(id) != want {
+            fail ichor.multiplayer.Error { why: "view mismatch for peer $peer, record $id" }
+        }
+        if !want {
+            if p.client.value(0, 0, "$id").is_some() {
+                fail ichor.multiplayer.Error { why: "stale record $id in peer $peer's cache" }
+            }
+            continue
+        }
+        expected += 1
+        let .Some(e) = p.client.value(0, 0, "$id") else { fail ichor.multiplayer.Error { why: "missing $id on $peer" } }
+        if e.bytes != r.bytes(id) { fail ichor.multiplayer.Error { why: "wrong value $id on $peer" } }
+    }
+    if expected != p.seen.len() { fail ichor.multiplayer.Error { why: "unexpected key on $peer" } }
+}
+
+fn report(players: [Player], server: ichor.multiplayer.Server, config: Workload, m: Measures, seconds: f64,
+    before: ichor.multiplayer.Counters, after: ichor.multiplayer.Counters) -> Result fails { ichor.multiplayer.Error } {
+    let health = server.health()
+    let busy = seconds * config.clients.to_f64()
+    let result = Result {
+        config: config.clone(), seconds, health: move health,
+        publish_ticks: m.intervals, server_writes: m.written, server_poll: m.server.report(),
+        server_publish: m.publication.report(), drive_interval: m.cycle.report(), ready: m.first.report(),
+        reconnect: m.returning.report(), resumed: m.resumed, input_slots: m.generated,
+        inputs_queued: m.attempted, healthy_inputs: m.healthy_inputs, inputs_sent: m.sent, inputs_expired: m.expired,
+        inputs_replaced: m.replaced, inferred_loss: m.inferred_lost,
+        input_age: m.upstream.report(), input_dispatch: m.input_dispatch.report(),
+        input_to_socket: m.to_socket.report(), socket_to_decode: m.socket_to_decode.report(),
+        state_age: m.downstream.report(), state_dispatch: m.state_dispatch.report(),
+        state_delivered: m.state_events, socket_up_bytes_per_client_sec: (after.read - before.read).to_f64() / busy,
+        socket_down_bytes_per_client_sec: (after.written - before.written).to_f64() / busy,
+        healthy: 0, max_client_queue_p99_ms: 0.0, max_server_queue_p99_ms: 0.0,
+        max_client_queue_ms: 0.0, max_server_queue_ms: 0.0, healthy_deltas: 0, healthy_saved: 0,
+        peak_queue: m.peak_queue, peak_dirty: m.peak_dirty, rss_bytes: m.samples.clone(), settle_ms: m.settle * 1000.0
+    }
+    for p in players {
+        if !p.healthy { continue }
+        let client = p.client.stats()
+        let .Some(s) = server.stats(p.client.peer) else { fail ichor.multiplayer.Error { why: "missing active link" } }
+        result.healthy += 1
+        result.healthy_deltas += s.deltas
+        result.healthy_saved += s.saved
+        result.max_client_queue_p99_ms = std.f64.max(result.max_client_queue_p99_ms, client.queue_p99 * 1000.0)
+        result.max_server_queue_p99_ms = std.f64.max(result.max_server_queue_p99_ms, s.queue_p99 * 1000.0)
+        result.max_client_queue_ms = std.f64.max(result.max_client_queue_ms, client.queue_max * 1000.0)
+        result.max_server_queue_ms = std.f64.max(result.max_server_queue_ms, s.queue_max * 1000.0)
+    }
+    move result
+}
