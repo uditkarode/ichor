@@ -249,7 +249,12 @@ priv fn Closet.cut(mut c: Closet, mut s: ichor.scene.Scene, mut made: Vec<Cut>, 
         for t in mut fitted.sheet.triangles { t.fabric = fabric }
         let binding = c.bindings.len()
         c.bindings.push(move fitted.binding)
-        let places = [ichor.game.GarmentPlace { name: m.grips[j].name.clone(), points: fitted.grips[j].to_vec() } for j in 0..m.grips.len()]
+        let places: Vec<ichor.game.GarmentPlace> = []
+        for j in 0..m.grips.len() {
+            let at = fitted.grips[j]
+            let points = fitted.sheet.triangles[at.triangle.to_u64()].points
+            places.push(ichor.game.GarmentPlace { name: m.grips[j].name.clone(), points: points.to_vec(), shares: .Some(math.Vec2.new(at.second, at.third)) })
+        }
         made[k].sewn.push(Sewn { file: files[i].clone(), sheet: move fitted.sheet, details: move fitted.details,
             binding: .Some(binding), pieces: [], places: move places, fit: ichor.cloth.Fit {} })
     }

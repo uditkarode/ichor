@@ -13,8 +13,27 @@ pub struct Weave {
 }
 /// A piece of a garment: its points, each with where it is on the piece from 0 to 1.
 pub struct GarmentPiece { pub name: str, pub points: Vec<(u32, math.Vec2)> }
-/// A place that the file of a garment names for grips, with the points of the cloth that whoever takes it there has in hand.
-pub struct GarmentPlace { pub name: str, pub points: Vec<u32> }
+/// The points of cloth that a grip takes in hand. A garment can name a place in its file.
+pub struct GarmentPlace {
+    pub name: str = ""
+    pub points: Vec<u32> = []
+    /// For a point on a fitted triangle, the shares of its second and third corners.
+    pub shares: Option<math.Vec2> = .None
+}
+
+/// The fingers aim at the authored spot while holding a triangle around it.
+/// A region cut from a pattern has no single preferred point.
+pub fn GarmentPlace.at(p: GarmentPlace, c: Cloth) -> math.Vec3 {
+    let .Some(s) = p.shares else { return c.middle_of(p.points) }
+    let a = c.point(p.points[0].to_u64())
+    let b = c.point(p.points[1].to_u64())
+    let d = c.point(p.points[2].to_u64())
+    a.scale(1.0 - s.x - s.y).add(b.scale(s.x)).add(d.scale(s.y))
+}
+
+pub fn GarmentPlace.gap(p: GarmentPlace, c: Cloth, to: math.Vec3) -> f32 {
+    if p.shares is .Some { p.at(c).distance(to) } else { c.gap(p.points, to) }
+}
 
 /// A wearer's pose at the time of a cloth readback. Patterns use landmarks,
 /// fitted surfaces use the same bone matrices as the drawn figure.
@@ -193,31 +212,31 @@ pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3]
 
 /// The points that a grip takes in hand, or nothing for one of a line, which only the graphics card finds, and for a place that this garment doesn't have. For
 /// one that takes what lies at a point of the world, they come with the meters from there to the cloth.
-pub fn Cloth.taken(c: Cloth, g: ClothGrip) -> (Vec<u32>, f32) {
+pub fn Cloth.taken(c: Cloth, g: ClothGrip) -> (GarmentPlace, f32) {
     if g.near.len() == 3 {
         let to = vec(g.near, 0)
         let points = c.held_near(to)
         let off = c.gap(points, to)
-        return (points, off)
+        return (GarmentPlace { points: move points }, off)
     }
     (c.patch(g.place, g.part), 0.0)
 }
 
 /// Use the same patch for locating a grip and taking hold of it.
-priv fn Cloth.patch(c: Cloth, place: str, part: [f64]) -> Vec<u32> {
+priv fn Cloth.patch(c: Cloth, place: str, part: [f64]) -> GarmentPlace {
     if place != "" {
-        for p in c.places { if p.name == place { return p.points.clone() } }
-        return []
+        for p in c.places { if p.name == place { return p.clone() } }
+        return GarmentPlace {}
     }
-    if part.len() != 4 || c.spots.len() == 0 { return [] }
-    c.held_at(math.Vec2.new(part[0].to_f32(), part[1].to_f32()), math.Vec2.new(part[2].to_f32(), part[3].to_f32()))
+    if part.len() != 4 || c.spots.len() == 0 { return GarmentPlace {} }
+    GarmentPlace { points: c.held_at(math.Vec2.new(part[0].to_f32(), part[1].to_f32()), math.Vec2.new(part[2].to_f32(), part[3].to_f32())) }
 }
 
 priv fn Cloth.cloth_at(c: Cloth, place: str, part: [f64]) -> Vec<f64> {
     if c.now.len() == 0 { return [] }
     let patch = c.patch(place, part)
-    if patch.len() == 0 { return [] }
-    let p = c.middle_of(patch)
+    if patch.points.len() == 0 { return [] }
+    let p = patch.at(c)
     [p.x.to_f64(), p.y.to_f64(), p.z.to_f64()]
 }
 
@@ -280,18 +299,18 @@ pub fn Cloth.middle_of(c: Cloth, points: [u32]) -> math.Vec3 {
 
 /// Lays it down anew so that it hangs at those who held it, as when a saved game goes on. `held` has the points of each grip and where it is now. With two of
 /// them it is turned so that the line between the first and the one that is farthest from it runs as that between the hands does.
-pub fn Cloth.hang_at(mut c: Cloth, held: [(Vec<u32>, math.Vec3)]) {
+pub fn Cloth.hang_at(mut c: Cloth, held: [(GarmentPlace, math.Vec3)]) {
     c.now = []
     let upright = if c.weave.upright { math.Quat.IDENTITY } else { math.Quat.from_rotation_x(std.f32.PI * 0.5) }
     c.turn = math.Quat.from_rotation_y(turned_by(c.turn)).mul(upright)
     let far_: u64 = 0
     for i in 1..held.len() { if held[i].1.distance(held[0].1) > held[far_].1.distance(held[0].1) { far_ = i } }
     if far_ > 0 {
-        let (own, hands) = (c.middle_of(held[far_].0).sub(c.middle_of(held[0].0)), held[far_].1.sub(held[0].1))
+        let (own, hands) = (held[far_].0.at(c).sub(held[0].0.at(c)), held[far_].1.sub(held[0].1))
         c.turn = math.Quat.from_rotation_y(std.f32.atan2(own.z, own.x) - std.f32.atan2(hands.z, hands.x)).mul(c.turn)
     }
     let off = math.Vec3.ZERO
-    for (points, to) in held { off = off.add(to.sub(c.middle_of(points)).scale(1.0 / held.len().to_f32())) }
+    for (patch, to) in held { off = off.add(to.sub(patch.at(c)).scale(1.0 / held.len().to_f32())) }
     c.at = c.at.add(off)
 }
 /// How far something is turned around the upright line.
@@ -624,6 +643,13 @@ test "a named grip follows the moving cloth before anyone takes hold" {
     assert c.cloth_at("edge", []) == [0.5f64, 0.0, 0.0]
     c.now[1] = math.Vec3.Y
     assert c.cloth_at("edge", []) == [0.0f64, 0.5, 0.0]
+    c.places.push(GarmentPlace { name: "pin", points: [0, 1, 2], shares: .Some(math.Vec2.new(0.25, 0.5)) })
+    assert c.cloth_at("pin", []) == [0.0f64, 0.25, 0.5]
+    let pin = c.patch("pin", [])
+    assert pin.gap(c, math.Vec3.ZERO) > TAKES_WITHIN
+    assert pin.gap(c, math.Vec3.new(0.0, 0.25, 0.5)) == 0.0
+    c.now[0] = math.Vec3.X
+    assert c.cloth_at("pin", []) == [0.25f64, 0.25, 0.5]
     assert c.cloth_at("unknown", []).len() == 0
     c.spots = [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y]
     assert c.cloth_at("", [0.0, 1.0, 0.0, 1.0]) == [0.0f64, 0.0, 1.0]

@@ -94,12 +94,14 @@ test "the solver joins material boundaries and keeps separate surface shading" {
         let piece = s.garment_meshes(ichor.scene.RigPart { mesh, detail: 0, joints: [1, 1, 1], weights: [255, 255, 255] })
         parts.push(piece[0].clone())
     }
-    let read = check_garment(mesh_file("{\"parts\":[{\"material\":\"body\"},{\"material\":\"sleeve\",\"pieces\":0}]}"))
+    let read = check_garment(mesh_file("{\"parts\":[{\"material\":\"body\"},{\"material\":\"sleeve\",\"pieces\":0}],\"grips\":{\"mark\":[0.02,-0.05,0]}}"))
     assert read.faults == []
     let .Some(m) = read.garment.mesh else { assert false }
     let f = m.fit(parts, "linen", "shirt")?
     assert f.sheet.points.len() == 4 && f.sheet.triangles.len() == 2 && f.sheet.folds.len() == 1
     assert f.details.parts.len() == 2
+    assert f.grips.len() == 1
+    assert f.sheet.smooth_at(f.sheet.normals(), f.grips[0]).distance(math.Vec3.new(0.02, -0.05, 0.0)) < 1.0e-5
     for i in 0..2u64 {
         let part = f.details.parts[i]
         assert part.stuff is .Figure { look } && look.base_texture == 7 + i.to_u32() && look.is_cloth()
@@ -154,8 +156,8 @@ test "the solver welds the texture seam and the drawing keeps it and the trim" {
         assert b.at == sheet.points[i] && b.joints == 1 && b.weights == 255
     }
     // A grip names a patch of the simulation surface even after welding and reduction.
-    assert fitted.grips.len() == 1 && sheet.triangles.any(|t| t.points == fitted.grips[0])
-    for p in fitted.grips[0] { assert sheet.points[p.to_u64()].x < 0.04 }
+    assert fitted.grips.len() == 1
+    for p in sheet.triangles[fitted.grips[0].triangle.to_u64()].points { assert sheet.points[p.to_u64()].x < 0.04 }
     let missed = MeshSource { grips: [MeshGrip { name: "far", at: math.Vec3.Y }], ..source.clone() }
     let why = try { let _ = missed.fit(pieces, "jersey", "shirt")?; "" } catch { Fault { at, .. } => at }
     assert why == "mesh.grips.far"

@@ -266,9 +266,10 @@ test "a garment lies on its back with its neck to the front of the thing, or han
     let lies = c.begins()
     assert lies[0].distance(math.Vec3.new(1.0, 0.0, 0.3)) < 1.0e-5 && lies[1].distance(math.Vec3.new(1.0, 0.0, -0.3)) < 1.0e-5 && lies[2].distance(math.Vec3.new(1.0, 0.2, -0.1)) < 1.0e-5
     let grip = ClothGrip { id: 1, cloth: 0 }
-    assert c.taken(ClothGrip { place: "neck", ..grip.clone() }) == ([1u32], 0.0f32) && c.taken(ClothGrip { place: "hood", ..grip.clone() }).0 == []
+    let neck = c.taken(ClothGrip { place: "neck", ..grip.clone() })
+    assert neck.0.points == [1u32] && neck.1 == 0.0 && c.taken(ClothGrip { place: "hood", ..grip.clone() }).0.points == []
     let near = c.taken(ClothGrip { near: [1.0, 0.25, -0.1], ..grip.clone() })
-    assert near.0 == [2u32] && (near.1 - 0.05).abs() < 1.0e-5
+    assert near.0.points == [2u32] && (near.1 - 0.05).abs() < 1.0e-5
     c.now = c.begins()
     assert c.drawn_out(0, 1) is .Some(whole) && (whole.share - 1.0).abs() < 1.0e-5
     c.now[1] = math.Vec3.new(1.0, 0.0, -9.0)
@@ -286,12 +287,15 @@ test "a cloth that was held hangs at the same hands again, however it lies where
         let c = Cloth.new(0, Weave { upright, ..weave.clone() }, math.Vec3.new(3.0, 0.0, 1.0), math.Quat.from_rotation_y(2.0))
         c.sew(4, math.Vec3.X, points, [0, 1, 2], [], [], [])
         // One hand has a shoulder, and the rest is below it.
-        c.hang_at([([1u32], math.Vec3.new(0.0, 1.5, 0.0))])
+        c.hang_at([(GarmentPlace { points: [1] }, math.Vec3.new(0.0, 1.5, 0.0))])
         assert c.point(1).distance(math.Vec3.new(0.0, 1.5, 0.0)) < 1.0e-5 && (c.point(2).y - 0.9).abs() < 1.0e-5
         // Two hands that are farther apart than the shoulders have it between them.
-        c.hang_at([([0u32], math.Vec3.new(1.0, 1.5, 0.3)), ([1u32], math.Vec3.new(1.0, 1.5, -0.3))])
+        c.hang_at([(GarmentPlace { points: [0] }, math.Vec3.new(1.0, 1.5, 0.3)), (GarmentPlace { points: [1] }, math.Vec3.new(1.0, 1.5, -0.3))])
         assert c.point(0).distance(math.Vec3.new(1.0, 1.5, 0.2)) < 1.0e-5 && c.point(1).distance(math.Vec3.new(1.0, 1.5, -0.2)) < 1.0e-5
         assert c.point(2).distance(math.Vec3.new(1.0, 0.9, 0.0)) < 1.0e-5
+        let marked = GarmentPlace { points: [0, 1, 2], shares: .Some(math.Vec2.new(0.25, 0.1)) }
+        c.hang_at([(marked.clone(), math.Vec3.Y)])
+        assert marked.at(c).distance(math.Vec3.Y) < 1.0e-5
     }
 }
 

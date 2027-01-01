@@ -8,8 +8,8 @@ pub struct FittedMesh {
     pub binding: ichor.scene.RigSolid
     pub sheet: ichor.cloth.Sheet
     pub details: Details
-    /// Corners of the sheet triangle held at each named grip, in file order.
-    pub grips: Vec<[u32; 3]>
+    /// Position of each named grip on the simulation surface, in file order.
+    pub grips: Vec<ichor.cloth.Spot>
 }
 
 /// Whether removing an end of a short edge would join banks of a hole,
@@ -204,11 +204,8 @@ pub fn MeshSource.fit(m: MeshSource, clothing: [ichor.scene.GarmentMesh], fabric
     for piece in pieces {
         details.parts.push(on_surface(sheet, map, clothing[piece.mesh], if piece.trim { 0 } else { cloth })?)
     }
-    let grips: Vec<[u32; 3]> = []
-    for grip in m.grips {
-        let patch = mesh_spot(sheet, map, grip.at, "mesh.grips.${grip.name}")?
-        grips.push(sheet.triangles[patch.triangle.to_u64()].points)
-    }
+    let grips: Vec<ichor.cloth.Spot> = []
+    for grip in m.grips { grips.push(mesh_spot(sheet, map, grip.at, "mesh.grips.${grip.name}")?) }
     for i in 0..m.fastenings.len() {
         let f = m.fastenings[i]
         let pairs: Vec<(ichor.cloth.Spot, ichor.cloth.Spot)> = []

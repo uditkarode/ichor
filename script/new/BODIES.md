@@ -44,7 +44,7 @@ The engine keeps the original triangles, UVs and textures for drawing and builds
 
 A fitted garment relaxes toward the bends in its bind pose. To give fabric a stiff lining, increase `mesh.bend_scale`. For example, a structured cap might use `"mesh": { "material": "Knit", "bend_scale": 25 }`. The default is 1. Values from 0.01 to 100 scale bending stiffness while keeping the fabric's weight and resistance to stretching.
 
-Name a grip on the mesh when an action must catch a particular patch, for example the other sleeve when the wrists cross. Each point is in meters on the garment in the figure's bind pose, in the same space as the contact segments. The importer binds each grip to a triangle once. Its three corners follow the cloth as it folds.
+Name a grip on the mesh when an action must catch a particular patch, for example the other sleeve when the wrists cross. Each point is in meters on the garment in the figure's bind pose, in the same space as the contact segments. The importer projects the mark onto a triangle once. The hand aims at that spot as the triangle moves and holds the fabric around it.
 
     "mesh": {
       "material": "Canvas",
@@ -108,7 +108,7 @@ Use `take_off` to free the garment while the hand keeps its grip.
 
 The right hand tries to catch the cuff from 0.4 to 0.6 seconds. Omit `until` to let the hand try until the gesture ends or is interrupted. A successful grip can continue across gestures. At 0.6 seconds the coat leaves the body even if the hand missed. At 1.6 seconds the hand lets go. The clip supplies the body motion, so an arm still in a sleeve has to slide out of it.
 
-Before starting another gesture, check where the fabric ended up. `cloth_at` gives the center of the patch the hand would grip in the last measured frame, even after release. It takes a named place on a garment, or a corner, edge or pair of fabric coordinates on a flat sheet. It returns `null` before the first measurement and in `ichor try`.
+Before starting another gesture, check where the fabric ended up. `cloth_at` gives the position of the mark on an imported mesh or the center of a grip region on a pattern. It uses the last measured frame, even after release. It takes a named place on a garment, or a corner, edge or pair of fabric coordinates on a flat sheet. It returns `null` before the first measurement and in `ichor try`.
 
 For example, at the end of a pull, play the next clip only if the other cuff is still above knee height. Here the character's knees are about half a meter above their feet.
 

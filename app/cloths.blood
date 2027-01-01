@@ -106,12 +106,12 @@ priv fn Session.hang_again(mut s: Session, i: u64) fails { ichor.motion.MotionEr
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
     // A saved shape already includes the folds at the hands.
     if c.worn || c.now.len() > 0 || c.laid == s.plays[0].draped[i].laid { return }
-    let held: Vec<(Vec<u32>, math.Vec3)> = []
+    let held: Vec<(ichor.game.GarmentPlace, math.Vec3)> = []
     for g in s.plays[0].stage.cloth_grips {
         if g.cloth != c.thing || !g.holds || g.stays() || g.eye.len() == 3 || s.plays[0].clasped.any(|x| x.id == g.id) { continue }
         if s.holder_of(g)? is .Some(to) {
-            let points = grip_points(c, g, .Some(to)).0
-            if points.len() > 0 { held.push((points, to.translation)) }
+            let patch = grip_points(c, g, .Some(to)).0
+            if patch.points.len() > 0 { held.push((move patch, to.translation)) }
         }
     }
     if held.len() > 0 { s.plays[0].stage.cloths[i].hang_at(held) }
@@ -192,9 +192,9 @@ priv fn Session.clasp(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.moti
 
 /// An animation can reach for the fabric at the hand itself. The normal
 /// distance check still applies and the same points stay held after contact.
-priv fn grip_points(c: ichor.game.Cloth, g: ichor.game.ClothGrip, to: Option<math.Transform>) -> (Vec<u32>, f32) {
+priv fn grip_points(c: ichor.game.Cloth, g: ichor.game.ClothGrip, to: Option<math.Transform>) -> (ichor.game.GarmentPlace, f32) {
     if g.person is .Some(_) && g.part.len() == 0 && g.near.len() == 0 && g.place == "" {
-        if to is .Some(hand) { return (c.held_near(hand.translation), 0.0) }
+        if to is .Some(hand) { return (ichor.game.GarmentPlace { points: c.held_near(hand.translation) }, 0.0) }
     }
     c.taken(g)
 }
@@ -209,14 +209,16 @@ priv fn Session.take_hold(mut s: Session, g: ichor.game.ClothGrip, to: Option<ma
     }
     let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { return (.None, .None) }
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
-    let (points, beside) = grip_points(c, g, to)
-    if points.len() == 0 { return (.None, .None) }
+    let (patch, beside) = grip_points(c, g, to)
+    if patch.points.len() == 0 { return (.None, .None) }
     let off = beside
-    if beside <= ichor.game.TAKES_WITHIN { if to is .Some(place) { off = if g.eye.len() == 3 { c.gap_beside(points, vec_of(g.eye), vec_of(g.way)) } else { c.gap(points, place.translation) } } }
+    if beside <= ichor.game.TAKES_WITHIN && to is .Some(place) {
+        off = if g.eye.len() == 3 { c.gap_beside(patch.points, vec_of(g.eye), vec_of(g.way)) } else { patch.gap(c, place.translation) }
+    }
     // Whoever had hold of it before a game was saved still has it.
     if off > ichor.game.TAKES_WITHIN && !g.holds { return (.None, .Some(off)) }
-    let place = to ?? math.Transform.from_translation(c.middle_of(points))
-    (s.r.world.sheets[0].grip(ichor.cloth.Grip { hold: .Points { sheet: c.sheet, points }, place, strength }), .Some(0.0))
+    let place = to ?? math.Transform.from_translation(patch.at(c))
+    (s.r.world.sheets[0].grip(ichor.cloth.Grip { hold: .Points { sheet: c.sheet, points: move patch.points }, place, strength }), .Some(0.0))
 }
 
 /// Before contact the hand follows the patch on the live sheet. Once it
@@ -231,10 +233,10 @@ fn Session.hand_targets(s: Session, who: u64) -> [ichor.people.HandTarget; 2] {
         if !(targets[hand] is .Free) { continue }
         let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { continue }
         let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
-        let (points, beside) = c.taken(g)
-        if points.len() == 0 || beside > ichor.game.TAKES_WITHIN { continue }
+        let (patch, beside) = c.taken(g)
+        if patch.points.len() == 0 || beside > ichor.game.TAKES_WITHIN { continue }
         let shift = if g.shift.len() == 3 { vec_of(g.shift) } else { math.Vec3.ZERO }
-        targets[hand] = .Reach { at: c.middle_of(points), reach: g.reach.to_f32(), shift: math.Vec3.new(-shift.x, shift.y, shift.z) }
+        targets[hand] = .Reach { at: patch.at(c), reach: g.reach.to_f32(), shift: math.Vec3.new(-shift.x, shift.y, shift.z) }
     }
     targets
 }
@@ -307,7 +309,7 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
                     if h.points.len() == 0 { continue }
                     j.key(h.name)
                     j.begin_object()
-                    put_place(mut j, c.middle_of(h.points))
+                    put_place(mut j, h.at(c))
                     j.end_object()
                 }
                 j.end_object()
