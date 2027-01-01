@@ -31,8 +31,12 @@ pub shareable extern service Fbx {
 @derive(std.Json) priv struct FMore { materials: Vec<FMaterial> = [], pictures: Vec<FPicture> = [] }
 @derive(std.Json) priv struct FFile { fbx: FMore = FMore {} }
 
+/// A material on one mesh object in the original FBX.
+@derive(std.Json) pub struct FigureSlot { pub node: str, pub material: str }
+
 /// Overrides for a material named by the figure profile. Unset properties come from the file.
 @derive(std.Json) pub struct FigureMaterial {
+    pub source: Option<FigureSlot> = .None
     pub layer: str = "thing"
     pub contact: bool = false
     pub color_from_opacity: bool = false
@@ -54,7 +58,7 @@ pub struct FbxMotion {
 }
 
 pub fn fbx_motion(path: str) -> FbxMotion needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let o = read_fbx(path, [], true)?
+    let o = read_fbx(path, Map.new(), true)?
     o.check_nodes(path)?
     o.plain_clips(path)?
     let all = GSkin { joints: [i for i in 0..o.g.nodes.len()], inverse_bind: .None, extras: .None }
@@ -100,7 +104,47 @@ priv fn part_of(file: u64, of: i32) -> Vec<u8> needs { Fbx } {
     out
 }
 
-fn read_fbx(path: str, color_from_opacity: [str] = [], bind: bool = false) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// A Blender material can be shared by the body and several independent
+/// garments. Give one object's use of that material a name of its own.
+priv fn Opened.name_slot(mut o: Opened, path: str, mut f: FMore, original: u64, name: str, slot: FigureSlot) fails { BadFile } {
+    if name == "" || slot.node == "" || slot.material == "" {
+        fail BadFile { path: path.clone(), why: "a material source needs a new name, a node and a material" }
+    }
+    if f.materials.any(|m| m.name == name) { fail BadFile { path: path.clone(), why: "material $name already exists in the FBX" } }
+    let found: Option<(u64, u64)> = .None
+    for i in 0..o.g.nodes.len() {
+        if o.g.nodes[i].name != slot.node { continue }
+        let .Some(mesh) = o.g.nodes[i].mesh else { continue }
+        if found is .Some(_) { fail BadFile { path: path.clone(), why: "more than one mesh node named ${slot.node} for $name" } }
+        found = .Some((i, mesh))
+    }
+    let .Some((node, index)) = found else { fail BadFile { path: path.clone(), why: "no mesh node ${slot.node} for $name" } }
+    // Linked objects may share a mesh. Only the list of primitives needs
+    // its own copy. The geometry, weights and pictures remain shared.
+    let mesh = index
+    if o.g.nodes.any(|n| n.name != slot.node && n.mesh == .Some(index)) {
+        mesh = o.g.meshes.len()
+        let copy = o.g.meshes[index].clone()
+        o.g.meshes.append_move([move copy])
+        o.g.nodes[node].mesh = .Some(mesh)
+    }
+    let source: Option<u64> = .None
+    for p in mut o.g.meshes[mesh].primitives {
+        let .Some(i) = p.material else { continue }
+        if i >= original || f.materials[i].name != slot.material { continue }
+        if source is .Some(other) && i != other {
+            fail BadFile { path: path.clone(), why: "more than one material named ${slot.material} on ${slot.node}" }
+        }
+        source = .Some(i)
+        p.material = .Some(f.materials.len())
+    }
+    let .Some(i) = source else { fail BadFile { path: path.clone(), why: "no unassigned material ${slot.material} on ${slot.node} for $name" } }
+    let alias = f.materials[i].clone()
+    alias.name = name.clone()
+    f.materials.append_move([move alias])
+}
+
+fn read_fbx(path: str, materials: Map<str, FigureMaterial> = Map.new(), bind: bool = false) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let why: Vec<u8> = std.Vec.filled(256, 0u8)
     let file = Fbx.open(std.sys.Fs.read(path)?, mut why, if bind { 1 } else { 0 })
     if file == 0 { fail BadFile { path: path.clone(), why: std.text.from_utf8_lossy([b for b in why if b != 0]) } }
@@ -109,6 +153,11 @@ fn read_fbx(path: str, color_from_opacity: [str] = [], bind: bool = false) -> Op
     let g = parsed(path, text)?
     let .Some(more) = (try std.json.decode_bytes<FFile>(text)).ok() else { fail BadFile { path: path.clone(), why: "cannot read the FBX materials" } }
     let o = Opened { g: move g, files: [std.bytes.Bytes.from_vec(move part_of(file, 1))] }
+    let original = more.fbx.materials.len()
+    for (name, m) in materials.entries() {
+        if m.source is .Some(slot) { o.name_slot(path, mut more.fbx, original, name, slot)? }
+    }
+    let color_from_opacity = [name.clone() for (name, m) in materials.entries() if m.color_from_opacity]
     for name in color_from_opacity {
         if !more.fbx.materials.any(|m| m.name == name && m.opacity.picture is .Some(_)) {
             fail BadFile { path: path.clone(), why: "no opacity texture for $name in color_from_opacity" }
@@ -184,8 +233,7 @@ pub fn figure_skeleton(path: str) -> Skeleton needs { std.sys.Fs } fails { std.s
 @derive(std.Json) priv struct FigureLook { materials: Map<str, FigureMaterial> = Map.new(), solid_mesh: str = "" }
 
 priv fn with_materials(path: str, materials: Map<str, FigureMaterial>, bind: bool = false) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let rgba = [name.clone() for (name, m) in materials.entries() if m.color_from_opacity]
-    let o = read_fbx(path, rgba, bind)?
+    let o = read_fbx(path, materials, bind)?
     for (name, info) in materials.entries() {
         if !o.g.materials.any(|m| m.name == name) { fail BadFile { path: path.clone(), why: "no material $name in the FBX" } }
         if !["skin", "body", "head", "hair", "strands", "eyes", "lashes", "mouth", "cloth", "garment", "thing"].any(|x| x == info.layer) {

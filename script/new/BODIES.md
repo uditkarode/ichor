@@ -17,7 +17,16 @@ The second command copies the FBX, the profile and the pictures it uses into `as
 
 Run `ichor check clothes visitor.fbx` to list the skinned object names and the connected surfaces of each material. Each material's piece numbers start at zero. The bounds are in meters. The command reads the FBX without changing it or requiring a profile.
 
-Set the clothing material's `layer` to `"garment"` in `figure.json` and leave it out of `hide`. This reserves its geometry for the wardrobe. Static models still show all the original clothes. Use a separate material for skin. A shirt painted on skin has no independent surface to simulate.
+Set the clothing material's `layer` to `"garment"` in `figure.json` and leave it out of `hide`. This reserves its geometry for the wardrobe. Static models still show all the original clothes. A shirt painted on skin has no independent surface to simulate.
+
+When separate Blender objects share a material, name the garment's use of it in the figure profile. For example, a body and a coat can both use the same texture atlas.
+
+    "materials": {
+      "Atlas": { "layer": "skin" },
+      "Shell": { "source": { "node": "Coat", "material": "Atlas" }, "layer": "garment" }
+    }
+
+Use `"mesh": { "material": "Shell" }` in the garment. Only the faces of `Coat` using `Atlas` belong to `Shell`. The original material and the new name each take their own settings. Use a unique object name from `ichor check clothes` and a new name for each such assignment.
 
 For example, put this file in `assets/clothes/tee/tee.garment.json` and add `"tee"` to the figure's `wear` list. Use the material name and piece numbers reported for your model.
 
@@ -156,7 +165,7 @@ These fields are optional.
 
 - Set `start_in_bind` to `true` to show the FBX bind pose until the first movement or action. Normal animation continues from then on.
 - A fitted layer that stays on the character can also shape that contact surface. For example, use `"shirt": {"layer": "cloth", "contact": true}` in `materials` for a shirt beneath a removable jacket. The shirt keeps its fabric shading. Leave `contact` off removable garments.
-- `hide` lists nodes to leave out, such as the original outfit. In `materials`, each key is a material name. Its `layer` can be `skin`, `body`, `head`, `hair`, `strands`, `eyes`, `lashes`, `mouth`, `cloth`, `garment` or `thing`. Set `color_from_opacity` to true if the exporter connected its RGBA picture to opacity alone. You can also set `two_sided`, `alpha` (`OPAQUE`, `MASK` or `BLEND`), `cutoff` and `roughness`.
+- `hide` lists nodes to leave out, such as the original outfit. In `materials`, each key names an FBX material or a `source` on one object. Its `layer` can be `skin`, `body`, `head`, `hair`, `strands`, `eyes`, `lashes`, `mouth`, `cloth`, `garment` or `thing`. Set `color_from_opacity` to true if the exporter connected its RGBA picture to opacity alone. You can also set `two_sided`, `alpha` (`OPAQUE`, `MASK` or `BLEND`), `cutoff` and `roughness`.
 - `hems` lists garments whose opening spans both legs. Give the `garment` name and the `hip` and `knee` contact points on the positive X side in the fitting pose. The other side mirrors them. `front` gives the last three control values of a cubic curve for extra room down the front, starting at zero at the hips and ending at the knee. These distances are in meters at full stride. They scale with how far the leading knee advances from the fitting pose, as a fraction of the hip-to-knee length.
 - `offsets` displaces vertices of a `material` by a vector `by`. `patches` fills gaps left by hidden clothing using a named `material` on the contact surface. Its `inset` moves the patch inward, with extra depth `border` at the edges. Each of `u` and `v` gives three coefficients to multiply by x, y, z and a fourth to add to the sum.
 - Both use `planes` to select a region. For each plane, the dot product of the position and `normal` must be at most `limit`. An optional `fade` softens the boundary on the inside.

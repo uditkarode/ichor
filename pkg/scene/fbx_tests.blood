@@ -98,6 +98,40 @@ test "a static FBX uses the figure's materials and keeps the original meshes" { 
     assert read_model(WALL_FILE)?.g.nodes.any(|n| n.name == "Wall" && is_hidden(n))
 } }
 
+test "an FBX object can use a shared material for a removable garment" { provide { std.sys.MemFs, Fbx } {
+    write_panel("wall.tga", true, ["Model: 21, 'Model::Coat', 'Mesh' { Version: 232 }"], ["C: 'OO',21,0", "C: 'OO',10,21", "C: 'OO',12,21"])?
+    let profile = "{'materials':{'Wall':{'layer':'skin','roughness':0.25},'Shell':{'source':{'node':'Coat','material':'Wall'},'layer':'garment','roughness':0.75}}}"
+    std.sys.Fs.write("a/figure.json", std.bytes.of_str(profile.replace("'", "\"")))?
+    let o = read_model(WALL_FILE)?
+    assert o.g.materials.len() == 2
+    let bound: u64 = 0
+    for n in o.g.nodes {
+        let .Some(mesh) = n.mesh else { continue }
+        let .Some(id) = o.g.meshes[mesh].primitives[0].material else { continue }
+        let m = o.g.materials[id]
+        assert m.metal_rough is .Some(p) && p.base_texture is .Some(t) && t.index == 0
+        if n.name == "Coat" {
+            assert m.name == "Shell" && m.extras is .Some(e) && e.layer == "cloth"
+            assert m.metal_rough is .Some(p) && p.roughness == 0.75
+        } else {
+            assert n.name == "Wall" && m.name == "Wall" && m.extras is .Some(e) && e.layer == "skin"
+            assert m.metal_rough is .Some(p) && p.roughness == 0.25
+        }
+        bound += 1
+    }
+    assert bound == 2
+} }
+
+test "FBX material sources must identify an unassigned slot by object and material" { provide { std.sys.MemFs, Fbx } {
+    write_wall("wall.tga", true)?
+    let slot = "{'source':{'node':'Wall','material':'Wall'}}"
+    for entries in ["'Wall':$slot", "'A':$slot,'B':$slot", "'A':{'source':{'node':'Missing','material':'Wall'}}", "'A':{'source':{'node':'Wall','material':'Missing'}}"] {
+        let profile = "{'materials':{$entries}}"
+        std.sys.Fs.write("a/figure.json", std.bytes.of_str(profile.replace("'", "\"")))?
+        assert wall_error()?.0 == WALL_FILE
+    }
+} }
+
 test "an FBX with every mesh hidden stays hidden" { provide { std.sys.MemFs, Fbx } {
     write_wall("wall.tga", true)?
     let wall = std.sys.Fs.read_text(WALL_FILE)?
