@@ -62,6 +62,8 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
     pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true
     /// Hidden instances leave the structure altogether. Changing visibility needs a full build.
     pub inactive_hidden: bool = false
+    /// Opened without ray queries. The scene and its pipelines use indexed drawing.
+    pub raster: bool = false
 }
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
@@ -123,10 +125,27 @@ pub struct Info {
     pub mips: u32 = 1
     /// More than one makes a volume.
     pub depth: u32 = 1
-    /// Written by shaders. Otherwise filled once by the CPU.
+    /// Written by compute shaders. Attachments are written by graphics pipelines.
     pub storage: bool = false
     /// The first use of each texel is a write. Skip any initial clear.
     pub scratch: bool = false
+    pub attachment: Attachment = .None
+}
+
+@derive(Copy, Eq) pub enum Attachment { None, Color, Depth }
+
+/// Index offsets are in elements of the corresponding width. For instanced
+/// draws the GPU writes the indirect command and a list of visible instance
+/// offsets in args. Both command and list are offsets in words.
+@derive(Copy) pub struct Draw {
+    pub first: u32, pub count: u32, pub short: bool
+    pub instance: u32
+    pub args: Buffer = Buffer {}, pub command: u32 = 0, pub list: u32 = 0
+    pub blend: bool = false
+}
+
+@derive(Copy) pub struct Raster {
+    pub shadow: u64 = 0, pub solid: u64 = 0, pub blend: u64 = 0
 }
 
 /// Triangles that share a material, out of the scene's position and index buffers.
@@ -312,6 +331,9 @@ pub service Gpu {
 
     fn compile(dev: Device, source: str) -> Shaders fails { GpuError }
     /// One pipeline for each entry.
+    fn new_raster(dev: Device, shaders: Shaders) -> Raster fails { GpuError }
+    /// An empty color target selects the shadow pass.
+    fn draw_triangles(pass: Pass, dev: Device, pipelines: Raster, frame: Buffer, frame_at: u64, indices: Buffer, draws: [Draw], color: Texture, depth: Texture, ids: Texture)
     fn new_pipelines(dev: Device, shaders: Shaders, entries: [str]) -> Vec<Pipeline> fails { GpuError }
     /// Pipelines whose rays meet triangles that are not opaque. `tests` are the shaders that decide whether a ray stops at
     /// one, for backends where the hardware calls them. They read the frame blocks, of which `frames` has one every

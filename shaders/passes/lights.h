@@ -30,6 +30,7 @@ KERNEL_LINE(build_lights) {
     F.lights[at] = l;
 }
 
+#ifndef RASTER
 // Triangles that say enough about the shape of a lamp.
 #define SHAPE_TAKES 48u
 
@@ -266,3 +267,5 @@ KERNEL_LINE(weigh_lamps) {
     F.lamp_cells[at].found = revision;
     F.lamp_cells[at].place = lamp_place(c);
 }
+
+#endif

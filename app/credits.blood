@@ -25,7 +25,7 @@ fn Work.line(x: Work) -> str {
 /// `used` are the numbers of the works that are inside, `said` what says it itself, `own` is what the game says about its own files, and
 /// `texts` are licenses with a heading each.
 fn credits_of(title: str, all: Sources, used: [u64], said: [Credited], own: str, texts: [(str, str)]) -> str {
-    let out = "$title\n\nMade with Ichor, a path traced game engine.\n"
+    let out = "$title\n\nMade with the Ichor game engine.\n"
     if own.trim() != "" { add_part(mut out, "This game", [own.trim().clone()]) }
     let inside = [k for k in used]
     let others: Vec<str> = []

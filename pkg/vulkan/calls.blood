@@ -8,6 +8,7 @@ namespace ichor.vulkan
     begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, new_queries: u64, delete_queries: u64, query_results: u64
     reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, push_set: u64, dispatch: u64, dispatch_indirect: u64
     barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
+    graphics: u64, begin_rendering: u64, end_rendering: u64, viewport: u64, scissor: u64, bind_index: u64, draw_indexed: u64, draw_indirect: u64
     accel_sizes: u64, new_accel: u64, delete_accel: u64, accel_address: u64, build_accels: u64, measure_accels: u64, copy_accel: u64
     checkpoint: u64, checkpoints: u64, close: u64, delete_semaphore: u64
     micromap_sizes: u64, new_micromap: u64, delete_micromap: u64, build_micromaps: u64
@@ -70,13 +71,21 @@ priv fn load_calls(get: u64, dev: u64, has: Abilities) -> Calls needs { Call } f
         copy_to_image: proc(get, dev, c"vkCmdCopyBufferToImage")?
         copy_to_buffer: proc(get, dev, c"vkCmdCopyImageToBuffer")?
         blit: proc(get, dev, c"vkCmdBlitImage")?
-        accel_sizes: proc(get, dev, c"vkGetAccelerationStructureBuildSizesKHR")?
-        new_accel: proc(get, dev, c"vkCreateAccelerationStructureKHR")?
-        delete_accel: proc(get, dev, c"vkDestroyAccelerationStructureKHR")?
-        accel_address: proc(get, dev, c"vkGetAccelerationStructureDeviceAddressKHR")?
-        build_accels: proc(get, dev, c"vkCmdBuildAccelerationStructuresKHR")?
-        measure_accels: proc(get, dev, c"vkCmdWriteAccelerationStructuresPropertiesKHR")?
-        copy_accel: proc(get, dev, c"vkCmdCopyAccelerationStructureKHR")?
+        graphics: proc_if(has.raster, get, dev, c"vkCreateGraphicsPipelines")?
+        begin_rendering: proc_if(has.raster, get, dev, c"vkCmdBeginRendering")?
+        end_rendering: proc_if(has.raster, get, dev, c"vkCmdEndRendering")?
+        viewport: proc_if(has.raster, get, dev, c"vkCmdSetViewport")?
+        scissor: proc_if(has.raster, get, dev, c"vkCmdSetScissor")?
+        bind_index: proc_if(has.raster, get, dev, c"vkCmdBindIndexBuffer")?
+        draw_indexed: proc_if(has.raster, get, dev, c"vkCmdDrawIndexed")?
+        draw_indirect: proc_if(has.raster, get, dev, c"vkCmdDrawIndexedIndirect")?
+        accel_sizes: proc_if(!has.raster, get, dev, c"vkGetAccelerationStructureBuildSizesKHR")?
+        new_accel: proc_if(!has.raster, get, dev, c"vkCreateAccelerationStructureKHR")?
+        delete_accel: proc_if(!has.raster, get, dev, c"vkDestroyAccelerationStructureKHR")?
+        accel_address: proc_if(!has.raster, get, dev, c"vkGetAccelerationStructureDeviceAddressKHR")?
+        build_accels: proc_if(!has.raster, get, dev, c"vkCmdBuildAccelerationStructuresKHR")?
+        measure_accels: proc_if(!has.raster, get, dev, c"vkCmdWriteAccelerationStructuresPropertiesKHR")?
+        copy_accel: proc_if(!has.raster, get, dev, c"vkCmdCopyAccelerationStructureKHR")?
         close: proc(get, dev, c"vkDestroyDevice")?
         delete_semaphore: proc(get, dev, c"vkDestroySemaphore")?
         checkpoint: proc_if(has.checkpoints, get, dev, c"vkCmdSetCheckpointNV")?

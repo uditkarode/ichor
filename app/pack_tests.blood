@@ -245,7 +245,8 @@ test "an engine for another system that is older than the sources is told" {
 test "the shaders of a package are found without a graphics card" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let sources = shader_sources()?
-        assert sources.len() == 3
+        assert sources.len() == 4
+        assert sources.any(|s| s.contains("raster_vertex") && s.contains("raster_fragment"))
         for x in sources { assert x.contains("struct") && !x.contains("#include \"") }
     }
 }

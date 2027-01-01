@@ -4,7 +4,7 @@ namespace ichor.render
 pub struct Settings {
     pub width: u32 = 1920
     pub height: u32 = 1080
-    /// Output pixels for each traced pixel, along one side. From 1 to 3.
+    /// Output pixels for each rendered pixel, along one side. From 1 to 3.
     pub upscale: f32 = 2.0
     /// Textures lose the mips above this many pixels.
     pub texture_limit: u32 = 2048
@@ -1408,6 +1408,7 @@ priv const AT_ONCE: u64 = 24
 /// Keep the library with the pipelines made from it. Counting rays
 /// and reloading shaders both switch the whole set together.
 priv struct Kernels {
+    raster: ichor.gpu.Raster = ichor.gpu.Raster {}
     library: ichor.gpu.Shaders = ichor.gpu.Shaders { raw: 0 }
     made: Map<str, ichor.gpu.Pipeline> = Map.new()
     cameras: Map<u32, Vec<ichor.gpu.Pipeline>> = Map.new()
@@ -1458,6 +1459,7 @@ priv fn select_camera(mut k: Kernels, dev: ichor.gpu.Device, blocks: ichor.gpu.B
 /// Reference photos, diagnostics and recording need no pipelines
 /// during ordinary play. Build each only on first use.
 fn Renderer.need_kernels(mut r: Renderer, names: [str]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.dev.raster { fail ichor.gpu.GpuError { what: "this operation requires light=steady or light=paths" } }
     let missing: Vec<str> = [k.clone() for k in names if r.kernels.made.get_view(k) is .None]
     if missing.len() == 0 { return }
     let made = ichor.gpu.Gpu.new_pipelines(r.dev, r.kernels.library, missing)?
@@ -1465,6 +1467,7 @@ fn Renderer.need_kernels(mut r: Renderer, names: [str]) needs { ichor.gpu.Gpu } 
 }
 
 priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, omit: u32, shaders: str, declaration: str, blocks: ichor.gpu.Buffer, told: f32 -> ()) -> Kernels needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    if dev.raster { return raster_kernels(dev, shaders, declaration, told)? }
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
@@ -1524,6 +1527,11 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
 pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str, told: f32 -> ()) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let info = ichor.gpu.Gpu.info(dev)
     settings.upscaler = info.upscaler
+    if dev.raster {
+        settings.own_denoiser = true
+        settings.learned = false
+        settings.paints = false
+    }
     let paints = settings.paints && info.uses.contains("dlss5")
     // It takes seconds to start, while the rest is made.
     let painter = if paints { ichor.gpu.Gpu.new_painter(dev, paint_size(settings).0, paint_size(settings).1)? } else { ichor.gpu.Painter {} }
@@ -1546,7 +1554,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
             ichor.gpu.Cleaner {}
         }
     }
-    let store = new_store(dev, settings, shaders, width, height)?
+    let store = if dev.raster { raster_store(dev, settings, width, height)? } else { new_store(dev, settings, shaders, width, height)? }
     write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y, roll: view_.roll }
     let b = Block.new(true)
@@ -1834,7 +1842,7 @@ priv fn Renderer.dispatch(r: Renderer, w: Work, pass: ichor.gpu.Pass, tasks: [Ta
 }
 
 /// Runs one shader as a timed step.
-priv fn Renderer.step(mut r: Renderer, w: Work, name: str, width: u32, height: u32) needs { ichor.gpu.Gpu } {
+fn Renderer.step(mut r: Renderer, w: Work, name: str, width: u32, height: u32) needs { ichor.gpu.Gpu } {
     let none: [u32; 4] = [0; 4]
     r.step_with(w, name, none, width, height)
 }
@@ -1867,6 +1875,14 @@ priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu }
 }
 
 priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.dev.raster {
+        let w = r.start(0.0, false)?
+        r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
+        if r.world.light_count > 0 { r.step(w, "build_lights", r.world.light_count, 1) }
+        let _ = r.finish(w)?
+        r.world.weigh_lights(r.dev)?
+        return
+    }
     r.store.make_material_room(r.dev, r.settings, r.world)?
     // The maps stay with their vessels. Only vessels due in the same
     // frame need separate sums, and gather_caustics empties those.
@@ -2430,7 +2446,7 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
 
 /// Puts copies of models where they are now.
 priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
-    let flocks = r.world.settle_copies(w.block / BLOCK_BYTES)
+    let flocks = r.world.settle_copies(w.block / BLOCK_BYTES, r.dev.raster)
     let .Some(kernel) = r.kernels.made.get_view("place_copies") else { return }
     if flocks.len() == 0 { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "place_copies", r.steps.len())
@@ -2463,7 +2479,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs 
     r.steps.push("bend")
     r.world.give_bodies(w.cmd, r.dev, b.solids)
     r.drape(w, seconds)
-    if b.meshes.len() == 0 { return }
+    if r.dev.raster || b.meshes.len() == 0 { return }
     ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.store.panes, r.steps.len())
     r.steps.push("bend_meshes")
 }
@@ -2541,14 +2557,14 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
     r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
-    if r.stirred > 0 { r.store.need_lit_motion(r.dev)? }
+    if r.stirred > 0 && !r.dev.raster { r.store.need_lit_motion(r.dev)? }
     if r.averaging { r.need_kernels(["add_input"])? }
-    r.make_due(r.averaging, true)?
+    if !r.dev.raster { r.make_due(r.averaging, true)? }
     let fresh = r.clouds_are_old()
     // Every other map is first read after all its parts have been
     // drawn. The third is needed only during a fade between two maps.
     let out = r.clouds.out
-    if !fresh && r.look.clouds > 0.0 && r.store.clouds[out].raw == 0 {
+    if !r.dev.raster && !fresh && r.look.clouds > 0.0 && r.store.clouds[out].raw == 0 {
         r.store.clouds[out] = target(r.dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?
     }
     r.look_before = r.look
@@ -2569,6 +2585,10 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.place_copies(w)
     r.fit(w, bending, cloth_seconds)?
     if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, cloth_seconds) } else { r.drape(w, cloth_seconds) }
+    if r.dev.raster {
+        r.draw_raster(w, aspect)?
+        return w
+    }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
         // Copies can change visibility on the card even when the count stays the same.
@@ -2791,6 +2811,12 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) -> Option<str> needs { ich
     let scale = std.f32.clamp(upscale, 1.0, COARSEST)
     let size = traced_size(r.settings.width, r.settings.height, scale)
     if size == (r.input_width, r.input_height) { return .None }
+    if r.dev.raster {
+        r.land(0)?
+        r.resize_raster(size.0, size.1)?
+        r.settings.upscale = scale
+        return .None
+    }
     // On an RTX 5070 in 4K, the graphics driver hung in the program that runs DLSS 5 when the trace was finer than usual.
     if scale < r.usual && r.painter.raw != 0 { return .Some("a finer trace than usual does not work beside DLSS 5") }
     if scale < r.usual && !has_room(ichor.gpu.Gpu.memory(r.dev), (r.input_width, r.input_height), size) { return .Some("a trace of ${size.0}x${size.1} takes more graphics memory than there is") }
@@ -3072,6 +3098,7 @@ pub fn Renderer.forget(mut r: Renderer) {
 
 /// Adds one sample for each pixel to the reference image. Returns the milliseconds it took.
 pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.dev.raster { fail ichor.gpu.GpuError { what: "this operation requires light=steady or light=paths" } }
     if r.kernels.made.get_view("reference") is .None {
         let pipeline = ichor.gpu.Gpu.new_ray_pipelines(r.dev, r.kernels.library, ["reference"], HOLE_TESTS, r.blocks, BLOCK_BYTES)?[0]
         r.kernels.made.insert("reference", pipeline)
@@ -3094,6 +3121,7 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
 /// A frame has 16 numbers first: the jitter, the exposure, the near plane, and the camera's axes. Then come the words of the traced
 /// pixels, and those of the exact picture.
 pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: Option<u32>, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.dev.raster { fail ichor.gpu.GpuError { what: "this operation requires light=steady or light=paths" } }
     if samples is .Some(n) {
         r.need_kernels(["note_input", if n > 0 { "note_exact" } else { "note_own" }])?
     }
@@ -3169,6 +3197,7 @@ pub fn Renderer.take_photo(mut r: Renderer, samples: u64) needs { ichor.gpu.Gpu 
 }
 
 priv fn Renderer.prepare_photo(mut r: Renderer, keep: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.dev.raster { fail ichor.gpu.GpuError { what: "this operation requires light=steady or light=paths" } }
     if r.photo { r.end_photo() }
     r.forget()
     r.photo = true
@@ -3277,13 +3306,14 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
     r.land(0)?
     write_first_state(r.store)
     r.sky_light = .None
-    let w = r.start(0.0, false)?
-    r.step(w, "clear_words", CACHE_CELLS, 1)
-    if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
-    let _ = r.finish(w)?
-    // A new renderer submits two setup commands in begin_world. Start at the
-    // same jitter and ray seeds as its first picture.
-    r.frame = 2
+    if !r.dev.raster {
+        let w = r.start(0.0, false)?
+        r.step(w, "clear_words", CACHE_CELLS, 1)
+        if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
+        let _ = r.finish(w)?
+    }
+    // Match the number of setup commands in begin_world.
+    r.frame = if r.dev.raster { 1 } else { 2 }
     r.made_for = .None
     r.painted = .None
     r.pictured = .None
@@ -3296,14 +3326,16 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
 pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    shader_source(r.shaders, "$language/all.$language", b.declaration())?
+    shader_source(r.shaders, if r.dev.raster { RASTER_SOURCE } else { "$language/all.$language" }, b.declaration())?
 }
 
 /// The sources of all shaders that a card can ask for, for one that compiles them ahead of time.
 pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    [shader_source(r.shaders, "$language/all.$language", b.declaration())?, shader_source(r.shaders, "$language/matrices.$language", b.declaration())?, bake_source(r.shaders, language)?]
+    let sources = [shader_source(r.shaders, "$language/all.$language", b.declaration())?, shader_source(r.shaders, "$language/matrices.$language", b.declaration())?, bake_source(r.shaders, language)?]
+    if language == "slang" { sources.push(shader_source(r.shaders, RASTER_SOURCE, b.declaration())?) }
+    sources
 }
 
 /// Shows cloth in another material, such as another fabric of `Scene.fabrics_ready`.
@@ -3322,6 +3354,7 @@ pub fn Renderer.change_picture(mut r: Renderer, number: u32, to: ichor.scene.Tex
 pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     r.world.change_materials(r.dev, changes)?
+    if r.dev.raster { return }
     // A first fabric needs zero cloth words for the previous surfaces.
     // Keep the history if the last fabric was just removed.
     let first_cloth = !r.settings.steady && r.store.path_left.size <= PATH_LEFT_BYTES && r.world.thin_cloth() != 0
@@ -3367,6 +3400,7 @@ pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fail
 
 /// The factor from light to picture that the last frame used, and the light it took for white.
 pub fn Renderer.exposure(r: Renderer) -> (f32, math.Vec3) needs { ichor.gpu.Gpu } {
+    if r.dev.raster { return (std.f32.exp2(r.look.exposure), math.Vec3.ONE) }
     let words: [u32; 8] = [0; 8]
     ichor.gpu.Gpu.read(r.store.state, 0, mut words)
     (f32.from_bits(words[3]), math.Vec3.new(f32.from_bits(words[4]), f32.from_bits(words[5]), f32.from_bits(words[6])))

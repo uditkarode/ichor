@@ -6,7 +6,7 @@ namespace ichor
 const PACKED: [str; 2] = ["data", "../Resources"]
 
 /// What someone can say behind the name of a packed game, for tests.
-const PACKED_OPTIONS: [str; 10] = ["place", "size", "upscale", "budget", "sound", "volume", "focus", "without", "run", "detail"]
+const PACKED_OPTIONS: [str; 11] = ["light", "place", "size", "upscale", "budget", "sound", "volume", "focus", "without", "run", "detail"]
 
 /// The folder of the game that comes with this program, or none for the engine itself.
 fn packed_game() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
@@ -167,7 +167,7 @@ fn start_packed(folder: str, args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.
 }
 
 priv const DAMAGED: str = "Some files of the game are missing or damaged. Please unzip the game again."
-priv const NEEDS_CARD: str = if std.os.target() is .MacOs { "This game needs a Mac with an Apple chip (M1 or newer) and macOS 15 or newer." } else { "This game needs a graphics card with ray tracing, such as an NVIDIA RTX card with 8 GB of memory. The driver of the card must be up to date." }
+priv const NEEDS_CARD: str = if std.os.target() is .MacOs { "This game needs a Mac with an Apple chip (M1 or newer) and macOS 15 or newer." } else { "This game needs an up-to-date Vulkan driver. For cards without ray tracing, start with light=raster." }
 
 /// Writes a line into the log, with the time since the start.
 priv fn note(began: u64, what: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${(std.perf.now_ns() - began) / 1000000} ms: $what") }
@@ -178,15 +178,18 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     let given = [a.clone() for a in args if PACKED_OPTIONS.any(|o| a.starts_with("$o="))]
     let without: Set<str> = Set.new()
     for x in (option(given, "without") ?? "").split(",") { without.insert(x.clone()) }
+    let light = one_of("light", option(given, "light") ?? "steady", ["steady", "paths", "raster"])?
+    if light == "raster" { without.insert("ray_tracing") }
     let dev = try { ichor.gpu.Gpu.open(without, own)? } catch {
         ichor.gpu.GpuError { what, found, .. } => fail ichor.gpu.GpuError { what, found: if found == "" { "no graphics card that answers" } else { found } }
     }
     defer ichor.gpu.Gpu.close(dev)
     let info = ichor.gpu.Gpu.info(dev)
     note(began, "${pack.title} on ${info.name}, with ${std.text.join(info.uses, " ")}")
-    if !info.ray_tracing { fail ichor.gpu.GpuError { what: "This graphics card has no ray tracing", found: info.name.clone() } }
+    if !dev.raster && !info.ray_tracing { fail ichor.gpu.GpuError { what: "This graphics card has no ray tracing", found: info.name.clone() } }
 
-    let file = std.path.join(own, QUALITY)
+    // Keep timings from the two renderers separate.
+    let file = std.path.join(own, if dev.raster { "picture-raster.json" } else { QUALITY })
     let known = (try std.json.decode<Quality>(std.sys.Fs.read_text(file) ?? "")).ok()
     if known is .Some(q) { if q.card != info.name { known = .None } }
     let engine = std.path.resolve(".")?
@@ -197,9 +200,9 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     let loading = Loading.new(dev, window, pack.title, width, height)?
     let _ = loading.show(dev, 0.02)
     note(began, "the window is open")
-    let upscale = if option(given, "upscale") is .Some(x) { number("upscale", x)? } else { opening_scale(folders, 2.0) }
-    let low = match option(given, "detail") { .Some(x) => x == "low", .None => wants_low(folders, dev) }
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: if low { LOW_TEXTURES } else { 16384 }, steady: true, low, paints: opening_photo_look(folders) }
+    let upscale = if option(given, "upscale") is .Some(x) { number("upscale", x)? } else if dev.raster { 1.0 } else { opening_scale(folders, 2.0) }
+    let low = match option(given, "detail") { .Some(x) => x == "low", .None => dev.raster || wants_low(folders, dev) }
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: if low { LOW_TEXTURES } else { 16384 }, steady: light == "steady", low, paints: opening_photo_look(folders) }
     if low { note(began, "with little detail") }
     let s = try { open_play(dev, open_game(folders, option(given, "place"))?, move settings, ichor.gpu.Screen.screen_size(), |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })? } catch {
         ichor.gpu.GpuError { what, lost, found } => {
@@ -224,7 +227,7 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
         let third = s.time_at(3.0)?
         let q = quality_for(info.name, half, third)
         std.sys.Fs.write(file, std.bytes.of_str(std.json.encode(q)))?
-        note(began, "a frame takes ${half} ms, or ${third} ms with a coarse trace. So the game has ${q.width}x${q.height} pixels and ${q.frames} pictures a second")
+        note(began, "a frame takes ${half} ms, or ${third} ms at lower resolution. So the game has ${q.width}x${q.height} pixels and ${q.frames} pictures a second")
         // The window and all that is drawn keep the size that they begin with. More pixels can wait for the next start.
         if q.height < MEASURED.1 {
             ichor.gpu.Screen.close_window(window)

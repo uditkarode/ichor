@@ -27,7 +27,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             o.steps.labels = s.labels
             store(s.order(i), o)
         }
-        ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers, inactive_hidden: true }
+        ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers, inactive_hidden: true, raster: s.has.raster }
     }
 
     /// The driver goes on improving shaders on threads of its own, which end with the device.
@@ -52,7 +52,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn info(dev: ichor.gpu.Device) -> ichor.gpu.Info {
         let s: State = load(dev.raw)
-        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: true, upscaler: if s.has.dlss { .Dlss } else { .None }, uses: s.has.names(), shares_memory: s.integrated != 0 }
+        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: !s.has.raster, upscaler: if s.has.dlss { .Dlss } else { .None }, uses: s.has.names(), shares_memory: s.integrated != 0 }
     }
 
     fn memory(dev: ichor.gpu.Device) -> ichor.gpu.MemoryUse {
@@ -148,16 +148,22 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if room.spares == 0 && room.next_texture >= MAX_TEXTURES { fail ichor.gpu.GpuError { what: "more than $MAX_TEXTURES textures" } }
         let d = s.desk()
         let what = "a texture of ${desc.width}x${desc.height}"
-        let format = image_format(desc.format, desc.storage)
+        let depth = desc.attachment == .Depth
+        let format = if depth { DEPTH_FORMAT } else { image_format(desc.format, desc.storage) }
+        let usage = match desc.attachment {
+            .None => if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ }
+            .Depth => IMAGE_READ | 0x20
+            .Color => IMAGE_READ | 0x10
+        }
         let out = d.result()
-        let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, depth: desc.depth, dimensions: if desc.depth > 1 { 2 } else { 1 }, usage: if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ } })
+        let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, depth: desc.depth, dimensions: if desc.depth > 1 { 2 } else { 1 }, usage })
         check(Call.c4(s.calls.new_image, s.device, info, 0, out), what)?
         let image: u64 = load(out)
         let .Some((memory, offset)) = s.image_memory(mut d, image) else {
             let _ = Call.c3(s.calls.delete_image, s.device, image, 0)
             fail failed(what, -2)
         }
-        let range = Range { mips: desc.mips }
+        let range = Range { aspect: if depth { 2 } else { 1 }, mips: desc.mips }
         let result = Call.c4(s.calls.bind_image, s.device, image, memory.handle, offset)
         if result == 0 { result = Call.c4(s.calls.new_view, s.device, d.put(ViewInfo { image, format, range, dimensions: if desc.depth > 1 { 2 } else { 1 } }), 0, out) }
         if result < 0 {
@@ -219,6 +225,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     }
 
     fn compile(dev: ichor.gpu.Device, source: str) -> ichor.gpu.Shaders fails { ichor.gpu.GpuError } { ichor.gpu.Shaders { raw: load<State>(dev.raw).compile(source)? } }
+
+    fn new_raster(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders) -> ichor.gpu.Raster fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_raster(shaders)? }
+    fn draw_triangles(pass: ichor.gpu.Pass, dev: ichor.gpu.Device, pipelines: ichor.gpu.Raster, frame: ichor.gpu.Buffer, frame_at: u64, indices: ichor.gpu.Buffer, draws: [ichor.gpu.Draw], color: ichor.gpu.Texture, depth: ichor.gpu.Texture, ids: ichor.gpu.Texture) { load<State>(dev.raw).triangles(pass.raw, pipelines, frame, frame_at, indices, draws, color, depth, ids) }
 
     fn new_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { load<State>(dev.raw).pipelines_of(shaders, entries)? }
 

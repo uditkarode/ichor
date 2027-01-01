@@ -1,6 +1,6 @@
 # How Ichor works and how to use it
 
-Ichor is a game engine that uses path tracing for all of its light, in real time. It is written in [Blood](https://github.com/anomalyco/blood). It runs on Macs with Metal, and on NVIDIA cards with Vulkan on Linux and Windows.
+Ichor is a game engine written in [Blood](https://github.com/anomalyco/blood). It runs on Macs with Metal, and on Linux and Windows with Vulkan. Games default to `light=steady` and standalone scenes to `light=paths`. Both use ray tracing. Vulkan also supports `light=raster`.
 
 Time to draw one frame of the café in real time:
 
@@ -18,7 +18,7 @@ You need:
 
 - Blood 0.0.28
 - [uv](https://docs.astral.sh/uv/)
-- a Mac with Apple silicon, or Linux with an NVIDIA RTX card and [`slangc`](https://github.com/shader-slang/slang)
+- a Mac with Apple silicon, or Linux with [`slangc`](https://github.com/shader-slang/slang) and a Vulkan GPU. The default modes need ray queries, as on an NVIDIA RTX card. See [rasterization](#rasterization) for GPUs without ray queries.
 
 ```sh
 tools/fetch_bistro.sh       # downloads the street, 2.3 GB
@@ -35,6 +35,26 @@ build/ichor open
 If you have the people from before their files said who they are and what they wear, run `uv run tools/people.py` again.
 
 The numbers in `shaders/core/threads.h` belong to the pictures that `tools/fabrics.py` makes. When a pull changes either of them, run it again. Cloth whose pictures are missing is refused with the command that makes them.
+
+### Rasterization
+
+Choose `light=raster` when starting `open`, `play`, `serve` or a packed Vulkan game. For example, after building the engine and fetching the game assets, run one of these commands.
+
+```sh
+build/ichor play game=games/cafe_night light=raster
+build/ichor open light=raster size=1280x720
+build/ichor play game=games/cafe_night light=raster detail=high upscale=1.5
+```
+
+Rasterization uses Vulkan 1.3 dynamic rendering, push descriptors, bindless sampled and storage images, buffer device addresses, scalar layout, half precision, BC textures, anisotropic sampling and independent blending. It opens the device without ray queries or acceleration structures. The Metal backend uses the original renderers.
+
+The default is native resolution, a 1024-pixel texture limit and a 1024 × 1024 shadow map. `detail=high` doubles the shadow map dimensions and restores the usual texture limit. Override the texture limit with `textures=`. Set `upscale=2` to render at half the width and height and keep the interface at full resolution. The usual frame budget can change the render resolution during play.
+
+`pkg/render/raster.blood` reuses scene data, animation and cloth simulation. `pkg/vulkan/raster.blood` draws indexed triangles into depth, color and picking attachments. The GPU selects visible copies and writes indirect draw commands for both the camera and the shadow map. `shaders/slang/raster.slang` shades surfaces with sunlight or moonlight, up to twelve nearby lamps, ambient light and fog. Translucent surfaces blend over opaque geometry. Picking uses the opaque depth and instance number.
+
+Lighting is approximate. Only the sun or moon casts shadows. Glass, water and polished surfaces use the sky for reflections. Bounced light, traced refraction, ray-traced photos and debug views, denoising and DLSS are unavailable in this mode. Use `shot` to save the displayed picture.
+
+Run `python3 tools/check_raster.py` on a Vulkan GPU to check rendering, depth picking, mixed index widths and resolution changes with a generated scene. It uses the installed Vulkan driver and needs no game assets or display.
 
 ### Controls
 

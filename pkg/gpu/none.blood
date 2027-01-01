@@ -5,9 +5,9 @@ namespace ichor.gpu
 priv const DONE: Cmd = Cmd { raw: 1 }
 
 pub layer NoCard: Gpu {
-    fn open(without: Set<str>, keeps: str) -> Device fails { GpuError } { Device { raw: 1, queue: 0, residency: 0, fence: 0, timers: 0 } }
+    fn open(without: Set<str>, keeps: str) -> Device fails { GpuError } { Device { raster: without.contains("ray_tracing"), raw: 1, queue: 0, residency: 0, fence: 0, timers: 0 } }
     fn close(dev: Device) {}
-    fn info(dev: Device) -> Info { Info { name: "none", ray_tracing: true, upscaler: .None, uses: [], shares_memory: false } }
+    fn info(dev: Device) -> Info { Info { name: "none", ray_tracing: !dev.raster, upscaler: .None, uses: [], shares_memory: false } }
     fn memory(dev: Device) -> MemoryUse { MemoryUse {} }
     fn language() -> str { "slang" }
 
@@ -23,6 +23,8 @@ pub layer NoCard: Gpu {
     fn free_texture(dev: Device, t: Texture) {}
 
     fn compile(dev: Device, source: str) -> Shaders fails { GpuError } { Shaders { raw: 1 } }
+    fn new_raster(dev: Device, shaders: Shaders) -> Raster fails { GpuError } { Raster { shadow: 1, solid: 2, blend: 3 } }
+    fn draw_triangles(pass: Pass, dev: Device, pipelines: Raster, frame: Buffer, frame_at: u64, indices: Buffer, draws: [Draw], color: Texture, depth: Texture, ids: Texture) {}
     fn new_pipelines(dev: Device, shaders: Shaders, entries: [str]) -> Vec<Pipeline> fails { GpuError } { [Pipeline { raw: 1 } for _ in entries] }
     fn new_ray_pipelines(dev: Device, shaders: Shaders, entries: [str], tests: [str], frames: Buffer, frame_bytes: u64) -> Vec<Pipeline> fails { GpuError } { [Pipeline { raw: 1 } for _ in entries] }
 

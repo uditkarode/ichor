@@ -47,6 +47,12 @@ KERNEL_LINE(place_copies) {
         shown = shown && away >= near && (far_ <= 0.0f || away < far_);
     }
 
+#ifdef RASTER
+    if (!shown) return;
+    // Bound the rotated model, including shear from wind.
+    float radius = asfloat(head[10]) * length(float3(length(t.x), length(t.y), length(t.z)));
+    if (!visible_copy(F, head, t.at, radius, px.x, constants.width)) return;
+#endif
     uint first = head[0] + px.x * head[1];
     for (uint k = 0u; k < head[1]; k++) {
         Instance was = F.instances[first + k], now = F.instances[head[2] + k];
@@ -54,6 +60,7 @@ KERNEL_LINE(place_copies) {
         now.y = packed_float3(turned(t, float3(now.y)));
         now.z = packed_float3(turned(t, float3(now.z)));
         now.at = packed_float3(turned(t, float3(now.at)) + t.at);
+#ifndef RASTER
         if (px.x >= head[5] || distance(float3(was.at), float3(now.at)) > COPY_PUT) was = now;
         Placement before;
         before.x = was.x;
@@ -61,9 +68,11 @@ KERNEL_LINE(place_copies) {
         before.z = was.z;
         before.at = was.at;
         F.placements_before[first + k - F.first_mover] = before;
-        F.instances[first + k] = now;
         F.first_facet[first + k] = F.first_facet[head[2] + k];
+#endif
+        F.instances[first + k] = now;
     }
+#ifndef RASTER
     for (uint s = 0u; s < head[3]; s++) {
         uint to = head[4] + px.x * head[3] + s;
         DEVICE_PTR(uint) structure = head + 12u + s * 4u;
@@ -80,4 +89,5 @@ KERNEL_LINE(place_copies) {
         p.structure = structure[2];
         F.placements[to] = p;
     }
+#endif
 }

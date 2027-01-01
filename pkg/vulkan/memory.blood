@@ -59,6 +59,8 @@ fn State.allocate(s: State, mut d: Desk, size: u64, bits: u32, wanted: [u32], ne
 fn State.buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32], usage: u32) -> Held needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let size = std.num.max(bytes, 16)
     let out = d.result()
+    // Raster buffers can hold indices, never acceleration structure build input.
+    let usage = if s.has.raster { (usage & 0xfff7_ffff) | 0x40 } else { usage }
     check(Call.c4(s.calls.new_buffer, s.device, d.put(BufferInfo { size, usage }), 0, out), "a buffer of $size bytes")?
     let buffer: u64 = load(out)
     let requirements = d.room(24, 8)

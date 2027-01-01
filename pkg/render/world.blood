@@ -9,6 +9,8 @@ pub struct World {
     pub indices: ichor.gpu.Buffer
     /// The first part of indices holds two mesh-local indices per word.
     pub short_words: u32
+    /// One per instance and per mesh of each copyable model in raster mode.
+    draws: Vec<ichor.gpu.Draw> = []
     pub instances: ichor.gpu.Buffer
     pub materials: ichor.gpu.Buffer
     /// What is in that buffer, in the order of `Names.materials`.
@@ -1273,7 +1275,7 @@ priv const PICTURES_SHARE: f32 = 0.6
 fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, had: Kept, told: f32 -> ()) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let kept = Kept { bake: Bake.after(had.bake, bake_source(shaders, ichor.gpu.Gpu.language())?) }
     let lacks = s.bare_cloth()
-    let threads = s.add_threads()?
+    let threads = if dev.raster { ichor.scene.NO_TEXTURE } else { s.add_threads()? }
     let used = shown_materials(s)
     let needed = shown_pictures(s, used, threads)
     let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
@@ -1311,10 +1313,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     }
     packing.finish(dev)?
     told(PICTURES_SHARE)
-    let ways = pane_ways(s)
+    let ways: Vec<PaneWay> = if dev.raster { [] } else { pane_ways(s) }
     // edge_distance samples only red. Without ground the distance
     // is the maximum everywhere, including under any future copies.
-    let ground = s.instances.any(|i| s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & ichor.scene.MATERIAL_GROUND != 0)
+    let ground = !dev.raster && s.instances.any(|i| s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & ichor.scene.MATERIAL_GROUND != 0)
     let edges = if ground { s.find_edges() } else { ichor.scene.Edges { x: 0.0, z: 0.0, step: 0.02, distances: [255u8] } }
     let edges_side = if ground { ichor.scene.EDGES_SIDE.to_u32() } else { 1 }
     let edges_texture = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: edges_side, height: edges_side, format: .R8, mips: 1 })?
@@ -1326,7 +1328,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let land: Option<LandShown> = if s.land is .Some(l) { .Some(LandShown.new(dev, l, mut list, mut handles)?) } else { .None }
     let textures = upload(dev, handles)?
     let materials = upload(dev, material_words(s.materials))?
-    kept.bake.add_proxies(dev, mut s, textures, materials)?
+    if !dev.raster { kept.bake.add_proxies(dev, mut s, textures, materials)? }
     let carried = [Carried { solid: x.0, mover: x.1 } for x in s.add_solids()]
     let windy = s.find_windy()
     let sways: Vec<bool> = std.Vec.filled(s.instances.len(), false)
@@ -1549,7 +1551,14 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             structures.push(((from_ - first).to_u32(), k.mask(), parts.len().to_u32()))
             parts.push((mold_parts.len() - from_).to_u32())
         }
-        molds.push(Mold { name: m.name.clone(), first: (order.len() + first).to_u32(), parts: (mold_parts.len() - first).to_u32(), structures })
+        let radius = 0.0f32
+        if dev.raster {
+            for p in m.pieces {
+                let b = s.bounds(ichor.scene.Instance { mesh: p.0, object: 0, to_world: p.1 })
+                radius = std.f32.max(radius, b.center().length() + b.max.sub(b.center()).length())
+            }
+        }
+        molds.push(Mold { name: m.name.clone(), radius, first: (order.len() + first).to_u32(), parts: (mold_parts.len() - first).to_u32(), structures })
     }
 
     let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
@@ -1560,7 +1569,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     for n in 0..order.len() {
         let i = s.instances[order[n]]
         let mesh = s.meshes[i.mesh.to_u64()]
-        push_transform(mut transforms, i.to_world)
+        if !dev.raster { push_transform(mut transforms, i.to_world) }
         // The short forms of a mover's triangles are made while it stands at the origin.
         push_transform(mut instances, if n < first_mover { i.to_world } else { math.Transform.IDENTITY })
         instances.push(indices.first[i.mesh.to_u64()])
@@ -1580,7 +1589,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     }
     for p in mold_parts {
         let mesh = s.meshes[p.0.to_u64()]
-        push_transform(mut transforms, p.1)
+        if !dev.raster { push_transform(mut transforms, p.1) }
         push_transform(mut instances, p.1)
         for x in [indices.first[p.0.to_u64()], mesh.first_vertex, mesh.material, if s.materials[mesh.material.to_u64()].glows() { UNLISTED } else { NO_LIGHT }] { instances.push(x) }
     }
@@ -1590,83 +1599,104 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let facet_counts: Vec<u32> = Vec.with_capacity(order.len())
     let with_facets: Vec<u32> = [s.instances[n].mesh for n in order]
     for p in mold_parts { with_facets.push(p.0) }
-    for m in with_facets {
-        // Only trace_bounce reads facets. Its masks cover solids (including
-        // the viewer's own body) and the solid proxies of cutouts.
-        let mesh = s.meshes[m.to_u64()]
-        let k = kind_of(s, mesh)
-        facet_counts.push(if k == .Solid || k == .Proxy { mesh.triangles } else { 0 })
-    }
-    let shared = share_facets(s, with_facets, mut facet_counts, first_mover, first_sheet)
-    shared.append_move(share_facets(s, with_facets, mut facet_counts, first_sheet, order.len()))
-    let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_sheet)
-    for pair in shared { first_facet[pair.0] = first_facet[pair.1] }
-    if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, mut kept.bake, s, list, keys, textures, materials, had.holes)? }
-    let holes = kept.holes.clone()
-    let transform_buffer = ichor.gpu.Gpu.new_buffer(dev, transforms.len() * 4, .Host)?
-    ichor.gpu.Gpu.write(transform_buffer, 0, transforms)
-    let geometries: Vec<ichor.gpu.TriangleGeometry> = Vec.with_capacity(order.len())
-    let numbers: Vec<u64> = Vec.with_capacity(parts.len())
-    let mesh_numbers: Map<u32, u64> = Map.new()
-    for g in 0..kinds.len() {
-        let first = groups[g].to_u64()
-        let number: u64 = 0
-        for n in first..first + parts[g].to_u64() {
-            let mesh = s.instances[order[n]].mesh
-            let own = mesh_numbers.lookup(mesh) ?? mesh_number(s, mesh, holes)
-            mesh_numbers.insert(mesh, own)
-            number = number_of(number ^ own, transforms[n * 12..n * 12 + 12])
-            geometries.push(ichor.gpu.TriangleGeometry { transforms: transform_buffer, transform: n.to_u32(), ..own_geometry(s, mesh, positions, indices, holes) })
+    let draws: Vec<ichor.gpu.Draw> = []
+    if dev.raster {
+        for m in with_facets {
+            let mesh = s.meshes[m.to_u64()]
+            let first = indices.first[m.to_u64()]
+            let short = first < indices.short_words
+            let flags = s.materials[mesh.material.to_u64()].flags
+            draws.push(ichor.gpu.Draw {
+                first: if short { first * 2 } else { first }, short
+                count: if mesh.proxy { 0 } else { mesh.triangles * 3 }
+                instance: draws.len().to_u32()
+                blend: flags & (ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_WATER | ichor.scene.MATERIAL_BLEND) != 0
+            })
+            facet_counts.push(0)
         }
-        numbers.push(number)
     }
-    for list in moving_meshes {
-        let number: u64 = 0
-        for m in list {
-            number = number_of(number, []) ^ mesh_number(s, m, holes)
-            geometries.push(own_geometry(s, m, positions, indices, holes))
+    let (first_facet, facet_bytes, meshes, bending_bytes): (Vec<u32>, u64, Vec<ichor.gpu.Accel>, u64) = if dev.raster {
+        (std.Vec.filled(with_facets.len(), 0u32), 0u64, [], 0u64)
+    } else {
+        for m in with_facets {
+            // Only trace_bounce reads facets. Its masks cover solids (including
+            // the viewer's own body) and the solid proxies of cutouts.
+            let mesh = s.meshes[m.to_u64()]
+            let k = kind_of(s, mesh)
+            facet_counts.push(if k == .Solid || k == .Proxy { mesh.triangles } else { 0 })
         }
-        numbers.push(number)
-    }
-    for m in 0..molds.len() {
-        for (part, _, _) in molds[m].structures {
-            let first = (molds[m].first + part).to_u64()
+        let shared = share_facets(s, with_facets, mut facet_counts, first_mover, first_sheet)
+        shared.append_move(share_facets(s, with_facets, mut facet_counts, first_sheet, order.len()))
+        let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_sheet)
+        for pair in shared { first_facet[pair.0] = first_facet[pair.1] }
+        if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, mut kept.bake, s, list, keys, textures, materials, had.holes)? }
+        let holes = kept.holes.clone()
+        let transform_buffer = ichor.gpu.Gpu.new_buffer(dev, transforms.len() * 4, .Host)?
+        ichor.gpu.Gpu.write(transform_buffer, 0, transforms)
+        let geometries: Vec<ichor.gpu.TriangleGeometry> = Vec.with_capacity(order.len())
+        let numbers: Vec<u64> = Vec.with_capacity(parts.len())
+        let mesh_numbers: Map<u32, u64> = Map.new()
+        for g in 0..kinds.len() {
+            let first = groups[g].to_u64()
             let number: u64 = 0
-            let n = first
-            while n < first + parts[numbers.len()].to_u64() {
-                let mesh = mold_parts[n - order.len()].0
-                number = number_of(number ^ mesh_number(s, mesh, holes), transforms[n * 12..n * 12 + 12])
+            for n in first..first + parts[g].to_u64() {
+                let mesh = s.instances[order[n]].mesh
+                let own = mesh_numbers.lookup(mesh) ?? mesh_number(s, mesh, holes)
+                mesh_numbers.insert(mesh, own)
+                number = number_of(number ^ own, transforms[n * 12..n * 12 + 12])
                 geometries.push(ichor.gpu.TriangleGeometry { transforms: transform_buffer, transform: n.to_u32(), ..own_geometry(s, mesh, positions, indices, holes) })
-                n += 1
             }
             numbers.push(number)
         }
-    }
-    let meshes = structures_of(dev, geometries, parts, numbers, had, mut kept)?
-    let soft_geometries: Vec<ichor.gpu.TriangleGeometry> = []
-    for list in soft_parts { for m in list { soft_geometries.push(own_geometry(s, m, positions, indices, holes)) } }
-    let soft = ichor.gpu.Gpu.new_bending_meshes(dev, soft_geometries, [list.len().to_u32() for list in soft_parts])?
-    // All the wind meshes can move together. Only figures and sheets get full
-    // builds, and at most one mesh across all of them does in a frame.
-    let refit: u64 = 0
-    let extra: u64 = 0
-    for n in 0..soft.len() {
-        if n < first_level_part {
-            leafy[n].mesh = soft[n]
-            refit += soft[n].refit
-            if leafy[n].parts[0].kind == .Sheet && soft[n].room > soft[n].refit { extra = std.num.max(extra, soft[n].room - soft[n].refit) }
-        } else {
-            levels[level_of[n - first_level_part]].meshes.push(soft[n])
-            levels[level_of[n - first_level_part]].built.push([])
+        for list in moving_meshes {
+            let number: u64 = 0
+            for m in list {
+                number = number_of(number, []) ^ mesh_number(s, m, holes)
+                geometries.push(own_geometry(s, m, positions, indices, holes))
+            }
+            numbers.push(number)
         }
-        meshes.push(soft[n])
+        for m in 0..molds.len() {
+            for (part, _, _) in molds[m].structures {
+                let first = (molds[m].first + part).to_u64()
+                let number: u64 = 0
+                let n = first
+                while n < first + parts[numbers.len()].to_u64() {
+                    let mesh = mold_parts[n - order.len()].0
+                    number = number_of(number ^ mesh_number(s, mesh, holes), transforms[n * 12..n * 12 + 12])
+                    geometries.push(ichor.gpu.TriangleGeometry { transforms: transform_buffer, transform: n.to_u32(), ..own_geometry(s, mesh, positions, indices, holes) })
+                    n += 1
+                }
+                numbers.push(number)
+            }
+        }
+        let meshes = structures_of(dev, geometries, parts, numbers, had, mut kept)?
+        let soft_geometries: Vec<ichor.gpu.TriangleGeometry> = []
+        for list in soft_parts { for m in list { soft_geometries.push(own_geometry(s, m, positions, indices, holes)) } }
+        let soft = ichor.gpu.Gpu.new_bending_meshes(dev, soft_geometries, [list.len().to_u32() for list in soft_parts])?
+        // All the wind meshes can move together. Only figures and sheets get full
+        // builds, and at most one mesh across all of them does in a frame.
+        let refit: u64 = 0
+        let extra: u64 = 0
+        for n in 0..soft.len() {
+            if n < first_level_part {
+                leafy[n].mesh = soft[n]
+                refit += soft[n].refit
+                if leafy[n].parts[0].kind == .Sheet && soft[n].room > soft[n].refit { extra = std.num.max(extra, soft[n].room - soft[n].refit) }
+            } else {
+                levels[level_of[n - first_level_part]].meshes.push(soft[n])
+                levels[level_of[n - first_level_part]].built.push([])
+            }
+            meshes.push(soft[n])
+        }
+        for f in figures {
+            let (fit, more) = figure_room(levels[f.levels.0..f.levels.1])
+            refit += fit
+            extra = std.num.max(extra, more)
+        }
+        ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
+        (first_facet, facet_bytes, meshes, refit + extra)
     }
-    for f in figures {
-        let (fit, more) = figure_room(levels[f.levels.0..f.levels.1])
-        refit += fit
-        extra = std.num.max(extra, more)
-    }
-    ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
 
     let placements: Vec<u32> = []
     for g in 0..kinds.len() {
@@ -1719,7 +1749,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         if b.kind == .Sheet { sheet_first[b.sheet.to_u64()] = b.first }
     }
     blown.append_move(windy.motions)
-    let (cloth_words, _) = thin_parts(s, order, first_mover)
+    let (cloth_words, _): (Vec<u32>, u32) = if dev.raster { ([], 0u32) } else { thin_parts(s, order, first_mover) }
     let cloth_part_count = (cloth_words.len() / 3).to_u32()
     let (piece_words, placed_cloth, loose_cloth) = thin_pieces(cloth_words, groups, first_mover.to_u32())
     let w = World {
@@ -1729,6 +1759,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         vertices: upload(dev, s.attributes)?
         indices: indices.buffer
         short_words: indices.short_words
+        draws
         instances: upload(dev, instances)?
         materials
         material_list: [m for m in s.materials]
@@ -1760,7 +1791,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         lamps_near: 0
         placements: placed
         groups: firsts
-        accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, firsts, groups.len().to_u32())?
+        accel: if dev.raster { ichor.gpu.Accel {} } else { ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, firsts, groups.len().to_u32())? }
         placed_names
         structures: meshes
         copies: Copies { molds, first: (order.len() + mold_parts.len()).to_u32(), fixed: groups.len().to_u32(), structures: groups.len().to_u32() }
@@ -1815,7 +1846,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         cloth
         lacks
         land
-        vessels: find_vessels(s, order, first_mover, s.movers().len())
+        vessels: if dev.raster { [] } else { find_vessels(s, order, first_mover, s.movers().len()) }
         vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?
         glowing: Glowing.new(dev)?
         pane_ways: ways
@@ -1823,7 +1854,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         edges_texture
         street: if s.start is .Some(p) { p.y } else { -1.0e6 }
         kept: move kept, texture_words: move handles, texture_keys: move keys
-        bending_bytes: refit + extra
+        bending_bytes
     }
     w.plant()
     if s.cloth.sheets.len() > 0 {
@@ -1868,6 +1899,14 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
         power.push(if p > 0.0 && p < 1.0e30 { p.to_f64() } else { 0.0 })
     }
     let list = group_lamps(words, power, w.bearers)
+    if dev.raster {
+        // Forward lighting reads the grouped lamps directly. Only traced
+        // light needs the tables for sampling individual triangles.
+        w.lamps_near = std.num.min((list.lamps.len() / LAMP_WORDS).to_u32(), LAMPS_NEAR)
+        w.lamp_count = w.lamps_near
+        if w.lamps_near > 0 { ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.lamps, upload(dev, list.lamps)?)) }
+        return
+    }
     for i in 0..n { if list.of[i].1 <= 0.0 { power[i] = 0.0 } }
     // The uploads themselves can stay on the card. No second buffer or
     // wait for each table is needed before the next frame.

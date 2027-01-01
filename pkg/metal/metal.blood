@@ -267,6 +267,7 @@ priv fn new_ray_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entr
 
 pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     fn open(without: Set<str>, keeps: str) -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
+        if without.contains("ray_tracing") { fail ichor.gpu.GpuError { what: "light=raster needs Vulkan on Linux or Windows" } }
         let .Some(d) = Mtl.create_device() else { fail ichor.gpu.GpuError { what: "this Mac has no Metal device" } }
         let q = Mtl.new_queue(d, 64)
         let desc = Mtl.new(Mtl.c_residency_desc())
@@ -359,6 +360,9 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         let .Some(lib) = Mtl.new_library(obj(dev.raw), text(source), options, mut err) else { fail problem("the shaders did not compile", err) }
         ichor.gpu.Shaders { raw: lib.raw }
     }
+
+    fn new_raster(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders) -> ichor.gpu.Raster fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "light=raster needs Vulkan" } }
+    fn draw_triangles(pass: ichor.gpu.Pass, dev: ichor.gpu.Device, pipelines: ichor.gpu.Raster, frame: ichor.gpu.Buffer, frame_at: u64, indices: ichor.gpu.Buffer, draws: [ichor.gpu.Draw], color: ichor.gpu.Texture, depth: ichor.gpu.Texture, ids: ichor.gpu.Texture) { assert false }
 
     fn new_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { [new_pipeline(dev, shaders, e)? for e in entries] }
 

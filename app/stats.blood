@@ -150,6 +150,7 @@ fn Session.keep_stats(mut s: Session) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ic
 fn Session.stats(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let rays = w.number("rays", 0.0)? != 0.0
     let things = w.number("things", 0.0)? != 0.0
+    if things && s.r.dev.raster { fail Refused { why: "profiling rays through objects needs light=steady or light=paths" } }
     let .Some(path) = w.text("out") else { return s.put_stats(rays, things, mut j)? }
     let file = std.json.Writer.new()
     file.begin_object()

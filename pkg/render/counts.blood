@@ -26,6 +26,7 @@ priv fn count_bytes() -> u64 { (ichor.gpu.TIMER_SLOTS / 2 + 1) * RAY_KINDS_COUNT
 
 /// Lets the next frames count their rays, or no longer. The first time this makes the shaders for it.
 pub fn Renderer.count_rays(mut r: Renderer, on: bool) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    if r.dev.raster { return }
     if r.counting.on == on { return }
     r.land(0)?
     if r.counting.others.made.len() == 0 { r.counting.others = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, "#define COUNT_RAYS\n${r.declaration()}", r.blocks, |_| {})? }
@@ -147,6 +148,7 @@ pub fn Renderer.slowest_ray(mut r: Renderer) -> SlowRay needs { ichor.gpu.Gpu } 
 
 /// The rays of each step of the last frame, while `count_rays` is on.
 pub fn Renderer.rays_sent(r: Renderer) -> Vec<RayCount> needs { ichor.gpu.Gpu } {
+    if r.dev.raster { return [] }
     let words: Vec<u32> = std.Vec.filled(count_bytes() / 4, 0u32)
     ichor.gpu.Gpu.read(r.store.ray_counts, 0, mut words)
     [RayCount { step: r.steps[i].clone(), kinds: [words[(i + 1) * RAY_KINDS_COUNT + k] for k in 0..RAY_KINDS_COUNT] } for i in 0..std.num.min(r.steps.len(), ichor.gpu.TIMER_SLOTS / 2)]

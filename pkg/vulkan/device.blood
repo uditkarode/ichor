@@ -45,7 +45,7 @@ priv const CACHED: u32 = 8
     integrated: u32
     nanoseconds: f64
     desk: u64
-    layout: u64, heap: u64, sets: u64
+    layout: u64, graphics_layout: u64, heap: u64, sets: u64
     /// `ORDERS + 1` of `Order`. The last one takes uploads.
     orders: u64
     /// The first UploadBlock. Its successors last until the next frame.
@@ -192,8 +192,35 @@ priv fn listing(mut d: Desk, f: u64, owner: u64, extra: Option<u64>, bytes: u64)
     (at, load(count))
 }
 
-/// Picks a graphics card with ray queries, a dedicated one before others.
-priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+/// The core Vulkan 1.0 through 1.3 feature blocks from the driver.
+priv fn core_features(mut d: Desk, get: u64, instance: u64, card: u64, next: u64) -> (u64, u64, u64, u64) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let v13 = d.blank(53, 80, next)
+    let v12 = d.blank(51, 208, v13)
+    let v11 = d.blank(49, 64, v12)
+    let all = d.blank(1000059000, 240, v11)
+    let _ = Call.c2(proc(get, instance, c"vkGetPhysicalDeviceFeatures2")?, card, all)
+    (all, v11, v12, v13)
+}
+
+/// The raster shaders use the same bindless texture tables, samplers and
+/// buffer addresses as the compute passes. Check before ranking the cards.
+priv fn can_draw(mut d: Desk, get: u64, instance: u64, card: u64) -> bool needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let (all, v11, v12, v13) = core_features(mut d, get, instance, card, 0)?
+    for at in [
+        // Independent blending, anisotropic sampling, BC textures, unformatted storage image reads and writes.
+        all + 28, all + 92, all + 104, all + 140, all + 144
+        // Draw parameters, half precision, non-uniform sampled and storage image indexing.
+        v11 + 60, v12 + 44, v12 + 72, v12 + 80
+        // Update after bind, partially bound arrays, runtime arrays, scalar layout and device addresses.
+        v12 + 100, v12 + 104, v12 + 124, v12 + 132, v12 + 140, v12 + 168
+        // Dynamic rendering.
+        v13 + 64
+    ] { if load<u32>(at) == 0 { return false } }
+    true
+}
+
+/// Picks a compatible graphics card, a dedicated one before others.
+priv fn choose(mut d: Desk, get: u64, instance: u64, raster: bool) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let properties = proc(get, instance, c"vkGetPhysicalDeviceProperties")?
     let (list, n) = listing(mut d, proc(get, instance, c"vkEnumeratePhysicalDevices")?, instance, .None, 8)
     let best: u64 = 0
@@ -204,7 +231,8 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
         let about = d.room(840, 8)
         let _ = Call.c2(properties, card, about)
         seen.push(c_text(about + 20, 256))
-        let able = extensions_of(mut d, get, instance, card)?.contains("VK_KHR_ray_query")
+        let offered = extensions_of(mut d, get, instance, card)?
+        let able = if raster { load<u32>(about) >= 0x0040_3000 && offered.contains("VK_KHR_push_descriptor") && can_draw(mut d, get, instance, card)? } else { offered.contains("VK_KHR_ray_query") }
         let kind: u32 = load(about + 16)
         let rank: u32 = if !able { 0 } else if kind == 2 { 4 } else if kind == 1 { 3 } else if kind == 3 { 2 } else { 1 }
         if rank > best_rank {
@@ -212,12 +240,12 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
             best_rank = rank
         }
     }
-    if best == 0 { fail ichor.gpu.GpuError { what: "no graphics card with ray tracing was found", found: std.text.join(seen, ", ") } }
+    if best == 0 { fail ichor.gpu.GpuError { what: if raster { "light=raster needs Vulkan 1.3 with dynamic rendering, push descriptors, bindless textures, buffer addresses and half precision" } else { "no graphics card with ray tracing was found. Try light=raster" }, found: std.text.join(seen, ", ") } }
     best
 }
 
 /// Features, all that the card has, apart from checks and captures that cost time. Of `extras` only what they ask for.
-priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [Extra]) -> (u64, bool) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [Extra], raster: bool) -> (u64, bool) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let last: u64 = 0
     for x in extras { for p in x.parts {
         last = d.blank(p.0, p.1, last)
@@ -225,14 +253,10 @@ priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [E
     } }
     let ray_query = d.blank(1000348013, 24, 0)
     let accel = d.blank(1000150013, 40, ray_query)
-    let v13 = d.blank(53, 80, accel)
-    let v12 = d.blank(51, 208, v13)
-    let v11 = d.blank(49, 64, v12)
-    let all = d.blank(1000059000, 240, v11)
-    let _ = Call.c2(proc(get, instance, c"vkGetPhysicalDeviceFeatures2")?, physical, all)
+    let (all, _, v12, v13) = core_features(mut d, get, instance, physical, if raster { 0 } else { accel })?
     // robustBufferAccess, robustImageAccess, bufferDeviceAddressCaptureReplay, bufferDeviceAddressMultiDevice, accelerationStructureCaptureReplay
     for at in [all + 16, v13 + 16, v12 + 172, v12 + 176, accel + 20] { store(at, 0u32) }
-    store(ray_query + 8, last)
+    store((if raster { v13 } else { ray_query }) + 8, last)
     // VkPhysicalDeviceVulkan13Features.synchronization2
     (all, load<u32>(v13 + 52) != 0)
 }
@@ -247,12 +271,16 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let d = Desk { at: desk, size: DESK_BYTES }
     let out = d.result()
 
-    let dlss = find_dlss(without)
+    let raster = without.contains("ray_tracing")
+    let left_out = without.clone()
+    if raster {
+        for x in ["micromaps", "matrices", "dlss", "dlss5", "oidn"] { left_out.insert(x.clone()) }
+    }
+    let dlss = find_dlss(left_out)
     let wanted: Set<str> = Set.new()
     for e in dlss.needs_of(mut d, 0, 0) { wanted.insert(e.clone()) }
     let asked = [d.text(e) for e in wanted.items_view()]
     let application = d.put(ApplicationInfo {})
-    let left_out = without.clone()
     if !left_out.contains("window") && shows_windows(mut d, get)? {
         for x in surfaces() { asked.push(d.text(x)) }
     } else {
@@ -261,7 +289,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     check(Call.c3(proc(get, 0, c"vkCreateInstance")?, d.put(InstanceInfo { application, extension_count: asked.len().to_u32(), extensions: d.list(asked) }), 0, out), "Vulkan does not start")?
     let instance: u64 = load(out)
     defer { if !ready { close_instance(get, instance) } }
-    let physical = choose(mut d, get, instance)?
+    let physical = choose(mut d, get, instance, raster)?
 
     let (families, family_count) = listing(mut d, proc(get, instance, c"vkGetPhysicalDeviceQueueFamilyProperties")?, physical, .None, 24)
     let family: Option<u32> = .None
@@ -272,10 +300,13 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     }
     let .Some(queues) = family else { fail ichor.gpu.GpuError { what: "the graphics card has no queue for graphics and compute" } }
     let names: Set<str> = Set.new()
-    for n in ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_push_descriptor"] { names.insert(n.clone()) }
-    let dlss5 = find_dlss5(mut d, without)
+    names.insert("VK_KHR_push_descriptor")
+    if !raster {
+        for n in ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query"] { names.insert(n.clone()) }
+    }
+    let dlss5 = find_dlss5(mut d, left_out)
     if dlss5.start == 0 && dlss5.new == 0 { left_out.insert("dlss5") }
-    let oidn = find_oidn(without)
+    let oidn = find_oidn(left_out)
     if oidn.new == 0 { left_out.insert("oidn") }
     let extras = usable(mut d, get, instance, physical, left_out)?
     for x in extras { for e in x.extensions { names.insert(e.clone()) } }
@@ -283,11 +314,12 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let on: Set<str> = Set.new()
     for x in extras { on.insert(x.name.clone()) }
     let has = abilities(on)
+    has.raster = raster
     if !has.dlss5 { dlss5 = Dlss5 {} }
     let extensions = d.list([d.text(n) for n in names.items_view()])
     let priorities = d.put(1.0f32)
     let queue_info = d.put(QueueInfo { family: queues, priorities })
-    let (wanted, sync2) = features(mut d, get, instance, physical, extras)?
+    let (wanted, sync2) = features(mut d, get, instance, physical, extras, raster)?
     let info = d.put(DeviceInfo { next: wanted, queues: queue_info, extension_count: names.len().to_u32(), extensions })
     check(Call.c4(proc(get, instance, c"vkCreateDevice")?, physical, info, 0, out), "the graphics card does not open")?
     let device: u64 = load(out)
@@ -327,14 +359,14 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
 
     let life = Lifetime.new()
     defer { if !ready { life.finish(device) } }
-    let (layout, heap, sets) = new_tables(mut d, of_device, device, life)?
+    let (layout, graphics_layout, heap, sets) = new_tables(mut d, of_device, device, life, raster)?
     defer { if !ready { Sys.free(sets) } }
     let s = State {
         calls: load_calls(of_device, device, has)?
         storage: storage_sync(life, if sync2 { Call.find(of_device, device, c"vkCmdPipelineBarrier2") } else { 0 })
         life
         has, dlss, dlss5, oidn
-        get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, driver: sum_of(identity, 292), desk, layout, heap, sets
+        get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, driver: sum_of(identity, 292), desk, layout, graphics_layout, heap, sets
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues, life)?
         staging: 0
@@ -368,7 +400,7 @@ priv fn sampler(repeats: bool, anisotropy: f32) -> SamplerInfo {
 }
 
 /// The tables of textures and samplers, as `shaders/slang/platform.h` reads them: the pipeline layout, the set of textures, and the address of both sets.
-priv fn new_tables(mut d: Desk, get: u64, device: u64, life: Lifetime) -> (u64, u64, u64) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv fn new_tables(mut d: Desk, get: u64, device: u64, life: Lifetime, raster: bool) -> (u64, u64, u64, u64) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let out = d.result()
     let new_sampler = proc(get, device, c"vkCreateSampler")?
     let new_set_layout = proc(get, device, c"vkCreateDescriptorSetLayout")?
@@ -382,7 +414,8 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64, life: Lifetime) -> (u64, 
     }
 
     let layouts = d.room(24, 8)
-    let images = d.put(Binding { binding: 2, kind: 2, count: MAX_TEXTURES })
+    let stages = if raster { 49u32 } else { 32u32 } // compute, vertex and fragment
+    let images = d.put(Binding { stages, binding: 2, kind: 2, count: MAX_TEXTURES })
     let _ = d.put(Binding { binding: 3, kind: 3, count: MAX_TEXTURES })
     // Written at any time, and with places that hold no texture.
     let flags = d.put(5u32)
@@ -390,12 +423,12 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64, life: Lifetime) -> (u64, 
     let flag_info = d.put(BindingFlags { count: 2, flags })
     check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { next: flag_info, flags: 2, count: 2, bindings: images }), 0, layouts), "no table of textures")?
     life.keep_handle(drop_layout, load(layouts))
-    let first = d.put(Binding { binding: 0, kind: 0, count: 1, samplers })
-    for i in 1..kinds.len() { let _ = d.put(Binding { binding: i.to_u32(), kind: 0, count: 1, samplers: samplers + i * 8 }) }
+    let first = d.put(Binding { stages, binding: 0, kind: 0, count: 1, samplers })
+    for i in 1..kinds.len() { let _ = d.put(Binding { stages, binding: i.to_u32(), kind: 0, count: 1, samplers: samplers + i * 8 }) }
     check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { flags: 0, count: 3, bindings: first }), 0, layouts + 8), "no table of samplers")?
     life.keep_handle(drop_layout, load(layouts + 8))
     // The frame block comes with the commands.
-    let block = d.put(Binding { binding: 0, kind: 6, count: 1 })
+    let block = d.put(Binding { stages, binding: 0, kind: 6, count: 1 })
     check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { flags: 1, count: 1, bindings: block }), 0, layouts + 16), "no place for the frame block")?
     life.keep_handle(drop_layout, load(layouts + 16))
 
@@ -412,8 +445,15 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64, life: Lifetime) -> (u64, 
     let ranges = d.put(PushRange { size: std.num.max(std.mem.size_of<PushData>(), std.mem.size_of<PlaceData>()).to_u32() })
     check(Call.c4(proc(get, device, c"vkCreatePipelineLayout")?, device, d.put(LayoutInfo { set_count: 3, sets: layouts, ranges }), 0, out), "no pipeline layout")?
     life.keep_handle(proc(get, device, c"vkDestroyPipelineLayout")?, load(out))
+    let layout: u64 = load(out)
+    let graphics = if raster {
+        let vertex = d.put(PushRange { stages: 1, size: std.mem.size_of<PushData>().to_u32() })
+        check(Call.c4(proc(get, device, c"vkCreatePipelineLayout")?, device, d.put(LayoutInfo { set_count: 3, sets: layouts, ranges: vertex }), 0, out), "no graphics layout")?
+        life.keep_handle(proc(get, device, c"vkDestroyPipelineLayout")?, load(out))
+        load<u64>(out)
+    } else { 0 }
     made = true
-    (load(out), load(sets), sets)
+    (layout, graphics, load(sets), sets)
 }
 
 priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32, life: Lifetime) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {

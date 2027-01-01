@@ -1,0 +1,163 @@
+/// Vulkan 1.3 dynamic rendering. The frame block supplies vertices by
+/// address, so skinning, cloth and copies need no extra vertex uploads.
+namespace ichor.vulkan
+
+priv const DEPTH_FORMAT: u32 = 126 // VK_FORMAT_D32_SFLOAT
+
+@repr(C) @derive(Copy) priv struct RenderingFormats {
+    kind: u32 = 1000044002, next: u64 = 0, mask: u32 = 0, count: u32, colors: u64
+    depth: u32 = DEPTH_FORMAT, stencil: u32 = 0
+}
+@repr(C) @derive(Copy) priv struct VertexInput {
+    kind: u32 = 19, next: u64 = 0, flags: u32 = 0
+    bindings: u32 = 0, descriptions: u64 = 0, attributes: u32 = 0, formats: u64 = 0
+}
+@repr(C) @derive(Copy) priv struct Assembly {
+    kind: u32 = 20, next: u64 = 0, flags: u32 = 0, triangles: u32 = 3, restart: u32 = 0
+}
+@repr(C) @derive(Copy) priv struct Viewports {
+    kind: u32 = 22, next: u64 = 0, flags: u32 = 0, count: u32 = 1, ports: u64 = 0, scissors: u32 = 1, cuts: u64 = 0
+}
+@repr(C) @derive(Copy) priv struct Rasterization {
+    kind: u32 = 23, next: u64 = 0, flags: u32 = 0, clamp: u32 = 0, discard: u32 = 0
+    fill: u32 = 0, cull: u32 = 0, front: u32 = 0, bias: u32 = 0
+    constant: f32 = 0.0, limit: f32 = 0.0, slope: f32 = 0.0, width: f32 = 1.0
+}
+@repr(C) @derive(Copy) priv struct Multisampling {
+    kind: u32 = 24, next: u64 = 0, flags: u32 = 0, samples: u32 = 1, shading: u32 = 0
+    least: f32 = 0.0, mask: u64 = 0, coverage: u32 = 0, one: u32 = 0
+}
+@repr(C) @derive(Copy) priv struct DepthTest {
+    kind: u32 = 25, next: u64 = 0, flags: u32 = 0, enabled: u32 = 1, write: u32, less: u32 = 1
+    bounds: u32 = 0, stencil: u32 = 0, faces: [u32; 14] = [0; 14], low: f32 = 0.0, high: f32 = 1.0
+}
+@repr(C) @derive(Copy) priv struct BlendAttachment {
+    enabled: u32, source: u32 = 6, destination: u32 = 7, operation: u32 = 0
+    source_alpha: u32 = 1, destination_alpha: u32 = 7, alpha_operation: u32 = 0, channels: u32 = 15
+}
+@repr(C) @derive(Copy) priv struct Blending {
+    kind: u32 = 26, next: u64 = 0, flags: u32 = 0, logic: u32 = 0, operation: u32 = 0
+    count: u32, attachments: u64, constants: [f32; 4] = [0.0; 4]
+}
+@repr(C) @derive(Copy) priv struct DynamicStates {
+    kind: u32 = 27, next: u64 = 0, flags: u32 = 0, count: u32 = 2, states: u64
+}
+@repr(C) @derive(Copy) priv struct GraphicsInfo {
+    kind: u32 = 28, next: u64, flags: u32 = 0, count: u32 = 2, stages: u64
+    input: u64, assembly: u64, tessellation: u64 = 0, viewports: u64, rasterization: u64
+    samples: u64, depth: u64, blend: u64, dynamic: u64, layout: u64
+    pass: u64 = 0, subpass: u32 = 0, base: u64 = 0, index: i32 = -1
+}
+@repr(C) @derive(Copy) priv struct AttachmentInfo {
+    kind: u32 = 1000044001, next: u64 = 0, view_: u64, layout: u32 = 1, resolve: u32 = 0
+    resolved: u64 = 0, resolved_layout: u32 = 0, clear: u32 = 1, keep: u32 = 0
+    value: [f32; 4] = [0.0; 4]
+}
+@repr(C) @derive(Copy) priv struct RenderingInfo {
+    kind: u32 = 1000044000, next: u64 = 0, flags: u32 = 0, x: i32 = 0, y: i32 = 0
+    width: u32, height: u32, layers: u32 = 1, mask: u32 = 0, count: u32, colors: u64
+    depth: u64, stencil: u64 = 0
+}
+
+priv fn State.graphics_stage(s: State, mut d: Desk, lib: u64, name: str, stage: u32) -> StageInfo needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let .Some(m) = module_of(lib, name) else { fail ichor.gpu.GpuError { what: "no shader named $name" } }
+    let code = d.room(m.size, 8)
+    write_module(m, code, false)
+    let out = d.result()
+    check(Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size: m.size, code }), 0, out), "the shader $name")?
+    StageInfo { stage, module: load(out), name: d.text(name) }
+}
+
+priv fn State.graphics_pipeline(s: State, lib: u64, shadow: bool, blend: bool) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let d = s.desk()
+    let vertex = s.graphics_stage(mut d, lib, if shadow { "shadow_vertex" } else { "raster_vertex" }, 1)?
+    defer { let _ = Call.c3(s.calls.free_module, s.device, vertex.module, 0) }
+    let fragment = s.graphics_stage(mut d, lib, if shadow { "shadow_fragment" } else { "raster_fragment" }, 16)?
+    defer { let _ = Call.c3(s.calls.free_module, s.device, fragment.module, 0) }
+    let count = if shadow { 0u32 } else { 2u32 }
+    let colors = d.put([image_format(.RGBA16F, false), image_format(.RGBA8, false)])
+    // Translucent surfaces preserve the instance and depth of what is behind them.
+    let attachment = d.put([BlendAttachment { enabled: if blend { 1 } else { 0 } }, BlendAttachment { enabled: 0, channels: if blend { 0 } else { 15 } }])
+    let states = d.put([0u32, 1]) // viewport and scissor
+    let rasterization = if shadow { Rasterization { bias: 1, constant: 1.0, slope: 1.5 } } else { Rasterization {} }
+    let info = GraphicsInfo {
+        next: d.put(RenderingFormats { count, colors })
+        stages: d.put([vertex, fragment])
+        input: d.put(VertexInput {})
+        assembly: d.put(Assembly {})
+        viewports: d.put(Viewports {})
+        rasterization: d.put(rasterization)
+        samples: d.put(Multisampling {})
+        depth: d.put(DepthTest { write: if blend { 0 } else { 1 } })
+        blend: d.put(Blending { count, attachments: attachment })
+        dynamic: d.put(DynamicStates { states })
+        layout: s.graphics_layout
+    }
+    let out = d.result()
+    check(Call.c6(s.calls.graphics, s.device, 0, 1, d.put(info), 0, out), "Vulkan graphics pipeline")?
+    s.life.keep_handle(s.calls.delete_pipeline, load(out))
+    load(out)
+}
+
+fn State.new_raster(s: State, shaders: ichor.gpu.Shaders) -> ichor.gpu.Raster needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    ichor.gpu.Raster {
+        shadow: s.graphics_pipeline(shaders.raw, true, false)?
+        solid: s.graphics_pipeline(shaders.raw, false, false)?
+        blend: s.graphics_pipeline(shaders.raw, false, true)?
+    }
+}
+
+fn State.triangles(s: State, at: u64, pipelines: ichor.gpu.Raster, frame: ichor.gpu.Buffer, frame_at: u64, indices: ichor.gpu.Buffer, draws: [ichor.gpu.Draw], color: ichor.gpu.Texture, depth: ichor.gpu.Texture, ids: ichor.gpu.Texture) needs { Call, std.Unsafe } {
+    let d = s.desk()
+    let o: Recording = load(at)
+    let cmd = o.commands
+    let shadow = color.raw == 0
+    let (width, height) = (depth.width, depth.height)
+    let colors = if shadow { 0 } else { d.put([AttachmentInfo { view_: load<Picture>(color.raw).view_ }, AttachmentInfo { view_: load<Picture>(ids.raw).view_ }]) }
+    let z = d.put(AttachmentInfo { view_: load<Picture>(depth.raw).view_, value: [1.0, 0.0, 0.0, 0.0] })
+    let info = d.put(RenderingInfo { width, height, count: if shadow { 0 } else { 2 }, colors, depth: z })
+    // Wait for transforms, deformed vertices and the previous depth writes.
+    s.barrier(mut d, cmd)
+    let _ = Call.c2(s.calls.begin_rendering, cmd, info)
+    let _ = Call.c4(s.calls.viewport, cmd, 0, 1, d.put([0.0f32, 0.0, width.to_f32(), height.to_f32(), 0.0, 1.0]))
+    let _ = Call.c4(s.calls.scissor, cmd, 0, 1, d.put([0u32, 0, width, height]))
+    let layout = s.graphics_layout
+    let _ = Call.c8(s.calls.bind_sets, cmd, 0, layout, 0, 2, s.sets, 0, 0)
+    let h: Held = load(frame.raw)
+    let part = d.put(BufferRef { buffer: h.buffer, at: h.offset + frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
+    let _ = Call.c6(s.calls.push_set, cmd, 0, layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
+    let buffer: Held = load(indices.raw)
+    let index_type = 2u64
+    let bound = 0u64
+    let push = d.room(8, 4)
+    for draw in draws {
+        let pipeline = if shadow { pipelines.shadow } else if draw.blend { pipelines.blend } else { pipelines.solid }
+        if bound != pipeline {
+            let _ = Call.c3(s.calls.bind_pipeline, cmd, 0, pipeline)
+            bound = pipeline
+        }
+        let kind = if draw.short { 0u64 } else { 1u64 }
+        if index_type != kind {
+            let _ = Call.c4(s.calls.bind_index, cmd, buffer.buffer, buffer.offset, kind)
+            index_type = kind
+        }
+        store(push, [draw.instance, draw.list])
+        let _ = Call.c6(s.calls.push, cmd, layout, 1, 0, 8, push)
+        if draw.args.raw != 0 {
+            let args: Held = load(draw.args.raw)
+            let _ = Call.c5(s.calls.draw_indirect, cmd, args.buffer, args.offset + draw.command.to_u64() * 4, 1, 20)
+        } else {
+            let _ = Call.c6(s.calls.draw_indexed, cmd, draw.count.to_u64(), 1, draw.first.to_u64(), 0, 0)
+        }
+    }
+    let _ = Call.c1(s.calls.end_rendering, cmd)
+    // Both attachments are sampled in later passes in the general layout.
+    s.barrier(mut d, cmd)
+    store(at, Recording { dispatches: Dispatches {}, pipeline: 0, ..o })
+}
+
+test "Vulkan dynamic rendering structures have the C sizes" {
+    assert std.mem.size_of<GraphicsInfo>() == 144 && std.mem.size_of<RenderingFormats>() == 40
+    assert std.mem.size_of<RenderingInfo>() == 72 && std.mem.size_of<AttachmentInfo>() == 72
+    assert std.mem.size_of<DepthTest>() == 104 && std.mem.size_of<Rasterization>() == 64
+}

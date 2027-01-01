@@ -737,12 +737,16 @@ fn Session.put_state(s: Session, mut j: std.json.Writer) {
 }
 
 priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed, image.Error } {
+    if s.r.dev.raster && ["photo", "compare", "record"].any(|c| c == w.command) {
+        fail Refused { why: "${w.command} needs light=steady or light=paths. Use shot for a raster picture" }
+    }
     match w.command {
         "help" => if w.plain.len() > 0 { explain(w.plain[0], mut j)? } else { put_names(mut j, "commands", ["${c.name}: ${c.what}" for c in commands()]) }
         "state" => {
             s.put_state(mut j)
             let card = ichor.gpu.Gpu.info(s.r.dev)
             j.field_str("card", card.name)
+            j.field_str("light", if s.r.dev.raster { "raster" } else if s.r.settings.steady { "steady" } else { "paths" })
             j.key("uses")
             j.begin_array()
             for u in card.uses { j.str(u) }
@@ -802,6 +806,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 for c in look_changes(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
             }
             for c in changes {
+                if c.0 == "average" && c.1 != 0.0 && s.r.dev.raster { fail Refused { why: "averaging needs light=paths or light=steady" } }
                 if c.0 == "between" { s.need_between(c.1)? }
                 if c.0 == "dlss5" { s.need_paint(c.1)? }
             }
@@ -1273,6 +1278,7 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     let index: Option<u32> = .None
     if view_ is .Some(v) {
         for i in 0..ichor.render.VIEWS.len() { if ichor.render.VIEWS[i] == v { index = .Some(i.to_u32()) } }
+        if index is .Some(_) && s.r.dev.raster { fail Refused { why: "debug views need light=steady or light=paths" } }
         if index is .None && v != "picture" { fail Refused { why: "there is no view $v", valid: [x.clone() for x in ichor.render.VIEWS] } }
     }
     // Several views in a row are of the same frame.

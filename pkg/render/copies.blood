@@ -4,7 +4,7 @@ namespace ichor.render
 
 /// A model that there can be copies of. `first` is where its parts are in `World.instances`, which no ray meets there. For each
 /// of its structures, `structures` has the first part in it, the mask and its number among those of the world.
-priv struct Mold { name: str, first: u32, parts: u32, structures: Vec<(u32, u32, u32)> }
+priv struct Mold { name: str, first: u32, parts: u32, radius: f32, structures: Vec<(u32, u32, u32)> }
 
 /// The copies of a model that one thing shows.
 priv struct Flock {
@@ -56,6 +56,8 @@ struct Copies {
 }
 
 priv const FLOCK_WORDS: u64 = 36
+/// One VkDrawIndexedIndirectCommand per mesh per pass, then a visible list for each pass.
+priv const COMMAND_WORDS: u32 = 5
 priv const COPY_WORDS: u64 = 8
 /// Copies that a flock has room for at first.
 priv const FEWEST: u32 = 256
@@ -150,6 +152,7 @@ fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } 
         instances += room * parts
         structures += room * w.copies.molds[mold].structures.len().to_u32()
         words += FLOCK_WORDS + room.to_u64() * COPY_WORDS
+        if dev.raster { words += 2 * ((parts * COMMAND_WORDS).to_u64() + room.to_u64()) }
     }
     // Leave the original buffers and offsets together if an allocation fails.
     let made: Vec<ichor.gpu.Buffer> = []
@@ -166,7 +169,7 @@ fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } 
         made.push(placements)
         let copies = ichor.gpu.Gpu.new_buffer(dev, words * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
         made.push(copies)
-        let accel = ichor.gpu.Gpu.new_scene_accel(dev, w.structures, placements, groups, structures)?
+        let accel = if dev.raster { ichor.gpu.Accel {} } else { ichor.gpu.Gpu.new_scene_accel(dev, w.structures, placements, groups, structures)? }
         (new, facets, before, groups, placements, copies, accel)
     } catch {
         ichor.gpu.GpuError { what, lost, found } => {
@@ -196,7 +199,7 @@ fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } 
 
 /// Writes down the copies for frame `turn` of those on their way, and returns where the words of each flock begin that has to be
 /// put into the scene, and its copies.
-fn World.settle_copies(mut w: World, turn: u64) -> Vec<(u32, u32)> needs { ichor.gpu.Gpu } {
+fn World.settle_copies(mut w: World, turn: u64, raster: bool) -> Vec<(u32, u32)> needs { ichor.gpu.Gpu } {
     let out: Vec<(u32, u32)> = []
     let at = turn * w.copies.words.size / 4 / FRAMES_ON_THEIR_WAY
     let structure = w.copies.fixed
@@ -207,15 +210,28 @@ fn World.settle_copies(mut w: World, turn: u64) -> Vec<(u32, u32)> needs { ichor
         let had = w.copies.flocks[i].had
         // Those that rest have to be written down once more, for where they were in the last frame.
         let grows = w.copies.flocks[i].sway > 0.0 || w.copies.flocks[i].near > 0.0 || w.copies.flocks[i].far_ > 0.0
-        let due = w.copies.flocks[i].fresh || w.copies.flocks[i].moved || w.copies.flocks[i].structure != structure || grows
-        if due && count > 0 {
-            let m = w.copies.molds[mold]
+        let due = raster || w.copies.flocks[i].fresh || w.copies.flocks[i].moved || w.copies.flocks[i].structure != structure || grows
+        let m = w.copies.molds[mold]
+        if due && count > 0 && m.parts > 0 {
             let head: Vec<u32> = [w.copies.flocks[i].first, m.parts, m.first, m.structures.len().to_u32(), structure, had, w.copies.flocks[i].sway.to_bits(), std.f32.round(w.copies.flocks[i].near * 10.0).to_u32() | (std.f32.round(w.copies.flocks[i].far_ * 10.0).to_u32() << 16), if w.copies.flocks[i].tree { 1 } else { 0 }, 0, 0, 0]
             for s in m.structures { for x in [s.0, s.1, s.2, 0] { head.push(x) } }
+            if raster {
+                // place_copies fills in instanceCount for each command and
+                // compacts the surviving instance numbers into the two lists.
+                head[9] = (at + w.copies.flocks[i].words.len()).to_u32()
+                head[10] = m.radius.to_bits()
+                let commands: Vec<u32> = []
+                for _ in 0..2 { for p in 0..m.parts {
+                    let draw = w.draws[(m.first + p).to_u64()]
+                    for x in [draw.count, 0, draw.first, 0, 0] { commands.push(x) }
+                } }
+                ichor.gpu.Gpu.write(w.copies.words, head[9].to_u64() * 4, commands)
+            }
             for k in 0..head.len() { w.copies.flocks[i].words[k] = head[k] }
             ichor.gpu.Gpu.write(w.copies.words, at * 4, w.copies.flocks[i].words)
             out.push((at.to_u32(), count))
             at += w.copies.flocks[i].words.len()
+            if raster { at += 2 * ((m.parts * COMMAND_WORDS).to_u64() + count.to_u64()) }
         }
         w.copies.move_now = w.copies.move_now || due
         w.copies.flocks[i].moved = w.copies.flocks[i].fresh

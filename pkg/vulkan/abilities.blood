@@ -3,6 +3,7 @@ namespace ichor.vulkan
 
 /// Which of them are on.
 @repr(C) @derive(Copy) struct Abilities {
+    raster: bool = false
     /// The driver says how far the card came when it stops.
     checkpoints: bool = false
     /// The card itself skips the holes of leaves.

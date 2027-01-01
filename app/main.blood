@@ -1,8 +1,8 @@
-/// ichor: a path traced game engine.
+/// Ichor game engine.
 namespace ichor
 
 const USAGE: str = """
-    ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAME:KG,...] [focus=1]
+    ichor open [name=main] [size=1920x1080] [light=paths|steady|raster] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAME:KG,...] [focus=1]
                 [props=FILE] [people=17] [between=1] [budget=MILLISECONDS] [dlss5=1] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen, command q to end. On Linux these are f11 or control f,
@@ -17,7 +17,7 @@ const USAGE: str = """
         tools/fetch_dlss5.sh has fetched it.
     ichor serve [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
         Loads a scene onto a virtual display, without a window.
-        All of them take denoiser=learned, for the engine's own denoiser with a small network, and denoiser=own, for the
+        The ray tracing modes take denoiser=learned, for the engine's own denoiser with a small network, and denoiser=own, for the
         one without. Otherwise MetalFX does it on a Mac. On an RTX card Open Image Denoise does it once tools/fetch_oidn.sh
         has fetched it, or with denoiser=dlss and without that DLSS, once tools/fetch_dlss.sh has fetched it. The engine's
         own one does it elsewhere.
@@ -26,11 +26,13 @@ const USAGE: str = """
     ichor play game=FOLDER [place=NAME] ...
         Opens a place of a game in a window, with the options of open. Files of the game that change are read again while it
         runs. With serve instead of play there is no window.
-        The picture has the size of the screen, unless there is a size=. How much of that is traced follows the speed of
+        The picture has the size of the screen, unless there is a size=. How much of that is rendered follows the speed of
         the graphics card, or upscale=, or what the player chose in the settings of the game.
         detail=low has small textures and simpler light, for computers that are slow or have little memory, and detail=high
         has all of it. Without either it goes by the settings of the game and by the graphics card.
-        Games have light that is steady from frame to frame. light=paths traces whole paths in place of it, as photos do.
+        Games default to light=steady and other scenes to light=paths. Both use ray tracing.
+        On Vulkan, open, play and serve also take light=raster for indexed triangles and shadow maps without ray tracing.
+        It starts at native resolution with detail=low. Use upscale=1.5 or upscale=2 to draw fewer pixels.
     ichor new FOLDER | try | plan | run CODE | brief | help WORD, each with game=FOLDER
         Begin a game, check and test it, ask it something, and read about it. script/README.md tells more.
     ichor make "WORDS" game=FOLDER [size=WxHxD] [name=NAME] [kind=model|material] [from=library|polyhaven|box] [picture=PATH]
@@ -235,7 +237,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people must be between 0 and 1000" } }
     let cleaner = one_of("denoiser", option(args, "denoiser") ?? "", DENOISERS)?
     let light = option(args, "light") ?? (if folders.game != "" { "steady" } else { "paths" })
-    if light != "steady" && light != "paths" { fail Refused { why: "light must be steady or paths", example: "ichor play game=games/cafe_night light=steady" } }
+    if light != "steady" && light != "paths" && light != "raster" { fail Refused { why: "light must be steady, paths or raster", example: "ichor play game=games/cafe_night light=steady" } }
     let paints = if option(args, "dlss5") is .Some(x) { number("dlss5", x)? > 0.0 } else { opening_photo_look(folders) }
     let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned", oidn: cleaner == "oidn", joined: cleaner == "dlss", steady: light == "steady", paints }
     let claimed: Option<std.os.Fd> = if hears { claim(path)? } else { .None }
@@ -253,12 +255,17 @@ priv fn start(args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu
     let parts = [x.clone() for x in ichor.vulkan.NAMES]
     parts.push("metalfx")
     if option(args, "without") is .Some(names) { for x in names.split(",") { without.insert(one_of("without", x, parts)?) } }
+    if light == "raster" {
+        without.insert("ray_tracing")
+        if option(args, "upscale") is .None { settings.upscale = 1.0 }
+        if cleaner != "" { fail Refused { why: "light=raster has no denoiser. Leave out denoiser=" } }
+    }
     let dev = ichor.gpu.Gpu.open(without, ichor.vulkan.CACHE)?
     defer ichor.gpu.Gpu.close(dev)
     settings.low = match option(args, "detail") {
         .Some("low") => true
         .Some("high") => false
-        .None => plays && wants_low(folders, dev)
+        .None => dev.raster || (plays && wants_low(folders, dev))
         _ => fail Refused { why: "detail must be low or high", example: "ichor play game=games/cafe_night detail=low" }
     }
     if settings.low && option(args, "textures") is .None { settings.texture_limit = LOW_TEXTURES }
