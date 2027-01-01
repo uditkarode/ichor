@@ -179,7 +179,9 @@ const SKIN_ROUGH: f32 = 0.8
 /// Puts the body of someone among the solids of cloth, as one that bends, and returns its number there.
 priv fn add_body(mut c: ichor.cloth.Cloth, w: Wearer) -> u32 {
     let mesh = c.meshes.len().to_u32()
-    c.meshes.push(ichor.cloth.SolidMesh { name: w.name.clone(), points: w.dummy.solid.points.clone(), triangles: w.dummy.solid.triangles.clone(), bends: true })
+    // Retain the fitted clearance around bent joints when the cloth
+    // starts sliding. A sleeve spans the creases of the contact mesh.
+    c.meshes.push(ichor.cloth.SolidMesh { name: w.name.clone(), points: w.dummy.solid.points.clone(), triangles: w.dummy.solid.triangles.clone(), bends: true, clearance: 0.004 })
     c.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh }, rough: SKIN_ROUGH })
     c.solids.len().to_u32() - 1
 }

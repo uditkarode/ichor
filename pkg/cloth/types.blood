@@ -128,6 +128,8 @@ pub struct SolidMesh {
     pub triangles: Vec<[u32; 3]> = []
     /// Whether the points move among themselves, as those of a body do. Then someone writes where they are for each frame, in the world.
     pub bends: bool = false
+    /// Minimum clearance in meters from this mesh to the middle of cloth.
+    pub clearance: f32 = 0.0
 }
 
 @derive(Copy) pub struct Solid {

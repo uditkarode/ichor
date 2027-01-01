@@ -757,7 +757,10 @@ void keep_pair(FRAME, INOUT(SheetFound) f, uint what, uint a, uint b, uint c, fl
 float3 speed_of(FRAME, uint i) { return F.nodes[i].v; }
 
 // How far apart the middles of two pieces of cloth lie when they touch, or the middle of one and the skin of a solid.
-float pair_thickness(FRAME, SheetPoint p, SheetPoint q, bool solid) { return max(0.5f * (solid ? p.thick : p.thick + q.thick), F.least_gap); }
+float pair_thickness(FRAME, SheetPoint p, SheetPoint q, bool solid) {
+    float gap = solid ? max(0.5f * p.thick, q.thick) : 0.5f * (p.thick + q.thick);
+    return max(gap, F.least_gap);
+}
 
 // In play a sheet meets itself at points. Their search radii change
 // under tension. Cap the contact distance at the spacing on the bolt so
@@ -1014,15 +1017,15 @@ KERNEL_LINE(sheet_meet_bundles) {
             // The swept boxes already include the full reach of round pairs.
             float spare = push.a != 0u && same_sheet(one, two[k]) ? 0.0f : reach;
             if (b < a || two[k].what == 0u || (either & (BOX_LOOKS | BOX_MOVES)) == 0u || !boxes_meet(one, two[k], spare, seconds)) continue;
-            // Skin and layers of the same outfit move in the fitted frame.
-            // A hand can bring two folds of the same sheet together before
-            // it comes off. Keep those contacts through the change of fit.
+            // While a hand pulls a garment, its folds can meet each other
+            // and parts of the wearer outside their original fitted patches.
+            // Keep both contacts through the change of fit.
             uint owner = one.what >> BOX_OWNER;
             SheetInfo sheet = F.sheets[owner];
             if ((sheet.state & SHEET_WORN) != 0u) {
                 uint other = two[k].what >> BOX_OWNER;
                 if ((two[k].what & BOX_SOLID) != 0u) {
-                    if (other == (sheet.state >> 8)) continue;
+                    if (other == (sheet.state >> 8) && (sheet.state & SHEET_GRIPPED) == 0u) continue;
                 } else if ((F.sheets[other].state & SHEET_WORN) != 0u && (F.sheets[other].state >> 8) == (sheet.state >> 8)
                            && (other != owner || (sheet.state & SHEET_GRIPPED) == 0u)) continue;
             }
@@ -2566,9 +2569,9 @@ KERNEL_LINE(sheet_move) {
             if ((t.about & TURN_HELD) == 0u) v = mix(along, v, skin.light);
             v += n * max(0.0f, dot(n, along - v) - room / F.seconds);
         } else {
-            // A released patch can slide or lift off freely. Only oppose
-            // inward motion while it is still over the same patch of skin.
-            float gap = dot(delta, n) + min(0.0f, room - F.coverage[i].y * LAYER_GAP);
+            // A released patch can cross the air between the garment and
+            // the skin. Resist only motion through the underlying layers.
+            float gap = dot(delta, n) + room - F.coverage[i].y * LAYER_GAP;
             float closing = dot(n, body - v) - gap / (gap > 0.0f ? dt : F.seconds);
             v += n * (contact_share(skin, delta) * max(0.0f, closing));
         }

@@ -62,7 +62,7 @@ pub struct Layout {
     /// The points of each bundle, as `bundled` has them. Those of cloth come first.
     pub members: Vec<u32> = []
     pub cloth_bundles: u32 = 0
-    /// The most that cloth can be thick at a point.
+    /// Largest cloth thickness or solid clearance in the contact search.
     pub thickest: f32 = 0.0
     /// The share of the stiffness that is left where the most of it had to go, for whoever wants to know if a mesh is too fine: that against stretching, and that
     /// against bending.
@@ -254,6 +254,8 @@ pub fn Cloth.layout(cloth: Cloth, step: f32) -> Layout {
 /// the bundles, solid meshes and their rings alone. An empty order makes a new layout.
 pub fn Cloth.layout_sheets(cloth: Cloth, step: f32, order: [Vec<u32>]) -> Layout {
     let l = Layout {}
+    // The search still needs the solid margins after a fabric change.
+    for mesh in cloth.meshes { l.thickest = std.f32.max(l.thickest, mesh.clearance) }
     for n in 0..cloth.sheets.len() {
         if order.len() == 0 { l.add_sheet(cloth, n, step, []) } else { l.add_sheet(cloth, n, step, order[n]) }
     }
@@ -341,7 +343,7 @@ priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, pr
         } }
         l.gather(bundles, order, l.places.len().to_u32())
     }
-    l.put(around, order, number.to_u32(), s.points, common)
+    l.put(around, order, number.to_u32(), s.points, common, 0.0)
     l.sheets.push((l.places.len().to_u32() - s.points.len().to_u32(), l.places.len().to_u32()))
     l.order.push([p + l.places.len().to_u32() - s.points.len().to_u32() for p in order])
 }
@@ -600,7 +602,7 @@ priv fn Around.pull(mut a: Around, to: u32, bend: f32, loss: f32) {
 }
 
 /// Writes points and all around them down, in their new order.
-priv fn Layout.put(mut l: Layout, around: [Around], order: [u32], owner: u32, places: [math.Vec3], common: Common) {
+priv fn Layout.put(mut l: Layout, around: [Around], order: [u32], owner: u32, places: [math.Vec3], common: Common, clearance: f32) {
     let first = l.places.len().to_u32()
     let old = std.Vec.filled(order.len(), 0u64)
     for i in 0..order.len() { old[order[i].to_u64()] = i }
@@ -609,13 +611,14 @@ priv fn Layout.put(mut l: Layout, around: [Around], order: [u32], owner: u32, pl
         l.places.push(places[i])
         // Thickness, friction and air are means over the triangles, of which each point has a third.
         let share = 1.0 / std.f32.max(a.area, 1.0e-20)
-        l.thickest = std.f32.max(l.thickest, a.thick * share)
+        let thick = std.f32.max(a.thick * share, clearance)
+        l.thickest = std.f32.max(l.thickest, thick)
         l.points.push((if a.mass > 0.0 { 1.0 / a.mass } else { 0.0f32 }).to_bits())
         l.points.push(count_from(l.bends.len() / BEND_WORDS, rounded_up(a.bends.len())))
         l.points.push(count_from(l.creases.len() / CREASE_WORDS, a.creases.len()))
         l.points.push(owner)
         l.points.push(a.rank)
-        for v in [a.thick * share, a.grips * share, a.slides * share] { l.points.push(v.to_bits()) }
+        for v in [thick, a.grips * share, a.slides * share] { l.points.push(v.to_bits()) }
         l.points.push(l.put_rings(a, order, first, i.to_u32()))
         for v in [common.loss, a.air * share, common.slope, common.hard, common.hard_both, common.hard_shear, common.yields.x, common.yields.y, common.gives, common.eases] { l.points.push(v.to_bits()) }
         l.points.push(count_from(l.ties.len(), a.ties.len()))
@@ -709,7 +712,7 @@ priv fn Layout.add_solid(mut l: Layout, mesh: SolidMesh) {
     for t in triangles { for c in 0..3 { around[t[c].to_u64()].fans.push((t[(c + 1) % 3], t[(c + 2) % 3])) } }
     let order: Vec<u32> = [i.to_u32() for i in 0..points.len()]
     l.gather(bundled(besides(around)), order, first)
-    l.put(around, order, l.solids.len().to_u32(), points, Common {})
+    l.put(around, order, l.solids.len().to_u32(), points, Common {}, mesh.clearance)
     l.all_points += points.len().to_u32()
     l.solids.push((first, l.all_points))
 }
@@ -947,7 +950,7 @@ test "contact spacing follows the bolt when the sheet stretches" {
 }
 
 test "points weigh what the cloth weighs, and those of solids nothing" {
-    let ball = SolidMesh { points: [math.Vec3.ZERO, math.Vec3.new(0.01, 0.0, 0.0), math.Vec3.new(0.0, 0.01, 0.0), math.Vec3.new(0.0, 0.0, 0.01)], triangles: [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] }
+    let ball = SolidMesh { clearance: 0.004, points: [math.Vec3.ZERO, math.Vec3.new(0.01, 0.0, 0.0), math.Vec3.new(0.0, 0.01, 0.0), math.Vec3.new(0.0, 0.0, 0.01)], triangles: [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] }
     let cloth = Cloth { sheets: [grid(0.5, 0.4, 0.05, 1)], fabrics: [Fabric {}, Fabric { weight: 0.3, thickness: 0.001 }], solids: [Solid { shape: .Ground }, Solid { shape: .Mesh { mesh: 0 } }], meshes: [move ball] }
     let l = cloth.layout(1.0 / 7200.0)
     let sum: f32 = 0.0
@@ -955,11 +958,13 @@ test "points weigh what the cloth weighs, and those of solids nothing" {
         let light = f32.from_bits(l.points[i * POINT_WORDS])
         if i >= l.cloth_points.to_u64() {
             assert light == 0.0 && l.points[i * POINT_WORDS + 3] == 1
+            assert f32.from_bits(l.points[i * POINT_WORDS + 5]) == 0.004
             continue
         }
         sum += 1.0 / light
         assert (f32.from_bits(l.points[i * POINT_WORDS + 5]) - 0.001).abs() < 1.0e-6
     }
+    assert l.thickest == 0.004 && cloth.layout_sheets(1.0 / 7200.0, []).thickest == 0.004
     // One bale for the sheet and one for the ball.
     assert l.cloth_bundles == 16 && l.members.len() == 512 && [p for p in l.members if p < 110] == [i.to_u32() for i in 0..110] && l.members[256] >= 110 && l.members[259] < 114 && l.members[260] == NO_POINT
     assert (sum - 0.06).abs() < 1.0e-5 && l.solids == [(110u32, 110u32), (110, 114)] && l.all_points == 114
