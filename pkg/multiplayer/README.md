@@ -169,6 +169,29 @@ Reliable messages and pending updates share queue bytes and slots. A transfer oc
 
 Under contention, Ichor saves a quarter of each byte refill toward one whole packet. The stream can use an unused packet grant on the next turn. Alternating polls also reserve a share of the event limit for UDP. A stream of small updates cannot continually spend the credit needed for an older, larger update. Replacing a queued update preserves its scheduling turn. Its reported age and expiry follow the new payload.
 
+## Packing binary fields
+
+Use the same layout in Blood and [script](../../script/README.md#packing-binary-fields). Both helpers work offline. The resulting bytes can travel in any binary payload. For example, these two fields occupy exactly two bytes.
+
+```blood
+let w = ichor.multiplayer.BitWriter.new()
+w.uint(7, 4)?
+w.quantized(0.42, 0.0, 1.0, 12)?
+let payload = w.finish()
+server.send_bytes(peer, payload)?
+
+let r = ichor.multiplayer.BitReader.exact(payload, 16)?
+let tag = r.uint(4)?
+let value = r.quantized(0.0, 1.0, 12)?
+r.finish()?
+```
+
+Fields are contiguous in call order, low bit first within fields and bytes. The final high bits are zero. There is no length or schema header. Agree on the layout in the game protocol. `flag` uses one bit. `uint` and signed two's complement `sint` accept 1 through 53 bits. Values outside the chosen field range fail. Pass a byte limit to `BitWriter.new` to cap the result, for example `DATAGRAM_BYTES`. It defaults to 16 MiB and allocates as needed. `bit_length()` excludes padding. `finish()` consumes the writer.
+
+`quantized(value, low, high, bits)` maps the inclusive range to `2^bits` levels, rounding to nearest with ties upward. The maximum absolute error is `(high-low)/(2*(2^bits-1))` plus floating-point rounding. With 12 bits from zero through one this is about 0.0001221. Use 1 through 32 bits and a positive finite span. Out-of-range or nonfinite values fail. Send raw bytes when every bit matters.
+
+The reader borrows its input. Use `BitReader.exact(bytes, bits)` when the bit count is known. It checks length and padding immediately. `BitReader.new(bytes)` also works for variable layouts. Its `remaining()` includes final padding. Always call `finish()` before applying a decoded message. It rejects trailing bytes, nonzero padding or unread bits in an exact layout. A field read past the end fails without advancing. Handle `Error` on untrusted input and validate game-specific constraints separately.
+
 ## Optional datagrams
 
 Pass `--udp` to `ichor-host` or call `server.enable_datagrams()?` before accepting connections. Set `client.datagrams = true` before polling. UDP uses the same numeric port as TCP. Both directions must be reachable. The engine does no NAT traversal. A TLS proxy that terminates the connection can carry the TCP stream but cannot supply its TLS session to a plaintext backend. For encrypted datagrams, terminate TLS and DTLS in Ichor and forward both ports intact.

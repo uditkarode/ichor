@@ -140,6 +140,7 @@ export { motion, stagger } from "./ui.js"
 export { audio, graphics, input, ui } from "./devices.js"
 export { storage } from "./storage.js"
 export { multiplayer } from "./multiplayer.js"
+export { bitReader, bitWriter } from "./bits.js"
 export { thumbnails } from "./thumbnails.js"
 export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
 export const test = (def: TestDef): Made => ({ of: "test", def })

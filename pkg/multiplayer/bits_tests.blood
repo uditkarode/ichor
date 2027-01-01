@@ -1,0 +1,45 @@
+namespace ichor.multiplayer
+
+test "packed fields have a stable byte layout and failed reads and writes leave the cursor unchanged" {
+    let w = BitWriter.new(3)
+    w.flag(true)?
+    w.uint(5, 3)?
+    assert (try w.sint(-9, 4)) is .Err(_) && (try w.uint(8, 3)) is .Err(_)
+    w.sint(-2, 4)?
+    w.uint(310, 9)?
+    assert (try w.uint(0, 8)) is .Err(_) && w.bit_length() == 17
+    let bytes = w.finish()
+    assert bytes == [0xeb, 0x36, 1]
+    let r = BitReader.exact(bytes, 17)?
+    assert r.flag()? && r.uint(3)? == 5 && r.sint(4)? == -2
+    assert (try r.uint(10)) is .Err(_) && r.remaining() == 9
+    assert r.uint(9)? == 310 && (try r.flag()) is .Err(_)
+    r.finish()?
+    assert (try BitReader.exact([1, 2], 17)) is .Err(_)
+    assert (try BitReader.exact([1, 2, 2], 17)) is .Err(_)
+    let bad = BitReader.new([0x80])
+    assert (try bad.uint(0)) is .Err(_) && (try bad.uint(54)) is .Err(_)
+    assert bad.uint(7)? == 0 && (try bad.finish()) is .Err(_)
+    let extra = BitReader.new([0])
+    assert (try extra.finish()) is .Err(_)
+}
+
+test "quantization includes both endpoints, rounds ties up and rejects invalid ranges" {
+    let w = BitWriter.new()
+    assert (try w.quantized(0.0, 0.0, 1.0, 33)) is .Err(_)
+    assert (try w.quantized(0.0, 5.0, 5.0, 12)) is .Err(_)
+    assert (try w.quantized(1.1, 0.0, 1.0, 12)) is .Err(_)
+    assert (try w.quantized(std.f64.NAN, -1.0, 1.0, 4)) is .Err(_)
+    w.quantized(-100.0, -100.0, 50.0, 1)?
+    w.quantized(0.0, -1.0, 1.0, 1)?
+    w.quantized(0.522, 0.0, 1.0, 10)?
+    w.quantized(50.0, -100.0, 50.0, 32)?
+    let bytes = w.finish()
+    let r = BitReader.new(bytes)
+    assert (try r.quantized(2.0, 1.0, 1)) is .Err(_)
+    assert r.quantized(-100.0, 50.0, 1)? == -100.0
+    assert r.quantized(-1.0, 1.0, 1)? == 1.0
+    assert std.f64.abs(r.quantized(0.0, 1.0, 10)? - 0.522) <= 0.5 / 1023.0
+    assert r.quantized(-100.0, 50.0, 32)? == 50.0
+    r.finish()?
+}

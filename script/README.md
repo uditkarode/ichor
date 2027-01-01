@@ -139,6 +139,25 @@ On `disconnected`, call `multiplayer.reconnect()` during the grace period to rec
 
 After `ready`, check `multiplayer.stats` for the negotiated frame, state batch and transfer limits. `state_checkpoint` tracks the network worker's installed view. Your callbacks can still be draining older batches. The [counter reference](../pkg/multiplayer/README.md#reading-the-counters) covers traffic, datagram feedback, queue age and replication. A network disconnect leaves a final sample available until the next attempt or leave.
 
+### Packing binary fields
+
+```ts
+import { bitWriter, bitReader, multiplayer } from "ichor"
+
+const bytes = bitWriter().uint(7, 4).quantized(0.42, 0, 1, 12).finish()
+multiplayer.send(bytes)
+
+// Decode the same layout in a network callback with a binary payload.
+const reader = bitReader(bytes, 16)
+const tag = reader.uint(4)
+const value = reader.quantized(0, 1, 12)
+reader.finish()
+```
+
+Use the same widths, order and ranges on each end. The [Blood example and format](../pkg/multiplayer/README.md#packing-binary-fields) apply to any transport. The writer also supports single-bit `flag` and signed `sint`. Integer widths are 1–53 bits. Quantization rounds to the nearest of `2^bits` values including both endpoints. Use 1–32 bits. The maximum error is half a step plus floating-point rounding. Out-of-range values throw.
+
+The optional argument to `bitWriter` is a byte budget. `writer.bitLength` reports the number of data bits. `bitReader` borrows a byte array or buffer. Specify the exact bit length when possible to exclude padding. Always call `reader.finish()` to check for extra data. Catch `RangeError` and discard malformed input before it affects the game.
+
 ### Network emulation
 
 Apply network conditions to a named development client without modifying the game. For example, with a running `ichor play name=second game=FOLDER` session, use these commands from another terminal.

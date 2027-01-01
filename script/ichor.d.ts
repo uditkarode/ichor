@@ -189,6 +189,7 @@ declare module "ichor" {
    * Optional client for an Ichor Blood server. Each connection has one peer number. A game can associate any local
    * participants, objects or other data with it. For shared-device play, input.gamepads and input.keyboard work offline.
    * Open connections from live game callbacks. See Multiplayer for operations and MultiplayerEvent for game.network.
+   * Use bitWriter and bitReader to pack binary fields compatible with Blood.
    * Build the dedicated Blood host with `blood build ichor.host.main --release -o build/ichor-host`.
    * To use a custom Blood server for host and hostTLS, pass server=PROGRAM to ichor play or ichor pack.
    * During development use `ichor do help emulate` to simulate network conditions on one client without changing game code.
@@ -201,6 +202,44 @@ declare module "ichor" {
   export const multiplayer: Multiplayer
   /** A JSON value or an exact range of bytes. Empty buffers are valid messages. */
   export type MultiplayerPayload = Data | Uint8Array | ArrayBuffer
+  /**
+   * Pack a binary payload for any transport, least significant bit first. No headers.
+   * The byte limit defaults to 16 MiB. Invalid values or capacity overflow throw before writing the field.
+   * @example
+   * import { bitWriter, multiplayer } from "ichor"
+   * const bytes = bitWriter().uint(7, 4).quantized(0.42, 0, 1, 12).finish()
+   * multiplayer.send(bytes)
+   */
+  export function bitWriter(maxBytes?: number): BitWriter
+  export interface BitWriter {
+    /** Bits written so far, excluding final padding. */
+    readonly bitLength: number
+    flag(value: boolean): BitWriter
+    /** Unsigned integer in 1 through 53 bits. Out-of-range and fractional inputs throw. */
+    uint(value: number, bits: number): BitWriter
+    /** Signed two's complement integer in 1 through 53 bits. */
+    sint(value: number, bits: number): BitWriter
+    /** Round a finite value in [low, high] to the nearest of 2^bits levels, ties upward.
+     * Choose 1 through 32 bits. The maximum error is (high-low)/(2*(2^bits-1)) plus floating-point rounding.
+     * The span must be positive and finite. Out-of-range values throw. */
+    quantized(value: number, low: number, high: number, bits: number): BitWriter
+    /** A copy, zero-padded in the high bits of the last byte. */
+    finish(): Uint8Array
+  }
+  /** Read the same fields in the same order. Pass the exact bit count if known to exclude padding.
+   * Truncated or malformed input throws RangeError. Catch it and discard the malformed message.
+   * Call finish before using the result. Keep the input unchanged while reading. */
+  export function bitReader(bytes: Uint8Array | ArrayBuffer, bitLength?: number): BitReader
+  export interface BitReader {
+    /** Unread bits, including final padding when no exact bit length was supplied. */
+    readonly remaining: number
+    flag(): boolean
+    uint(bits: number): number
+    sint(bits: number): number
+    quantized(low: number, high: number, bits: number): number
+    /** Reject extra data or nonzero padding. With an exact length, every specified bit must have been read. */
+    finish(): void
+  }
   /** Negotiated at connection time. A required capability can still be blocked on the network. */
   export interface MultiplayerOptions {
     /** Opt into sequenced UDP updates, encrypted with DTLS in secure sessions. "required" rejects an incompatible server. */

@@ -121,7 +121,7 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
         std.sys.Fs.make_dir_all(tmp.join("places")?)?
         std.sys.Fs.write(tmp.join("places/empty.ts")?, std.bytes.of_str("import { place } from 'ichor'\nexport default place({ start: { at: [0, 0, 0] }, things: {} })"))?
         let callbacks = """
-            import { game, multiplayer as net } from "ichor"
+            import { game, multiplayer as net, bitReader, bitWriter } from "ichor"
             export default game({
               title: "wire", first: "empty", state: { mask: 0 },
               start() {
@@ -139,6 +139,9 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                       net.stats.state_checkpoint === 1 && net.stats.snapshots === 1 && net.stats.state_bytes > 4) world.state.mask |= 1
                   net.send(new Uint8Array([11, 0, 254, 10, 12]).subarray(1, 4), 0, { stream: 17, priority: "urgent" })
                   net.send(new ArrayBuffer(0), 0, { stream: 18 })
+                  const packed = bitWriter(11).flag(true).uint(5, 3).sint(-2299, 13)
+                    .uint(Number.MAX_SAFE_INTEGER, 53).quantized(2.125, -4, 4, 12)
+                  if (packed.bitLength === 82) net.send(packed.finish(), 0, { stream: 21 })
                   const large = new Uint8Array(300001)
                   large[0] = 128
                   large[300000] = 255
@@ -156,6 +159,18 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                 }
                 if (e.kind === "update" && e.stream === 20 && e.bytes?.[2] === 255 && net.now >= e.received) world.state.mask |= 2
                 if (e.kind === "message" && e.stream === 18 && e.bytes?.length === 0) world.state.mask |= 4
+                if (e.kind === "message" && e.stream === 21 && e.bytes) {
+                  const r = bitReader(e.bytes, 105)
+                  const n = r.quantized(-20, 20, 16)
+                  const a = r.uint(35), b = r.sint(53), flag = r.flag()
+                  r.finish()
+                  let rejected = 0
+                  try { r.flag() } catch { rejected++ }
+                  try { bitReader(new Uint8Array([0x84]), 3) } catch { rejected++ }
+                  try { bitWriter().quantized(2, 0, 1, 12) } catch { rejected++ }
+                  if (Math.abs(n + 1.12345) <= 20 / 65535 && a === 4294967305 &&
+                      b === -4503599627370496 && flag && rejected === 3) world.state.mask |= 128
+                }
                 if (e.kind === "transfer" && e.bytes?.length === 300001 && e.bytes[0] === 128 && e.bytes[300000] === 255) world.state.mask |= 8
                 if (e.kind === "state" && e.key === "a" && e.batch && net.get("b") === true) {
                   const a = net.get("a")
@@ -214,6 +229,19 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                             ichor.multiplayer.Change { key: "b", data: .Bool { value: true } }
                         ])?
                     }
+                    "message" if e.stream == 21 => {
+                        let r = ichor.multiplayer.BitReader.exact(e.bytes, 82)?
+                        assert r.flag()? && r.uint(3)? == 5 && r.sint(13)? == -2299
+                        assert r.uint(53)? == 9007199254740991
+                        assert std.f64.abs(r.quantized(-4.0, 4.0, 12)? - 2.125) <= 4.0 / 4095.0
+                        r.finish()?
+                        let w = ichor.multiplayer.BitWriter.new()
+                        w.quantized(-1.12345, -20.0, 20.0, 16)?
+                        w.uint(4294967305, 35)?
+                        w.sint(-4503599627370496, 53)?
+                        w.flag(true)?
+                        let _ = s.post(.Only { peers: [peer] }, ichor.multiplayer.Message { stream: 21, bytes: .Some(w.finish()) })?
+                    }
                     "message" if e.stream == 18 => {
                         assert e.peer == peer && e.binary && e.bytes.len() == 0
                         let _ = s.post(.Only { peers: [peer] }, ichor.multiplayer.Message { stream: 18, bytes: .Some([]) })?
@@ -238,11 +266,11 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
             let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)?
             lines.push(move input)
             let saved = g.call(mut set.stage, mut set.motion, "engine_save", "")?
-            if !closing && saved.contains("\"mask\":95") {
+            if !closing && saved.contains("\"mask\":223") {
                 closing = true
                 s.disconnect(peer, "end")
             }
-            done = saved.contains("\"mask\":127")
+            done = saved.contains("\"mask\":255")
         }
         assert done && transfers == 1 && raw.len() > 300001
         n.reset()
@@ -256,7 +284,7 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
         g.receive_bytes(move tail)
         for input in replay { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)? }
         assert g.take_outbound().is_empty()
-        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":127")
+        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":255")
     }
 }
 

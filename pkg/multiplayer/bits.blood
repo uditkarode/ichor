@@ -1,0 +1,130 @@
+/// The script runtime uses the same byte layout. Fields start at the
+/// current bit, least significant bit first. Final high bits are zero.
+namespace ichor.multiplayer
+
+pub struct BitWriter {
+    priv data: Vec<u8> = []
+    priv count: u64 = 0
+    priv limit: u64
+}
+
+/// No upfront allocation. A field that would overflow the chosen byte
+/// budget leaves the writer unchanged.
+pub fn BitWriter.new(max_bytes: u64 = 16777216) -> BitWriter { BitWriter { limit: max_bytes } }
+pub fn BitWriter.bit_length(w: BitWriter) -> u64 { w.count }
+pub fn BitWriter.finish(move w: BitWriter) -> Vec<u8> { move w.data }
+
+priv fn cycle(bits: u64) -> u64 fails { Error } {
+    if bits == 0 || bits > 53 { fail Error { why: "integer width must be 1 through 53 bits" } }
+    1u64 << bits
+}
+
+priv fn levels(low: f64, high: f64, bits: u64) -> u64 fails { Error } {
+    if bits == 0 || bits > 32 { fail Error { why: "quantized width must be 1 through 32 bits" } }
+    if !(low < high) || !std.f64.is_finite(high - low) {
+        fail Error { why: "quantization needs an increasing range of finite width" }
+    }
+    (1u64 << bits) - 1
+}
+
+priv fn BitWriter.put(mut w: BitWriter, value: u64, bits: u64) fails { Error } {
+    if (w.count + bits + 7) / 8 > w.limit { fail Error { why: "bit writer capacity exceeded" } }
+    let offset = w.count % 8
+    let word = value << offset
+    if offset != 0 {
+        let last = w.data.len() - 1
+        w.data[last] |= (word & 255).to_u8()
+        word >>= 8
+    }
+    w.count += bits
+    let size = (w.count + 7) / 8
+    while w.data.len() < size {
+        w.data.push((word & 255).to_u8())
+        word >>= 8
+    }
+}
+
+pub fn BitWriter.flag(mut w: BitWriter, value: bool) fails { Error } {
+    w.put(if value { 1 } else { 0 }, 1)?
+}
+
+pub fn BitWriter.uint(mut w: BitWriter, value: u64, bits: u64) fails { Error } {
+    if value >= cycle(bits)? { fail Error { why: "unsigned integer outside field range" } }
+    w.put(value, bits)?
+}
+
+pub fn BitWriter.sint(mut w: BitWriter, value: i64, bits: u64) fails { Error } {
+    let period = cycle(bits)?.to_i64()
+    let half = period / 2
+    if value < -half || value >= half { fail Error { why: "signed integer outside field range" } }
+    let code = if value < 0 { period + value } else { value }
+    w.put(code.to_u64(), bits)?
+}
+
+/// Inclusive endpoints. Round to nearest, with half steps going upward.
+/// Reject nonfinite and out-of-range values instead of clipping them.
+pub fn BitWriter.quantized(mut w: BitWriter, value: f64, low: f64, high: f64, bits: u64) fails { Error } {
+    let maximum = levels(low, high, bits)?
+    if !(value >= low && value <= high) { fail Error { why: "value outside quantization range" } }
+    let scaled = ((value - low) / (high - low)) * maximum.to_f64()
+    w.put(std.f64.floor(scaled + 0.5).to_u64(), bits)?
+}
+
+/// A reader borrows its input. Failed field reads leave the cursor intact.
+pub struct BitReader {
+    priv data: [u8]
+    priv at: u64 = 0
+    priv length: u64
+    priv exact: bool = false
+}
+
+pub fn BitReader.new(bytes: [u8]) -> BitReader { BitReader { data: bytes, length: bytes.len * 8 } }
+
+priv fn zero_tail(bytes: [u8], bits: u64) -> bool {
+    if bits > bytes.len * 8 || bytes.len * 8 - bits >= 8 { return false }
+    bits % 8 == 0 || (bytes[bits / 8].to_u64() >> (bits % 8)) == 0
+}
+
+/// Use a schema's bit length when known, so no read can consume padding.
+pub fn BitReader.exact(bytes: [u8], bits: u64) -> BitReader fails { Error } {
+    if !zero_tail(bytes, bits) { fail Error { why: "incorrect packed length or padding" } }
+    BitReader { data: bytes, length: bits, exact: true }
+}
+
+pub fn BitReader.remaining(r: BitReader) -> u64 { r.length - r.at }
+
+pub fn BitReader.finish(r: BitReader) fails { Error } {
+    if r.at == r.length || (!r.exact && zero_tail(r.data, r.at)) { return }
+    fail Error { why: "unconsumed packed data or nonzero padding" }
+}
+
+priv fn BitReader.take(mut r: BitReader, bits: u64) -> u64 fails { Error } {
+    if r.remaining() < bits { fail Error { why: "truncated packed value" } }
+    let first = r.at / 8
+    let offset = r.at % 8
+    r.at += bits
+    let word: u64 = 0
+    for i in first..((r.at + 7) / 8) { word |= r.data[i].to_u64() << ((i - first) * 8) }
+    (word >> offset) & ((1u64 << bits) - 1)
+}
+
+pub fn BitReader.flag(mut r: BitReader) -> bool fails { Error } { r.take(1)? != 0 }
+
+pub fn BitReader.uint(mut r: BitReader, bits: u64) -> u64 fails { Error } {
+    let _ = cycle(bits)?
+    r.take(bits)?
+}
+
+pub fn BitReader.sint(mut r: BitReader, bits: u64) -> i64 fails { Error } {
+    let period = cycle(bits)?.to_i64()
+    let code = r.take(bits)?.to_i64()
+    if code >= period / 2 { code - period } else { code }
+}
+
+pub fn BitReader.quantized(mut r: BitReader, low: f64, high: f64, bits: u64) -> f64 fails { Error } {
+    let maximum = levels(low, high, bits)?
+    let code = r.take(bits)?
+    if code == 0 { return low }
+    if code == maximum { return high }
+    std.f64.min(high, low + (code.to_f64() / maximum.to_f64()) * (high - low))
+}
