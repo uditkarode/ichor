@@ -349,7 +349,7 @@ declare module "ichor" {
     join(address: string, protocol?: string, options?: MultiplayerOptions): boolean
     /** Resume the same peer during the grace period. Supply new credentials if needed. Wait for ready again. */
     reconnect(credentials?: Data): boolean
-    /** Cancel connection setup, leave a session and stop any local host. */
+    /** Cancel setup, drop queued work, leave and stop any local host. Departure notification is best effort. */
     leave(): void
     /** Send a reliable message. The built-in server forwards to the target, or by default all other peers. */
     send(data: MultiplayerPayload, target?: number, options?: SendOptions): boolean

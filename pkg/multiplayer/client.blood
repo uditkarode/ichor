@@ -105,11 +105,13 @@ priv fn Client.detach(mut c: Client, remember: bool) needs { std.sys.Net, Native
 /// Leave permanently. If the final write cannot reach the server, the normal
 /// reconnect grace period bounds the lifetime of this peer's records.
 pub fn Client.close(move c: Client) needs { std.sys.Net, Native } {
-    let Client { wire, welcomed, trust, udp, dialing, .. } = move c
+    let Client { wire, welcomed, confirming, trust, udp, dialing, .. } = move c
     if move dialing is .Some(d) { d.close() }
     if move udp is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     if move wire is .Some(w) {
-        if welcomed { w.offer(Event { kind: "leave" }.frame()); w.flush() }
+        // The server may already have approved a claim while its reply
+        // is still on the way. A pending claim can be canceled too.
+        if welcomed || confirming { w.terminal(Event { kind: "leave" }) }
         w.close()
     }
     if move trust is .Some(t) { t.close() }

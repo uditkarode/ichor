@@ -330,8 +330,6 @@ fn Link.finish(mut link: Link, reason: str) needs { std.sys.Net, Native } {
         link.wire.stop(reason)
         return
     }
-    link.wire.outgoing = Scheduler {}
-    link.wire.control(e)
-    link.wire.flush()
+    link.wire.terminal(e)
     link.wire.stop(reason)
 }

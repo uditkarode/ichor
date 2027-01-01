@@ -128,7 +128,8 @@ Leaving, switching sessions or closing the game closes stdin. Check `host_runnin
 - Events returned by `server.poll()` include the local `connection` ID. It matches the admission request ID and changes on resume. Before applying a delayed result, check `server.connection_id(event.peer) == .Some(event.connection)`. The `relay` helper refuses requests from a retired connection. The ID is private to this server instance and stays out of forwarded frames.
 - `server.peer_time(peer)` returns an optional clock estimate for an active peer with recent samples. Use it to interpret timestamps. A remote clock is under that peer's control.
 - The server sends the current connected peers and all visible records on each join or resume. A record is identified by `(peer, target, key)`. One-time messages have no history. The application owns any persistence beyond the running session.
-- Poll a native client until `ready`. The complete snapshot precedes `ready` in the same batch. `disconnected` ends a connection. Use `reconnect()` on that client to retry with its in-memory ticket and original transport. `close()` leaves and frees it. Native client polling also needs `std.sys.Poll`.
+- Poll a native client until `ready`. By default the complete snapshot precedes `ready` in the same poll. `disconnected` ends a connection. Use `reconnect()` on that client to retry with its in-memory ticket and original transport. Native client polling also needs `std.sys.Poll`.
+- `disconnect()` keeps the client for a possible reconnect. `close()` frees it, drops unsent work and tries to send a departure even if approval or catch-up is still in progress. Neither operation waits for delivery. If the departure cannot reach the server, the reconnect grace period bounds how long the member can remain after the server detects the interruption.
 
 ## Admission
 

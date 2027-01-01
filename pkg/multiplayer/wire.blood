@@ -135,6 +135,17 @@ fn Wire.flush(mut w: Wire) needs { std.sys.Net, Native } {
     w.write_up_to(65536)
 }
 
+/// Closing the connection abandons unsent work. Give the terminal
+/// frame one chance even during catch-up or with a full game queue.
+/// A previous frame already in the transport has to finish first.
+fn Wire.terminal(mut w: Wire, e: Event) needs { std.sys.Net, Native } {
+    w.outgoing = Scheduler {}
+    w.controls.clear()
+    w.control(e)
+    w.flush()
+    if !w.controls.is_empty() && w.tx.is_empty() && w.transport.outgoing.is_empty() { w.flush() }
+}
+
 fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     if w.broken { return }
     let t = now()

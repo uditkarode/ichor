@@ -242,6 +242,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
         for e in move events {
             let peer = s.links[i].peer
             if peer == 0 {
+                if e.kind == "leave" { s.links[i].wire.stop("join canceled"); break }
                 try { s.inspect(i, e)? } catch { Error { why } => s.links[i].finish(why) }
                 break
             }

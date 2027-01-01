@@ -401,3 +401,56 @@ test "abandoned credential checks are canceled once and disconnect reasons stay 
         assert a.ready && s.health().traffic.resumes == 1
     }
 }
+
+priv fn cancel_approved(mut s: Server, read_welcome: bool) -> u64
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.Poll, Native } fails { Error } {
+    let c = Client.connect_invite(s.address, "cancel-join", s.invite)?
+    defer c.close()
+    c.incremental = true
+    let request = await_admission(mut s, mut c)?
+    let peer = s.approve(request.sequence)?
+    if read_welcome {
+        let end = now() + 2.0
+        while !c.welcomed && now() < end {
+            let _ = s.poll()?
+            let _ = c.poll()
+        }
+        assert c.welcomed && c.peer == peer && !c.ready
+    } else { assert c.confirming && !c.welcomed }
+    peer
+}
+
+test "intentional departure during admission or catch-up frees a reserved slot without waiting for grace" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "cancel-join")?
+        defer s.close()
+        s.capacity = 1
+        s.approval = true
+        s.publish_bytes(0, "snapshot", Vec.filled<u8>(60000, 3))?
+        let pending = Client.connect_invite(s.address, "cancel-join", s.invite)?
+        let request = try { await_admission(mut s, mut pending)? } catch { e => { pending.close(); fail e } }
+        pending.close()
+        let deadline = now() + 2.0
+        let canceled = false
+        while !canceled && now() < deadline {
+            for e in move s.poll()? {
+                assert e.kind == "request_closed" && e.sequence == request.sequence && e.key == "join canceled"
+                canceled = true
+            }
+        }
+        assert canceled && s.health().pending == 0
+        for read_welcome in [true, false] {
+            let peer = cancel_approved(mut s, read_welcome)?
+            let departed = false
+            let end = now() + 2.0
+            while !departed && now() < end {
+                for e in move s.poll()? {
+                    assert e.kind != "disconnect"
+                    if e.kind == "leave" { assert e.peer == peer; departed = true }
+                }
+            }
+            assert departed && s.health().members == 0
+        }
+        assert s.health().traffic.interruptions == 0
+    }
+}
