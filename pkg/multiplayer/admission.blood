@@ -54,7 +54,7 @@ fn control_bytes<T: std.Json>(value: T) -> Vec<u8> {
 }
 
 fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
-    c.limits.valid()?
+    c.limits.valid(c.datagrams)?
     w.limits = c.limits.clone()
     let opening = Hello {
         epoch: c.cache.epoch, token: c.cache.token, ticket: c.ticket.clone(), proposal: c.proposal.clone(),
@@ -199,7 +199,7 @@ pub fn Server.approve(mut s: Server, request: u64, limits: Option<Limits> = .Non
     needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
     let i = s.find_request(request)?
     if limits is .Some(l) {
-        l.valid()?
+        l.valid(s.links[i].pending is .Some(p) && (p.features & DATAGRAMS) != 0)?
         s.links[i].wire.limits = l.clone()
     }
     try { s.admit(i)? } catch { e => { s.links[i].finish(e.why); fail e } }

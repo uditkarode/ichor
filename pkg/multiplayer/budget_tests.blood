@@ -184,3 +184,126 @@ test "offline history includes existing key storage when late changes arrive" {
     v.changed(Name { owner: 0, target: 0, key: "next-value" }, NORMAL, true)
     assert v.reset && v.known.is_empty() && v.pending.is_empty()
 }
+
+test "under small shared refills a full datagram and a reliable transfer both advance in each direction" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "shares")?
+        defer s.close()
+        s.enable_datagrams()?
+        let c = Client.connect(s.address, "shares")?
+        defer c.close()
+        c.datagrams = true
+        wait_udp(mut s, mut c)?
+        let body = Vec.filled<u8>(DATAGRAM_BYTES, 17)
+        let message = Message { bytes: .Some(body.clone()) }
+        let large = Vec.filled<u8>(65536, 6)
+        let _ = c.transfer(0, 3, large)?
+        let _ = s.transfer(c.peer, 4, large)?
+        c.update(message, 5.0)?
+        assert s.update(.All, message, 5.0)?.queued == 1
+        let client_before = c.stats().written
+        let server_before = s.health().traffic.written
+        // Advance only the byte meters by 200 bytes per turn. Each grant
+        // is too small for the datagram. A transfer can use every byte.
+        s.aggregate.write_rate = 1
+        s.aggregate.read_rate = 1
+        s.aggregate.burst = PACKET
+        s.output = Budget {}
+        s.input = Budget {}
+        s.links[0].wire.limits.write_rate = 1
+        s.links[0].wire.limits.read_rate = 1
+        s.links[0].wire.limits.burst = PACKET
+        s.links[0].wire.output = Budget {}
+        s.links[0].wire.input = Budget {}
+        let client_received = false
+        let server_received = false
+        for i in 0..64 {
+            let .Some(w) = move c.wire else { c.wire = .None; assert false; return }
+            if i == 0 {
+                w.limits.write_rate = 1
+                w.limits.read_rate = 1
+                w.limits.burst = PACKET
+                w.output = Budget {}
+                w.input = Budget {}
+            }
+            w.output.last = now() - 200.0
+            w.input.last = w.output.last
+            c.wire = .Some(move w)
+            s.output.last = now() - 200.0
+            s.input.last = s.output.last
+            s.links[0].wire.output.last = now() - 200.0
+            s.links[0].wire.input.last = s.output.last
+            if c.poll().any(|e| e.kind == "update" && e.bytes == body) { client_received = true }
+            if s.poll()?.any(|e| e.kind == "update" && e.bytes == body) { server_received = true }
+        }
+        let sent = c.stats().written - client_before
+        let replied = s.health().traffic.written - server_before
+        assert sent > 8192 && sent < 12804 && replied > 8192 && replied < 12804
+        assert c.stats().sent == 1
+        assert s.links[0].wire.stats().sent == 1
+        assert s.links[0].wire.stats().throttled == 0
+        assert c.stats().received == 1
+        assert s.links[0].wire.stats().received == 1
+        assert client_received && server_received
+    }
+}
+
+test "a single event slot and separate flushes rotate among all links with datagrams active" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "turns")?
+        defer s.close()
+        s.enable_datagrams()?
+        let a = Client.connect(s.address, "turns")?
+        defer a.close()
+        a.datagrams = true
+        wait_udp(mut s, mut a)?
+        let b = Client.connect(s.address, "turns")?
+        defer b.close()
+        b.datagrams = true
+        wait_udp(mut s, mut b)?
+        let _ = a.poll()
+        s.aggregate.events = 1
+        s.packet_turn = false
+        s.cursor = 0
+        for _ in 0..8 { buffered(mut s.links[0].wire, Event { kind: "message" }) }
+        buffered(mut s.links[1].wire, Event { kind: "message" })
+        let first = false
+        let second = false
+        for _ in 0..4 {
+            let poll = s.poll()?
+            assert poll.len() <= 1
+            for item in poll {
+                if item.peer == a.peer { first = true }
+                if item.peer == b.peer { second = true }
+            }
+        }
+        assert first && second
+        s.aggregate.write_rate = 1
+        s.write_cursor = 1
+        s.send_bytes(a.peer, Vec.filled<u8>(2048, 1))?
+        s.send_bytes(b.peer, [2])?
+        for _ in 0..2 {
+            s.output = Budget { credit: 128.0, last: now() }
+            s.flush()
+        }
+        assert b.poll().any(|e| e.kind == "message" && e.bytes == [2])
+    }
+}
+
+test "a waiting stream keeps its turn when replaced and can accumulate credit for a large update" {
+    let d = Path { up: true }
+    defer { provide { Native } { d.close() } }
+    let traffic = Traffic {}
+    let large = Event { kind: "update", stream: 1, priority: BACKGROUND, binary: true }
+    let small = Event { kind: "update", stream: 2, priority: URGENT, binary: true }
+    d.enqueue(large, [9], 1.0, 4096, 2, mut traffic)?
+    d.pending[0].waiting -= 0.1
+    d.enqueue(small, [7, 8], 1.0, 4096, 2, mut traffic)?
+    d.enqueue(large, Vec.filled<u8>(DATAGRAM_BYTES, 3), 1.0, 4096, 2, mut traffic)?
+    let t = d.pending[0].since + 0.001
+    let (_, partial) = d.batch(mut traffic, 250, t)
+    assert partial == 0 && d.pending.len() == 2
+    let (_, full) = d.batch(mut traffic, PLAINTEXT, t)
+    assert full == 1 && d.pending.len() == 1 && d.pending[0].stream == 2
+    assert traffic.totals.replaced == 1 && traffic.totals.queue_max < 0.002
+}

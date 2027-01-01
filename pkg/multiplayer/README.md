@@ -158,6 +158,8 @@ Set `limits` before polling. Defaults include a 256 KiB frame, 256-byte name or 
 
 Reliable messages and pending updates share queue bytes and slots. A transfer occupies one slot and 64 bytes of scheduling space plus separate transfer storage. The aggregate queue check includes the transfer payload. A replacement can reuse its previous update's space. The queue budget governs application admission. Allow additional memory for control traffic, TLS records, a state batch in flight and socket buffers. Frame processing budgets count internal probes and transfer parts too. Stream writes and DTLS handshakes spend socket byte credit. For UDP set both burst sizes to at least 1,200 bytes so a full datagram fits.
 
+Under contention, Ichor saves a quarter of each byte refill toward one whole packet. The stream can use an unused packet grant on the next turn. Alternating polls also reserve a share of the event limit for UDP. A stream of small updates cannot continually spend the credit needed for an older, larger update. Replacing a queued update preserves its scheduling turn. Its reported age and expiry follow the new payload.
+
 ## Optional datagrams
 
 Pass `--udp` to `ichor-host` or call `server.enable_datagrams()?` before accepting connections. Set `client.datagrams = true` before polling. UDP uses the same numeric port as TCP. Both directions must be reachable. The engine does no NAT traversal. A TLS proxy that terminates the connection can carry the TCP stream but cannot supply its TLS session to a plaintext backend. For encrypted datagrams, terminate TLS and DTLS in Ichor and forward both ports intact.

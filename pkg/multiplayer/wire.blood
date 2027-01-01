@@ -10,6 +10,7 @@ struct Wire {
     tx: std.bytes.Bytes = std.bytes.Bytes.new()
     controls: std.bytes.Bytes = std.bytes.Bytes.new()
     state_turn: bool = true
+    packet_turn: bool = false
     state_tx: Option<StateSend> = .None
     state_rx: Vec<u8> = []
     offset: u64 = 0
@@ -119,13 +120,14 @@ fn Wire.flush(mut w: Wire) needs { std.sys.Net, Native } {
 }
 
 fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
-    if w.broken || limit == 0 { return }
+    if w.broken { return }
     let t = now()
+    w.output.refill(t, w.limits.write_rate, w.limits.burst, w.path.sending(t))
+    if limit == 0 { return }
     if w.live && w.clock.ping(t) is .Some(e) {
         w.control(e)
     }
-    w.output.refill(t, w.limits.write_rate, w.limits.burst)
-    let budget = std.num.min(limit, w.output.available())
+    let budget = std.num.min(limit, w.output.stream())
     if budget == 0 { return }
     if w.tx.is_empty() && w.transport.outgoing.is_empty() {
         // A steady stream of acknowledgements must leave room for game
@@ -157,13 +159,14 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
 }
 
 fn Wire.read(mut w: Wire) -> Vec<Event> needs { std.sys.Net, Native } {
-    w.read_up_to(65536, w.limits.events)
+    w.packet_turn = !w.packet_turn
+    w.read_up_to(65536, w.limits.events, w.packet_turn)
 }
 
 /// Leave incomplete frames in place, including a length split across reads.
 /// Reject oversized frames at the prefix. No buffer is reserved by a peer's
 /// claimed length. One poll accepts a bounded number of bytes and events.
-fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { std.sys.Net, Native } {
+fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64, packet_turn: bool = false) -> Vec<Event> needs { std.sys.Net, Native } {
     w.traffic.processed = 0
     let out: Vec<Event> = []
     let t = now()
@@ -174,10 +177,12 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
     w.traffic.totals.last_poll = t
     if t - w.heard > w.limits.idle { w.stop("connection idle timeout") }
     if w.assembly.active.any(|x| t - x.touched > w.limits.idle) { w.stop("transfer stalled") }
-    w.input.refill(t, w.limits.read_rate, w.limits.burst)
-    if w.broken || events == 0 { return out }
+    let sharing = !w.path.binding.is_empty() && !w.path.failed
+    w.input.refill(t, w.limits.read_rate, w.limits.burst, sharing)
+    let frames = std.num.min(events, stream_events(w.limits.events, sharing && packet_turn))
+    if w.broken || frames == 0 { return out }
     let quantum: u64 = if w.live { 65536 } else { 16388 }
-    let budget = std.num.min(quantum, std.num.min(limit, w.input.available()))
+    let budget = std.num.min(quantum, std.num.min(limit, w.input.stream()))
     if w.rx.len() < 4 || std.bytes.load_u32_le(w.rx.view_of(), 0).to_u64() + 4 > w.rx.len() {
         if budget == 0 { w.traffic.totals.read_limited += 1; return out }
         let before = w.transport.read_bytes
@@ -187,7 +192,7 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
         w.input.spend(w.transport.read_bytes - before)
     }
     let at: u64 = 0
-    for _ in 0..std.num.min(w.limits.events, events) {
+    for _ in 0..frames {
         if w.rx.len() - at < 4 { break }
         let length = std.bytes.load_u32_le(w.rx.view_of(), at).to_u64()
         if length == 0 || length > w.limits.message || (!w.live && length > 16384) {

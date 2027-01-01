@@ -27,6 +27,8 @@ pub struct Server {
     pub draining: bool = false
     priv completed: Counters = Counters {}
     priv cursor: u64 = 0
+    priv write_cursor: u64 = 0
+    priv packet_turn: bool = false
     priv input: Budget = Budget {}
     priv output: Budget = Budget {}
     priv connection: u64 = 1
@@ -196,17 +198,23 @@ priv fn Server.reap(mut s: Server) needs { std.sys.Net, Native } {
 }
 
 priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.sys.Net, std.sys.Random, Native } fails { Error } {
-    s.limits.valid()?
+    s.limits.valid(s.udp.is_some())?
+    s.aggregate.valid(s.udp.is_some())?
     let t = now()
     let expired = [m.peer for m in s.members if m.expires != 0.0 && t >= m.expires]
     for peer in expired { s.forget(peer) }
     s.accept()?
-    s.input.refill(t, s.aggregate.read_rate, s.aggregate.burst)
+    let sharing = !s.routes.is_empty()
+    s.input.refill(t, s.aggregate.read_rate, s.aggregate.burst, sharing)
+    s.packet_turn = sharing && !s.packet_turn
     let remaining = s.aggregate.events
+    let reserved_events = remaining - stream_events(remaining, s.packet_turn)
     let reserved: u64 = 0
     for link in s.links { reserved += link.wire.assembly.reserved }
     let count = s.links.len()
-    if count > 0 { s.cursor = (s.cursor + 1) % count }
+    // Rotate on full stream turns. With an even peer count and one
+    // event slot, rotating on packet-only turns would skip half the links.
+    if count > 0 && !s.packet_turn { s.cursor = (s.cursor + 1) % count }
     for k in 0..count {
         let i = (k + s.cursor) % count
         if s.links[i].peer == 0 && t - s.links[i].opened > s.limits.handshake {
@@ -216,7 +224,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
         reserved -= s.links[i].wire.assembly.reserved
         s.links[i].wire.receive_quota = s.aggregate.incoming_transfers - std.num.min(reserved, s.aggregate.incoming_transfers)
         let before = s.links[i].wire.transport.read_bytes
-        let events = s.links[i].wire.read_up_to(s.input.available(), remaining)
+        let events = s.links[i].wire.read_up_to(s.input.stream(), remaining - reserved_events, s.packet_turn)
         s.input.spend(s.links[i].wire.transport.read_bytes - before)
         reserved += s.links[i].wire.assembly.reserved
         remaining -= s.links[i].wire.traffic.processed
@@ -269,18 +277,20 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
 /// Flush queued replies now or let the next poll do it.
 pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
     let t = now()
-    s.output.refill(t, s.aggregate.write_rate, s.aggregate.burst)
+    let sharing = s.udp.is_some() && s.links.any(|link| link.wire.path.sending(t))
+    s.output.refill(t, s.aggregate.write_rate, s.aggregate.burst, sharing)
+    if !s.links.is_empty() { s.write_cursor = (s.write_cursor + 1) % s.links.len() }
     for k in 0..s.links.len() {
-        let i = (s.cursor + k) % s.links.len()
+        let i = (s.write_cursor + k) % s.links.len()
+        if s.output.stream() > 0 { s.replicate(i, t) }
+        let before = s.links[i].wire.transport.written_bytes
+        s.links[i].wire.write_up_to(std.num.min(65536, s.output.stream()))
+        s.output.spend(s.links[i].wire.transport.written_bytes - before)
         if s.udp is .Some(socket) {
             let previous = s.links[i].wire.path.sent_bytes
             s.links[i].wire.datagrams(socket, s.output.available())
-            s.output.spend(s.links[i].wire.path.sent_bytes - previous)
+            s.output.packet(s.links[i].wire.path.sent_bytes - previous)
         }
-        if s.output.available() > 0 { s.replicate(i, t) }
-        let before = s.links[i].wire.transport.written_bytes
-        s.links[i].wire.write_up_to(std.num.min(65536, s.output.available()))
-        s.output.spend(s.links[i].wire.transport.written_bytes - before)
     }
 }
 

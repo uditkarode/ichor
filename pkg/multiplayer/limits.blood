@@ -54,26 +54,59 @@ pub struct ServerLimits {
 struct Budget {
     last: f64 = 0.0
     credit: f64 = 0.0
+    reserved: f64 = 0.0
 }
 
-fn Budget.refill(mut b: Budget, now_at: f64, rate: u64, burst: u64) {
-    if b.last == 0.0 { b.credit = burst.to_f64() }
-    else { b.credit = std.f64.min(burst.to_f64(), b.credit + std.f64.max(0.0, now_at - b.last) * rate.to_f64()) }
+/// TCP can spend one byte at a time. UDP needs a whole packet. Save
+/// part of each refill for the next packet while the paths contend.
+/// Return a full unused grant to the stream on the next turn.
+fn Budget.refill(mut b: Budget, now_at: f64, rate: u64, burst: u64, sharing: bool = false) {
+    let earned = if b.last == 0.0 { burst.to_f64() }
+        else { std.f64.min(burst.to_f64(), std.f64.max(0.0, now_at - b.last) * rate.to_f64()) }
+    b.credit = std.f64.min(burst.to_f64(), b.credit + earned)
+    if !sharing || b.reserved >= PACKET.to_f64() { b.reserved = 0.0 }
+    if sharing { b.reserved = std.f64.min(PACKET.to_f64(), b.reserved + earned * 0.25) }
     b.last = now_at
 }
 
 fn Budget.available(b: Budget) -> u64 { std.f64.max(0.0, b.credit).to_u64() }
 
+fn Budget.stream(b: Budget) -> u64 { std.f64.max(0.0, b.credit - b.reserved).to_u64() }
+
 fn Budget.spend(mut b: Budget, bytes: u64) { b.credit -= bytes.to_f64() }
+
+fn Budget.packet(mut b: Budget, bytes: u64) {
+    b.spend(bytes)
+    b.reserved = std.f64.max(0.0, b.reserved - bytes.to_f64())
+}
+
+/// Reserve a share of the frame budget on alternating turns. This
+/// permits progress in both directions even with one event per poll.
+fn stream_events(events: u64, share: bool) -> u64 {
+    if !share || events == 0 { return events }
+    events - 1 - (events - 1) / 4
+}
 
 /// Total record bytes can exceed a single queue. An individual value and
 /// a bounded control exchange must always fit.
-fn Limits.valid(l: Limits) fails { Error } {
+fn Limits.valid(l: Limits, datagrams: bool = false) fails { Error } {
+    if datagrams && (l.burst < PACKET || l.datagram_rate == 0) {
+        fail Error { why: "datagrams require at least a 1200 byte burst and a positive datagram rate" }
+    }
     if l.message < 1024 || l.message > 16777216 || l.queue < l.message + 4 || l.queue_count == 0 ||
         l.state_batch < 1024 || l.state_batch > 16777216 ||
         l.streams == 0 || l.read_rate == 0 || l.write_rate == 0 || l.burst == 0 || l.events == 0 ||
         !std.f64.is_finite(l.handshake) || l.handshake <= 0.0 || !std.f64.is_finite(l.idle) || l.idle <= 0.0 {
         fail Error { why: "invalid multiplayer limits" }
+    }
+}
+
+fn ServerLimits.valid(l: ServerLimits, datagrams: bool) fails { Error } {
+    if l.burst == 0 || l.read_rate == 0 || l.write_rate == 0 || l.events == 0 {
+        fail Error { why: "aggregate traffic rates, burst and events must be positive" }
+    }
+    if datagrams && l.burst < PACKET {
+        fail Error { why: "datagrams require at least a 1200 byte aggregate burst" }
     }
 }
 

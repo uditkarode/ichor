@@ -22,6 +22,7 @@ struct Update {
     stream: u16
     priority: u8
     frame: Vec<u8>
+    waiting: f64
     since: f64
     expires: f64
 }
@@ -193,13 +194,19 @@ fn Path.enqueue(mut d: Path, e: Event, body: [u8], lifetime: f64, bytes: u64, sl
     }
     let frame = stamp.frame_with(body)
     let t = now()
-    let u = Update { peer: e.peer, stream: e.stream, frame: move frame, since: t, expires: t + lifetime, priority: e.priority }
+    let u = Update {
+        peer: e.peer, stream: e.stream, frame: move frame, waiting: t, since: t,
+        expires: t + lifetime, priority: e.priority
+    }
     let size = u.frame.len()
     for i in 0..d.pending.len() {
         if d.pending[i].peer == e.peer && d.pending[i].stream == e.stream {
             let total = d.queued - d.pending[i].frame.len() + size
             if total > bytes { traffic.dropped(e.stream, .Refused); fail Error { why: "datagram queue full" } }
             d.queued = total
+            // Keep the stream's place while measuring the latest payload's
+            // own lifetime and delay.
+            u.waiting = d.pending[i].waiting
             d.pending[i] = move u
             d.next += 1
             traffic.dropped(e.stream, .Replaced)
@@ -229,7 +236,7 @@ fn Wire.retire_updates(mut w: Wire, peer: u64) {
 
 /// Pack several small messages into the available space. Age waiting
 /// streams to prevent an urgent producer from monopolizing the budget.
-priv fn Path.batch(mut d: Path, mut traffic: Traffic, max: u64, t: f64) -> (std.bytes.Bytes, u64) {
+fn Path.batch(mut d: Path, mut traffic: Traffic, max: u64, t: f64) -> (std.bytes.Bytes, u64) {
     let out = d.header(UPDATES, d.feedback.next)
     let count: u64 = 0
     loop {
@@ -237,11 +244,14 @@ priv fn Path.batch(mut d: Path, mut traffic: Traffic, max: u64, t: f64) -> (std.
         let score = std.f64.MAX
         for i in 0..d.pending.len() {
             let u = d.pending[i]
-            if out.len() + 2 + u.frame.len() > max { continue }
-            let due = u.since + u.priority.to_f64() * 0.015
+            if count != 0 && out.len() + 2 + u.frame.len() > max { continue }
+            let due = u.waiting + u.priority.to_f64() * 0.015
             if due < score { index = i; score = due }
         }
         if index == d.pending.len() { break }
+        // Save credit for a large frame that has earned the next turn.
+        // Smaller messages can still fill spare space once it fits.
+        if out.len() + 2 + d.pending[index].frame.len() > max { break }
         let u = d.pending.swap_remove(index) ?? break
         d.queued -= u.frame.len()
         out.push_u16_le(u.frame.len().to_u16())
@@ -426,12 +436,18 @@ fn Client.open_udp(mut c: Client, mut w: Wire, binding: str) needs { std.sys.Net
     w.path.remote = .Some(c.address)
 }
 
+fn Path.sending(d: Path, t: f64) -> bool needs { Native } {
+    if d.remote.is_none() || d.failed { return false }
+    !d.pending.is_empty() || !d.established || d.answer != 0 || (!d.server && t >= d.retry) ||
+        (d.feedback.ack_due != 0.0 && t >= d.feedback.ack_due) ||
+        (d.cipher is .Some(c) && Native.dtls_size(c.id) != 0)
+}
+
 fn Wire.datagrams(mut w: Wire, fd: std.os.Fd, budget: u64) needs { std.sys.Net, Native } {
     if w.broken { return }
     let before = w.path.sent_bytes
-    w.output.refill(now(), w.limits.write_rate, w.limits.burst)
     w.path.flush(fd, w.limits, std.num.min(budget, w.output.available()), mut w.traffic)
-    w.output.spend(w.path.sent_bytes - before)
+    w.output.packet(w.path.sent_bytes - before)
 }
 
 fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { std.sys.Net, Native } {
@@ -442,7 +458,7 @@ fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { st
             if w.traffic.processed >= w.limits.events || w.input.available() < PACKET { break }
             packet.clear()
             let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
-            w.input.spend(packet.len())
+            w.input.packet(packet.len())
             let available = w.limits.events - w.traffic.processed
             w.path.receive(info.addr, packet.view_of(), c.peer, mut w.traffic, mut events, available)
         }
@@ -459,7 +475,7 @@ fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { 
         if remaining == 0 || s.input.available() < PACKET { break }
         packet.clear()
         let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
-        s.input.spend(packet.len())
+        s.input.packet(packet.len())
         if packet.len() <= 16 || packet.len() > PACKET { continue }
         let route = std.bytes.load_u64_le(packet.view_of(), 0)
         let i = s.routes.get(route) ?? continue
@@ -470,7 +486,7 @@ fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { 
             s.links[i].wire.traffic.totals.throttled += 1
             continue
         }
-        s.links[i].wire.input.spend(packet.len())
+        s.links[i].wire.input.packet(packet.len())
         let updates: Vec<Event> = []
         let peer = s.links[i].peer
         let available = std.num.min(remaining, max - before)
