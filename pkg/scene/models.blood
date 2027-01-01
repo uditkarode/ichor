@@ -348,8 +348,85 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
         made.wheels = wheels
         made.rides = .Some(s.without_wheels(hard, []))
     }
-    if reel_of(o, path, m.clips)? is .Some(r) { made.reel = .Some(r.put(fit.mul(around), [made.pieces[i].1 for i in moving..made.pieces.len()])) }
+    let scaled = s.measure_surfaces(mut made.pieces)
+    if reel_of(o, path, m.clips)? is .Some(r) {
+        // Moving nodes come from the file again. The still pieces already have their new placements.
+        let reel = r.put(fit.mul(around), [made.pieces[i].1 for i in moving..made.pieces.len()])
+        for (i, inverse) in scaled { if i < moving {
+            for frame in mut reel.places { frame[i] = scale_axes(frame[i], inverse) }
+        } }
+        made.reel = .Some(move reel)
+    }
     made
+}
+
+priv fn scale_axes(at: math.Transform, by: math.Vec3) -> math.Transform {
+    math.Transform.from_cols(at.x_axis.scale(by.x), at.y_axis.scale(by.y), at.z_axis.scale(by.z), at.translation)
+}
+
+/// Leave a collapsed axis alone and ignore the rounding error of a rotation.
+priv fn axis_length(axis: math.Vec3) -> f32 {
+    let size = axis.length()
+    if size == 0.0 || (size - 1.0).abs() < 1.0e-6 { 1.0 } else { size }
+}
+
+/// Skin pores and the layout of woven threads use distances on the mesh in meters. Move the
+/// scale of the node into those vertices once, keeping turns and reflections on the instance.
+priv fn Scene.measure_surfaces(mut s: Scene, mut pieces: [(u32, math.Transform)]) -> Vec<(u64, math.Vec3)> {
+    let used: Set<u32> = Set.new()
+    let sizes: Map<(u32, u32, u32, u32), u32> = Map.new()
+    let resize: Vec<(u32, math.Vec3)> = []
+    let scaled: Vec<(u64, math.Vec3)> = []
+    for i in 0..pieces.len() {
+        let (mesh, at) = pieces[i]
+        let m = s.meshes[mesh.to_u64()]
+        let material = s.materials[m.material.to_u64()]
+        if material.flags & MATERIAL_PERSON == 0 && material.threads != Threads.Flat && material.threads != Threads.Hang { continue }
+        let size = math.Vec3.new(axis_length(at.x_axis), axis_length(at.y_axis), axis_length(at.z_axis))
+        if longest(size.sub(math.Vec3.splat(size.x)).abs()) < size.x * 1.0e-6 { size = math.Vec3.splat(size.x) }
+        let key = (mesh, size.x.to_bits(), size.y.to_bits(), size.z.to_bits())
+        let part = match sizes.lookup(key) {
+            .Some(id) => id
+            .None => {
+                let id = if used.insert(mesh) { mesh } else { s.copy_surface(m) }
+                sizes.insert(key, id)
+                if size != math.Vec3.ONE { resize.push((id, size)) }
+                id
+            }
+        }
+        let inverse = math.Vec3.ONE.div(size)
+        pieces[i] = (part, scale_axes(at, inverse))
+        if size != math.Vec3.ONE { scaled.push((i, inverse)) }
+    }
+    // Copy every distinct size from the original before changing any vertices.
+    for (id, size) in resize { s.resize_surface(id, size) }
+    scaled
+}
+
+priv fn Scene.copy_surface(mut s: Scene, m: Mesh) -> u32 {
+    let (start, end) = (m.first_vertex.to_u64(), (m.first_vertex + m.vertices).to_u64())
+    let first = s.vertex_count()
+    let index = s.indices.len()
+    for i in start * 3..end * 3 { s.positions.push(s.positions[i]) }
+    for i in start * ATTRIBUTE_WORDS..end * ATTRIBUTE_WORDS { s.attributes.push(s.attributes[i]) }
+    for i in m.first_index.to_u64()..m.first_index.to_u64() + m.triangles.to_u64() * 3 { s.indices.push(s.indices[i]) }
+    s.meshes.push(Mesh { first_vertex: first.to_u32(), first_index: index.to_u32(), ..m })
+    (s.meshes.len() - 1).to_u32()
+}
+
+priv fn Scene.resize_surface(mut s: Scene, id: u32, by: math.Vec3) {
+    let m = s.meshes[id.to_u64()]
+    for v in m.first_vertex.to_u64()..(m.first_vertex + m.vertices).to_u64() {
+        let p = s.position(v).mul(by)
+        for k in 0..3 { s.positions[v * 3 + k] = [p.x, p.y, p.z][k].to_bits() }
+        if by.x == by.y && by.x == by.z { continue }
+        let a = v * ATTRIBUTE_WORDS
+        let tangent = s.attributes[a + 1]
+        let t = unpack_direction(tangent & 0xfffe_ffff).mul(by).normalize_or_zero()
+        s.attributes[a] = pack_direction(unpack_direction(s.attributes[a]).div(by).normalize_or_zero())
+        s.attributes[a + 1] = (pack_direction(t) & 0xfffe_ffff) | (tangent & 0x1_0000)
+    }
+    s.meshes[id.to_u64()].bounds = math.Aabb.new(m.bounds.min.mul(by), m.bounds.max.mul(by))
 }
 
 /// Makes a model out of a thing in the library in `folder`, or returns nothing where it is not there.

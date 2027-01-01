@@ -86,6 +86,34 @@ test "an FBX file has meters, y up, and its picture upright" { provide { std.sys
     }
 } }
 
+test "FBX skin and cloth measure shared meshes in meters through scaled parents" { provide { std.sys.MemFs, Fbx } {
+    write_panel("wall.tga", true, [
+        "Model: 20, 'Model::Parent', 'Null' { Version: 232"
+        "Properties70: { P: 'Lcl Scaling', 'Lcl Scaling', '', 'A',0.25,0.25,0.25 } }"
+        "Model: 21, 'Model::Left', 'Mesh' { Version: 232 }"
+        "Model: 22, 'Model::Right', 'Mesh' { Version: 232 }"
+    ], ["C: 'OO',20,0", "C: 'OO',21,20", "C: 'OO',22,20", "C: 'OO',10,21", "C: 'OO',10,22", "C: 'OO',12,21", "C: 'OO',12,22"])?
+    for skin in [false, true] {
+        let s = Scene.new()
+        let said: Vec<Said> = []
+        if skin { std.sys.Fs.write("a/figure.json", std.bytes.of_str("{'materials':{'Wall':{'layer':'skin'}}}".replace("'", "\"")))? }
+        else { said.push(Said { name: "Wall", fabric: "denim", threads: "hang" }) }
+        let m = s.add_model_file("panels", FileModel { file: WALL_FILE, said })?
+        assert m.pieces.len() == 3 && m.size.distance(math.Vec3.new(2.0, 3.0, 0.0)) < 0.001
+        let widths: Vec<f32> = []
+        for (mesh, at) in m.pieces {
+            let part = s.meshes[mesh.to_u64()]
+            assert (at.x_axis.length() - 1.0).abs() < 0.001
+            let first = part.first_vertex.to_u64()
+            let width = s.position(first + 1).distance(s.position(first))
+            widths.push(width)
+        }
+        assert widths.filter(|w| (w - 0.5).abs() < 0.001).len() == 2
+        assert widths.any(|w| (w - 2.0).abs() < 0.001)
+        assert s.vertex_count() == 8
+    }
+} }
+
 test "a static FBX uses the figure's materials and keeps the original meshes" { provide { std.sys.MemFs, Fbx } {
     write_wall("wall.tga", true)?
     let profile = "{'hide':['Wall'],'materials':{'Wall':{'roughness':0.25,'alpha':'MASK'}}}"

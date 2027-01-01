@@ -32,6 +32,23 @@ test "the sail of a mill turns while its clip plays, and the rest stands still" 
     assert r.at(1 - sail, 0.5) == m.pieces[1 - sail].1
 } }
 
+test "a scaled cloth mesh keeps its size when its clip turns it" { provide { std.sys.MemFs, Fbx } {
+    let sail = MILL.replace("\"sail\"", "\"sail\",\"scale\":[2,3,1]")
+        .replace("\"meshes\":", "\"materials\":[{\"name\":\"Canvas\"}],\"meshes\":")
+        .replace("\"attributes\":", "\"material\":0,\"attributes\":")
+    std.sys.Fs.write("mill.gltf", std.bytes.of_str(sail))?
+    std.sys.Fs.write("mill.bin", mill_bytes())?
+    let s = Scene.new()
+    let m = s.add_model_file("mill", FileModel { file: "mill.gltf", clips: ["turn"], said: [Said { name: "Canvas", fabric: "cotton", threads: "flat" }] })?
+    let .Some(r) = m.reel else { assert false }
+    let i = if m.pieces[0].1.translation.y > 1.0 { 0u64 } else { 1 }
+    let first = s.meshes[m.pieces[i].0.to_u64()].first_vertex.to_u64()
+    let hub = m.pieces[i].1.translation
+    let at = r.at(i, 0.5)
+    assert at.transform_point3(s.position(first + 1)).distance(hub.add(math.Vec3.Y.scale(2.0))) < 0.001
+    assert at.transform_point3(s.position(first + 2)).distance(hub.sub(math.Vec3.X.scale(3.0))) < 0.001
+} }
+
 /// Whether the mill plays when a game names these clips, or why not.
 priv fn made(text: str, clips: [str]) -> str needs { Fbx, std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write("mill.gltf", std.bytes.of_str(text))?
