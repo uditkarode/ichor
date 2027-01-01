@@ -89,7 +89,9 @@ fn Wire.stats(w: Wire) -> Stats {
     s.read += w.path.received_bytes
     s.read += w.transport.read_bytes
     s.written += w.transport.written_bytes
-    s.queue_p99 = w.traffic.p99()
+    s.queue_p99 = w.traffic.lifetime.p99()
+    s.queue_max = w.traffic.lifetime.maximum
+    s.queue_samples = w.traffic.lifetime.samples
     s.waiting = w.outgoing.oldest(t)
     for u in w.path.pending { s.waiting = std.f64.max(s.waiting, t - u.since) }
     if w.staged != 0.0 { s.waiting = std.f64.max(s.waiting, t - w.staged) }

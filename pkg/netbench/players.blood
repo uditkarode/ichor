@@ -126,6 +126,22 @@ fn Player.verify(p: Player, records: Records) fails { ichor.multiplayer.Error } 
     if expected != p.seen.len() { fail ichor.multiplayer.Error { why: "unexpected key on $peer" } }
 }
 
+fn Bench.take_phase(mut b: Bench) -> QueuePhase fails { ichor.multiplayer.Error } {
+    let phase = QueuePhase {}
+    for p in mut b.players {
+        if !p.healthy { continue }
+        let .Some(c) = p.client.take_queue_timing() else { fail ichor.multiplayer.Error { why: "missing client timing" } }
+        let .Some(s) = b.server.take_queue_timing(p.client.peer) else { fail ichor.multiplayer.Error { why: "missing server timing" } }
+        phase.client_samples += c.samples
+        phase.server_samples += s.samples
+        phase.client_p99_ms = std.f64.max(phase.client_p99_ms, c.p99 * 1000.0)
+        phase.server_p99_ms = std.f64.max(phase.server_p99_ms, s.p99 * 1000.0)
+        phase.client_max_ms = std.f64.max(phase.client_max_ms, c.maximum * 1000.0)
+        phase.server_max_ms = std.f64.max(phase.server_max_ms, s.maximum * 1000.0)
+    }
+    phase
+}
+
 fn report(players: [Player], server: ichor.multiplayer.Server, config: Workload, m: Measures, seconds: f64,
     before: ichor.multiplayer.Counters, after: ichor.multiplayer.Counters) -> Result fails { ichor.multiplayer.Error } {
     let health = server.health()
@@ -133,7 +149,8 @@ fn report(players: [Player], server: ichor.multiplayer.Server, config: Workload,
     let result = Result {
         config: config.clone(), seconds, health: move health,
         publish_ticks: m.intervals, server_writes: m.written, server_poll: m.server.report(),
-        server_publish: m.publication.report(), drive_interval: m.cycle.report(), ready: m.first.report(),
+        server_publish: m.publication.report(), server_authoring: m.authoring.report(),
+        drive_interval: m.cycle.report(), ready: m.first.report(),
         reconnect: m.returning.report(), resumed: m.resumed, input_slots: m.generated,
         inputs_queued: m.attempted, healthy_inputs: m.healthy_inputs, inputs_sent: m.sent, inputs_expired: m.expired,
         inputs_replaced: m.replaced, inferred_loss: m.inferred_lost,

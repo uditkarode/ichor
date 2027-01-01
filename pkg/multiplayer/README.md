@@ -39,7 +39,7 @@ Both endpoints use the same [native adapter](secure.c) to AWS-LC for TLS 1.3. Bl
 
 - Messages go to the target peer or, for target zero, to all other connected peers.
 - A published value belongs to the sending peer. Each update replaces its previous value for that key and target. The server sends public updates and removals to everyone, including the sender. A positive target sends them only to that peer.
-- Each peer number identifies one connection to the session. Games decide what it represents. Peer zero is reserved for server-originated data.
+- Each peer number identifies one member of the session across reconnects. Games decide what it represents. Peer zero is reserved for server-originated data.
 
 The built-in host trusts peers to supply their own data. Account authentication and game-specific validation belong to your server.
 
@@ -222,6 +222,8 @@ Overlapping unsent commits can combine into a larger batch. If the result exceed
 A reconnect presents a per-session ticket and the last complete delivery position. The server discards unconfirmed delivery bookkeeping and rechecks queued names against current data. When history has expired the server takes a fresh snapshot. Pending record references are bounded per peer. The aggregate `subscriptions` limit counts one entry per visible record per member, including disconnected members retained for reconnection.
 
 ## Reading the counters
+
+For a sampling interval call `client.take_queue_timing()` or `server.take_queue_timing(peer)`. Each call reports the count, maximum and p99 in seconds since the previous call on that connection, or since connection setup for the first call. Sends count in the interval when they finish. An empty interval returns zero samples. A missing connection returns `.None`. Reading an interval leaves the lifetime counters in `stats()` intact.
 
 `stats()` reports bytes read and written at the sockets, including TLS and datagram framing. `queued` includes remaining transfer storage. `state_waiting` counts pending record references on the server, separately from serialized bytes. `waiting` is the age of the oldest eligible item. `queue_p99` is an upper bound in seconds using 1 ms bins through 127 ms and the observed maximum above that. `queue_samples` counts completed stream writes (oldest item in each staged batch) and individual updates packed for datagram transmission. A record's wait begins when eligible, including time waiting to be serialized. The send queue measurement ends at the local socket, before network transit, peer processing and game callbacks.
 

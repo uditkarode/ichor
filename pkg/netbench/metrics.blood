@@ -55,6 +55,15 @@ struct Handoff {
     healthy: bool = false
 }
 
+@derive(std.Json) struct QueuePhase {
+    client_samples: u64 = 0
+    server_samples: u64 = 0
+    client_p99_ms: f64 = 0.0
+    server_p99_ms: f64 = 0.0
+    client_max_ms: f64 = 0.0
+    server_max_ms: f64 = 0.0
+}
+
 struct Measures {
     handoffs: Vec<Handoff> = []
     first: Samples = Samples {}
@@ -68,6 +77,7 @@ struct Measures {
     state_dispatch: Samples = Samples {}
     cycle: Samples = Samples {}
     publication: Samples = Samples {}
+    authoring: Samples = Samples {}
     server: Samples = Samples {}
     settle: f64 = 0.0
     resumed: u64 = 0
@@ -101,6 +111,7 @@ fn Measures.account(mut m: Measures, stats: ichor.multiplayer.Stats) {
     server_writes: u64
     server_poll: Distribution
     server_publish: Distribution
+    server_authoring: Distribution
     drive_interval: Distribution
     ready: Distribution
     reconnect: Distribution
@@ -123,6 +134,8 @@ fn Measures.account(mut m: Measures, stats: ichor.multiplayer.Stats) {
     socket_up_bytes_per_client_sec: f64
     socket_down_bytes_per_client_sec: f64
     healthy: u64
+    startup_queue: QueuePhase = QueuePhase {}
+    live_queue: QueuePhase = QueuePhase {}
     max_client_queue_p99_ms: f64
     max_server_queue_p99_ms: f64
     max_client_queue_ms: f64

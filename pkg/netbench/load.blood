@@ -34,6 +34,7 @@ fn Bench.server_step(mut b: Bench, tick: u64, measured: bool)
     let changed = tick > b.m.latest_tick
     if changed {
         b.m.written += b.records.write(mut b.server, tick, b.config.changes)?
+        b.m.authoring.add(ichor.multiplayer.now() - start)
         b.m.latest_tick = tick
         b.m.intervals += 1
         b.m.peak_dirty = std.num.max(b.m.peak_dirty, b.server.health().state_waiting)
@@ -98,6 +99,7 @@ fn Bench.run(mut b: Bench, group: u64) -> Result
     needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.Poll, ichor.multiplayer.Native }
     fails { ichor.multiplayer.Error } {
     let n = b.config.clients
+    let startup = b.take_phase()?
     let before = b.server.health().traffic
     let start = ichor.multiplayer.now()
     let previous = start
@@ -128,6 +130,7 @@ fn Bench.run(mut b: Bench, group: u64) -> Result
     }
     let end = ichor.multiplayer.now()
     let after = b.server.health().traffic
+    let live = b.take_phase()?
     let barrier = false
     loop {
         // Commit a final marker only after the last eligible state batch
@@ -151,7 +154,10 @@ fn Bench.run(mut b: Bench, group: u64) -> Result
         p.verify(b.records)?
         b.m.account(p.client.stats())
     }
-    report(b.players.view_of(), b.server, b.config, b.m, end - start, before, after)?
+    let result = report(b.players.view_of(), b.server, b.config, b.m, end - start, before, after)?
+    result.startup_queue = startup
+    result.live_queue = live
+    move result
 }
 
 fn load_run(config: Workload) -> Result

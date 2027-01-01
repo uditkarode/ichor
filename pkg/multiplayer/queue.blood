@@ -75,27 +75,65 @@ struct Traffic {
     processed: u64 = 0
     totals: Stats = Stats {}
     streams: Map<u16, StreamStats> = Map.new()
-    delay: [u64; 128] = [0; 128]
+    lifetime: Delays = Delays {}
+    interval: Delays = Delays {}
+}
+
+/// One observation interval of completed local sends. Times are seconds.
+@derive(std.Json) pub struct QueueTiming {
+    pub samples: u64
+    pub maximum: f64
+    pub p99: f64
+}
+
+struct Delays {
+    bins: [u64; 128] = [0; 128]
+    samples: u64 = 0
+    maximum: f64 = 0.0
+}
+
+fn Delays.record(mut d: Delays, slot: u64, seconds: f64) {
+    d.bins[slot] += 1
+    d.samples += 1
+    d.maximum = std.f64.max(d.maximum, seconds)
+}
+
+fn Delays.p99(d: Delays) -> f64 {
+    if d.samples == 0 { return 0.0 }
+    let target = d.samples - d.samples / 100
+    let n: u64 = 0
+    for i in 0..127 {
+        n += d.bins[i]
+        if n >= target { return (i + 1).to_f64() * 0.001 }
+    }
+    d.maximum
 }
 
 fn Traffic.waited(mut t: Traffic, seconds: f64) {
     let ms = std.f64.max(0.0, seconds) * 1000.0
     let slot: u64 = if ms >= 127.0 { 127 } else { ms.to_u64() }
-    t.delay[slot] += 1
-    t.totals.queue_samples += 1
-    t.totals.queue_max = std.f64.max(t.totals.queue_max, seconds)
+    t.lifetime.record(slot, seconds)
+    t.interval.record(slot, seconds)
 }
 
-fn Traffic.p99(t: Traffic) -> f64 {
-    let samples = t.totals.queue_samples
-    if samples == 0 { return 0.0 }
-    let target = samples - samples / 100
-    let n: u64 = 0
-    for i in 0..127 {
-        n += t.delay[i]
-        if n >= target { return (i + 1).to_f64() * 0.001 }
+fn Traffic.take_interval(mut t: Traffic) -> QueueTiming {
+    let d = std.mem.replace(mut t.interval, Delays {})
+    QueueTiming { samples: d.samples, maximum: d.maximum, p99: d.p99() }
+}
+
+/// Read and restart the sampling interval. Stats keeps its lifetime totals.
+pub fn Client.take_queue_timing(mut c: Client) -> Option<QueueTiming> {
+    let .Some(w) = move c.wire else { c.wire = .None; return .None }
+    let sample = w.traffic.take_interval()
+    c.wire = .Some(move w)
+    .Some(sample)
+}
+
+pub fn Server.take_queue_timing(mut s: Server, peer: u64) -> Option<QueueTiming> {
+    for link in mut s.links {
+        if peer != 0 && link.peer == peer { return .Some(link.wire.traffic.take_interval()) }
     }
-    t.totals.queue_max
+    .None
 }
 
 /// Keep instrumentation bounded even for a peer that changes its stream

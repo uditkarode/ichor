@@ -308,5 +308,16 @@ test "a waiting stream keeps its turn when replaced and can accumulate credit fo
     assert partial == 0 && d.pending.len() == 2
     let (_, full) = d.batch(mut traffic, PLAINTEXT, t)
     assert full == 1 && d.pending.len() == 1 && d.pending[0].stream == 2
-    assert traffic.totals.replaced == 1 && traffic.totals.queue_max < 0.002
+    assert traffic.totals.replaced == 1 && traffic.lifetime.maximum < 0.002
+}
+
+test "queue timing separates startup without losing the lifetime high tail" {
+    let t = Traffic {}
+    t.waited(0.210)
+    let first = t.take_interval()
+    for _ in 0..50 { t.waited(0.0032) }
+    let live = t.take_interval()
+    assert first.samples == 1 && first.p99 == 0.210
+    assert live.samples == 50 && live.p99 == 0.004 && live.maximum == 0.0032
+    assert t.lifetime.p99() == 0.210 && t.take_interval().samples == 0
 }
