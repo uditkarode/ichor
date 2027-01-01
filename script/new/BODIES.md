@@ -143,12 +143,12 @@ To put a held garment on, move it into place with the hands and use a `put_on` c
       { time: 1.78, thing: "cap", grip: "right", at: "right_rim", reach: 0.10, bone: "right_hand" },
       { time: 1.78, thing: "cap", grip: "left", at: "left_rim", reach: 0.10, bone: "left_hand" },
       { time: 2.05, thing: "cap", take_off: true, if_held: ["left", "right"] },
-      { time: 4.38, thing: "cap", put_on: true, if_held: ["left", "right"] }
+      { time: 4.12, until: 4.5, thing: "cap", put_on: true, if_held: ["left", "right"] }
     ] })
 
 With `if_held`, a cue runs only if the person already holds every named grip on that item. Give the hands time to catch the cloth before testing. A missed grip skips just that cue, so a later release can still free the other hand.
 
-A successful fit adds the cap to the outfit and releases both grips. If the cap is still too far away, the hands keep it. Check `self.wears` after the cue to decide whether to try again or release it.
+With `until`, the first frame in that interval where the garment fits completes `put_on`. Without it, the fit is tested once. A successful fit adds the cap to the outfit and releases both grips. If the cap is still too far away, the hands keep it. Check `self.wears` after the cue to decide whether to try again or release it.
 
 ### Writing figure.json
 

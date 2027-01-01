@@ -42,6 +42,7 @@ test "a loose garment can start upright without a hanger" {
         let folders = write_game([("game.ts", WARDROBE_GAME.replace("hall", "yard")), ("kinds/flat.ts", COAT), ("kinds/standing.ts", upright), ("places/yard.ts", place)])?
         defer std.sys.Fs.remove_tree(folders.game)?
         let l = live_with(folders, CLOSET)?
+        defer l.game.close()
         let _ = l.ask("engine_begin", "{\"seed\":1}")?
         l.ticks(1)?
         let st = l.set.stage
@@ -221,6 +222,43 @@ test "a gesture hands a worn jacket to the cloth solver and releases it on cue" 
             expect(Object.keys(coat.grips).length === 0, "the last cue releases the fabric")
             """
         says(with_coat(COAT, actions)?, "\"ok\":true,\"passed\":1")
+    }
+}
+
+test "a fit window lets a moving garment settle while later cues run on time" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let game = WARDROBE_GAME.replace("first: \"hall\"", "first: \"yard\", player: { figure: \"Bea\", wardrobe: [[{ kind: \"coat\" }]] }")
+        let yard = """
+            import { place, put } from "ichor"
+            export default place({
+              things: { coat: put("coat", { at: [1, 0, -2] }) },
+              start: { at: [0, 0, 1] },
+              on: { start({ player }) {
+                player.act("wave", { seconds: 1, cloth: [
+                  { time: 0.05, until: 0.35, thing: "coat", put_on: true },
+                  { time: 0.1, thing: "coat", grip: "edge", at: "hem" }
+                ] })
+              } }
+            })
+            """
+        let folders = write_game([("game.ts", game), ("kinds/coat.ts", COAT), ("places/yard.ts", yard)])?
+        defer std.sys.Fs.remove_tree(folders.game)?
+        for within in [true, false] {
+            let l = live_with(folders, CLOSET)?
+            defer l.game.close()
+            let _ = l.ask("engine_begin", "{\"seed\":1}")?
+            let upright = ichor.cloth.Posture { bones: [math.Transform.IDENTITY], limbs: [] }
+            l.set.stage.postures = [(1, GarmentPose { pattern: .Some(upright) })]
+            l.set.stage.cloths[0].fit = ichor.cloth.Fit { seats: [ichor.cloth.Seat { piece: "collar", bone: 0, points: [0], at: math.Vec3.Y }] }
+            l.set.stage.cloths[0].now = [math.Vec3.ZERO]
+            l.ticks(if within { 10 } else { 25 })?
+            assert l.set.stage.cloth_grips.len() == 1
+            l.set.stage.news.wears = []
+            l.set.stage.cloths[0].now[0] = math.Vec3.Y
+            l.ticks(15)?
+            assert l.set.stage.news.wears.len() == (if within { 1 } else { 0 })
+            assert l.set.stage.cloth_grips.len() == (if within { 0 } else { 1 })
+        }
     }
 }
 
