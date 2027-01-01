@@ -15,7 +15,7 @@ import type { PersonState, ThingState, World } from "./world.js"
 /** A point of a cloth, from 0 to 1 across it and up along its warp, or an edge or a corner by its name. For a garment it is a place that its file names. */
 export type ClothPart = string | readonly [across: number, up: number]
 /** A garment that is a thing, cut for the body of a figure. */
-export interface GarmentDef { garment: string; figure: string; dye?: string; hangs?: string | readonly string[]; settled?: number }
+export interface GarmentDef { garment: string; figure: string; dye?: string; upright?: boolean; hangs?: string | readonly string[]; settled?: number }
 export type ClothDef = SheetDef | GarmentDef
 export interface SheetDef {
   cloth: readonly [wide: number, long: number]
@@ -99,10 +99,11 @@ const isList = (h: ClothPart | readonly ClothPart[]): h is readonly ClothPart[] 
 /** The parts that a cloth hangs by at first, with the names of their grips. */
 const hangsBy = ({ hangs }: ClothDef): (readonly [string, ClothPart])[] => (hangs === undefined ? [] : isList(hangs) ? hangs : [hangs]).map((p, i) => [typeof p === "string" ? p : `point_${i + 1}`, p] as const)
 type Garments = Readonly<Record<string, GarmentFacts>>
-/** Its size for whoever puts it somewhere: upright when it hangs, and lying flat otherwise. One of a garment that can't be read was refused before. */
+const standsUp = (c: ClothDef): boolean => !!c.hangs || (isGarment(c) && !!c.upright)
+/** The bounds used to place cloth follow its initial orientation. */
 export function sizeOfCloth(c: ClothDef, garments: Garments): V3 {
   const [wide, long] = isGarment(c) ? garments[c.garment]?.size ?? [1, 1] : c.cloth
-  return c.hangs ? [wide, long, THICK] : [wide, THICK, long]
+  return standsUp(c) ? [wide, long, THICK] : [wide, THICK, long]
 }
 
 const EXAMPLE = 'model: { cloth: [1.4, 1.4], fabric: "silk", color: "#8a2f3c" }'
@@ -152,12 +153,13 @@ export function clothMistakes(name: string, def: KindDef, files: Files): Refusal
   return out
 }
 
-/** How the engine makes it: `upright` is for one that hangs, and the lines of `fastens` are in the order of their names. */
+/** The lines of `fastens` are in the order of their names. */
 export function clothMade(name: string, c: ClothDef, garments: Garments): ModelMade {
   const size = sizeOfCloth(c, garments), { fabric, color } = looksOf(c, garments)
-  const own = isGarment(c) ? { fabrics: [], size: [size[0], c.hangs ? size[1] : size[2]] as [number, number], hem: 0, fastens: [], garment: c.garment, figure: c.figure }
+  const upright = standsUp(c)
+  const own = isGarment(c) ? { fabrics: [], size: [size[0], upright ? size[1] : size[2]] as [number, number], hem: 0, fastens: [], garment: c.garment, figure: c.figure }
     : { fabrics: [...c.fabrics ?? []], size: [...c.cloth] as [number, number], hem: c.hem ?? HEM, points_apart: c.points_apart ?? CLOSE, fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...lineOf(a), ...lineOf(b)]) }
-  return { name, size, made_of: "fabric", file: null, turn: 0, parts: null, cloth: { ...own, upright: !!c.hangs, fabric, color, settled: c.settled ?? 0 } }
+  return { name, size, made_of: "fabric", file: null, turn: 0, parts: null, cloth: { ...own, upright, fabric, color, settled: c.settled ?? 0 } }
 }
 /** The fabric and the color that a cloth begins with. A garment has the fabric of its file, and "own" is the color there. */
 const looksOf = (c: ClothDef, garments: Garments): { fabric: string; color: string } =>

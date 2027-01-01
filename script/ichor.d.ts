@@ -489,6 +489,9 @@ declare module "ichor" {
     readonly figure: FigureName
     /** Its color, that of its file by default. A pose changes it with `color`. */
     readonly dye?: Color
+    /** Place it in its wearing orientation, for example a cap resting on a shelf. It can still fall
+     * or fold. By default loose garments lie on their backs. Hanging garments always start upright. */
+    readonly upright?: boolean
     /** It begins upright, held at a place or several, until a rule lets go: `hangs: "collar"` until `release("collar")`. */
     readonly hangs?: GripName | readonly GripName[]
     /** Seconds for which it has already been falling when the place shows first, 0 to 10, so that it lies there from the start. */

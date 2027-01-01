@@ -135,6 +135,8 @@ For example, at the end of a pull, play the next clip only if the other cuff is 
       ] })
     }
 
+For a loose garment that should rest upright on a surface, use `model: { garment: "cap", figure: "ann", upright: true }` in its kind. This sets the initial orientation without attaching it to anything. Give it a solid surface to rest on. Start the pickup with the grip cues and omit `take_off`.
+
 To put a held garment on, move it into place with the hands and use a `put_on` cue when it fits. For a cap, name two places on its rim in `mesh.grips`. Reach for them before the lift so both hands have time to settle while the cap is still worn.
 
     self.act("lift_cap", { cloth: [

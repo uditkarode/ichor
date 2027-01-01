@@ -29,6 +29,28 @@ priv fn dressed(bea: str, what: str, game: str) -> str needs { ichor.scene.Fbx, 
 }
 priv const WARDROBE_GAME: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"hall\" })\n"
 
+test "a loose garment can start upright without a hanger" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let place = """
+            import { place, put } from "ichor"
+            export default place({
+              things: { flat: put("flat", { at: [1, 0, -2] }), standing: put("standing", { at: [-1, 0, -2] }) },
+              start: { at: [0, 0, 1] }
+            })
+            """
+        let upright = COAT.replace("figure:", "upright: true, figure:")
+        let folders = write_game([("game.ts", WARDROBE_GAME.replace("hall", "yard")), ("kinds/flat.ts", COAT), ("kinds/standing.ts", upright), ("places/yard.ts", place)])?
+        defer std.sys.Fs.remove_tree(folders.game)?
+        let l = live_with(folders, CLOSET)?
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        l.ticks(1)?
+        let st = l.set.stage
+        assert st.cloths.len() == 2 && st.cloth_grips.len() == 0
+        assert !st.cloths[0].weave.upright && st.cloths[1].weave.upright
+        assert st.cloths[0].weave.size == st.cloths[1].weave.size
+    }
+}
+
 test "someone begins with their clothes, from the skin outwards, and a rule changes them" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = dressed(BEA, "expect(has(\"jeans tee\"), \"dressed\"); expect(bea.wears[1]!.dye === \"#aa3333\", \"red\"); bea.send(\"go_out\"); bot.wait(0.1); expect(has(\"jeans tee jacket\"), \"with a jacket\"); expect(bea.wears[1]!.dye === \"#aa3333\", \"still red\"); bea.wear([]); expect(has(\"\"), \"bare\")", WARDROBE_GAME)?
