@@ -2079,6 +2079,7 @@ KERNEL_LINE(sheet_take) {
 // Worn cloth relaxes once per frame. Keep its load, damping and fastenings
 // on the same reference step so the resting shape survives changes in frame time.
 #define WEAR_STEP (1.0f / 60.0f)
+#define WEAR_RETAIN exp(-9.0f * WEAR_STEP)
 
 // The thread between the two places of a fastening, as `SheetMeeting` has it for things that touch: `n` leads from the first place to the second, `more` is how much too long it is, and `along`
 // how fast it gets longer.
@@ -2566,7 +2567,15 @@ KERNEL_LINE(sheet_move) {
         if ((state & SHEET_WORN) != 0u) {
             // Distribute drift over a whole frame, including on the last substep.
             float3 along = body - delta / F.seconds;
-            if ((t.about & TURN_HELD) == 0u) v = mix(along, v, skin.light);
+            if ((t.about & TURN_HELD) == 0u) {
+                // Loose points still hang from the wearer during interaction.
+                // Match the resting sag in sheet_wear. With retention r and
+                // step h its equilibrium is x = r * (x + g*h*h).
+                const float spring = (1.0f / WEAR_RETAIN - 1.0f) / (WEAR_STEP * WEAR_STEP);
+                const float damping = 2.0f * sqrt(spring);
+                v += ((body - v) * damping - delta * spring) * dt;
+                v = mix(along, v, skin.light);
+            }
             v += n * max(0.0f, dot(n, along - v) - room / F.seconds);
         } else {
             // A released patch can cross the air between the garment and
@@ -2928,7 +2937,7 @@ KERNEL_LINE(sheet_wear) {
         float3 body = before.v;
         float3 fly = body * dt + (float3(s.v) - body) * carry + (F.gravity + float3(F.airs[i]) * p.air) * (step * step);
         float3 follows = way_to(s, skin);
-        shift = mix(follows, fly, skin.light * exp(-9.0f * step));
+        shift = mix(follows, fly, skin.light * WEAR_RETAIN);
         if ((p.ties >> 24) != 0u) {
             float shared = 0.0f;
             float3 pull = tie_force(F, step, from_, p.ties, shared) * (p.light * step * step);
