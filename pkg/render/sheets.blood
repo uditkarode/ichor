@@ -807,6 +807,9 @@ pub fn Sheets.push_on(s: Sheets, solid: u32) -> (math.Vec3, math.Vec3) { s.pushe
 /// Has the card tell where points are from the coming step on, for `points`.
 pub fn Sheets.watch(mut s: Sheets, on: bool) { s.watched = on }
 
+/// Index of the next cloth step. Only a step with elapsed time advances it.
+pub fn Sheets.next_frame(s: Sheets) -> u64 { s.steps }
+
 /// How many steps before the coming one `points` tells of.
 pub fn Sheets.frames_late(s: Sheets) -> u64 { s.slots.len() }
 

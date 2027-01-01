@@ -61,8 +61,7 @@ pub struct Play {
     /// The cloth of the place, and what holds it.
     draped: Vec<HeardCloth> = []
     clasped: Vec<Clasped> = []
-    /// How those stood in the last frames who can put on a garment that is a thing, with the oldest first.
-    stood: Vec<Vec<(u64, ichor.game.GarmentPose)>> = []
+    stood: ClothPoses = ClothPoses {}
     /// Those who aim with something.
     aims: Vec<ichor.game.Aimer> = []
     /// The screens to draw, when they changed.
@@ -257,6 +256,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].names = names
     s.plays[0].grasps = []
     s.plays[0].draped = []
+    s.plays[0].stood = ClothPoses {}
     s.plays[0].clasped = []
     s.plays[0].effects = Effects {}
     s.plays[0].base = base
@@ -444,6 +444,7 @@ priv fn Play.tell_once(mut p: Play, line: str) {
 
 /// Moves the game and the things in it on by `seconds`.
 fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.read_cloths()
     if seconds > 0.0 {
         s.people.brace(mut s.motion, seconds * s.pace())?
         try {

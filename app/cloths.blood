@@ -2,24 +2,55 @@
 /// pkg/game/cloths.blood has what the scripts said.
 namespace ichor
 
-/// Frames after a cloth was laid down until the graphics card tells where it is since then.
-priv const TELLS_AFTER: u32 = 4
 /// Cloth with a side of a triangle that is more than so many times as long as it is on the cloth has flown apart. No light on it is worth a look then.
 priv const WHOLE: f32 = 4.0
 /// Each frame looks for that in one of so many triangles, and in all of them while `cloths` looks on.
 priv const LOOKED_IN: u64 = 8
 
 /// What the graphics card heard last of a cloth.
-struct HeardCloth { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, waits: u32 = 0, looked: u64 = 0, fault: str = "" }
+struct HeardCloth { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, ready: u64 = 0, looked: u64 = 0, fault: str = "" }
 
 /// A grip that has hold of cloth: its number in the scripts and on the graphics card.
 @derive(Copy) struct Clasped { id: u64, grip: u32 }
 
 priv fn vec_of(n: [f64]) -> math.Vec3 { math.Vec3.new(n[0].to_f32(), n[1].to_f32(), n[2].to_f32()) }
 
-/// Hands the cloth of the game that runs to the graphics card for the next frame, which comes `seconds` after the last one. People and things are where
-/// they are in that frame.
-fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+/// The last pose before a cloth step is the one that reaches the solver.
+/// Several game ticks or still pictures can share a single cloth step.
+struct ClothPoses { waiting: Vec<(u64, Vec<(u64, ichor.game.GarmentPose)>)> = [] }
+
+priv fn ClothPoses.note(mut p: ClothPoses, frame: u64, move poses: Vec<(u64, ichor.game.GarmentPose)>) {
+    let n = p.waiting.len()
+    if n > 0 && p.waiting[n - 1].0 == frame { p.waiting[n - 1] = (frame, move poses) } else { p.waiting.push((frame, move poses)) }
+}
+
+priv fn ClothPoses.read(mut p: ClothPoses, frame: u64, late: u64) -> Option<Vec<(u64, ichor.game.GarmentPose)>> {
+    let poses: Option<Vec<(u64, ichor.game.GarmentPose)>> = .None
+    while p.waiting.len() > 0 && p.waiting[0].0 + late <= frame {
+        let (_, old) = p.waiting.remove(0) ?? break
+        poses = .Some(move old)
+    }
+    poses
+}
+
+/// Scripts, reaching hands and new grips all see the same completed step.
+fn Session.read_cloths(mut s: Session) needs { ichor.gpu.Gpu } {
+    if s.r.world.sheets.len() == 0 || s.plays[0].draped.len() == 0 { return }
+    let frame = s.r.world.sheets[0].next_frame()
+    let .Some(poses) = s.plays[0].stood.read(frame, s.r.world.sheets[0].frames_late()) else { return }
+    s.plays[0].stage.postures = move poses
+    for i in 0..s.plays[0].draped.len() {
+        if frame < s.plays[0].draped[i].ready || s.plays[0].draped[i].laid != s.plays[0].stage.cloths[i].laid { continue }
+        let sheet = s.plays[0].stage.cloths[i].sheet
+        if s.r.world.sheets[0].points(sheet) is .Some(now) {
+            s.plays[0].stage.cloths[i].now = move now
+            s.look_over(i, if s.looks_on { 1 } else { LOOKED_IN })
+        }
+    }
+}
+
+/// Hands the cloth to the graphics card after the people and things have moved.
+fn Session.move_cloths(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { return }
     let count = s.plays[0].stage.cloths.len()
     if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: [r.closed for r in c.rows] } for c in s.plays[0].stage.cloths] }
@@ -30,7 +61,7 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
         s.plays[0].clasped.clear()
     }
     s.plays[0].stage.cloth_measured = true
-    s.note_postures()?
+    if count > 0 { s.note_postures()? }
     for i in 0..count {
         s.hang_again(i)?
         s.dress_cloth(i)?
@@ -40,13 +71,7 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     for i in 0..count {
         let sheet = s.plays[0].stage.cloths[i].sheet
         s.plays[0].stage.cloths[i].rests = !s.r.world.sheets[0].awake(sheet)
-        if s.plays[0].draped[i].waits > 0 {
-            if seconds > 0.0 { s.plays[0].draped[i].waits -= 1 }
-        } else if s.r.world.sheets[0].points(sheet) is .Some(now) {
-            s.plays[0].stage.cloths[i].now = now
-            s.look_over(i, if s.looks_on { 1 } else { LOOKED_IN })
-        }
-        if s.plays[0].draped[i].waits == 0 { s.fasten_cloth(i) }
+        if s.r.world.sheets[0].next_frame() >= s.plays[0].draped[i].ready { s.fasten_cloth(i) }
     }
 }
 
@@ -64,9 +89,22 @@ priv fn Session.note_postures(mut s: Session) fails { ichor.motion.MotionError }
         if w.mesh_pose && s.people.bones[w.who].len() > 0 { pose.skin = .Some((s.people.bones[w.who].clone(), s.people.all[w.who].to_world())) }
         now.push((w.told, move pose))
     }
-    s.plays[0].stood.push(move now)
-    while s.plays[0].stood.len() > s.r.world.sheets[0].frames_late() + 1 { let _ = s.plays[0].stood.remove(0) ?? break }
-    s.plays[0].stage.postures = s.plays[0].stood[0].clone()
+    s.plays[0].stood.note(s.r.world.sheets[0].next_frame(), move now)
+}
+
+test "cloth readback pairs the sheet with its last pose even across extra ticks and settling" {
+    let p = ClothPoses {}
+    p.note(0, [(10, ichor.game.GarmentPose {})])
+    p.note(0, [(11, ichor.game.GarmentPose {})])
+    p.note(1, [(12, ichor.game.GarmentPose {})])
+    assert p.read(1, 2) is .None
+    let .Some(first) = p.read(2, 2) else { assert false }
+    assert first[0].0 == 11
+    assert p.read(2, 2) is .None
+    p.note(2, [(13, ichor.game.GarmentPose {})])
+    let .Some(last) = p.read(8, 2) else { assert false }
+    assert last[0].0 == 13
+    assert p.waiting.len() == 0
 }
 
 /// Looks whether a cloth is whole, in each `every`th triangle and in others the next time.
@@ -138,7 +176,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
     if anew is .Some(points) {
         s.r.world.lay_sheet(sheet, points)
         s.plays[0].draped[i].laid = laid
-        s.plays[0].draped[i].waits = TELLS_AFTER
+        s.plays[0].draped[i].ready = s.r.world.sheets[0].next_frame() + s.r.world.sheets[0].frames_late()
         s.plays[0].draped[i].fault = ""
     }
     if shows || hides {

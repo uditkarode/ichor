@@ -602,7 +602,7 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.scene.Fbx, ichor.gpu
     s.tend_clothes()?
     if plays {
         s.show_held(seconds * s.pace())?
-        s.move_cloths(seconds * s.pace())?
+        s.move_cloths()?
         s.show_effects()?
     }
     if s.hearing.on {
