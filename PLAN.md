@@ -94,6 +94,12 @@ Expose the usable datagram size and report oversized sends. Let games send
 and cancel large reliable transfers while Ichor handles splitting and
 reassembly within configured memory limits.
 
+**Bit packing and quantization.** Give script clients and Blood programs
+compatible, optional tools to pack fields into a chosen number of bits and
+encode numeric values with a chosen range and precision. The game decides
+which values can lose precision. Make the resulting error bounds and
+out-of-range behavior clear. Reject truncated or malformed input safely.
+
 Keep plain TCP and TLS available by choice. Protect datagrams in secure
 sessions and never silently downgrade to plaintext. Expose which transports
 are usable and when that changes. If UDP is blocked, the game decides how
@@ -120,10 +126,17 @@ out. Revocation cannot retract bytes already delivered.
 **What changed.** Avoid scanning the entire world for every client on each
 update. Ichor should be able to send only the differences from a version
 the recipient has confirmed. Send a fresh value when a difference would
-be larger or the client lacks the required version. If the last change to
-a record is lost, the client's view must still converge without another
-game write. A delayed update must never resurrect a deleted record or
-overwrite a new one that reused its name.
+be larger or the client lacks the required version.
+
+**State over unreliable datagrams.** Let games opt into datagram delivery
+for selected records while keeping reliable replication available. A newer
+value should be usable without waiting for a lost intermediate update.
+Once changes stop and communication is possible again, each client's view
+must converge to its latest authorized state without another game write,
+even if the final update or removal was lost. A delayed packet must never
+restore revoked data, resurrect a deleted record or overwrite a newer value,
+even when a name is reused. Preserve atomic changes across delivery modes.
+One-time datagrams remain disposable.
 
 **Joining a live world.** A new or returning client should catch up while
 other players keep playing, even when its view is larger than a single
@@ -170,6 +183,17 @@ slow game loop. Keep diagnostics useful on a headless server. Avoid recording
 payloads by default in diagnostics. Keep credentials out of logs and replays.
 Ichor's development replay should reproduce the network events the game
 observed without connecting to a live server or sending requests.
+
+## Built-in network emulation
+
+Let developers run their actual game locally under simulated network
+conditions without changing game code. Make latency, jitter, packet loss,
+duplication, reordering and bandwidth limits configurable per connection
+and direction. It should be possible to impair one peer while others run
+normally, and to repeat the same conditions in a headless test.
+
+Keep emulation off by default. Preserve each transport's delivery guarantees
+and make clear which effects are simulated and where they apply.
 
 ## Running a live service
 
@@ -228,6 +252,10 @@ combinations that expose meaningful failures. For example, change visibility
 and delete records while a client is catching up, then interrupt the transfer.
 Check the resulting view against what that peer is allowed to see. Verify
 that healthy peers continue making progress throughout.
+
+Use the built-in emulator to drop a final state change and check that the
+client catches up without the game publishing again. Check that script and
+Blood code can decode each other's packed data within the chosen precision.
 
 Measure a representative workload with real connections and changing data.
 One useful reference is 64 clients sending small updates at 60 Hz, a server
