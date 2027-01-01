@@ -76,7 +76,8 @@ fn Opened.read(o: Opened, accessor: u64, width: u64) -> Vec<f64> {
         for i in 0..a.count { for k in 0..width { out[i * width + k] = number_at(b, at + i * step + k * size, a.component) } }
     }
     if a.sparse is .Some(s) {
-        let (v, w) = (o.g.views[s.indices.view], o.g.views[s.values.view])
+        let v = o.g.views[s.indices.view]
+        let w = o.g.views[s.values.view]
         let (names, values) = (o.files[v.buffer].view_of(), o.files[w.buffer].view_of())
         for i in 0..s.count {
             let to = number_at(names, v.offset + s.indices.offset + i * bytes_of(s.indices.component), s.indices.component).to_u64()
@@ -419,7 +420,12 @@ fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.
         let solid = o.g.nodes.any(|n| is_for_cloth(n) && n.mesh == .Some(m))
         for p in o.g.meshes[m].primitives { if p.mode > 6 { fail BadFile { path: path.clone(), why: "it has a mesh of mode ${p.mode}, which glTF does not have" } } }
         // Lines and points come before triangles in the list of modes. `unread_parts` tells of them.
-        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, solid)?) } }
+        let primitives = std.mem.replace(mut o.g.meshes[m].primitives, [])
+        for p in mut primitives {
+            if p.mode < 4 { continue }
+            o.unpack_draco(mut p, path)?
+            parts.append_move(o.plain_parts(p, path, solid)?)
+        }
         o.g.meshes[m].primitives = parts
     }
     for n in o.g.nodes {

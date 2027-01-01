@@ -16,7 +16,10 @@ pub fn is_beside(uri: str) -> bool {
 /// triangles it has.
 pub fn check_gltf(path: str, most: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let g = parsed(path, std.sys.Fs.read(path)?)?
-    for b in g.buffers { if !is_beside(b.uri) { fail BadFile { path: path.clone(), why: "it has a buffer outside of its folder" } } }
+    for i in 0..g.buffers.len() {
+        let uri = g.buffers[i].uri
+        if !is_beside(uri) && !(uri == "" && meshopt_placeholder(g, i)) { fail BadFile { path: path.clone(), why: "it has a buffer outside of its folder" } }
+    }
     let dir = std.path.parent(path) ?? "."
     for i in g.images { if !is_beside(i.uri) || !std.sys.Fs.exists(std.path.join(dir, i.uri))? { fail BadFile { path: path.clone(), why: "one of its pictures is missing" } } }
     let triangles: u64 = 0

@@ -11,6 +11,43 @@ Lock {
       caps: [.Scheduler]
     }
     LockedDep {
+      name: "blood_draco"
+      url: "https://github.com/needle-tools/blood-3d-formats.git"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "7f59450ec4d17e1ed29e4d638c19abdd52c4dd12"
+      hash: "blake3:c0382a76999ccbbd0824a80133cfdcfa1361597ed163cfa52483390a4e766682"
+      path: "draco"
+    }
+    LockedDep {
+      name: "blood_meshopt"
+      url: "https://github.com/needle-tools/blood-3d-formats.git"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "7f59450ec4d17e1ed29e4d638c19abdd52c4dd12"
+      hash: "blake3:c93e89348641c6a78ebe68c65d9d2735cc750206ac0dfbf15e04aaf8cccf9cc2"
+      path: "meshopt"
+    }
+    LockedDep {
+      name: "gltf"
+      url: "https://github.com/needle-tools/blood-3d-formats.git"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "7f59450ec4d17e1ed29e4d638c19abdd52c4dd12"
+      hash: "blake3:48c7d41bad0c1b8e1354517a1f6e6bfb4106aa9dfeea9e00b32ab0fc1988e855"
+      path: "gltf"
+    }
+    LockedDep {
+      name: "gltf_validate"
+      url: "https://github.com/needle-tools/blood-3d-formats.git"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "7f59450ec4d17e1ed29e4d638c19abdd52c4dd12"
+      hash: "blake3:f79b84aa3a719b9c9f0098e7e67db3450de7582d1eaf9406f20597dcba474bc5"
+      path: "gltf-validate"
+      deps: ["gltf"]
+    }
+    LockedDep {
       name: "image"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

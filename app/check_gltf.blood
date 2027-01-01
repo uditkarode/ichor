@@ -1,0 +1,82 @@
+/// Optional glTF conformance checks. The engine still does its own checks when it opens a model.
+namespace ichor
+
+/// Pass local resources to the validator under their original URIs. It reports any missing files.
+priv fn gltf_files(file: [u8], dir: str) -> Vec<gltf.ExternalFile> needs { std.sys.Fs } {
+    let sides: Vec<gltf.ExternalFile> = []
+    let (json, _) = try { gltf.split_glb(file)? } catch { _ => return sides }
+    let root = try { std.json.Value.parse_bytes(json)? } catch { _ => return sides }
+    for key in ["buffers", "images"] {
+        let .Some(items) = root.get_view(key) else { continue }
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { continue }
+            let .Some(.Str { value: uri }) = item.get_view("uri") else { continue }
+            if uri == "" || gltf.is_data_uri(uri) || sides.any(|s| s.uri == uri) { continue }
+            let name = ""
+            std.enc.push_percent_decode_lossy(mut name, uri)
+            let relative = name.replace("\\", "/")
+            if relative.starts_with("/") || relative.contains(":") || relative.split("/").contains("..") { continue }
+            let data = try { std.sys.Fs.read(std.path.join(dir, relative))? } catch { _ => continue }
+            sides.push(gltf.ExternalFile { uri: uri.clone(), data: move data })
+        }
+    }
+    sides
+}
+
+fn check_gltf_file(args: [str]) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let example = "ichor check gltf model.glb"
+    if args.len() != 2 { fail Refused { why: "check gltf needs one .gltf or .glb file", example } }
+    let path = args[1]
+    if !std.sys.Fs.exists(path)? { fail Refused { why: "there is no file $path", example } }
+    let file = std.sys.Fs.read(path)?
+    let sides = gltf_files(file, std.path.parent(path) ?? ".")
+    let r = gltf_validate.validate(file, sides, gltf_validate.Options {})
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", r.errors == 0 && !r.partial)
+    j.field_str("file", path)
+    j.field_u64("errors", r.errors)
+    j.field_u64("warnings", r.warnings)
+    j.field_u64("infos", r.infos)
+    j.field_u64("hints", r.hints)
+    j.field_bool("partial", r.partial)
+    j.field_bool("truncated", r.is_truncated())
+    j.key("issues")
+    j.begin_array()
+    for issue in r.issues {
+        j.begin_object()
+        j.field_str("code", issue.code)
+        j.field_str("severity", issue.severity.name())
+        if issue.offset is .Some(n) { j.field_u64("offset", n) } else { j.field_str("pointer", issue.pointer) }
+        j.field_str("message", issue.message)
+        j.end_object()
+    }
+    j.end_array()
+    j.end_object()
+    j.finish()
+}
+
+test "check gltf resolves local files and reports the location of a missing buffer" { provide { std.sys.MemFs, ichor.scene.Fbx } {
+    std.sys.Fs.make_dir_all("prop")?
+    let text = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"two%20words.bin\",\"byteLength\":4}]}"
+    std.sys.Fs.write("prop/a.gltf", std.bytes.of_str(text))?
+    let missing = check_file(["gltf", "prop/a.gltf"])?
+    assert is_refusal(missing) && missing.contains("\"code\":\"IO_ERROR\"") && missing.contains("\"pointer\":\"/buffers/0/uri\"")
+    std.sys.Fs.write("prop/two words.bin", [0, 1, 2, 3])?
+    let ok = check_file(["gltf", "prop/a.gltf"])?
+    assert !is_refusal(ok) && ok.contains("\"errors\":0")
+} }
+
+test "check gltf accepts GLB and reports binary errors at a byte offset" { provide { std.sys.MemFs } {
+    let glb = gltf.join_glb("{\"asset\":{\"version\":\"2.0\"}}", [])
+    std.sys.Fs.write("a.glb", glb)?
+    assert !is_refusal(check_gltf_file(["gltf", "a.glb"])?)
+    glb.push(1)
+    std.sys.Fs.write("a.glb", glb)?
+    let warning = check_gltf_file(["gltf", "a.glb"])?
+    assert !is_refusal(warning) && warning.contains("GLB_EXTRA_DATA")
+    glb[4] = 1
+    std.sys.Fs.write("a.glb", glb)?
+    let answer = check_gltf_file(["gltf", "a.glb"])?
+    assert is_refusal(answer) && answer.contains("GLB_INVALID_VERSION") && answer.contains("\"offset\":4")
+} }

@@ -402,6 +402,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
 | `ichor check clothes FILE` | Tells everything that is wrong with the pattern of a garment, with lines |
+| `ichor check gltf FILE` | Checks a `.gltf` or `.glb` against the glTF specification. Reports issue codes, severity and locations as JSON |
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character FILE game=FOLDER name=NAME` | Adds a person from a glTF, GLB or VRM file, or an animal with `moves=animal`. It tells what the file has to say beside its shape |
@@ -432,7 +433,9 @@ You can use models that were made for Unity, Unreal, Godot or Blender:
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement. [BODIES.md](script/new/BODIES.md) tells how to make a body in Blender.
 
-Files that are packed with Draco or meshopt, or have KTX2 textures, do not work. Ichor says so, and what to change when you export them again.
+Ichor reads Draco-compressed indexed triangle lists and both `EXT_meshopt_compression` and `KHR_meshopt_compression`. For Draco, export triangles instead of strips. Convert KTX2 textures to PNG or JPEG before importing.
+
+Use `ichor check gltf FILE` to diagnose a file before importing it. The validator reads embedded data and local buffers and images under the model's folder. It reports a JSON pointer or a byte offset for each issue. Errors and incomplete checks return a nonzero exit status. Warnings alone pass. The check covers the file structure and ordinary accessors. Loading the model checks the compressed streams and Ichor-specific requirements.
 
 A test plays the game like a person would, but much faster and without a picture:
 

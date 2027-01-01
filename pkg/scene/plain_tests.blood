@@ -83,7 +83,7 @@ test "colors of corners become those of the material" { provide { std.sys.MemFs,
 } }
 
 test "what a file depends on is read or refused by its name" { provide { std.sys.MemFs, Fbx } {
-    for x in [("KHR_draco_mesh_compression", "Draco"), ("EXT_meshopt_compression", "meshopt"), ("KHR_texture_basisu", "KTX2"), ("KHR_new_thing", "KHR_new_thing")] {
+    for x in [("KHR_texture_basisu", "KTX2"), ("KHR_new_thing", "KHR_new_thing")] {
         assert why_not("{\"buffers\"", "{\"extensionsRequired\":[\"${x.0}\"],\"buffers\"")?.contains(x.1)
     }
     for x in ["KHR_texture_transform", "KHR_materials_unlit", "KHR_mesh_quantization"] { assert why_not("{\"buffers\"", "{\"extensionsRequired\":[\"$x\"],\"buffers\"")? == "1" }

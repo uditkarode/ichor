@@ -2,6 +2,8 @@ Package {
     name: "ichor"
     entry: "ichor.main"
     deps: [
+        Dep { name: "gltf", source: .Git { url: "https://github.com/needle-tools/blood-3d-formats.git", tag: "v0.3.0", path: "gltf" } }
+        Dep { name: "gltf_validate", source: .Git { url: "https://github.com/needle-tools/blood-3d-formats.git", tag: "v0.3.0", path: "gltf-validate" } }
         Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
         Dep { name: "mcp", source: .Blood }

@@ -49,7 +49,8 @@ priv fn held_in(uri: str) -> Option<Vec<u8>> {
 }
 
 /// The parts of the format beside its core that are read here.
-const READ_EXTENSIONS: [str; 15] = [
+const READ_EXTENSIONS: [str; 18] = [
+    "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression"
     "KHR_texture_transform", "KHR_mesh_quantization", "KHR_node_visibility", "EXT_texture_webp", "MSFT_texture_dds", "MSFT_lod", "KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness", "KHR_materials_transmission"
     "KHR_materials_specular", "KHR_materials_volume", "KHR_materials_ior", "KHR_materials_diffuse_transmission", "KHR_materials_clearcoat", "KHR_materials_emissive_strength"
 ]
@@ -66,8 +67,6 @@ priv fn unread_in(required: [str]) -> Option<str> {
     for r in required {
         if READ_EXTENSIONS.any(|x| r == x) { continue }
         return .Some(match r {
-            "KHR_draco_mesh_compression" => "its meshes are packed with Draco, which can't be read here. Export it again without compression"
-            "EXT_meshopt_compression" | "KHR_meshopt_compression" => "its meshes are packed with meshopt, which can't be read here. Export it again without compression"
             "KHR_texture_basisu" => "its pictures are KTX2 files, which can't be read here. Export it again with PNG or JPEG pictures"
             _ => "it depends on $r, which can't be read here: ${instead_of(r)}"
         })
@@ -197,8 +196,11 @@ fn read_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, 
         files.push(std.bytes.Bytes.from_vec(move if b.uri.starts_with("data:") { held_in(b.uri) ?? { fail BadFile { path: path.clone(), why: "it has a buffer that can't be read" } } }
             else if b.uri != "" { read_beside(path, file_beside(dir, b.uri))? }
             else if within && files.len() == 0 { all[end + 8..].to_vec() }
+            else if meshopt_placeholder(g, files.len()) { [] }
             else { fail BadFile { path: path.clone(), why: "it has a buffer without a file" } }))
     }
+    let original = files.len()
+    unpack_views(mut g, mut files, path)?
     let pictures: Vec<TextureFile> = []
     for i in g.images {
         let f = TextureFile { path: file_beside(dir, i.uri), srgb: false }
@@ -206,7 +208,7 @@ fn read_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, 
             if v >= g.views.len() || g.views[v].buffer >= files.len() || g.views[v].offset > 1 << 40 || g.views[v].bytes > 1 << 40 || g.views[v].offset + g.views[v].bytes > files[g.views[v].buffer].len() { fail BadFile { path: path.clone(), why: "it has a picture that is not all there" } }
             let b = g.views[v]
             let uri = g.buffers[b.buffer].uri
-            f = if uri.starts_with("data:") { TextureFile { path: path.clone(), srgb: false, held: files[b.buffer].view_range(b.offset, b.offset + b.bytes).to_vec() } }
+            f = if b.buffer >= original || uri.starts_with("data:") { TextureFile { path: path.clone(), srgb: false, held: files[b.buffer].view_range(b.offset, b.offset + b.bytes).to_vec() } }
                 else if uri != "" { TextureFile { path: file_beside(dir, uri), srgb: false, at: b.offset, size: b.bytes } }
                 else { TextureFile { path: path.clone(), srgb: false, at: end + 8 + b.offset, size: b.bytes } }
         } else if i.uri.starts_with("data:") { f = TextureFile { path: path.clone(), srgb: false, held: held_in(i.uri) ?? { fail BadFile { path: path.clone(), why: "it has a picture that can't be read" } } } }

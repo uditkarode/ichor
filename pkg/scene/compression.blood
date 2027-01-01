@@ -1,0 +1,120 @@
+/// Decode compressed glTF data before the ordinary accessor and triangle checks in plain.blood.
+namespace ichor.scene
+
+@derive(std.Json) priv struct GMeshopt {
+    buffer: u64
+    @std.Json(rename: "byteOffset") offset: u64 = 0
+    @std.Json(rename: "byteLength") bytes: u64
+    @std.Json(rename: "byteStride") stride: u64
+    count: u64
+    mode: str
+    filter: str = "NONE"
+}
+@derive(std.Json) priv struct GViewExtensions {
+    @std.Json(rename: "EXT_meshopt_compression") ext: Option<GMeshopt>
+    @std.Json(rename: "KHR_meshopt_compression") khr: Option<GMeshopt>
+}
+@derive(std.Json) priv struct GDraco {
+    @std.Json(rename: "bufferView") view: u64
+    attributes: Map<str, u64>
+}
+@derive(std.Json) priv struct GPrimitiveExtensions {
+    @std.Json(rename: "KHR_draco_mesh_compression") draco: Option<GDraco>
+}
+
+/// When there is no uncompressed fallback, the parent views can point to a buffer with no file.
+fn meshopt_placeholder(g: GFile, i: u64) -> bool {
+    let used = false
+    for v in g.views { if v.buffer == i {
+        let .Some(e) = v.extensions else { return false }
+        if e.ext is .None && e.khr is .None { return false }
+        used = true
+    } }
+    used
+}
+
+priv fn GMeshopt.unpack(x: GMeshopt, v: GView, files: [std.bytes.Bytes]) -> Option<Vec<u8>> {
+    if x.buffer >= files.len() || v.buffer >= files.len() || x.count == 0 || x.count > MOST_ELEMENTS || x.stride == 0 || x.stride > 256 { return .None }
+    if v.bytes != x.count * x.stride || (v.stride != 0 && v.stride != x.stride) { return .None }
+    let b = files[x.buffer].view_of()
+    if x.offset > b.len() || x.bytes > b.len() - x.offset { return .None }
+    let mode = match x.mode { "ATTRIBUTES" => 0u32, "TRIANGLES" => 1, "INDICES" => 2, _ => return .None }
+    let filter = match x.filter { "NONE" => 0u32, "OCTAHEDRAL" => 1, "QUATERNION" => 2, "EXPONENTIAL" => 3, "COLOR" => 4, _ => return .None }
+    blood_meshopt.decode(b[x.offset..x.offset + x.bytes], mode, filter, x.count.to_u32(), x.stride.to_u32())
+}
+
+/// Give each decoded view its own buffer. The view number stays the same for meshes, skins and clips.
+fn unpack_views(mut g: GFile, mut files: Vec<std.bytes.Bytes>, path: str) fails { BadFile } {
+    let original = files.len()
+    for i in 0..g.views.len() {
+        let v = g.views[i]
+        let .Some(e) = v.extensions else { continue }
+        if e.ext is .Some(_) && e.khr is .Some(_) { fail BadFile { path: path.clone(), why: "buffer view $i has two meshopt extensions" } }
+        let x = e.khr.clone() ?? (e.ext.clone() ?? { continue })
+        let .Some(bytes) = x.unpack(v, files[..original]) else { fail BadFile { path: path.clone(), why: "buffer view $i has invalid meshopt data" } }
+        g.views[i] = GView { buffer: files.len(), bytes: bytes.len(), stride: v.stride }
+        g.buffers.push(GBuffer {})
+        files.push(std.bytes.Bytes.from_vec(move bytes))
+    }
+}
+
+/// Draco IDs identify fields in a mesh, not glTF accessors. Only the attributes named in
+/// the extension come from Draco. Keep the others, and any other users of the old accessors, intact.
+priv fn Opened.draco_column(mut o: Opened, mesh: blood_draco.DecodedMesh, x: GDraco, name: str, old: Option<u64>, path: str) -> Option<u64> fails { BadFile } {
+    let .Some(id) = x.attributes.lookup(name) else { return old }
+    let bad = BadFile { path: path.clone(), why: "the Draco mesh in buffer view ${x.view} has invalid $name data" }
+    let .Some(i) = old else { fail bad }
+    if i >= o.g.accessors.len() { fail bad }
+    let a = o.g.accessors[i]
+    let component = a.component
+    let normalized = a.normalized
+    let width = width_of(a.kind)
+    let stride = width * bytes_of(component)
+    if a.count != mesh.points || stride == 0 || width > 4 { fail bad }
+    for k in 0..mesh.fields.len() { if mesh.fields[k].id == id {
+        if mesh.fields[k].size != width { fail bad }
+        let data = Vec.filled(mesh.points * stride, 0u8)
+        if !mesh.write(k, component.to_u32(), width, stride, mut data) { fail bad }
+        let new = o.add_buffer(std.bytes.Bytes.from_vec(move data), component, mesh.points, width)
+        o.g.accessors[new].normalized = normalized
+        return .Some(new)
+    } }
+    fail bad
+}
+
+fn Opened.unpack_draco(mut o: Opened, mut p: GPrimitive, path: str) fails { BadFile } {
+    let .Some(e) = p.extensions else { return }
+    let .Some(x) = e.draco else { return }
+    if p.mode != 4 {
+        if !o.g.required.contains("KHR_draco_mesh_compression") { return }
+        fail BadFile { path: path.clone(), why: "Draco compression is supported only on triangle lists" }
+    }
+    let bad = BadFile { path: path.clone(), why: "invalid Draco mesh in buffer view ${x.view}" }
+    let .Some(i) = p.indices else { fail bad }
+    if x.view >= o.g.views.len() || i >= o.g.accessors.len() { fail bad }
+    let indices = o.g.accessors[i]
+    let count = indices.count
+    if count == 0 || count > MOST_ELEMENTS || count % 3 != 0 || indices.kind != "SCALAR" || ![COMPONENT_U8, COMPONENT_U16, COMPONENT_U32].any(|c| c == indices.component) { fail bad }
+    let v = o.g.views[x.view]
+    if v.buffer >= o.files.len() || v.offset > o.files[v.buffer].len() || v.bytes > o.files[v.buffer].len() - v.offset { fail bad }
+    let .Some(mesh) = blood_draco.decode(o.files[v.buffer].view_range(v.offset, v.offset + v.bytes), count / 3) else { fail bad }
+    if mesh.points == 0 || mesh.points > MOST_ELEMENTS || mesh.indices.len() != count { fail bad }
+    let a = p.attributes.clone()
+    a.position = o.draco_column(mesh, x, "POSITION", .Some(a.position), path)? ?? { fail bad }
+    a.normal = o.draco_column(mesh, x, "NORMAL", a.normal, path)?
+    a.tangent = o.draco_column(mesh, x, "TANGENT", a.tangent, path)?
+    a.uv = o.draco_column(mesh, x, "TEXCOORD_0", a.uv, path)?
+    a.second_uv = o.draco_column(mesh, x, "TEXCOORD_1", a.second_uv, path)?
+    a.third_uv = o.draco_column(mesh, x, "TEXCOORD_2", a.third_uv, path)?
+    a.fourth_uv = o.draco_column(mesh, x, "TEXCOORD_3", a.fourth_uv, path)?
+    a.color = o.draco_column(mesh, x, "COLOR_0", a.color, path)?
+    a.joints = o.draco_column(mesh, x, "JOINTS_0", a.joints, path)?
+    a.weights = o.draco_column(mesh, x, "WEIGHTS_0", a.weights, path)?
+    a.pivot = o.draco_column(mesh, x, "_PIVOT", a.pivot, path)?
+    a.along = o.draco_column(mesh, x, "_ALONG", a.along, path)?
+    let bytes = std.bytes.Bytes.with_capacity(count * 4)
+    for index in mesh.indices { bytes.push_u32_le(index) }
+    p.indices = .Some(o.add_buffer(move bytes, COMPONENT_U32, count, 1))
+    p.attributes = move a
+    p.extensions = .None
+}

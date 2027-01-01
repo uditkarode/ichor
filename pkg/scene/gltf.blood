@@ -7,6 +7,7 @@ namespace ichor.scene
     @std.Json(rename: "byteOffset") offset: u64 = 0
     @std.Json(rename: "byteLength") bytes: u64 = 0
     @std.Json(rename: "byteStride") stride: u64 = 0
+    extensions: Option<GViewExtensions> = .None
 }
 @derive(std.Json) priv struct GSparseIndices { @std.Json(rename: "bufferView") view: u64, @std.Json(rename: "byteOffset") offset: u64 = 0, @std.Json(rename: "componentType") component: u64 }
 @derive(std.Json) priv struct GSparseValues { @std.Json(rename: "bufferView") view: u64, @std.Json(rename: "byteOffset") offset: u64 = 0 }
@@ -39,7 +40,10 @@ namespace ichor.scene
     @std.Json(rename: "_PIVOT") pivot: Option<u64> = .None
     @std.Json(rename: "_ALONG") along: Option<u64> = .None
 }
-@derive(std.Json) priv struct GPrimitive { attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
+@derive(std.Json) priv struct GPrimitive {
+    attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4
+    extensions: Option<GPrimitiveExtensions> = .None
+}
 @derive(std.Json) priv struct GMesh { name: str = "", primitives: Vec<GPrimitive> }
 @derive(std.Json) priv struct GLod { ids: Vec<u64> = [] }
 @derive(std.Json) priv struct GVisibility { visible: bool = true }

@@ -40,6 +40,8 @@ const USAGE: str = """
         library, and among those that Poly Haven gives away, which it fetches with curl. Where nothing fits it writes a box
         with a label. picture= saves how it looks from all sides. Several names with commas between show models side by side.
         ichor help models and ichor help materials list what is there without that.
+    ichor check gltf FILE
+        Validates a .gltf or .glb and reports issues as JSON, with codes and locations in the file.
     ichor check clothes FILE
         Checks NAME.garment.json. For a skinned FBX, lists the object, material, piece number, triangle count and bounds of each surface.
     ichor bots game=FOLDER [place=NAME] [runs=N] [seconds=60] [seed=1]

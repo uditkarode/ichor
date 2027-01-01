@@ -2,6 +2,8 @@
 Package {
     name: "ichor_scene"
     deps: [
+        Dep { name: "blood_draco", source: .Git { url: "https://github.com/needle-tools/blood-3d-formats.git", tag: "v0.3.0", path: "draco" } }
+        Dep { name: "blood_meshopt", source: .Git { url: "https://github.com/needle-tools/blood-3d-formats.git", tag: "v0.3.0", path: "meshopt" } }
         Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
         Dep { name: "ichor_cloth" }

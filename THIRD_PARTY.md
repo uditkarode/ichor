@@ -163,6 +163,8 @@ Yuna in `games/parcels` is [Asian Girl](https://mcpato.itch.io/asian-girl-ps2-st
 
 | What | License |
 |---|---|
+| [blood-3d-formats](https://github.com/needle-tools/blood-3d-formats) 0.3.0 by Needle Tools, glTF validation and mesh decompression | [MIT](licenses/blood-3d-formats.txt) |
+| [Draco](https://github.com/google/draco) by The Draco Authors, adapted by Needle Tools | [Apache 2.0](licenses/apache.txt) |
 | [bbox3d](https://github.com/Joseluk/bbox3d), physics | MIT |
 | `image`, `jsonrpc`, `math` and `mcp` of [Blood](https://github.com/anomalyco/blood) | MIT |
 | [ufbx](https://github.com/ufbx/ufbx), [etcpak](https://github.com/wolfpld/etcpak) and [meshoptimizer](https://github.com/zeux/meshoptimizer), used by the tools | MIT; BSD-3-Clause; MIT |
