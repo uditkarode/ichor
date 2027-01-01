@@ -63,6 +63,9 @@ priv fn bones_in(k: ichor.scene.Skeleton, poses: [ichor.scene.Pose]) -> Vec<u32>
 /// Begins to dress someone, also when they are half dressed. `clothes` are the sheets that they put on, with their points as they were draped on a body in
 /// the pose `drape`. `now` is the pose that the body has in the world.
 pub fn Fitting.begin(mut f: Fitting, k: ichor.scene.Skeleton, move clothes: Vec<(u32, Vec<math.Vec3>)>, move drape: Vec<ichor.scene.Pose>, now: [ichor.scene.Pose]) {
+    // The body points are already in cabin space. Set their center without
+    // moving the clothes when the solver falls back to the last good frame.
+    f.sheets.put_solid(0, math.Transform.from_translation(math.Vec3.Y))
     for i in 0..f.count { f.sheets.put_away(i, !clothes.any(|c| c.0 == i)) }
     if k.joint("hips") is .Some(hips) {
         let at = k.places(drape)[hips].translation
@@ -124,7 +127,6 @@ pub fn Fitting.step(mut f: Fitting, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b
         f.sheets.put(sheet, points)
     }
     ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_: body, from_at: at, to: f.sheets.solid_points, to_at: f.sheets.first_point(0).to_u64() * 24, size: bytes }])
-    f.sheets.move_solid(0, math.Transform.from_translation(math.Vec3.Y))
     let _ = f.sheets.step(cmd, dev, SheetMoment { seconds: HIDDEN_STEP }, ichor.gpu.TIMER_SLOTS)
 }
 
