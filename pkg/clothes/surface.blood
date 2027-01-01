@@ -50,14 +50,18 @@ priv fn can_collapse(points: [math.Vec3], faces: [[u32; 3]], incident: [Vec<u32>
         if u == b || v == b { shared += 1; continue }
         let p = points[u.to_u64()]
         let edge = points[v.to_u64()].sub(p)
-        let old = edge.cross(points[a.to_u64()].sub(p))
+        let before = points[a.to_u64()].sub(p)
+        let old = edge.cross(before)
         let side = points[b.to_u64()].sub(p)
         let next = edge.cross(side)
-        if old.dot(next) <= 0.0 { return false }
-        // Keep both area and shape. A sliver has little area relative to
-        // its squared side lengths and becomes unstable under a pull.
+        if old.dot(next) <= 0.0 || next.length_sq() < 0.01 * old.length_sq() { return false }
+        // A narrow seam can take several collapses to widen. A face may
+        // stay thin only if its area relative to squared side lengths grows.
         let sides = edge.length_sq() + side.length_sq() + side.sub(edge).length_sq()
-        if next.length_sq() < 0.01 * std.f32.max(old.length_sq(), sides * sides) { return false }
+        if next.length_sq() < 0.01 * sides * sides {
+            let previous = edge.length_sq() + before.length_sq() + before.sub(edge).length_sq()
+            if next.length_sq() * previous * previous <= old.length_sq() * sides * sides { return false }
+        }
     }
     if shared == 0 || shared > 2 || (incident[a.to_u64()].len() == shared && incident[b.to_u64()].len() == shared) { return false }
     if shared == 2 && neighbors[a.to_u64()].len() > incident[a.to_u64()].len() { return false }
