@@ -134,6 +134,8 @@ Wire version 3 uses binary framing and checks the game protocol separately. Add 
 
 Set `server.approval = true` and call `poll()`. An event of kind `request` carries a request ID in `sequence`, the proposed game protocol in `key`, and the client's `credentials` in `data`. Treat these credentials as private, untrusted input. Peer zero means a fresh join. A positive peer is a request to resume that identity. Later call `approve(request)` or `reject(request, reason)`. A request can expire while your authentication service is working. Polling continues independently for other peers.
 
+If the socket closes or times out while you are deciding, `request_closed` names the same ID and gives a reason in `key`. Cancel the outstanding check. An approval that races a closure can fail. Neither this event nor the server's local `disconnect` and `leave` reasons are broadcast. A reason supplied to `reject`, `disconnect` or `revoke` can reach the affected client. Keep it free of secrets.
+
 For individual limits, copy the defaults and supply them at approval. Repeat the decision on reconnect. Negotiated message and transfer sizes still respect the smaller endpoint and server ceilings.
 
 ```blood
@@ -179,6 +181,8 @@ Each datagram fits 1,200 bytes. Ichor batches small updates and uses packet ackn
 ## Service operation
 
 `--capacity N` sets membership capacity. `--health` writes a JSON status line to stdout every five seconds. The traffic counters include departed connections. Stderr carries startup and shutdown messages. On an interrupt or termination signal the standalone host drains until no connections remain or thirty seconds elapse. A second signal requests an immediate stop.
+
+In `health().traffic`, `unadmitted` counts sockets closed before admission, `interruptions` counts connections lost or disconnected without leaving or revocation, and `resumes` counts successful reconnects including replacements of still-open sockets. No credentials or event contents are included.
 
 For a cross-platform check, run the host with protocol `probe`, `--udp` and `--tls`. Build `blood build ichor.netbench.main --release -o build/netbench` on the client machine. Run `build/netbench probe HOST:PORT NAME ROOT.pem` with the server's certificate name and a trusted CA file. Two clients verify a binary datagram and a reliable reply over real connections.
 

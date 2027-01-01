@@ -351,3 +351,51 @@ test "interrupting either side of ticket rotation restores just one identity and
         assert !c.ready && denied.len() == 1 && denied[0].key == "session expired"
     }
 }
+
+test "abandoned credential checks are canceled once and disconnect reasons stay private" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "reasons")?
+        defer s.close()
+        s.approval = true
+        let waiting = Client.connect(s.address, "reasons")?
+        defer waiting.close()
+        waiting.credentials = .Str { value: "authentication-only" }
+        let request = await_admission(mut s, mut waiting)?
+        waiting.disconnect()
+        let canceled = false
+        let deadline = now() + 2.0
+        while !canceled && now() < deadline {
+            for e in move s.poll()? {
+                assert e.kind == "request_closed" && e.connection == request.connection && e.sequence == request.sequence
+                assert e.data is .Null && !e.key.contains("authentication-only") && e.key != ""
+                canceled = true
+            }
+        }
+        assert canceled && (try s.approve(request.sequence)) is .Err(_)
+        assert s.poll()?.is_empty() && s.health().traffic.unadmitted == 1
+        s.approval = false
+        let a = Client.connect(s.address, "reasons")?
+        defer a.close()
+        let _ = exchange(mut s, mut a, "ready")?
+        let b = Client.connect(s.address, "reasons")?
+        defer b.close()
+        let _ = exchange(mut s, mut b, "ready")?
+        let original = s.connection_id(a.peer)
+        s.disconnect(a.peer, "private session expiry")
+        let local = s.poll()?
+        assert local.any(|e| e.kind == "disconnect" && e.key == "private session expiry" && original == .Some(e.connection))
+        let told = false
+        let observed = false
+        while now() < deadline && (!told || !observed) {
+            for e in move a.poll() { if e.kind == "disconnected" && e.key == "private session expiry" { told = true } }
+            for e in move b.poll() {
+                if e.kind == "disconnect" && e.peer == a.peer { assert e.key == ""; observed = true }
+            }
+            let _ = s.poll()?
+        }
+        assert told && observed && s.health().traffic.interruptions == 1
+        a.reconnect()?
+        let _ = exchange(mut s, mut a, "ready")?
+        assert a.ready && s.health().traffic.resumes == 1
+    }
+}

@@ -178,6 +178,7 @@ priv fn Server.claim(mut s: Server, i: u64, e: Event) needs { std.sys.Random, st
     s.links[i].pending = .Some(move p)
     if s.approval {
         // Only application credentials and the protocol reach the game.
+        s.links[i].awaiting = .Some(peer)
         s.notices.push(Event {
             kind: "request", peer, connection: s.links[i].id, sequence: s.links[i].id, key: move protocol,
             data: e.data.clone(), received: e.received
@@ -203,11 +204,13 @@ pub fn Server.approve(mut s: Server, request: u64, limits: Option<Limits> = .Non
         l.valid(s.links[i].pending is .Some(p) && (p.features & DATAGRAMS) != 0)?
         s.links[i].wire.limits = l.clone()
     }
+    s.links[i].awaiting = .None
     try { s.admit(i)? } catch { e => { s.links[i].finish(e.why); fail e } }
 }
 
 pub fn Server.reject(mut s: Server, request: u64, reason: str) needs { std.sys.Net, Native } fails { Error } {
     let i = s.find_request(request)?
+    s.links[i].awaiting = .None
     s.links[i].finish(reason)
 }
 
@@ -274,6 +277,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
         s.members[index].ticket = move ticket
         s.members[index].generation = generation
         s.members[index].expires = 0.0
+        s.completed.resumes += 1
     }
     s.links[i].peer = peer
     s.links[i].wire.live = true
@@ -299,7 +303,7 @@ pub fn Server.revoke(mut s: Server, peer: u64, reason: str) needs { std.sys.Net,
     for link in mut s.links {
         if link.peer == peer { link.finish(reason); link.peer = 0 }
     }
-    s.forget(peer)
+    s.forget(peer, reason)
 }
 
 fn Link.finish(mut link: Link, reason: str) needs { std.sys.Net, Native } {

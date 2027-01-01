@@ -8,6 +8,7 @@ struct Link {
     peer: u64 = 0
     opened: f64 = now()
     pending: Option<Pending> = .None
+    awaiting: Option<u64> = .None
 }
 struct Member { peer: u64, ticket: str, generation: u64, expires: f64 = 0.0 }
 
@@ -117,7 +118,7 @@ pub fn Server.relay(mut s: Server, e: Event) fails { Error } {
     s.route(e)?
 }
 
-fn Server.presence(mut s: Server, kind: str, peer: u64, connection: u64) {
+fn Server.presence(mut s: Server, kind: str, peer: u64, connection: u64, reason: str = "") {
     let t = now()
     let e = Event { kind: kind.clone(), peer, connection, server: t, received: t }
     let frame = e.frame()
@@ -126,16 +127,18 @@ fn Server.presence(mut s: Server, kind: str, peer: u64, connection: u64) {
         if kind != "join" { link.wire.retire_updates(peer) }
         if !link.wire.synchronizing { link.wire.offer(frame) }
     }
+    // Only the application handling this connection sees the reason.
+    e.key = reason.clone()
     s.notices.push(move e)
 }
 
 /// Forget a peer's private and owned records as well as its reconnect ticket.
-fn Server.forget(mut s: Server, peer: u64) {
+fn Server.forget(mut s: Server, peer: u64, reason: str) {
     for i in 0..s.members.len() {
         if s.members[i].peer != peer { continue }
         let member = s.members.swap_remove(i) ?? return
         s.forget_records(peer)
-        s.presence("leave", peer, member.generation)
+        s.presence("leave", peer, member.generation, reason)
         return
     }
 }
@@ -178,22 +181,31 @@ priv fn Server.reap(mut s: Server) needs { std.sys.Net, Native } {
     while i < s.links.len() {
         if !s.links[i].wire.broken { i += 1; continue }
         let link = s.links.swap_remove(i) ?? break
-        let Link { wire, peer, id, .. } = move link
+        let Link { wire, peer, id, awaiting, .. } = move link
         s.completed.add(wire)
+        if !wire.live { s.completed.unadmitted += 1 }
+        if awaiting is .Some(requested) {
+            s.notices.push(Event {
+                kind: "request_closed", peer: requested, connection: id, sequence: id,
+                key: wire.problem.clone(), received: now()
+            })
+        }
         if wire.path.binding.len() == 16 {
             let _ = s.routes.remove(std.bytes.load_u64_le(wire.path.binding, 0))
         }
         if i < s.links.len() && s.links[i].wire.path.binding.len() == 16 {
             s.routes.insert(std.bytes.load_u64_le(s.links[i].wire.path.binding, 0), i)
         }
+        let reason = wire.problem.clone()
         wire.close()
         if peer == 0 { continue }
+        s.completed.interruptions += 1
         let can_resume = s.grace > 0.0 && s.members.any(|m| m.peer == peer && m.ticket != "")
         if can_resume {
             if (try s.views.index_of(peer)) is .Ok(idx) { let views = s.views.values_view_mut(); views[idx].pause() }
             for m in mut s.members { if m.peer == peer { m.expires = now() + s.grace } }
-            s.presence("disconnect", peer, id)
-        } else { s.forget(peer) }
+            s.presence("disconnect", peer, id, reason)
+        } else { s.forget(peer, reason) }
     }
 }
 
@@ -202,7 +214,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
     s.aggregate.valid(s.udp.is_some())?
     let t = now()
     let expired = [m.peer for m in s.members if m.expires != 0.0 && t >= m.expires]
-    for peer in expired { s.forget(peer) }
+    for peer in expired { s.forget(peer, "reconnect window expired") }
     s.accept()?
     let sharing = !s.routes.is_empty()
     s.input.refill(t, s.aggregate.read_rate, s.aggregate.burst, sharing)
@@ -241,7 +253,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
             if e.kind == "leave" {
                 s.links[i].peer = 0
                 s.links[i].wire.stop("client left")
-                s.forget(peer)
+                s.forget(peer, "client left")
                 break
             }
             let state = (e.kind == "state" || e.kind == "remove") && e.key.len() > 0
@@ -301,6 +313,9 @@ pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
     pub updates_out: u64 = 0
     pub dropped: u64 = 0
     pub refused: u64 = 0
+    pub unadmitted: u64 = 0
+    pub interruptions: u64 = 0
+    pub resumes: u64 = 0
 }
 
 priv fn Counters.add(mut totals: Counters, wire: Wire) {
@@ -340,7 +355,9 @@ pub fn Server.health(s: Server) -> Health {
     let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.world.values.len(), retained: s.world.bytes, subscriptions: s.subscriptions() }
     for view_info in s.views.values_view() { h.state_waiting += view_info.pending.len() + view_info.initial.len() }
     for link in s.links {
-        if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
+        if !link.wire.broken {
+            if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
+        }
         h.queued += link.wire.backlog()
         h.traffic.add(link.wire)
     }
