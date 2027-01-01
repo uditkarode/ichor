@@ -2931,6 +2931,7 @@ KERNEL_LINE(sheet_wear) {
     bool fit = project;
     float3 support = float3(0.0f);
     float depth = 0.0f, influence = 0.0f, limit = 0.0f;
+    float rise = 0.0f, shortest = 1e9f;
     if (push.b == 0u) {
         F.leans[2u * i].solid = F.leans[2u * i + 1u].solid = 0u;
         // Carry the fabric through the whole step. Only damp and extrapolate
@@ -2993,7 +2994,15 @@ KERNEL_LINE(sheet_wear) {
                     float3 normal = patch.v, off = way_to(s, patch) - normal * patch.shared;
                     // At an inseam the two panels face opposite limbs. Leave
                     // room for the thickness of the drawn seam on either side.
-                    float gap = dot(normal, float3(skin.v)) < 0.0f ? 0.005f : 0.0005f;
+                    float facing_skin = dot(normal, float3(skin.v));
+                    float gap = facing_skin < 0.0f ? 0.005f : 0.0005f;
+                    // A straight edge cuts into a curved patch between its
+                    // ends. Estimate the height of the arc from the change
+                    // in normal over the chord, up to its unstretched length.
+                    if ((sheet.state & SHEET_FITTED) != 0u) {
+                        shortest = min(shortest, rest);
+                        if (facing_skin > 0.0f) rise = max(rise, (1.0f - strain) * 0.125f * dot(way, normal - float3(skin.v)));
+                    }
                     float into = dot(off, normal) + min(patch.shared, gap);
                     // A plane on the other side of a fitted crease may cross
                     // the garment even at rest. Resist only new penetration.
@@ -3033,7 +3042,12 @@ KERNEL_LINE(sheet_wear) {
     }
     float3 home = way_to(before, skin), away = way_to(skin, s) + shift, n = skin.v;
     away += support * (0.8f * influence * clamp(depth - dot(shift, support), 0.0f, limit));
-    if (fit) away += n * max(0.0f, min(skin.shared, FIT_CLEARANCE) - skin.shared - dot(away, n));
+    // A long chord can share a corner with a much shorter seam. Limit
+    // the correction by that seam and keep the original fit as its ceiling.
+    if (fit || rise > 0.0f) {
+        float into = min(skin.shared, FIT_CLEARANCE + rise) - skin.shared - dot(away, n);
+        away += n * clamp(into, 0.0f, fit ? 1e9f : min(rise, 0.2f * shortest));
+    }
     if (project) {
         // A snag can use the slack in a panel. It cannot pull a taut seam
         // farther from the wearer when a limb passes through an obstacle.

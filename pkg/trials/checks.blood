@@ -1204,7 +1204,7 @@ priv fn Checks.fitted(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
 /// garment goes from worn to held, then back to worn.
 priv fn Checks.outfit(mut c: Checks, fitted: bool) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let body = ichor.cloth.grid(0.6, 0.3, 0.025, 0)
-    let panel = ichor.cloth.grid(0.12, if fitted { 0.22 } else { 0.12 }, 0.015, 0)
+    let panel = ichor.cloth.grid(0.12, if fitted { 0.22 } else { 0.12 }, if fitted { 0.05 } else { 0.015 }, 0)
     let patch = ichor.cloth.grid(0.06, 0.06, 0.015, 0)
     for p in mut panel.points { p.y = 0.035 }
     if fitted { panel.bindings = [ichor.cloth.Binding { at: p, joints: 0, weights: 255 } for p in panel.points] }
@@ -1262,6 +1262,20 @@ priv fn Checks.outfit(mut c: Checks, fitted: bool) needs { ichor.gpu.Gpu, std.sy
         for p in r.points(0) { gap = std.f32.min(gap, math.Vec2.new(p.y + radius, p.z).length() - radius) }
         c.within("$label: millimeters over a bent joint", 1000.0 * gap, 20.0, 38.0)?
         r.sheets.let_go(hand)
+        r.sheets.wear(1, 0, true)
+        r.gravity = math.Vec3.Y.scale(-9.81)
+        // A coarse panel can clear the joint at every vertex and still cut
+        // across the curve. Check the middle of the edges after release.
+        r.run(0.5)?
+        let points = r.points(0)
+        let edge = 1.0f32
+        for t in r.cloth.sheets[0].triangles {
+            for j in 0..3u64 {
+                let p = points[t.points[j].to_u64()].lerp(points[t.points[(j + 1) % 3].to_u64()], 0.5)
+                edge = std.f32.min(edge, math.Vec2.new(p.y + radius, p.z).length() - radius)
+            }
+        }
+        c.within("$label: millimeters under the edges at the bend", edge * 1000.0, 2.0, 35.0)?
     }
     c.within("$label: resets", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
 }
