@@ -276,6 +276,19 @@ pub fn Skeleton.places(s: Skeleton, poses: [Pose]) -> Vec<math.Transform> {
     out
 }
 
+/// One fixed-size bone in figure space, following only its parents.
+pub fn Skeleton.bone_at(s: Skeleton, poses: [Pose], i: u64) -> Place {
+    let p = Place { at: poses[i].at, turn: poses[i].turn }
+    let parent = s.parents[i]
+    while parent != NO_BONE {
+        let j = parent.to_u64()
+        p.at = poses[j].at.add(poses[j].turn.mul_vec3(p.at))
+        p.turn = poses[j].turn.mul(p.turn)
+        parent = s.parents[j]
+    }
+    p
+}
+
 /// Place and turn of each bone in the space of the figure, for bones that keep their size.
 pub fn Skeleton.bones(s: Skeleton, poses: [Pose]) -> Vec<Place> {
     let out: Vec<Place> = Vec.with_capacity(poses.len())
@@ -404,6 +417,9 @@ test "a bone carries the bones and vertices that hang on it" {
     let s = Skeleton { names: ["a", "b"], parents: [NO_BONE, 0], rest: [up, up], inverse_bind: [math.Transform.from_translation(math.Vec3.new(0.0, -1.0, 0.0)), math.Transform.from_translation(math.Vec3.new(0.0, -2.0, 0.0))] }
     let quarter = Pose { at: up.at, turn: math.Quat.from_rotation_z(std.f32.PI * 0.5) }
     let places = s.places([quarter, up])
+    let child = s.bone_at([quarter, up], 1)
+    assert child.at.distance(places[1].translation) < 1.0e-5
+    assert child.turn.dot(quarter.turn).abs() > 0.9999
     assert places[1].translation.distance(math.Vec3.new(-1.0, 1.0, 0.0)) < 1.0e-5
     let words: Vec<u32> = []
     s.matrices(places, mut words)

@@ -619,9 +619,9 @@ pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
     let w = a.pose_shown()
     if w.poses.len() == 0 { return .None }
     if a.fixed is .Some(p) { if a.up != 0.0 { return .Some(w.in_world(p.at, p.turn)) } }
-    let bones = k.skeleton.bones(w.poses)
-    let (right, left) = (bones[k.body.arms[1][2]], bones[k.body.arms[0][2]])
+    let right = k.skeleton.bone_at(w.poses, k.body.arms[1][2])
     if l.grip == .Both {
+        let left = k.skeleton.bone_at(w.poses, k.body.arms[0][2])
         let (p, q) = (right.at.add(right.turn.mul_vec3(k.palms[1].skin())), left.at.add(left.turn.mul_vec3(k.palms[0].skin())))
         let across = q.sub(p)
         // Its front looks away from them.

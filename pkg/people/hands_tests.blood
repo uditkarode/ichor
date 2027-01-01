@@ -24,6 +24,9 @@ test "a grip reaches a nearby moving target without twisting the hand or lengthe
             poses = [p for p in s.rest]
             a.reach_for(k, mut poses, 1.0 / 60.0)
             let f = frames(s, poses)
+            let point = s.bone_at(poses, grip)
+            assert point.at.distance(f.at[grip]) < 0.00001
+            assert point.turn.dot(f.turns[grip]).abs() > 0.9999
             assert f.at[grip].distance(was) < 0.021
             assert f.turns[arm[2]].dot(rest.turns[arm[2]]).abs() > 0.9999
             for i in 0..2 {

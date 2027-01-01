@@ -30,13 +30,14 @@ pub fn Actor.part(a: Actor, c: Cast, name: str) -> Option<ichor.scene.Place> {
     if !a.has_pose() || k.creature is .Some(_) { return .None }
     let b = k.body
     let i = match name { "head" => b.head, "chest" => b.spine2, "hips" => b.pelvis, "right_foot" => b.legs[1][2], "left_foot" => b.legs[0][2], _ => b.arms[if name == "left_hand" { 0 } else { 1 }][2] }
-    let all = a.worn.bones(k.skeleton)
+    let part = k.skeleton.bone_at(a.worn.poses, i)
     if name.ends_with("_hand") {
         let hand: u64 = if name == "left_hand" { 0 } else { 1 }
-        let at = k.grip_at(hand, all[i], all[b.grip_bone(hand)].at)
-        return .Some(ichor.scene.Place { at, turn: all[i].turn })
+        let tip = b.grip_bone(hand)
+        let finger = if tip == i || k.skeleton.hand_grips[hand] is .Some { part.at } else { k.skeleton.bone_at(a.worn.poses, tip).at }
+        part.at = k.grip_at(hand, part, finger)
     }
-    .Some(all[i])
+    .Some(a.worn.in_world(part.at, part.turn))
 }
 
 /// Whether they were shown once, so that there is a pose to fall from.

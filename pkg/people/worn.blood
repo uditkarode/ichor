@@ -71,7 +71,7 @@ pub fn Actor.wears(a: Actor, c: Cast, on: WornOn, size: math.Vec3, shift: math.V
     let moved: fn(ichor.scene.Place, math.Vec3) -> ichor.scene.Place = { p, by => ichor.scene.Place { at: p.at.add(p.turn.mul_vec3(math.Vec3.new(by.x, by.y, -by.z))), turn: p.turn } }
     if on == .LeftHand { return if a.left_held(k, w) is .Some(p) { .Some(moved(p, shift)) } else { .None } }
     let (still, bone) = k.wears(on, size, long)
-    let p = k.skeleton.bones(w.poses)[bone]
+    let p = k.skeleton.bone_at(w.poses, bone)
     let turn = p.turn.mul(k.still.turns[bone].conjugate())
     let own = ichor.scene.Place { at: p.at.add(turn.mul_vec3(still.at.sub(k.still.at[bone]))), turn: turn.mul(still.turn) }
     .Some(moved(w.in_world(own.at, own.turn), shift))
@@ -81,7 +81,7 @@ pub fn Actor.wears(a: Actor, c: Cast, on: WornOn, size: math.Vec3, shift: math.V
 priv fn Actor.left_held(a: Actor, k: Kind, w: Worn) -> Option<ichor.scene.Place> {
     let .Some(l) = a.left else { return .None }
     if a.left_fixed is .Some(p) { if a.up != 0.0 { return .Some(w.in_world(p.at, p.turn)) } }
-    let hand = k.skeleton.bones(w.poses)[k.body.arms[0][2]]
+    let hand = k.skeleton.bone_at(w.poses, k.body.arms[0][2])
     .Some(l.in_hand(w, hand, k.palms[0], a.carriage.arms > 0.5))
 }
 
