@@ -153,7 +153,10 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("steady") { c.steady()? }
     if c.wants("fitted") { c.fitted()? }
     if c.wants("squeeze") { c.squeeze()? }
-    if c.wants("outfit") { c.outfit()? }
+    if c.wants("outfit") {
+        c.outfit(false)?
+        c.outfit(true)?
+    }
     if c.wants("stride") { c.stride()? }
     if c.wants("knee") { c.knee()? }
     if c.wants("snag") { c.snag()? }
@@ -1199,11 +1202,12 @@ priv fn Checks.fitted(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
 
 /// A loose garment must still hang from the wearer when the other
 /// garment goes from worn to held, then back to worn.
-priv fn Checks.outfit(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+priv fn Checks.outfit(mut c: Checks, fitted: bool) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let body = ichor.cloth.grid(0.6, 0.3, 0.025, 0)
-    let panel = ichor.cloth.grid(0.12, 0.12, 0.015, 0)
+    let panel = ichor.cloth.grid(0.12, if fitted { 0.22 } else { 0.12 }, 0.015, 0)
     let patch = ichor.cloth.grid(0.06, 0.06, 0.015, 0)
     for p in mut panel.points { p.y = 0.035 }
+    if fitted { panel.bindings = [ichor.cloth.Binding { at: p, joints: 0, weights: 255 } for p in panel.points] }
     for p in mut patch.points { p.y = 0.01; p.x += 0.2 }
     let cloth = ichor.cloth.Cloth { sheets: [move panel, move patch], fabrics: [ichor.cloth.Fabric {}] }
     cloth.meshes.push(ichor.cloth.SolidMesh { points: body.points.clone(), triangles: [t.points for t in body.triangles], bends: true })
@@ -1217,7 +1221,7 @@ priv fn Checks.outfit(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     r.run(1.0)?
     let settled = r.points(0)
     let grip = ichor.cloth.Grip { hold: .Points { sheet: 1, points: [0] }, strength: std.f32.INFINITY }
-    let .Some(id) = r.sheets.grip(move grip) else { fail ichor.gpu.GpuError { what: "missing grip" } }
+    let .Some(id) = r.sheets.grip(grip.clone()) else { fail ichor.gpu.GpuError { what: "missing grip" } }
     r.sheets.follow(1, 0, false)
     r.run(0.5)?
     let held = r.points(0)
@@ -1230,9 +1234,36 @@ priv fn Checks.outfit(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
         sag = std.f32.max(sag, settled[i].distance(held[i]))
         jump = std.f32.max(jump, held[i].distance(back[i]))
     }
-    c.within("outfit: millimeters of drift while holding another garment", 1000.0 * sag, 0.0, 8.0)?
-    c.within("outfit: millimeters of movement when putting it back on", 1000.0 * jump, 0.0, 2.0)?
-    c.within("outfit: resets", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+    let label = if fitted { "fitted outfit" } else { "outfit" }
+    c.within("$label: millimeters of drift while holding another garment", 1000.0 * sag, 0.0, 8.0)?
+    c.within("$label: millimeters of movement when putting it back on", 1000.0 * jump, 0.0, 2.0)?
+    if fitted {
+        // Bend the skin around a cylinder while the other patch is held.
+        // The outside of the bend needs enough slack to slide along the arm.
+        let .Some(hand) = r.sheets.grip(move grip) else { fail ichor.gpu.GpuError { what: "missing grip" } }
+        r.sheets.follow(1, 0, false)
+        let last = body.points.clone()
+        let radius: f32 = 0.045
+        for k in 1..=18 {
+            let d = radius * (18.0 / k.to_f32())
+            let now = body.points.clone()
+            for p in mut now {
+                let arc = std.f32.clamp(p.z / d, -1.1, 1.1)
+                let flat = p.z - arc * d
+                p = at(p.x, d * (arc.cos() - 1.0) - flat * arc.sin(), d * arc.sin() + flat * arc.cos())
+            }
+            r.sheets.move_solid(0, r.bend(0, now, last)?)
+            r.frame()?
+            last = move now
+        }
+        r.sheets.move_solid(0, r.bend(0, last, last)?)
+        r.run(0.25)?
+        let gap = 1.0f32
+        for p in r.points(0) { gap = std.f32.min(gap, math.Vec2.new(p.y + radius, p.z).length() - radius) }
+        c.within("$label: millimeters over a bent joint", 1000.0 * gap, 20.0, 38.0)?
+        r.sheets.let_go(hand)
+    }
+    c.within("$label: resets", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
 }
 
 /// A settled garment keeps its drape when the frame rate changes.

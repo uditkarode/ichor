@@ -2569,6 +2569,15 @@ KERNEL_LINE(sheet_move) {
                 const float spring = (1.0f / WEAR_RETAIN - 1.0f) / (WEAR_STEP * WEAR_STEP);
                 const float damping = 2.0f * sqrt(spring);
                 v += ((body - v) * damping - delta * spring) * dt;
+                // A grip elsewhere must not pull a fitted sleeve flat across
+                // a bent joint. Retain its clearance about the resting sag,
+                // leaving a directly gripped panel free to slide.
+                if ((state & (SHEET_FITTED | SHEET_GRIPPED)) == SHEET_FITTED) {
+                    float3 sag = F.gravity / spring;
+                    float3 target = along + sag / F.seconds;
+                    v = mix(target, v, WEAR_RETAIN);
+                    room = min(room, max(0.0f, -dot(n, sag)) + FIT_CLEARANCE);
+                }
                 v = mix(along, v, skin.light);
             }
             v += n * max(0.0f, dot(n, along - v) - room / F.seconds);
