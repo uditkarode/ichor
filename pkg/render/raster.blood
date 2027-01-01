@@ -97,20 +97,32 @@ priv fn in_view(box: math.Aabb, eye: math.Vec3, planes: [math.Vec3], margin: f32
     true
 }
 
-priv fn World.raster_draws(w: World, camera: Camera, aspect: f32) -> (Vec<ichor.gpu.Draw>, Vec<ichor.gpu.Draw>) {
+fn World.raster_draws(w: World, camera: Camera, aspect: f32, secondary: bool = false) -> (Vec<ichor.gpu.Draw>, Vec<ichor.gpu.Draw>) {
     let (forward, right, up) = axes(camera, aspect)
     let x = forward.scale(right.dot(right))
     let y = forward.scale(up.dot(up))
     let planes = [x.add(right), x.sub(right), y.add(up), y.sub(up)]
-    let shadows = w.visibility.draws(0)
-    let visible = w.visibility.draws(2)
+    let shadows: Vec<ichor.gpu.Draw> = if secondary { [] } else { w.visibility.draws(0) }
+    let visible: Vec<ichor.gpu.Draw> = if secondary { [] } else { w.visibility.draws(2) }
+    // The main view's visibility lists omit geometry outside its frustum.
+    if secondary {
+        for i in 0..w.first_mover.to_u64() + w.movers.len() {
+            let d = w.draws[i]
+            if d.count == 0 || d.blend { continue }
+            if i >= w.first_mover.to_u64() {
+                let m = w.movers[i - w.first_mover.to_u64()]
+                if !m.shown || m.bare { continue }
+            } else if !in_view(w.names.bounds[i], camera.eye, planes, 0.0) { continue }
+            visible.push(d)
+        }
+    }
     // Preserve back-to-front blending. Opaque draws never need CPU sorting.
     let glass: Vec<(f32, ichor.gpu.Draw)> = []
     for i in w.visibility.glass {
         let center = w.names.bounds[i].center()
         if i >= w.first_mover.to_u64() {
             let m = w.movers[i - w.first_mover.to_u64()]
-            if !m.shown || m.bare || m.own { continue }
+            if !m.shown || m.bare || (!secondary && m.own) { continue }
             center = m.now.translation
         } else if !in_view(w.names.bounds[i], camera.eye, planes, 0.0) { continue }
         glass.push((center.sub(camera.eye).dot(forward), w.draws[i]))
@@ -122,14 +134,17 @@ priv fn World.raster_draws(w: World, camera: Camera, aspect: f32) -> (Vec<ichor.
         let commands = f.words[9]
         let lists = commands + 2 * mold.parts * COMMAND_WORDS
         for i in 0..mold.parts {
-            let draw = ichor.gpu.Draw {
-                instance: f.first + i, args: w.copies.words, command: commands + i * COMMAND_WORDS, list: lists
-                ..w.draws[(mold.first + i).to_u64()]
+            let part = w.draws[(mold.first + i).to_u64()]
+            let draw = if secondary {
+                // Direct instances use the part stride instead of the main camera's compacted list.
+                ichor.gpu.Draw { instance: f.first + i, instances: f.count, list: 0x8000_0000u32 | mold.parts, ..part }
+            } else {
+                ichor.gpu.Draw { instance: f.first + i, args: w.copies.words, command: commands + i * COMMAND_WORDS, list: lists, ..part }
             }
             if draw.count == 0 { continue }
             if draw.blend { glass.push((0.0, draw)) }
             else {
-                shadows.push(ichor.gpu.Draw { command: draw.command + mold.parts * COMMAND_WORDS, list: lists + f.count, ..draw })
+                if !secondary { shadows.push(ichor.gpu.Draw { command: draw.command + mold.parts * COMMAND_WORDS, list: lists + f.count, ..draw }) }
                 visible.push(draw)
             }
         }
@@ -160,9 +175,6 @@ priv fn Renderer.raster_pass(mut r: Renderer, w: Work, name: str, draws: [ichor.
 
 fn Renderer.draw_raster(mut r: Renderer, w: Work, aspect: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let (shadows, visible) = r.world.raster_draws(r.camera, aspect)
-    if r.world.lamps_near > 0 {
-        r.run(w, "raster_lamps", [[task("raster_lamps", 1, 1)], [task("cluster_lamps", 32, 16 * 12)]])
-    }
     let n = r.world.visibility.count
     if n > 0 {
         // A workgroup measures each deforming range after skinning, wind and cloth.
@@ -188,6 +200,10 @@ fn Renderer.draw_raster(mut r: Renderer, w: Work, aspect: f32) needs { ichor.gpu
         r.raster_pass(w, "fixed_shadows", fixed, .Fixed)
     }
     r.raster_pass(w, "shadow_map", shadows, .Shadows)
+    r.draw_captures(w)
+    if r.world.lamps_near > 0 {
+        r.run(w, "raster_lamps", [[task("raster_lamps", 1, 1)], [task("cluster_lamps", 32, 16 * 12)]])
+    }
     let depth = r.world.use_depth()
     if depth {
         let early = r.world.visibility.draws(1)

@@ -8,6 +8,7 @@ type P3 = readonly [number, number, number]
 interface PartFacts {
   readonly box?: P3; readonly ball?: number | P3; readonly cylinder?: P2; readonly lathe?: readonly P2[]; readonly tube?: readonly P3[]; readonly radius?: number | readonly number[]
   readonly ring?: P2; readonly outline?: readonly P2[]; readonly holes?: readonly (readonly P2[])[]; readonly depth?: number; readonly parts?: readonly PartFacts[]
+  readonly geometry?: { positions: readonly P3[] }
   readonly at?: P3; readonly turn?: P3
 }
 type Move = (p: P3) => V3
@@ -28,6 +29,14 @@ const ends = (line: readonly P2[]): [low: P2, high: P2] => [[Math.min(...line.ma
 /** The boxes that a shape fills in its own space, each from its lowest to its highest corner. */
 function boxesOf(p: PartFacts): [P3, P3][] {
   const round = (r: number, y0: number, y1: number): [P3, P3][] => [[[-r, y0, -r], [r, y1, r]]]
+  if (p.geometry) {
+    const low: V3 = [Infinity, Infinity, Infinity], high: V3 = [-Infinity, -Infinity, -Infinity]
+    for (const point of p.geometry.positions) for (let i = 0; i < 3; i++) {
+      low[i] = Math.min(low[i]!, point[i]!)
+      high[i] = Math.max(high[i]!, point[i]!)
+    }
+    return [[low, high]]
+  }
   if (p.box) return [[[-p.box[0] / 2, 0, -p.box[2] / 2], [p.box[0] / 2, p.box[1], p.box[2] / 2]]]
   if (p.ball !== undefined) { const [w, h, d] = typeof p.ball === "number" ? [2 * p.ball, 2 * p.ball, 2 * p.ball] : p.ball; return [[[-w / 2, 0, -d / 2], [w / 2, h, d / 2]]] }
   if (p.cylinder) return round(p.cylinder[0], 0, p.cylinder[1])

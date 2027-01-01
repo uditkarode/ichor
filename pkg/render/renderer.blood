@@ -152,7 +152,7 @@ priv const PATH_KERNELS: [str; 11] = [
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
 /// has them in the same order.
-priv const HOLE_KERNELS: [str; 7] = ["see", "primary", "reflect_panes", "look_through_glass", "find_sun", "shade", "seek"]
+priv const HOLE_KERNELS: [str; 8] = ["capture_scene", "see", "primary", "reflect_panes", "look_through_glass", "find_sun", "shade", "seek"]
 priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 /// Those of our own denoiser, and of the network that steers it.
 priv const CLEANING: [str; 6] = [
@@ -691,8 +691,11 @@ priv fn Store.spark_space(s: Store, set: Settings) -> ichor.gpu.Buffer {
     if !set.own_denoiser && s.panes.size >= set.width.to_u64() * set.height.to_u64() * 4 { s.panes } else { s.sparks_on }
 }
 
-priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: World, s: Store, m: Moment) {
-    let aspect = set.width.to_f32() / set.height.to_f32()
+priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: World, s: Store, m: Moment, capture: CaptureTarget = CaptureTarget {}) {
+    let secondary = capture.output.width > 0
+    let out_width = if secondary { width } else { set.width }
+    let out_height = if secondary { height } else { set.height }
+    let aspect = out_width.to_f32() / out_height.to_f32()
     let (forward, right, up) = axes(m.camera, aspect)
     let (forward_before, right_before, up_before) = axes(m.camera_before, aspect)
     let now = (m.frame % 2).to_u64()
@@ -914,7 +917,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("mirrored_before", s.linear[picture])
     b.image("mirrored_out", s.linear[mirror])
     let color = s.color_at(now)
-    b.texture("color", color)
+    b.texture("color", if secondary { capture.color } else { color })
     b.image("color_out", color)
     // shade is the last reader of the distance to a sun blocker.
     // Only then does the denoiser write this frame's spread.
@@ -978,7 +981,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // The upscaler has finished with the previous picture. Keep both
     // radius histories across frames with the lens closed.
     b.image("blurred_out", s.linear[previous])
-    b.image("display_out", s.display[now])
+    b.image("display_out", if secondary { capture.output } else { s.display[now] })
     b.read_write("display_both", s.display[now])
     b.texture("painted", s.paint[0])
     b.image("painted_out", s.paint[0])
@@ -1031,7 +1034,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float2("cloud_since_new", m.drift.0 - new.0, m.drift.1 - new.1)
     b.float2("cloud_shadow_center", center.0, center.1)
     b.float2("size", width.to_f32(), height.to_f32())
-    b.float2("size_out", set.width.to_f32(), set.height.to_f32())
+    b.float2("size_out", out_width.to_f32(), out_height.to_f32())
+    b.uint("capture_mask", capture.mask)
+    b.uint("capture_view", if secondary { 1 } else { 0 })
     b.float2("jitter", jx, jy)
     b.uint("frame", m.frame)
     b.uint("sample_index", m.samples)
@@ -1497,7 +1502,8 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, omit: u32, shaders: s
     if set.learned && !products { for k in NETWORK { names.push(k.clone()) } }
     let per_scene = camera_passes(compiled)
     per_scene.append_move(lamp_passes(compiled))
-    let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS if !per_scene.contains(k)]
+    let captures = declaration.contains("#define GAME_CAPTURES 1")
+    let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS if !per_scene.contains(k) && (k != "capture_scene" || captures)]
     let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k) && !per_scene.contains(k)]
     let all = (plain.len() + looking.len()).to_f32()
     told(0.02)
@@ -1571,7 +1577,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y, roll: view_.roll }
     let b = Block.new(true)
     write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: 0.0, blown: (0.0, 0.0), cache_memory: 1, tune: [0.0; 4], sky: no_clouds(), drift: (0.0, 0.0) })
-    let blocks = ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
+    let blocks = ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES * (1 + MAX_CAPTURES), .Shared)?
     drawing.prepare(dev, settings, shaders)?
     let r = Renderer {
         dev
@@ -1793,6 +1799,7 @@ priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs
     if r.drawing.hooks != "" { r.drawing.parameters_into(mut b, r.shader_values, false) }
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
+    r.prepare_captures(m, block)
     r.steps.clear()
     let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight, casts)
     if vessels.len() > 0 { ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels) }
@@ -2600,6 +2607,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     // Setup and fitting also settle the world, but do not measure bounds.
     if r.dev.raster { r.world.raster_flags(w.block / BLOCK_BYTES) }
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
+    r.world.upload_deformations(w.cmd, r.dev, w.block / BLOCK_BYTES, mut bending)
     r.place_copies(w)
     r.fit(w, bending, cloth_seconds)?
     if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, cloth_seconds) } else { r.drape(w, cloth_seconds) }
@@ -2618,6 +2626,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         r.steps.push("build_scene")
     }
     r.steps_sky(w, fresh)
+    r.draw_captures(w)
     let rain_begins = r.begin_rain(w)
     let steady = r.settings.steady
     // After a relight or resize the shaders reject the previous frame outright.
@@ -3404,6 +3413,7 @@ pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs {
     }
     let old = std.mem.replace(mut r.world, move new)
     old.free(r.dev, r.world.kept)
+    r.drawing.capture_frames = 0
     r.forget()
     r.begin_world()?
 }
@@ -3889,7 +3899,7 @@ test "after upscaling the lens and bloom can share the output and sparks can use
             let bytes = set.width.to_u64() * set.height.to_u64() * 4
             s.panes = ichor.gpu.Buffer { raw: 2, size: bytes }
             assert s.spark_space(set) == s.panes
-            assert s.spark_space(Settings { own_denoiser: true, ..set }) == s.sparks_on
+            assert s.spark_space(Settings { own_denoiser: true, rendering: set.rendering.clone(), ..set }) == s.sparks_on
             s.panes.size -= 4
             assert s.spark_space(set) == s.sparks_on
             assert s.bloom[0].width >= (set.width + 1) / 2 && s.bloom[0].height >= (set.height + 1) / 2

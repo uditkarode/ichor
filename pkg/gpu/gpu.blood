@@ -140,6 +140,7 @@ pub struct Info {
 @derive(Copy) pub struct Draw {
     pub first: u32, pub count: u32, pub short: bool
     pub instance: u32
+    pub instances: u32 = 1
     pub args: Buffer = Buffer {}, pub command: u32 = 0, pub list: u32 = 0
     pub blend: bool = false
     pub cutout: bool = false

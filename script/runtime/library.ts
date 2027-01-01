@@ -79,6 +79,14 @@ export function takeModels(files: Files, library: Library): Refusal[] {
       if (from instanceof Refusal) out.push(from)
       else files.origins.set(name, from)
     }
+    const check = (parts: readonly object[]) => {
+      for (const p of parts as { geometry?: { dynamic?: boolean }; parts?: object[] }[]) {
+        if (p.geometry?.dynamic && (parts !== def.parts || parts.length !== 1))
+          out.push(new Refusal("a dynamic mesh must be the only part of its model", { at }))
+        if (p.parts) check(p.parts)
+      }
+    }
+    if (def.parts) check(def.parts)
     if (def.size) continue
     if (def.file === undefined) out.push(new Refusal("a model out of parts needs a size", { at, example: "size: [1, 1, 1]" }))
     else if (!f) out.push(new Refusal(`there is no file assets/${def.file}`, { at, ...(known.size ? { valid: [...known.keys()] } : {}) }))

@@ -176,7 +176,7 @@ pub fn call_again(folders: Folders, library: str, path: str) -> str needs { icho
 
 /// Copies of a model that a thing shows from now on, in place of those of that model before. `list` has eight numbers for
 /// each: the place x y z, the turn as a quaternion x y z w, and the size, where 1 is that of the model. An empty one shows none.
-pub struct Copied { pub thing: u64, pub model: str, pub list: Vec<f32> }
+pub struct Copied { pub thing: u64, pub model: str, pub list: Vec<f32>, pub extended: bool = false }
 
 /// Reads the bytes of `Copies` in script/kernels/ichor.rs: places, turns and sizes, each with its count before it. Without turns
 /// or sizes the copies have those of the model.
@@ -199,16 +199,22 @@ priv fn copies_in(b: [u8]) -> Vec<f32> {
 /// Takes what a thing shows from now on. `text` has the number of the thing and the name of the model.
 fn Stage.show_copies(mut st: Stage, text: str, bytes: [u8]) {
     let parts = text.splitn(" ", 2)
-    st.tell_copies(std.num.parse_u64(parts[0]) ?? 0, parts[1], copies_in(bytes))
+    let thing = std.num.parse_u64(parts[0]) ?? 0
+    if bytes.len() < 4 { return }
+    let count = std.bytes.load_u32_le(bytes, 0)
+    if count & 0x8000_0000 != 0 {
+        if bytes.len() != 4 + (count & 0x7fff_ffff).to_u64() * 64 { return }
+        st.tell_copies(thing, parts[1], [f32.from_bits(std.bytes.load_u32_le(bytes, i * 4)) for i in 1..bytes.len() / 4], true)
+    } else { st.tell_copies(thing, parts[1], copies_in(bytes)) }
 }
 /// Takes all copies away.
 fn Stage.hide_copies(mut st: Stage) { for x in std.mem.replace(mut st.showing, []) { st.tell_copies(x.0, x.1, []) } }
 
-priv fn Stage.tell_copies(mut st: Stage, thing: u64, model: str, move list: Vec<f32>) {
+priv fn Stage.tell_copies(mut st: Stage, thing: u64, model: str, move list: Vec<f32>, extended: bool = false) {
     st.showing.retain({ x => x.0 != thing || x.1 != model })
     if list.len() > 0 { st.showing.push((thing, model.clone())) }
     st.news.copies.retain({ x => x.thing != thing || x.model != model })
-    st.news.copies.push(Copied { thing, model: model.clone(), list })
+    st.news.copies.push(Copied { thing, model: model.clone(), list, extended })
 }
 
 test "copies come with a turn and a size each" {

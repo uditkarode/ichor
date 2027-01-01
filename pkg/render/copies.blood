@@ -1,5 +1,5 @@
-/// Copies of models, thousands of them, whose places can change in each frame. The graphics card puts them into the scene out of
-/// eight numbers for each: see `shaders/passes/copies.h`.
+/// The GPU places each copy using eight transform words, or sixteen words
+/// with independent axis scales, tag, layers and data. See `shaders/passes/copies.h`.
 namespace ichor.render
 
 /// A model that there can be copies of. `first` is where its parts are in `World.instances`, which no ray meets there. For each
@@ -12,6 +12,7 @@ priv struct Flock {
     mold: u64
     /// `FLOCK_WORDS` for the shader, and `COPY_WORDS` for each copy.
     words: Vec<u32> = []
+    stride: u64 = COPY_WORDS
     count: u32 = 0
     /// How many there were in the last frame.
     had: u32 = 0
@@ -65,24 +66,24 @@ priv const FEWEST: u32 = 256
 priv const SIZE_WORD: u64 = 7
 
 /// The numbers of copies as words. One with a number that is none gets the size zero, which is not shown.
-priv fn copy_words(list: [f32]) -> Vec<u32> {
+priv fn copy_words(list: [f32], stride: u64 = COPY_WORDS) -> Vec<u32> {
     let out: Vec<u32> = Vec.with_capacity(FLOCK_WORDS + list.len())
     for _ in 0..FLOCK_WORDS { out.push(0) }
-    for i in 0..list.len() / COPY_WORDS {
+    for i in 0..list.len() / stride {
         let whole = true
-        for k in 0..COPY_WORDS {
-            let x = list[i * COPY_WORDS + k]
-            if !(x.abs() < 1.0e9) { whole = false }
+        for k in 0..stride {
+            let x = list[i * stride + k]
+            if k < 10 && !(x.abs() < 1.0e9) { whole = false }
             out.push(x.to_bits())
         }
-        if !whole { for k in 0..COPY_WORDS { out[FLOCK_WORDS + i * COPY_WORDS + k] = 0 } }
+        if !whole { for k in 0..stride { out[FLOCK_WORDS + i * stride + k] = 0 } }
     }
     out
 }
 
 /// Shows copies of a model for a thing from the next frame on, in place of those that it showed of this model. `list` has the
 /// place x y z, the turn as a quaternion x y z w and the size for each. The model has to be in `ichor.scene.Scene.copied`.
-pub fn World.show_copies(mut w: World, thing: u64, model: str, list: [f32]) {
+pub fn World.show_copies(mut w: World, thing: u64, model: str, list: [f32], extended: bool = false) {
     let mold: u64 = 0
     while mold < w.copies.molds.len() && w.copies.molds[mold].name != model { mold += 1 }
     if mold == w.copies.molds.len() { return }
@@ -92,8 +93,11 @@ pub fn World.show_copies(mut w: World, thing: u64, model: str, list: [f32]) {
         if list.len() == 0 { return }
         w.copies.flocks.push(Flock { thing, mold })
     }
-    w.copies.flocks[n].words = copy_words(list)
-    w.copies.flocks[n].count = (list.len() / COPY_WORDS).to_u32()
+    let stride = if extended { 16u64 } else { COPY_WORDS }
+    if stride > w.copies.flocks[n].stride { w.copies.flocks[n].room = 0 }
+    w.copies.flocks[n].stride = stride
+    w.copies.flocks[n].words = copy_words(list, stride)
+    w.copies.flocks[n].count = (list.len() / stride).to_u32()
     w.copies.flocks[n].fresh = true
 }
 
@@ -144,14 +148,15 @@ fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } 
     for i in 0..w.copies.flocks.len() {
         let mold = w.copies.flocks[i].mold
         let parts = w.copies.molds[mold].parts
-        if w.copies.flocks[i].had > 0 {
-            pending.push((w.copies.flocks[i].first.to_u64() * INSTANCE_WORDS * 4, instances.to_u64() * INSTANCE_WORDS * 4, (w.copies.flocks[i].had * parts).to_u64() * INSTANCE_WORDS * 4))
+        let retained = std.num.min(w.copies.flocks[i].had, w.copies.flocks[i].count)
+        if retained > 0 {
+            pending.push((w.copies.flocks[i].first.to_u64() * INSTANCE_WORDS * 4, instances.to_u64() * INSTANCE_WORDS * 4, (retained * parts).to_u64() * INSTANCE_WORDS * 4))
         }
         let room = std.num.max(room_for(w.copies.flocks[i].count), w.copies.flocks[i].room)
         rooms.push((instances, room))
         instances += room * parts
         structures += room * w.copies.molds[mold].structures.len().to_u32()
-        words += FLOCK_WORDS + room.to_u64() * COPY_WORDS
+        words += FLOCK_WORDS + room.to_u64() * w.copies.flocks[i].stride
         if dev.raster { words += 2 * (parts * COMMAND_WORDS).to_u64() + 3 * room.to_u64() }
     }
     // Leave the original buffers and offsets together if an allocation fails.
@@ -214,6 +219,7 @@ fn World.settle_copies(mut w: World, turn: u64, raster: bool) -> Vec<(u32, u32)>
         let m = w.copies.molds[mold]
         if due && count > 0 && m.parts > 0 {
             let head: Vec<u32> = [w.copies.flocks[i].first, m.parts, m.first, m.structures.len().to_u32(), structure, had, w.copies.flocks[i].sway.to_bits(), std.f32.round(w.copies.flocks[i].near * 10.0).to_u32() | (std.f32.round(w.copies.flocks[i].far_ * 10.0).to_u32() << 16), if w.copies.flocks[i].tree { 1 } else { 0 }, 0, 0, 0]
+            head[11] = w.copies.flocks[i].stride.to_u32()
             for s in m.structures { for x in [s.0, s.1, s.2, 0] { head.push(x) } }
             if raster {
                 // place_copies fills in instanceCount for each command and

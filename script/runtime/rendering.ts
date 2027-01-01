@@ -19,6 +19,13 @@ function source(files: Record<string, string>, name: string, stack: string[] = [
   }).join("\n") + "\n"
 }
 
+export function cameraValues(p: import("ichor").CameraFrame): number[] {
+  const v = [...p.eye, p.turn, p.down, p.roll ?? 0, p.fov]
+  if (v.length !== 7 || !v.every(x => Number.isFinite(Math.fround(x))) || Math.abs(p.down) >= 90 || p.fov <= 0 || p.fov >= 180)
+    refuse("capture needs a finite camera with down between -90 and 90 and fov between 0 and 180")
+  return v
+}
+
 const shared = ["color", "depth", "world", "instance", "material"]
 const traced = ["normal", "motion", "hdr", "albedo"]
 const builtins = [...shared, ...traced]
@@ -126,6 +133,15 @@ export function renderingPlan(def: Rendering | undefined, text: string): string 
     if (index < 0) refuse("missing assets/" + file)
     return { name, index }
   })
+  const captures = Object.entries(def.captures ?? {}).map(([name, view]) => {
+    identifier(name)
+    const [width, height] = view.size, every = view.every ?? 1, mask = view.mask ?? 0xffffff, clip = view.clip ?? [0, 0, 0, 0]
+    if (![width, height, every, mask].every(Number.isSafeInteger) || width < 1 || height < 1 || width > 4096 || height > 4096 ||
+        every < 1 || every > 65535 || mask < 0 || mask > 0xffffff || clip.length !== 4 || !clip.every(x => Number.isFinite(Math.fround(x))))
+      refuse("invalid capture size, interval, mask or clip plane for " + name)
+    return { name, width, height, every, mask, clip, view: cameraValues(view) }
+  })
+  if (captures.length > 4) refuse("at most four capture cameras")
   const names = assets.map(a => a.name)
-  return JSON.stringify({ parameters, assets, raster: plan(def.raster ?? def, files, true, names), traced: plan(def.traced ?? def, files, false, names) })
+  return JSON.stringify({ parameters, assets, captures, raster: plan(def.raster ?? def, files, true, names), traced: plan(def.traced ?? def, files, false, names) })
 }

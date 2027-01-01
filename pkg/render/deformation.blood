@@ -1,0 +1,32 @@
+/// Fixed topology meshes use the scene's normal vertex buffers and BLAS refit path.
+namespace ichor.render
+
+struct Deformation {
+    name: str
+    first: u64
+    count: u64
+    staging: ichor.gpu.Buffer
+    mesh: ichor.gpu.Accel = ichor.gpu.Accel {}
+    pending: Vec<u32> = []
+}
+
+/// Three position words per vertex followed by two packed direction words.
+pub fn World.deform(mut w: World, name: str, words: [u32]) {
+    for d in mut w.deformations {
+        if d.name == name && words.len() == 5 * d.count { d.pending = words.to_vec() }
+    }
+}
+
+fn World.upload_deformations(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, slot: u64, mut bending: Bending) needs { ichor.gpu.Gpu } {
+    let copies: Vec<ichor.gpu.BufferCopy> = []
+    for d in mut w.deformations {
+        if d.pending.len() == 0 { continue }
+        let at = slot * d.count * 20
+        ichor.gpu.Gpu.write(d.staging, at, d.pending)
+        copies.push(ichor.gpu.BufferCopy { from_: d.staging, from_at: at, to: w.positions, to_at: d.first * 12, size: d.count * 12 })
+        copies.push(ichor.gpu.BufferCopy { from_: d.staging, from_at: at + d.count * 12, to: w.vertices, to_at: (w.coordinates.to_u64() + d.first) * 8, size: d.count * 8 })
+        d.pending.clear()
+        if d.mesh.raw != 0 { bending.meshes.push(d.mesh) }
+    }
+    if copies.len() > 0 { ichor.gpu.Gpu.copy_buffers(cmd, dev, copies) }
+}

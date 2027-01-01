@@ -194,6 +194,8 @@ export const host = {
   ride(r: { thing: number; at: V3; heading: number; eyes: number; back: number; up: number; placed?: boolean } | null): void { if (r) ask("ride", "", [r.thing, ...r.at, r.heading, r.eyes, r.back, r.up, r.placed ? 1 : 0]); else ask("ride") },
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
+  appearance(thing: number, data: number[]): void { ask("appearance", "", [thing, ...data]) },
+  deform(model: string, vertices: ArrayBuffer): void { engine("deform", model, vertices) },
   copies(thing: number, model: string, copies: ArrayBuffer): void { engine("copies", `${thing} ${model}`, copies) },
   // --- Cloth. `put` lays it down flat again.
 

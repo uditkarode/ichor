@@ -1,0 +1,120 @@
+/// Independent camera views share scene geometry and lighting. Each has its own frame
+/// constants and target, so it cannot overwrite the main view's depth or history.
+namespace ichor.render
+
+const MAX_CAPTURES: u64 = 4
+@derive(std.Json) struct CaptureDef {
+    name: str, width: u32, height: u32, every: u32, mask: u32
+    clip: Vec<f32>, view: Vec<f32>
+}
+
+@derive(Copy) struct CaptureTarget {
+    color: ichor.gpu.Texture = ichor.gpu.Texture {}
+    depth: ichor.gpu.Texture = ichor.gpu.Texture {}
+    ids: ichor.gpu.Texture = ichor.gpu.Texture {}
+    output: ichor.gpu.Texture = ichor.gpu.Texture {}
+    mask: u32 = 0
+}
+
+fn CaptureDef.target_for(c: CaptureDef, dev: ichor.gpu.Device) -> CaptureTarget needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let output = storage(dev, c.width, c.height, .RGBA16F)?
+    errdefer ichor.gpu.Gpu.free_texture(dev, output)
+    if !dev.raster { return CaptureTarget { output, mask: c.mask } }
+    let (color, depth, ids) = raster_targets(dev, c.width, c.height)?
+    CaptureTarget { output, color, depth, ids, mask: c.mask }
+}
+
+priv fn capture_block(block: u64, i: u64) -> u64 { block + (i + 1) * RING * BLOCK_BYTES }
+
+priv fn Drawing.view_at(d: Drawing, i: u64, values: [f32]) -> Camera {
+    let at = d.parameters.len() + i * 7
+    let c = d.captures[i]
+    let v: [f32] = if values.len() >= at + 7 { values[at..at + 7] } else { c.view[..] }
+    let degree = 0.01745329252f32
+    Camera {
+        eye: math.Vec3.new(v[0], v[1], v[2])
+        forward: towards(-v[4] * degree, v[3] * degree)
+        roll: v[5] * degree, fov_y: v[6] * degree
+        section: Section { way: math.Vec3.new(-c.clip[0], -c.clip[1], -c.clip[2]), from_: c.clip[3] }
+    }
+}
+
+fn Renderer.prepare_captures(r: Renderer, m: Moment, block: u64) needs { ichor.gpu.Gpu } {
+    for i in 0..r.drawing.captures.len() {
+        let c = r.drawing.captures[i]
+        if r.drawing.capture_frames % c.every.to_u64() != 0 { continue }
+        let camera = r.drawing.view_at(i, r.shader_values)
+        let b = Block.new(false)
+        write_frame(mut b, r.settings, c.width, c.height, r.world, r.store, Moment { camera, camera_before: camera, ..m }, r.drawing.targets[i])
+        r.drawing.parameters_into(mut b, r.shader_values, false, true)
+        ichor.gpu.Gpu.write(r.blocks, capture_block(block, i), b.view_words())
+    }
+}
+
+fn Renderer.draw_captures(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    for i in 0..r.drawing.captures.len() {
+        let c = r.drawing.captures[i]
+        if r.drawing.capture_frames % c.every.to_u64() != 0 { continue }
+        let view_ = Work { cmd: w.cmd, block: capture_block(w.block, i) }
+        if !r.dev.raster {
+            r.step(view_, "capture_scene", c.width, c.height)
+            continue
+        }
+        if r.world.lamps_near > 0 {
+            r.run(view_, "raster_lamps", [[task("raster_lamps", 1, 1)], [task("cluster_lamps", 32, 16 * 12)]])
+        }
+        let t = r.drawing.targets[i]
+        let camera = r.drawing.view_at(i, r.shader_values)
+        let (_, draws) = r.world.raster_draws(camera, c.width.to_f32() / c.height.to_f32(), true)
+        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "capture", r.steps.len())
+        ichor.gpu.Gpu.draw_triangles(pass, r.dev, ichor.gpu.Raster { clipped: true, ..r.kernels.raster },
+            r.blocks, view_.block, r.world.indices, draws, t.color, t.depth, t.ids)
+        ichor.gpu.Gpu.end_pass(pass, r.dev)
+        r.steps.push("capture")
+        r.step(view_, "raster_picture", c.width, c.height)
+    }
+    r.drawing.capture_frames += 1
+}
+
+test "camera textures keep their resolution, frame interval and view separate from the display" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        for raster in [false, true] {
+            let without: Set<str> = Set.new()
+            if raster { without.insert("ray_tracing") }
+            let dev = ichor.gpu.Gpu.open(without, "")?
+            defer ichor.gpu.Gpu.close(dev)
+            let s = ichor.scene.Scene.new()
+            let material = s.add_material("test", ichor.scene.Material { base: math.Vec3.ONE })
+            let mesh = s.add_box(math.Vec3.ONE, material)
+            let object = s.add_object("cube", true)
+            s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+            s.dynamic_meshes.push(("cube", mesh))
+            let view_ = s.view
+            let world = World.load(dev, move s, 64, "shaders")?
+            let rendering = """
+                {"parameters":["amount"],"assets":[],"raster":{},"traced":{},
+                 "captures":[{"name":"back","width":123,"height":67,"every":2,"mask":2,
+                  "clip":[0,0,1,-1],"view":[0,1,0,180,0,0,60]}]}
+                """
+            let r = Renderer.new(dev, move world, view_, Settings { width: 256, height: 144, rendering, own_denoiser: true }, "shaders")?
+            let camera = r.drawing.view_at(0, [])
+            assert camera.forward.z > 0.99 && camera.section.way.z == -1.0 && camera.section.from_ == -1.0
+            r.shader_values = [0.4, 2.0, 1.0, 0.0, 90.0, 0.0, 0.0, 75.0]
+            assert r.drawing.view_at(0, r.shader_values).forward.x > 0.99
+            let t = r.drawing.targets[0]
+            assert t.output.width == 123 && t.output.height == 67 && t.mask == 2
+            assert (t.depth.raw != 0) == raster && r.store.display[0].width == 256
+            let pass = if raster { "capture" } else { "capture_scene" }
+            let count = r.world.deformations[0].count
+            r.world.deform("cube", std.Vec.filled(count * 5, 0u32))
+            for n in 0..3 {
+                let _ = r.draw(0.016)?
+                assert r.steps.contains(pass) == (n % 2 == 0)
+                assert r.world.deformations[0].pending.len() == 0
+            }
+            r.rendering("")?
+            let _ = r.draw(0.016)?
+            assert r.drawing.targets.len() == 0 && !r.steps.contains(pass)
+        }
+    }
+}

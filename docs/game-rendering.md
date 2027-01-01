@@ -34,6 +34,78 @@ A rule can call `world.render.set("amount", 0.25)`. Changes apply on the next pi
 
 The game can also drive a perspective camera with `world.camera.frame({ eye: [0, 2, 5], turn: 0, down: 10, roll: 2, fov: 55 })`. The angles and vertical field of view are in degrees. Zero turn faces north. Pass `null` to release the camera. Pointer rays and screen projections follow the roll.
 
+`world.camera.project([x, y, z])` returns layout pixels from the top left or `null` outside the frame. `world.camera.ray(x, y)` returns a world-space origin `from` and a unit direction `way`. Use the same coordinates as `world.uiSize`. Both use the camera before shake.
+
+## Meshes and instances
+
+An asset can generate triangles in TypeScript. For example, put this in `assets/panel.ts`.
+
+```ts
+import { mesh, model } from "ichor"
+
+export default model({
+  size: [2, 2, 0.1], made_of: "wood",
+  parts: [mesh({
+    positions: [[-1,0,0], [1,0,0], [1,2,0], [-1,2,0]],
+    indices: [0,1,2, 2,3,0],
+    uvs: [[0,1], [1,1], [1,0], [0,0]],
+    material: "#dfc799", dynamic: true
+  })]
+})
+```
+
+Each group of three indices defines a triangle. Omit `normals` to average the face normals at shared vertices. Duplicate vertices at hard edges or UV seams. Supply the appearance through the usual material and texture system. For example, a road generator supplies the road shape, UVs and an asphalt material.
+
+Static meshes can share a model with other parts. A dynamic mesh occupies its own model. Call `world.render.updateMesh("panel", [[-1,0,0], [1,0,0], [0.8,2,0], [-0.8,2,0]])` to change positions across all uses of the model. The optional third argument gives new normals. Keep vertices inside the original bounds. Indices, UVs, collision and the vertex count stay fixed.
+
+For many copies, declare `shows: ["panel"]` on a kind and call this in a rule.
+
+```ts
+self.show(copies([
+  { at: [-2,0,-5], rotation: [0,30,0], scale: [1,2,1], renderTag: 7 },
+  { at: [2,0,-5], shaderData: [0.1,0.6,0.9,1], layers: 2 }
+]), { model: "panel" })
+```
+
+Import `copies` from `"ichor"`. A new batch replaces the previous batch for that model. An empty batch clears it. `copies(list, previousBatch)` can reuse a buffer of the same length. Each copy is visual and has no separate physics body.
+
+## Transforms and shader data
+
+A kind can return `{ parent: "stand", local: [0,1,0], rotation: [10,20,0], pivot: [0,0,0], scale: 0.5 }` from `pose`. The parent supplies the origin and axes. Without a parent the placement supplies them. Angles are in degrees, given as X, Y, Z and composed in YXZ order. Local negative Z points forward. `thing.toWorld(point)` and `thing.toLocal(point)` convert between spaces. Scale affects the drawing and child transforms. The physics body retains its declared size.
+
+Both a pose and a copy accept `renderTag`, `layers` and `shaderData`. Tags and layers are unsigned 24-bit integers. The defaults are tag zero, layer mask one, and four zero floats. In a shader use `game_tag(F, instance)` and `game_data(F, instance)`. In an image pass request the `instance` input and get the index with `instance_at(F, uv)`. Sky returns zero for both helpers.
+
+## Camera textures
+
+Declare up to four views in the rendering definition. This camera looks back along positive Z and updates every second frame.
+
+```ts
+const style = rendering({
+  captures: {
+    rear: { size: [512,256], eye: [0,1,0], turn: 180, down: 0, fov: 60,
+            every: 2, mask: 1, clip: [0,0,1,0] }
+  },
+  material: "monitor"
+})
+```
+
+Tag a display surface with `pose: () => ({ renderTag: 7, layers: 2 })`. In `shaders/monitor.h` sample the texture using its UVs.
+
+```cpp
+void game_material(FRAME, uint instance, uint material, float3 p, float2 uv,
+                   INOUT(float3) normal, INOUT(float3) diffuse,
+                   INOUT(float3) specular, INOUT(float) roughness) {
+    if (game_tag(F, instance) == 7u)
+        diffuse = tex_clamp(F.capture_rear, uv).rgb;
+}
+```
+
+The sample is linear RGBA16F before display processing. Image passes can also read `F.capture_rear` directly. Use `world.render.camera("rear", { eye, turn, down, fov })` to move the view or pass `null` to restore its initial pose. For a mirror, the game supplies the reflected camera and matching UVs.
+
+The mask selects objects with at least one matching layer bit. The default includes all layers. The optional clip plane keeps points where `dot(plane.xyz, point) + plane.w >= 0`. Each dimension can be 1 to 4096 pixels. Start small and increase `every` to reduce work.
+
+Captures omit the interface and image passes. Capture samplers read black inside a capture to avoid feedback. Raster uses forward lighting with the main shadow map. Tracing uses a single primary ray with direct sunlight, sky and emission, skipping glass and up to 32 excluded hits. It omits indirect lighting and denoising.
+
 ## Shader files
 
 Use the file stem as the shader name. Vulkan looks for `finish.slang` and Metal looks for `finish.metal`. Both fall back to `finish.h`. You can use one shared file, supply a different implementation for each backend, or support just one backend. Include helpers from the same directory with `#include "common.h"`. Use include guards when multiple hooks include the same helper.
@@ -125,7 +197,7 @@ float3 game_vertex(FRAME, uint instance, uint material, uint vertex, float3 p) {
 
 `material` runs after material textures and before lighting. Keep normals normalized and roughness positive. `lighting` gets combined light. Raster calls it during forward shading before emission and fog. Tracing calls it after reconstruction and lens filtering, before rain, bloom blending and tone mapping. The traced guides describe the front surface. The hook has no per-lamp shadow or visibility guarantee. `environment` affects the visible sky. It leaves the illumination used by the light solver intact.
 
-`raster.vertex` changes world-space vertex positions for raster drawing and shadows. Stay within the original bounds. Culling, collision, normals and ray tracing still use the original geometry. A vertex hook refreshes fixed shadows each frame. The engine renders one scene camera per frame. Compositing passes can combine images but cannot request an independent second scene view.
+`raster.vertex` changes world-space vertex positions for raster drawing and shadows. Stay within the original bounds. Culling, collision, normals and ray tracing still use the original geometry. A vertex hook refreshes fixed shadows each frame.
 
 ## Checking a game
 

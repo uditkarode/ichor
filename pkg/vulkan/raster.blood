@@ -181,7 +181,7 @@ fn State.triangles(s: State, at: u64, pipelines: ichor.gpu.Raster, frame: ichor.
             let args: Held = load(draw.args.raw)
             let _ = Call.c5(s.calls.draw_indirect, cmd, args.buffer, args.offset + draw.command.to_u64() * 4, 1, 20)
         } else {
-            let _ = Call.c6(s.calls.draw_indexed, cmd, draw.count.to_u64(), 1, draw.first.to_u64(), 0, 0)
+            let _ = Call.c6(s.calls.draw_indexed, cmd, draw.count.to_u64(), draw.instances.to_u64(), draw.first.to_u64(), 0, 0)
         }
     }
     let _ = Call.c1(s.calls.end_rendering, cmd)

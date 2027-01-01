@@ -3,6 +3,7 @@ namespace ichor.render
 
 pub struct World {
     pub positions: ichor.gpu.Buffer
+    deformations: Vec<Deformation> = []
     /// Texture coordinates followed by the normals and tangents for every pose.
     pub vertices: ichor.gpu.Buffer
     pub coordinates: u32
@@ -13,6 +14,7 @@ pub struct World {
     draws: Vec<ichor.gpu.Draw> = []
     visibility: Visibility = Visibility {}
     pub instances: ichor.gpu.Buffer
+    priv styled: ChangedWords = ChangedWords {}
     pub materials: ichor.gpu.Buffer
     /// What is in that buffer, in the order of `Names.materials`.
     priv material_list: Vec<ichor.scene.Material>
@@ -302,10 +304,10 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 
 /// `was` is where it was in the last frame.
 /// `own` is for what the camera's own rays miss, and `crown` for parts of a head.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, crown: bool = false, glows: bool = false, bare: bool = false, bent: bool = false, wind_only: bool = false }
+@derive(Copy) priv struct Mover { stretch: math.Transform = math.Transform.IDENTITY, now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, crown: bool = false, glows: bool = false, bare: bool = false, bent: bool = false, wind_only: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
-priv const INSTANCE_WORDS: u64 = 16
+priv const INSTANCE_WORDS: u64 = 22
 priv const LIGHT_WORDS: u64 = 16
 priv const TRANSFORM_WORDS: u64 = 12
 priv const PLACEMENT_WORDS: u64 = 16
@@ -684,6 +686,29 @@ priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u3
     out.push(mesh)
 }
 
+/// Scale, layer membership and shader inputs follow the mover across frames.
+pub fn World.appearance(mut w: World, mover: u64, offset: math.Transform, values: [f32]) {
+    if mover >= w.movers.len() || values.len() != 15 { return }
+    let basis = math.Transform {
+        x_axis: math.Vec3.new(values[0], values[1], values[2])
+        y_axis: math.Vec3.new(values[3], values[4], values[5])
+        z_axis: math.Vec3.new(values[6], values[7], values[8])
+        translation: math.Vec3.ZERO
+    }
+    w.movers[mover].stretch = if basis == math.Transform.IDENTITY { basis } else { offset.inverse().mul(basis).mul(offset) }
+    for k in 0..6 {
+        let at = mover * INSTANCE_WORDS + 16 + k
+        let value = if k < 2 { values[k + 9].to_u32() } else { values[k + 9].to_bits() }
+        if value == w.mover_instances[at] { continue }
+        w.mover_instances[at] = value
+        w.styled.include(at, at + 1)
+    }
+}
+
+priv fn Mover.visual(m: Mover) -> math.Transform {
+    if m.stretch == math.Transform.IDENTITY { m.now } else { m.now.mul(m.stretch) }
+}
+
 /// Puts a mover somewhere, for the next frame.
 pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
     if w.movers[mover].glows && (w.movers[mover].shown != shown || w.movers[mover].now != to_world) { w.lights_moved = true }
@@ -1043,14 +1068,15 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     // replaced the buffer of previous transforms with an empty one.
     let before = ChangedWords {}
     if grew { before.include(0, w.mover_before.len()) }
-    let changed = ChangedWords {}
+    let changed = std.mem.replace(mut w.styled, ChangedWords {})
     let placed = ChangedWords {}
     for i in 0..n {
         let m = w.movers[i]
         before.transform(mut w.mover_before, i * TRANSFORM_WORDS, m.was)
-        let now = if m.glows && !m.shown { math.Transform { translation: m.now.translation.add(BURIED), ..m.now } } else { m.now }
+        let visual = m.visual()
+        let now = if m.glows && !m.shown { math.Transform { translation: visual.translation.add(BURIED), ..visual } } else { visual }
         changed.transform(mut w.mover_instances, i * INSTANCE_WORDS, now)
-        w.movers[i].was = m.now
+        w.movers[i].was = visual
         w.movers[i].bent = false
     }
     for g in 0..w.group_movers.len() {
@@ -1062,7 +1088,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
         if mask == 0 && w.mover_placements[at + MASK_WORD] == 0 { continue }
         let was = vec3_at(w.mover_placements, at + 9)
         if m.shown && was.distance_sq(m.now.translation) > FAR_MOVE * FAR_MOVE { w.stayed = false }
-        placed.transform(mut w.mover_placements, at, if mask == 0 { shrunk(m.now) } else { m.now })
+        placed.transform(mut w.mover_placements, at, if mask == 0 { shrunk(m.visual()) } else { m.visual() })
         if w.mover_placements[at + MASK_WORD] != mask {
             placed.include(at + MASK_WORD, at + MASK_WORD + 1)
             w.stayed = false
@@ -1572,6 +1598,23 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         molds.push(Mold { name: m.name.clone(), radius, first: (order.len() + first).to_u32(), parts: (mold_parts.len() - first).to_u32(), structures })
     }
 
+    // The model and all its copies share one refittable structure. Preserve
+    // the static structure indices used by the remaining models.
+    let first_dynamic = soft_parts.len()
+    let deformations: Vec<Deformation> = []
+    for (name, id) in s.dynamic_meshes {
+        let mesh = s.meshes[id.to_u64()]
+        let index = soft_parts.len().to_u32()
+        for g in 0..s.movers().len() {
+            if s.instances[order[first_mover + g]].mesh == id { mover_part[g] = Structure { soft: true, index } }
+        }
+        for mold in mut molds {
+            if mold.name == name && mold.structures.len() == 1 { mold.structures[0].2 = parts.len().to_u32() + index }
+        }
+        soft_parts.push([id])
+        let bytes = mesh.vertices.to_u64() * 20 * FRAMES_ON_THEIR_WAY
+        deformations.push(Deformation { name: name.clone(), first: mesh.first_vertex.to_u64(), count: mesh.vertices.to_u64(), staging: ichor.gpu.Gpu.new_buffer(dev, bytes, .Shared)? })
+    }
     let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
     let transforms: Vec<u32> = Vec.with_capacity(order.len() * 12)
     let refs: Vec<u32> = []
@@ -1596,6 +1639,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         } else {
             instances.push(NO_LIGHT)
         }
+        instances.append_move([0, 1, 0, 0, 0, 0])
         if n < first_mover { first_loose_light = (refs.len() / 2).to_u32() }
     }
     for p in mold_parts {
@@ -1603,6 +1647,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         if !dev.raster { push_transform(mut transforms, p.1) }
         push_transform(mut instances, p.1)
         for x in [indices.first[p.0.to_u64()], mesh.first_vertex, mesh.material, if s.materials[mesh.material.to_u64()].glows() { UNLISTED } else { NO_LIGHT }] { instances.push(x) }
+        instances.append_move([0, 1, 0, 0, 0, 0])
     }
 
     let places: Vec<u32> = std.Vec.filled(s.instances.len(), 0u32)
@@ -1702,7 +1747,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let refit: u64 = 0
         let extra: u64 = 0
         for n in 0..soft.len() {
-            if n < first_level_part {
+            if n >= first_dynamic {
+                deformations[n - first_dynamic].mesh = soft[n]
+                refit += soft[n].refit
+            } else if n < first_level_part {
                 leafy[n].mesh = soft[n]
                 refit += soft[n].refit
                 if leafy[n].parts[0].kind == .Sheet && soft[n].room > soft[n].refit { extra = std.num.max(extra, soft[n].room - soft[n].refit) }
@@ -1781,6 +1829,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         positions
         first_swing: first_swing.to_u32()
         coordinates
+        deformations
         vertices: upload(dev, s.attributes)?
         indices: indices.buffer
         short_words: indices.short_words

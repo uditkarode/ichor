@@ -140,6 +140,9 @@ priv fn lump_of(p: ModelPart, outer: math.Transform, low: math.Vec3, high: math.
             full = area * depth
             open = area < area_around(loops[0]) * FILLED
         }
+        .Triangles(vertices, _, _, _) => {
+            for q in vertices { points.push(q) }
+        }
         .Text(_, _) | .Group(_) => return .None
     }
     let (a, b) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))

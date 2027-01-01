@@ -31,6 +31,7 @@ pub enum Shape {
     Group(Vec<ModelPart>)
     /// What it says, and how high its capitals are. It can be read from the side of -z, and sticks out a little to there.
     Text(str, f32)
+    Triangles(Vec<math.Vec3>, Vec<math.Vec3>, Vec<math.Vec2>, Vec<u32>)
 }
 
 /// A part of a model. `at` is the middle of its bottom, and `turn` has degrees around y, clockwise from above, x and z. `grain` is the way that the grain of its
@@ -200,6 +201,18 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
                     if lacks.len() > 0 { fail BadFile { path: "", why: "a `text` of it is \"$text\", and its letters have no ${quoted(lacks)}" } }
                     lists[f].add_text(l, text, height, std.f32.clamp(height * 0.06, 0.0005, 0.01), place)
                 }
+            }
+            .Triangles(positions, normals, uv, indices) => {
+                if positions.len() == 0 || normals.len() != positions.len() || (uv.len() > 0 && uv.len() != positions.len()) || indices.len() == 0 || indices.len() % 3 != 0 || indices.any(|i| i.to_u64() >= positions.len()) {
+                    fail BadFile { path: "", why: "invalid indexed mesh" }
+                }
+                for i in 0..positions.len() {
+                    let n = normals[i]
+                    let t = (if n.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.Z }).cross(n).normalize_or_zero()
+                    let st = if uv.len() == 0 { math.Vec2.ZERO } else { uv[i] }
+                    lists[f].points.push(Point { p: place.transform_point3(positions[i]), n: place.transform_vector3(n), t: place.transform_vector3(t), u: st.x, v: st.y })
+                }
+                for i in indices { lists[f].corners.push(points.to_u32() + i) }
             }
             .Group(_) => {}
         }

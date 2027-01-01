@@ -24,8 +24,10 @@ import { eyesIn, wade, wet } from "./swimming.js"
 import type { SwimState } from "./swimming.js"
 import { giveWay, goOn, resume, ridersOf, takeAlong, trackOf } from "./carriers.js"
 import type { TrackState, Travel } from "./carriers.js"
-import { Held, NO_COPIES, State } from "./kernels.js"
-import type { Copies } from "./kernels.js"
+import { Copies, Held, NO_COPIES, State } from "./kernels.js"
+import { attributes, deformation, dynamicPart, rotation, scaleOf } from "./geometry.js"
+import { cameraValues } from "./rendering.js"
+import type { CameraFrame, Vec3 } from "ichor"
 import { spotsOf } from "./level.js"
 import type { Level } from "./map.js"
 import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
@@ -57,7 +59,7 @@ import type { RideState } from "./vehicles.js"
 import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
 import { inHands } from "./worn.js"
 import type { ClimbState } from "./climbing.js"
-import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
+import { headingTo, wrapped, add, ahead, byHeading, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 /** How `put` gets something to its place. */
 interface Put { moves?: boolean }
@@ -72,7 +74,10 @@ export interface ThingState {
   placed: V3
   at: V3
   turn: Q4
-  /** turn, tilt and slide: as they are, where they began, where they go to, and when. */
+  parent?: string | null
+  basis?: Basis
+  appearance?: number[]
+  /** turn, tilt, slide, roll, scale and pivot: as they are, where they began, where they go to, and when. */
   pose: { now: number[]; from: number[]; to: number[]; begun: number; seconds: number }
   shown: boolean
   gone: boolean
@@ -176,6 +181,8 @@ export interface PlayerState extends PersonState {
   settles: number
 }
 export interface WorldState {
+  captureViews?: Record<string, number[]>
+  meshVertices?: Record<string, number[]>
   shaderValues?: Record<string, number>
   place: string
   time: number
@@ -296,7 +303,23 @@ const DEEPEST = 32
 
 /** Meters of a side of the squares that loose things are sorted into. */
 const SQUARE = 2.5
-export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from: [0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0], begun: 0, seconds: 0 })
+const restPose = () => [0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0]
+export const freshPose = (): ThingState["pose"] => ({ now: restPose(), from: restPose(), to: restPose(), begun: 0, seconds: 0 })
+const product = (a: V3, b: V3 = [1, 1, 1]): V3 => [a[0] * b[0], a[1] * b[1], a[2] * b[2]]
+// The physics body carries the rigid transform. Keep the remaining linear
+// transform separately so a rotated child of a scaled parent can shear.
+type Basis = [V3, V3, V3]
+const identity: Basis = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+const inverseTurn = ([x, y, z, q]: Q4): Q4 => [-x, -y, -z, q]
+const cross = ([x, y, z]: V3, [a, b, c]: V3): V3 => [y * c - z * b, z * a - x * c, x * b - y * a]
+const linear = (b: Basis | undefined, p: V3) => b ? add(add(scale(b[0], p[0]), scale(b[1], p[1])), scale(b[2], p[2])) : p
+const inWorld = (t: ThingState, p: V3) => add(t.at, turned(t.turn, linear(t.basis, p)))
+function inLocal(t: ThingState, p: V3): V3 {
+  const v = turned(inverseTurn(t.turn), sub(p, t.at))
+  if (!t.basis) return v
+  const [a, b, c] = t.basis, yz = cross(b, c)
+  return scale([dot(v, yz), dot(v, cross(c, a)), dot(v, cross(a, b))], 1 / dot(a, yz))
+}
 
 /** The other way around, for what a rule gives as `who` or `by`. */
 const STATE = Symbol("state")
@@ -635,6 +658,7 @@ export class World {
     return Object.create(this.body, props({
       is_player: () => false,
       heading: o => degrees(headingOf(me(o).turn)),
+      orientation: o => [...me(o).turn],
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       removed: o => me(o).gone,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
@@ -645,6 +669,8 @@ export class World {
       closed: o => ({ ...me(o).cloth?.shut }),
       rests: o => me(o).cloth?.rests ?? (w.kindOf(me(o)).body !== "loose" || size3(host.where(me(o).slot).speed) < STILL),
     }, {
+      toWorld: (o, point: V3) => inWorld(me(o), point),
+      toLocal: (o, point: V3) => inLocal(me(o), point),
       put: (o, to, how?: Put) => {
         w.meddle()
         const t = me(o), where = w.relation(to)
@@ -852,12 +878,28 @@ export class World {
       ending: () => w.s.ending,
       message: () => { w.reads("message"); return w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null },
       prompt: () => { w.reads("prompt"); return w.prompt() },
-      render: () => Object.freeze({ set(name: string, value: number) {
-        if (!Object.hasOwn(w.files.game.rendering?.parameters ?? {}, name)) throw new Refusal("undeclared rendering parameter " + name)
-        if (typeof value !== "number" || !Number.isFinite(Math.fround(value))) throw new Refusal(name + " needs a finite float")
-        const values = w.s.shaderValues ??= {}
-        values[name] = value
-      } }),
+      render: () => Object.freeze({
+        camera(name: string, pose: CameraFrame | null) {
+          if (!Object.hasOwn(w.files.game.rendering?.captures ?? {}, name)) throw new Refusal("undeclared capture " + name)
+          const views = w.s.captureViews ??= {}
+          if (pose) views[name] = cameraValues(pose)
+          else delete views[name]
+        },
+        updateMesh(name: string, positions: readonly Vec3[], normals?: readonly Vec3[]) {
+          const part = dynamicPart(w.files.models.get(name))
+          if (!part || positions.length !== part.geometry.positions.length) throw new Refusal("updateMesh needs a dynamic model with the same vertex count: " + name)
+          const data = deformation(part, positions, normals)
+          const meshes = w.s.meshVertices ??= {}
+          meshes[name] = data
+          host.deform(name, new Float32Array(data).buffer)
+        },
+        set(name: string, value: number) {
+          if (!Object.hasOwn(w.files.game.rendering?.parameters ?? {}, name)) throw new Refusal("undeclared rendering parameter " + name)
+          if (typeof value !== "number" || !Number.isFinite(Math.fround(value))) throw new Refusal(name + " needs a finite float")
+          const values = w.s.shaderValues ??= {}
+          values[name] = value
+        },
+      }),
       camera: () => w.camera,
       pointer: () => { const p = w.s.pointer; return p && { at: p.at && [...p.at], over: p.over && w.faceOf(p.over), moved: [...p.moved] } },
       cutscene: () => w.s.cutscene?.name ?? null,
@@ -1026,7 +1068,7 @@ export class World {
     const { shows = [] } = this.kindOf(t)
     if (copies.count && !shows.includes(model)) throw new Refusal(`${t.kind} can't show copies of ${model}, since its file does not say that it does`, { at: `kinds/${t.kind}.ts`, example: `shows: ${JSON.stringify([...shows, model])}` })
     t.showed[model] = [this.s.tick, t.showed[model]?.[0] ?? -1]
-    if (copies.count) t.copies[model] = copies
+    if (copies.count) t.copies[model] = new Uint32Array(copies.bytes, 0, 1)[0]! >>> 31 ? new Copies(copies.count, copies.bytes.slice(0)) : copies
     else delete t.copies[model]
     host.copies(this.number(t), model, copies.bytes)
   }
@@ -1089,17 +1131,50 @@ export class World {
   }
   /** Moves a thing to where its home and its pose have it, or puts it there. */
   private settle(t: ThingState, placed = false): void {
-    const [turn, tilt, right, up, front] = t.pose.now as [number, number, number, number, number]
-    const model = this.modelOf(t)
-    const wide = model?.size[0] ?? 0
-    const pivot: V3 = [model?.hinge === "left" ? wide / 2 : model?.hinge === "right" ? -wide / 2 : 0, 0, 0]
-    const own = times(byHeading(turn * RADIANS), byTilt(tilt * RADIANS))
+    const [turn, tilt, right, up, front, roll = 0, sx = 1, sy = 1, sz = 1, px = 0, py = 0, pz = 0] = t.pose.now as [number, number, number, number, number, ...number[]]
+    const parent = t.parent ? this.thing(t.parent) : null
+    const origin = parent ?? t.home
+    const pivot: V3 = [px, py, pz]
+    const own = rotation(tilt, turn, roll)
+    const stretch: V3 = [sx, sy, sz]
+    if (parent?.basis || sx !== 1 || sy !== 1 || sz !== 1) {
+      const column = (v: V3): V3 => parent?.basis
+        ? turned(inverseTurn(own), linear(parent.basis, turned(own, v))) : v
+      t.basis = [column([sx, 0, 0]), column([0, sy, 0]), column([0, 0, sz])]
+    } else delete t.basis
     const was = { at: t.at, turn: t.turn }
     const riders = this.s.people.length && this.s.tick ? ridersOf(this, t) : []
-    t.turn = times(t.home.turn, own)
-    t.at = add(t.home.at, turned(t.home.turn, add(sub(pivot, turned(own, pivot)), [right, up, -front])))
+    t.turn = times(origin.turn, own)
+    const local = add(sub(pivot, turned(own, product(pivot, stretch))), [right, up, -front])
+    t.at = add(origin.at, turned(origin.turn, linear(parent?.basis, local)))
     host.put(this.number(t), t.at, t.turn, placed)
     if (!placed && this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still") takeAlong(this, t, was, riders)
+  }
+  private readonly styled = new Map<number, { model: string; data: number[] }>()
+  /** Resolve children after every parent has its new pose, independent of declaration order. */
+  private attachments(placed = false): void {
+    const done = new Set<ThingState>(), visiting = new Set<ThingState>()
+    const resolve = (t: ThingState): void => {
+      if (done.has(t) || t.gone) return
+      if (visiting.has(t)) throw new Refusal("cyclic pose.parent at " + t.name)
+      if (t.parent) {
+        const parent = this.thing(t.parent)
+        if (!parent) throw new Refusal(t.name + " has an unknown pose.parent " + t.parent, { at: `kinds/${t.kind}.ts` })
+        visiting.add(t)
+        resolve(parent)
+        visiting.delete(t)
+        this.settle(t, placed)
+      }
+      if (t.appearance) {
+        const data = [...(t.basis ?? identity).flat(), ...t.appearance], last = this.styled.get(t.slot)
+        if (!last || last.model !== t.model || data.some((x, i) => x !== last.data[i])) {
+          host.appearance(t.slot, data)
+          this.styled.set(t.slot, { model: t.model, data })
+        }
+      }
+      done.add(t)
+    }
+    for (const t of this.s.things) if (t.parent || t.appearance) resolve(t)
   }
   /** Everyone and everything was put where they are now. */
   private allPlaced(): void { for (const x of [...this.s.people, ...this.s.things]) this.puts(x.name) }
@@ -1108,6 +1183,7 @@ export class World {
    * saved one, and not when the files of the game changed around them.
    */
   resettle(placed: boolean): void {
+    this.styled.clear()
     this.fillHands()
     if (placed) this.allPlaced()
     for (const p of this.s.removed) host.away(p.slot)
@@ -1120,6 +1196,13 @@ export class World {
       showModel(t)
       host.body(t.slot, bodyFor(this.kindOf(t), t))
       if (!t.holder && !t.gone) this.settle(t, true)
+    }
+    this.attachments(placed)
+    for (const [name, model] of this.files.models) {
+      const part = dynamicPart(model)
+      if (!part) continue
+      const data = this.s.meshVertices?.[name] ?? deformation(part, part.geometry.positions, part.geometry.normals)
+      host.deform(name, new Float32Array(data).buffer)
     }
     tellGrips(this, true)
   }
@@ -1141,11 +1224,11 @@ export class World {
     const waits = this.s.time < t.held
     if (waits) p.begun += this.s.dt
     const goes = waits ? t.track !== null : !t.gone && !t.holder && this.travel(t)
-    if (p.now.every((x, i) => x === p.to[i])) { if (goes) this.settle(t); return }
+    if (p.now.every((x, i) => x === p.to[i])) { if (goes && !t.parent) this.settle(t); return }
     const part = p.seconds > 0 ? clamp((this.s.time - p.begun) / p.seconds, 0, 1) : 1
     const eased = part * part * (3 - 2 * part)
     p.now = part >= 1 ? [...p.to] : p.from.map((x, i) => x + (p.to[i]! - x) * eased)
-    this.settle(t)
+    if (!t.parent) this.settle(t)
   }
   /** Shows what a pose says of a cloth. Tells whether the pose is one that the thing can have. */
   private wears(t: ThingState, want: Pose): boolean {
@@ -1167,9 +1250,17 @@ export class World {
     const want = this.given(`${t.kind}.pose`, def.pose, this.call(`${t.kind}.pose`, def.pose, { self: this.shapeOf(t) }) as Pose | undefined)
     if (want) {
       if (!this.wears(t, want)) return undefined
-      const slide = want.slide ?? [0, 0, 0]
-      const to = [want.turn ?? 0, want.tilt ?? 0, slide[0], slide[1], slide[2]]
+      const slide = want.slide ?? [0, 0, 0], local = want.local ?? [0, 0, 0]
+      const baseModel = this.modelOf(t), wide = baseModel?.size[0] ?? 0
+      const pivot = want.pivot ?? [baseModel?.hinge === "left" ? wide / 2 : baseModel?.hinge === "right" ? -wide / 2 : 0, 0, 0]
+      const [x, y, z] = want.rotation ?? [want.tilt ?? 0, want.turn ?? 0, want.roll ?? 0]
+      const to = [y, x, slide[0] + local[0], slide[1] + local[1], slide[2] - local[2], z, ...scaleOf(want.scale), ...pivot]
+      const detached = t.parent && !want.parent
+      t.parent = want.parent ?? null
+      if (want.scale !== undefined || t.parent || t.appearance || want.shaderData || want.renderTag !== undefined || want.layers !== undefined) t.appearance = attributes(want)
       const p = t.pose
+      if (p.now.length < to.length) p.now.push(...restPose().slice(p.now.length))
+      if (detached) this.settle(t)
       if (to.some((x, i) => x !== p.to[i])) t.pose = { now: p.now, from: [...p.now], to, begun: this.s.time, seconds: this.s.tick ? want.seconds ?? 0 : 0 }
       const shown = want.shown ?? true
       if (shown !== t.shown) {
@@ -1551,6 +1642,7 @@ export class World {
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
+    this.attachments(true)
     lampsOff(this)
     this.tellEffects()
     tellGrips(this, true)
@@ -1666,6 +1758,7 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
+    this.attachments()
     if (!s.player.rides && !s.player.climbs) {
       const { at, turned: spin } = host.carry(i.dt)
       if (!isBodiless(this)) s.player.at = at

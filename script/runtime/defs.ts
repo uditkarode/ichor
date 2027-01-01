@@ -7,6 +7,7 @@ import { isCloth } from "./cloth.js"
 import type { ClothDef } from "./cloth.js"
 import type { PoseEffect } from "./effects.js"
 import type { LandFacts } from "./land.js"
+import type { RenderData } from "ichor"
 import type { V3 } from "./host.js"
 import type { ThingFacts } from "./facts.js"
 import type { Recording } from "./recordings.js"
@@ -21,7 +22,7 @@ import type { Worn, WornPlace } from "./worn.js"
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
 export type Rule = (event: any) => void
-export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number; fabric?: string; color?: string; fastened?: Record<string, number | boolean> }
+export interface Pose extends RenderData { parent?: string | null; local?: V3; rotation?: V3; roll?: number; pivot?: V3; scale?: number | V3; turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number; fabric?: string; color?: string; fastened?: Record<string, number | boolean> }
 
 export interface KindDef extends ThingFacts {
   model: string | { box: V3; color?: string } | ClothDef
@@ -121,6 +122,7 @@ export type Made =
   | { of: "model"; def: ModelDef } | { of: "material"; def: MaterialDef } | { of: "screen"; def: ScreenDef } | { of: "test"; def: TestDef } | { of: "texts"; def: TextsDef }
   | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef } | { of: "base"; def: Scene }
 
+export { mesh, copies } from "./geometry.js"
 export const rendering = (def: import("ichor").Rendering) => def
 export const game = (def: GameDef): Made => ({ of: "game", def })
 /** What is worn can be taken, too, and a cloth is in nobody's way. */

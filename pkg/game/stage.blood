@@ -73,6 +73,8 @@ pub struct News {
     pub shake: Option<(f32, f32)> = .None
     pub log: Vec<str> = []
     pub copies: Vec<Copied> = []
+    pub appearances: Vec<(u64, Vec<f32>)> = []
+    pub deformed: Vec<(str, Vec<u32>)> = []
     /// The names of characters that rules spawned, with the number of each.
     pub names: Vec<(u64, str)> = []
     /// Those who aim with something now.
@@ -681,6 +683,11 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             }
             st.noises.clear()
             st.light.under(st.sky)
+            mark([])
+        }
+        "appearance" => {
+            let slot = n[0].to_u64()
+            st.news.appearances.push((slot, [x.to_f32() for x in n[1..]]))
             mark([])
         }
         "sights" => mark(st.sights(m, n)?)

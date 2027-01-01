@@ -10,7 +10,9 @@ import { ANYBODY } from "./figures.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
-import { graphics } from "./devices.js"
+import { cameraValues } from "./rendering.js"
+import { layoutSize } from "./ui.js"
+import { graphics, ui } from "./devices.js"
 import { headingOf, add, ahead, clamp, distance, headingTo, mix, RADIANS, scale, sub, turned, unit, wrapped } from "./vec.js"
 import type { World } from "./world.js"
 
@@ -239,8 +241,8 @@ export const frontOf = (w: World, c: CameraDef): number => subject(w, c.look).fr
 // --- The pointer
 
 /** Where a ray from the camera through a point of the picture goes, from the first place that is not cut off. */
-export function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
-  const { eye, yaw, pitch, fov, roll = 0 } = w.s.camera.pose
+export function rayThrough(w: World, x: number, y: number, pose = w.s.camera.pose): { from: V3; way: V3 } {
+  const { eye, yaw, pitch, fov, roll = 0 } = pose
   const [width, height] = w.size
   const half = Math.tan(fov / 2)
   const [u, v] = [((x / width) * 2 - 1) * half * (width / height), (1 - (y / height) * 2) * half]
@@ -250,7 +252,7 @@ export function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 
   const s = section(w)
   const over = s ? s.way[0] * eye[0] + s.way[1] * eye[1] + s.way[2] * eye[2] - s.from : 0
   const down = s ? -(s.way[0] * way[0] + s.way[1] * way[1] + s.way[2] * way[2]) : 0
-  return { from: over > 0 && down > 1e-4 ? add(eye, scale(way, over / down)) : eye, way }
+  return { from: over > 0 && down > 1e-4 ? add(eye, scale(way, over / down)) : [...eye], way }
 }
 /** What the mouse points at: a thing, someone, or a place in the world. */
 export function pointed(w: World, x: number, y: number): { at: V3 | null; over: string | null } {
@@ -284,8 +286,8 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
   return { at: far < Infinity ? add(from, scale(way, far)) : null, over }
 }
 /** The point of the picture that shows a place in the world, or null when that is out of view. */
-export function shownAt(w: World, at: V3): [number, number] | null {
-  const { eye, yaw, pitch, fov, roll = 0 } = w.s.camera.pose
+export function shownAt(w: World, at: V3, pose = w.s.camera.pose): [number, number] | null {
+  const { eye, yaw, pitch, fov, roll = 0 } = pose
   const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
   const d = sub(at, eye), z = dot(d, ahead(yaw, pitch)), half = Math.tan(fov / 2), [width, height] = w.size
   if (z < 0.05) return null
@@ -410,6 +412,8 @@ export function direct(w: World, dt: number): void {
     const values = w.s.shaderValues
     for (const name of w.shaderNames) film.push(values && Object.hasOwn(values, name) ? values[name]! : parameters[name]!)
   }
+  for (const [name, camera] of Object.entries(w.files.game.rendering?.captures ?? {}))
+    film.push(...w.s.captureViews?.[name] ?? cameraValues(camera))
   host.film(film)
   c.jumps = false
 }
@@ -437,6 +441,8 @@ export function turnFrom(w: World, seconds: number): void {
 /** `world.camera` for rules. */
 export function cameraFace(w: World): object {
   const c = (): CameraState => w.s.camera
+  const pixels = () => layoutSize(...w.size, ui.scale, w.files.game.uiScale).scale
+  const projection = () => w.filming ?? (c().manual && value(c().zoom, c().time) === 1 ? c().manual! : c().pose)
   const seconds = (how: { seconds?: number } | undefined, usual: number): number => Math.max(how?.seconds ?? usual, 0)
   return Object.freeze({
     frame(pose: { eye: V3; turn: number; down: number; roll?: number; fov: number } | null) {
@@ -448,6 +454,16 @@ export function cameraFace(w: World): object {
       camera.blend = null
       if (!pose) delete camera.manual
       else camera.manual = { eye: [...pose.eye], yaw: pose.turn * RADIANS, pitch: -pose.down * RADIANS, roll: (pose.roll ?? 0) * RADIANS, fov: pose.fov * RADIANS }
+    },
+    project(point: V3) {
+      if (!point.every(Number.isFinite)) throw new Refusal("camera.project needs a finite point")
+      const p = shownAt(w, point, projection()), s = pixels()
+      return p && [p[0] / s, p[1] / s]
+    },
+    ray(x: number, y: number) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Refusal("camera.ray needs two finite coordinates")
+      const s = pixels()
+      return rayThrough(w, x * s, y * s, projection())
     },
     get view() { return c().view.name },
     get turn() { return c().view.turn },

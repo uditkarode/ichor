@@ -514,7 +514,9 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
     if news.shake is .Some(x) { s.plays[0].hands.shake = .Some(x) }
     if news.paint is .Some(_) { s.plays[0].painted = news.paint }
-    for c in news.copies { s.r.world.show_copies(c.thing, c.model, c.list) }
+    for d in news.deformed { s.r.world.deform(d.0, d.1) }
+    for a in news.appearances { for m in s.motion.movers_of(a.0) { s.r.world.appearance(m.0, m.1, a.1) } }
+    for c in news.copies { s.r.world.show_copies(c.thing, c.model, c.list, c.extended) }
     if news.loops is .Some(all) { s.hearing.keep_on(all) }
     if news.music is .Some(x) { s.hearing.mixer.tune(x.0, x.1, x.2) }
     for x in news.sounds { s.hearing.play(s.motion, x.name, x.at, x.loud, x.speech) }

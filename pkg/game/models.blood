@@ -37,11 +37,31 @@ priv fn points_in(v: std.json.Value) -> Vec<math.Vec3> {
 }
 priv fn flat_points_in(v: std.json.Value) -> Vec<math.Vec2> { [math.Vec2.new(p.x, p.y) for p in points_in(v)] }
 
+priv fn dynamic_model(m: std.json.Value) -> bool {
+    let .Some(parts) = m.get_view("parts") else { return false }
+    let .Some(p) = parts.at_view(0) else { return false }
+    let .Some(g) = p.get_view("geometry") else { return false }
+    g.get_view("dynamic") is .Some(.Bool { value: true })
+}
+
 /// How round edges are when nobody says it.
 priv const EDGE: f32 = 0.0015
 
 /// What a part looks like, by the name of the field that says what it is.
 priv fn shape_in(v: std.json.Value) -> Option<ichor.scene.Shape> fails { ichor.scene.BadFile } {
+    if v.get_view("geometry") is .Some(g) {
+        let .Some(points) = g.get_view("positions") else { return .None }
+        let .Some(normals) = g.get_view("normals") else { return .None }
+        let .Some(list) = g.get_view("indices") else { return .None }
+        let indices: Vec<u32> = []
+        for i in 0..list.len() {
+            let .Some(n) = (list.at_view(i) ?? std.json.Value.Null).as_u64() else { fail ichor.scene.BadFile { path: "", why: "invalid mesh index" } }
+            if n >= points.len() { fail ichor.scene.BadFile { path: "", why: "mesh index outside positions" } }
+            indices.push(n.to_u32())
+        }
+        let uv = if g.get_view("uvs") is .Some(p) { flat_points_in(p) } else { [] }
+        return .Some(.Triangles(points_in(points), points_in(normals), uv, indices))
+    }
     let round = number_in(v, "round")
     if place_in(v, "box") is .Some(size) {
         let swell = number_in(v, "swell") ?? 0.0
@@ -125,6 +145,10 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
             if m.get_view("vessel") is .Some(.Bool { value: true }) { x.vessel = true }
             if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list)?)?) } }
             x.weight = number_in(m, "weight")
+            if dynamic_model(m) {
+                if x.pieces.len() != 1 { fail ichor.scene.BadFile { path: "", why: "a dynamic mesh needs a single piece" } }
+                s.dynamic_meshes.push((name.clone(), x.pieces[0].0))
+            }
             x.made_of = word_in(m, "made_of") ?? ""
             x
         } catch {

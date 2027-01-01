@@ -53,6 +53,34 @@ KERNEL_HOLES(see) {
     F.seen[pixel_index(F, px)] = s;
 }
 
+#ifdef GAME_CAPTURES
+// A single primary ray with direct sun and sky, independent of the main denoiser.
+KERNEL_HOLES(capture_scene) {
+    Ray r = camera_ray(F, px);
+    r.dir = camera_direction(F, float2(px) + 0.5f, F.size);
+    float limit = F.section_from - dot(F.section, r.origin);
+    float slope = dot(F.section, r.dir);
+    if (slope > 0.0f) r.t_max = min(r.t_max, limit / slope);
+    else if (slope < 0.0f) r.t_min = max(r.t_min, limit / slope);
+    else if (limit < 0.0f) r.t_max = 0.0f;
+    float3 light = sky_seen(F, r.dir);
+    for (int i = 0; i < 32 && r.t_min < r.t_max; i++) {
+        Hit h;
+        if (!trace_closest(F, holes, r, MASK_SEEN | MASK_SELF | MASK_SELF_HOLES, h)) break;
+        if ((F.instances[h.instance].gameLayers & F.capture_mask) == 0u) {
+            r.t_min = h.t * 1.00001f + 1e-4f;
+            continue;
+        }
+        Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t));
+        float3 ambient = sky_radiance(F, float3(0.0f, 1.0f, 0.0f)) * (0.7f + 0.3f * s.n.y);
+        float3 direct = sun_at(F, s.p) * (saturate(dot(s.n, F.sun_direction)) * INV_PI);
+        light = s.emissive + s.diffuse * (ambient + direct) + s.f0 * sky_radiance(F, reflect(r.dir, s.n));
+        break;
+    }
+    tex_write(F.display_out, px, float4(light, 1.0f));
+}
+#endif
+
 // The way that a mirror sends a ray on, above the surface `ng`.
 float3 mirrored_way(float3 dir, float3 n, float3 ng) {
     float3 to = reflect(dir, dot(n, dir) < 0.0f ? n : ng);

@@ -152,7 +152,7 @@ KERNEL_LINE(test_copies) {
     uint parts = head[1], command = head[9], list = command + 10u * parts;
     float r = asfloat(F.copy_words[list + 2u * constants.width + px.x]);
     if (r == 0.0f) return;
-    uint* own = head + FLOCK_WORDS + px.x * COPY_WORDS;
+    uint* own = head + FLOCK_WORDS + px.x * head[11];
     Bounds b;
     b.center = asfloat(uint3(own[0],own[1],own[2]));
     b.extent = float3(r);
@@ -162,6 +162,7 @@ KERNEL_LINE(test_copies) {
 uint draw_instance(uint copy, uint draw) {
     if (constants.b == 0xffffffffu) return the_frame.draws[constants.a + draw * DRAW_WORDS + 5u];
     if (constants.b == 0u) return constants.a;
+    if ((constants.b & 0x80000000u) != 0u) return constants.a + copy * (constants.b & 0x7fffffffu);
     return constants.a + the_frame.copy_words[constants.b + copy];
 }
 
@@ -271,6 +272,7 @@ float3 highlight(float3 n, float3 v, float3 l, float rough, float3 spec) {
 struct Shaded { float4 color : SV_Target0; float4 id : SV_Target1; };
 
 Shaded forward_shade(FRAME, Varying o, bool masked) {
+    if (F.capture_view != 0u && (F.instances[o.instance].gameLayers & F.capture_mask) == 0u) discard;
     if (masked && dot(o.p, F.section) > F.section_from) discard;
     if (masked && o.instance < F.first_mover && o.p.y > F.slope_least && dot(o.p, F.slope) > F.slope_from) discard;
     Material m = F.materials[F.instances[o.instance].material];
@@ -395,6 +397,11 @@ KERNEL(raster_picture) {
 #ifdef GAME_ENVIRONMENT
     sky = game_environment(F, dir, sky);
 #endif
+    if (F.capture_view != 0u) {
+        float4 scene = tex_clamp(F.color, uv);
+        tex_write(F.display_out, px, float4(scene.rgb + (1.0f - scene.a) * sky, 1.0f));
+        return;
+    }
     float2 d = 1.0f / F.size_out;
     float3 c = display_color(F, uv, sky);
     float3 a = display_color(F, uv + float2(d.x,0), sky);

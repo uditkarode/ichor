@@ -152,6 +152,8 @@ declare module "ichor" {
   export interface Rendering extends RenderPlan {
     /** Up to 64 named float defaults. world.render.set updates F.param_name without compiling a shader. */
     parameters?: Readonly<Record<string, number>>
+    /** Named offscreen scene cameras. A material shader can sample F.capture_NAME. */
+    captures?: Readonly<Record<string, Capture>>
     /** Texture names mapped to PNG filenames in assets/. List the name among a pass's inputs. */
     textures?: Readonly<Record<string, string>>
     /** Complete replacement plans for the corresponding renderer. */
@@ -572,7 +574,28 @@ declare module "ichor" {
     readonly nearer?: number
     readonly strength?: number
   }
-  export interface Pose {
+  /** Values shared by all parts of this object. Shaders read game_tag(F, id) and game_data(F, id). */
+  export interface RenderData {
+    /** Game-defined integer from 0 to 16777215, independent of scene indices. */
+    renderTag?: number
+    /** Four finite floats per object. Defaults to zero. */
+    shaderData?: readonly [number, number, number, number]
+    /** Bit mask for capture cameras. Defaults to 1. */
+    layers?: number
+  }
+  export interface Pose extends RenderData {
+    /** Attach to another thing by name. The parent's origin and axes replace the placement. */
+    parent?: ThingName | null
+    /** Translation in parent or placement axes, with -z forward. */
+    local?: Vec3
+    /** Degrees about x, y (clockwise from above), z. Composed in YXZ order. Overrides tilt, turn, roll. */
+    rotation?: Vec3
+    /** Degrees around the local z axis. */
+    roll?: number
+    /** Local center of rotation in meters. Overrides the model hinge. */
+    pivot?: Vec3
+    /** Visual scale on the three local axes. Physics retains the model's declared size. */
+    scale?: number | Vec3
     /** Degrees around its hinge, clockwise from above. The hinge is that of the model, or its middle. */
     turn?: number
     /** Degrees that its front goes up. */
@@ -743,6 +766,11 @@ declare module "ichor" {
   /** A thing with its state: `self.open`, `world.thing("safe").open`. */
   export type Thing<S = {}> = S & Body & {
     readonly is_player: false
+    /** Current world orientation as a unit quaternion [x,y,z,w]. */
+    readonly orientation: readonly [number, number, number, number]
+    /** Convert local points to world coordinates and back. */
+    toWorld(point: Vec3): Vec3
+    toLocal(point: Vec3): Vec3
     /** Who holds it. */
     readonly holder: Person | null
     /** Meters a second. For what drives it is along its front, and below 0 backwards. */
@@ -791,6 +819,17 @@ declare module "ichor" {
    * simpler as parts of one model, with `each`, or as things of their own.
    */
   export interface Copies { readonly count: number }
+  export interface Copy extends RenderData {
+    readonly at: Vec3
+    /** Same x,y,z angles as Pose.rotation, in degrees. */
+    readonly rotation?: Vec3
+    readonly scale?: number | Vec3
+  }
+  /** Make a batch for self.show from TypeScript. Reuse the previous buffer for the same batch size.
+   * @example
+   * self.show(copies([{ at: [0, 0, -4], rotation: [0, 45, 0], scale: [2, 1, 1] }]), { model: "chair" })
+   */
+  export function copies(list: readonly Copy[], reuse?: Copies): Copies
 
   // ---------------------------------------------------------------------------------------------------------------
   // Characters
@@ -1063,9 +1102,17 @@ declare module "ichor" {
     /** Shakes the gamepad, from 0 to 1, for some seconds. 0.5 for 0.2 seconds by default. `shoot`, `launch` and `world.blast` do it by themselves. */
     rumble(much?: number, seconds?: number): void
   }
-  export interface World {
+  export interface RenderControls {
     /** Change a declared shader parameter. Place snapshots include the values. */
-    readonly render: { set(name: string, value: number): void }
+    set(name: string, value: number): void
+    /** Set a named capture camera. Null restores the declared view. */
+    camera(name: string, pose: CameraFrame | null): void
+    /** Deform every use of a dynamic mesh model in this place. Vertex count and indices stay fixed. */
+    updateMesh(model: ModelName, positions: readonly Vec3[], normals?: readonly Vec3[]): void
+  }
+  export interface World {
+    /** Set shader parameters, move a capture camera or change mesh vertices. */
+    readonly render: RenderControls
     /** Seconds on the UI clock, independent of pauses and slow motion. */
     readonly uiTime: number
     /** Available width and height in layout pixels after interface scaling. */
@@ -1186,6 +1233,23 @@ declare module "ichor" {
     /** Adds a line to what `try` and `run` tell. */
     log(...what: readonly unknown[]): void
   }
+  export interface CameraFrame {
+    readonly eye: Vec3
+    readonly turn: number
+    readonly down: number
+    readonly roll?: number
+    readonly fov: number
+  }
+  export interface Capture extends CameraFrame {
+    /** Width and height in pixels. */
+    readonly size: readonly [number, number]
+    /** Update every N rendered frames, default 1. */
+    readonly every?: number
+    /** Render objects whose layers intersect this mask. Default all. */
+    readonly mask?: number
+    /** Keep the side where dot(normal, point) + offset >= 0. */
+    readonly clip?: readonly [number, number, number, number]
+  }
   /**
    * The camera, as `world.camera`. `seconds` is how long the way there takes, for whoever plays: slow motion does not make it longer.
    * @example
@@ -1197,7 +1261,11 @@ declare module "ichor" {
    */
   export interface Camera {
     /** Direct the perspective camera in meters and degrees. Vertical fov is between 0 and 180. Call each tick for animated shots. Pass null to return to the current view. */
-    frame(pose: { readonly eye: Vec3; readonly turn: number; readonly down: number; readonly roll?: number; readonly fov: number } | null): void
+    frame(pose: CameraFrame | null): void
+    /** Layout pixels from top left, or null outside the frame. Uses the camera before shake. */
+    project(point: Vec3): Vec2 | null
+    /** World ray through layout pixels, with a unit direction. */
+    ray(x: number, y: number): { from: Vec3; way: Vec3 }
     readonly view: View
     /** With `view: "angle", pointer: false`, degrees the mouse or right stick looked right and up this tick, and wheel travel (negative for nearer). Otherwise null. */
     readonly input: { readonly right: number; readonly up: number; readonly wheel: number } | null
@@ -2031,6 +2099,22 @@ declare module "ichor" {
   }
   /** A point of a flat line, in meters. */
   export type Vec2 = readonly [number, number]
+  export interface MeshDef {
+    readonly positions: readonly Vec3[]
+    /** Counterclockwise triangles. Three zero-based vertex indices per triangle. */
+    readonly indices: readonly number[]
+    /** Per vertex. Omit to compute area-weighted normals. */
+    readonly normals?: readonly Vec3[]
+    readonly uvs?: readonly Vec2[]
+    readonly material?: MaterialName | Color | Material
+    /** A dynamic mesh must be the only part of its model. Keep vertices within its original bounds. */
+    readonly dynamic?: boolean
+  }
+  /** Indexed triangles as a part of a model. Use world.render.updateMesh for dynamic vertices.
+   * @example
+   * model({ size: [2, 1, 1], parts: [mesh({ positions: [[-1,0,0],[1,0,0],[0,1,0]], indices: [0,1,2] })] })
+   */
+  export function mesh(def: MeshDef): Part
   /**
    * A part of a model. All edges are rounded a little, so that they catch the light. In lines of points, corners that turn by less than
    * 40 degrees become curves, and the others are edges.
@@ -2043,6 +2127,7 @@ declare module "ichor" {
    * ]
    */
   export type Part = (
+    | { readonly geometry: MeshDef & { readonly normals: readonly Vec3[] } }
     /** Width, height and depth. With `swell` its sides are soft, as those of a cushion: the largest ones stick out by so many meters in the middle. */
     | { readonly box: Vec3; readonly round?: number; readonly swell?: number }
     /** Its radius, or the width, height and depth of an egg. */

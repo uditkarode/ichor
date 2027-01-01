@@ -36,7 +36,13 @@ function read(text: string): Entry[] {
     const m = l[2] === " " ? null : /^  (?:export )?(?:function|interface|type|const) (\w+)/.exec(l)
     if (!m) { if (l.trim()) comment = ""; continue }
     let end = i
-    for (let open = deep(l); open > 0 && end + 1 < lines.length;) open += deep(lines[++end]!)
+    // Examples and ranges such as (0,1] in API comments do not open a declaration.
+    for (let open = deep(l); open > 0 && end + 1 < lines.length;) {
+      const line = lines[++end]!
+      if (begins(line, "/**")) {
+        while (!lines[end]!.includes("*/") && end + 1 < lines.length) end++
+      } else open += deep(line)
+    }
     // A list of words can be on several lines.
     while (begins(lines[end + 1] ?? "", "|")) end++
     const body = lines.slice(i, end + 1)
@@ -96,7 +102,7 @@ export function help(word: string, text: string, names: string): object {
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.
-  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "rendering" && ["RenderPass", "RenderPlan"].includes(x.name)) || (e.name === "put" && x.name === "Where") || (e.name === "cutscene" && ["FilmShot", "CameraPlace"].includes(x.name)) || (e.name === "dialogue" && ["Step", "Choice"].includes(x.name))))
+  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "rendering" && ["RenderPass", "RenderPlan", "Capture", "RenderControls"].includes(x.name)) || (e.name === "copies" && ["Copy", "RenderData"].includes(x.name)) || (e.name === "put" && x.name === "Where") || (e.name === "cutscene" && ["FilmShot", "CameraPlace"].includes(x.name)) || (e.name === "dialogue" && ["Step", "Choice"].includes(x.name))))
   const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
   const command = commandHelp(word)
   if (command || exact.length || members.length) return { ok: true, ...command, ...(exact.length || members.length ? { found: [...exact, ...near].map(told).concat(members).slice(0, 8) } : {}) }

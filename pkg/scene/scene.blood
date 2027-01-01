@@ -332,6 +332,8 @@ pub struct Scene {
     pub held: Vec<Held> = []
     /// Models that there can be copies of beside what is in the scene: see `ichor.render.World.show_copies`.
     pub copied: Vec<Model> = []
+    /// Indexed model vertices which game rules can replace, shared by every instance.
+    pub dynamic_meshes: Vec<(str, u32)> = []
     /// Materials beside those of the engine, for rooms and models that name them.
     priv kinds: Vec<Kind> = []
     /// The open ground, if there is some, and what is solid of it without being drawn, such as the trunks of trees.

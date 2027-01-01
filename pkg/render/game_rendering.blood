@@ -15,9 +15,13 @@ namespace ichor.render
     lighting: str = ""
     environment: str = ""
 }
-@derive(std.Json) struct GamePlans { assets: Vec<ImageAsset>, parameters: Vec<str>, raster: ImagePlan, traced: ImagePlan }
+@derive(std.Json) struct GamePlans { captures: Vec<CaptureDef> = [], assets: Vec<ImageAsset>, parameters: Vec<str>, raster: ImagePlan, traced: ImagePlan }
 
 struct Drawing {
+    captures: Vec<CaptureDef> = []
+    targets: Vec<CaptureTarget> = []
+    blank: ichor.gpu.Texture = ichor.gpu.Texture {}
+    capture_frames: u64 = 0
     plan: ImagePlan = ImagePlan {}
     parameters: Vec<str> = []
     assets: Vec<ImageAsset> = []
@@ -42,7 +46,14 @@ fn ImagePlan.code(p: ImagePlan, name: str, language: str) -> str fails { ichor.g
 fn drawing_for(text: str, raster: bool, language: str) -> Drawing fails { ichor.gpu.GpuError } {
     if text == "" { return Drawing {} }
     let plans = try { std.json.decode<GamePlans>(text)? } catch { std.json.Bad { .. } => fail ichor.gpu.GpuError { what: "unreadable game rendering plan" } }
-    let d = Drawing { assets: plans.assets, parameters: plans.parameters, plan: if raster { plans.raster } else { plans.traced } }
+    let d = Drawing { captures: plans.captures, assets: plans.assets, parameters: plans.parameters, plan: if raster { plans.raster } else { plans.traced } }
+    if d.captures.len() != 0 { d.hooks.push("#define GAME_CAPTURES 1\n") }
+    for c in d.captures {
+        if c.view.len() != 7 || c.clip.len() != 4 || c.every == 0 || d.captures.len() > MAX_CAPTURES {
+            fail ichor.gpu.GpuError { what: "invalid capture camera" }
+        }
+        d.hooks.push("// capture_${c.name}\n")
+    }
     let seen: Vec<str> = []
     for hook in [("VERTEX", d.plan.vertex.clone()), ("MATERIAL", d.plan.material.clone()), ("LIGHTING", d.plan.lighting.clone()), ("ENVIRONMENT", d.plan.environment.clone())] {
         let name = hook.1
@@ -62,7 +73,11 @@ fn drawing_for(text: str, raster: bool, language: str) -> Drawing fails { ichor.
 }
 
 /// Use the same fields and order for scene hooks and image passes.
-fn Drawing.parameters_into(d: Drawing, mut b: Block, values: [f32], describe: bool) {
+fn Drawing.parameters_into(d: Drawing, mut b: Block, values: [f32], describe: bool, secondary: bool = false) {
+    for i in 0..d.captures.len() {
+        let name = if describe { "capture_${d.captures[i].name}" } else { "" }
+        b.texture(name, if describe || secondary { d.blank } else { d.targets[i].output })
+    }
     for i in 0..d.parameters.len() {
         b.float(if describe { "param_${d.parameters[i]}" } else { "" }, if i < values.len() { values[i] } else { 0.0 })
     }
@@ -173,6 +188,10 @@ fn Drawing.sources(d: Drawing, shaders: str, language: str) -> Vec<str> needs { 
 }
 
 fn Drawing.free(d: Drawing, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
+    for t in d.targets {
+        for x in [t.color, t.depth, t.ids, t.output] { if x.raw != 0 { ichor.gpu.Gpu.free_texture(dev, x) } }
+    }
+    if d.blank.raw != 0 { ichor.gpu.Gpu.free_texture(dev, d.blank) }
     for t in d.textures { ichor.gpu.Gpu.free_texture(dev, t) }
     for b in d.buffers { if b.raw != 0 { ichor.gpu.Gpu.free_buffer(dev, b) } }
     if d.blocks.raw != 0 { ichor.gpu.Gpu.free_buffer(dev, d.blocks) }
@@ -182,6 +201,11 @@ fn Drawing.prepare(mut d: Drawing, dev: ichor.gpu.Device, set: Settings, shaders
     for source in d.sources(shaders, ichor.gpu.Gpu.language())? {
         let compiled = ichor.gpu.Gpu.compile(dev, source)?
         d.pipelines.push(ichor.gpu.Gpu.new_pipelines(dev, compiled, ["ichor_image"])?[0])
+    }
+    if d.captures.len() > 0 {
+        // Disable recursive feedback, including reads by a material on the capture surface itself.
+        d.blank = storage(dev, 1, 1, .RGBA16F)?
+        for c in d.captures { d.targets.push(c.target_for(dev)?) }
     }
     if d.plan.steps.len() == 0 { return }
     d.blocks = ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES * d.plan.steps.len(), .Shared)?
