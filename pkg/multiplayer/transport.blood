@@ -11,6 +11,8 @@ struct Transport {
     sent: u64 = 0
     records: u64 = 0
     drain: bool = false
+    read_bytes: u64 = 0
+    written_bytes: u64 = 0
 }
 
 priv fn transmit(fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net } fails { Error } {
@@ -23,13 +25,13 @@ priv fn transmit(fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net } fails 
     n
 }
 
-priv fn receive(fd: std.os.Fd, mut into: std.bytes.Bytes) -> bool needs { std.sys.Net } fails { Error } {
-    let n = try { std.sys.Net.recv_upto(fd, mut into, 65536)? } catch {
-        std.sys.IoError { kind: .WouldBlock, .. } => return false
+priv fn receive(fd: std.os.Fd, mut into: std.bytes.Bytes, limit: u64) -> u64 needs { std.sys.Net } fails { Error } {
+    let n = try { std.sys.Net.recv_upto(fd, mut into, limit)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return 0
         _ => fail Error { why: "connection lost" }
     }
     if n == 0 { fail Error { why: "connection closed" } }
-    true
+    n
 }
 
 priv fn tls_error(code: i32) -> Error {
@@ -46,7 +48,11 @@ priv fn tls_error(code: i32) -> Error {
 /// Retain partial ciphertext writes. Never ask the provider to seal a
 /// record twice, even when the socket accepts only part of the output.
 fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8]) -> u64 needs { std.sys.Net, Native } fails { Error } {
-    let .Some(c) = t.conn else { return transmit(fd, bytes)? }
+    let .Some(c) = t.conn else {
+        let n = transmit(fd, bytes)?
+        t.written_bytes += n
+        return n
+    }
     let n: u64 = 0
     if t.outgoing.is_empty() {
         if t.established && bytes.len != 0 {
@@ -65,14 +71,20 @@ fn Transport.write(mut t: Transport, fd: std.os.Fd, bytes: [u8]) -> u64 needs { 
         t.pending = r.to_u64() < pending
         t.outgoing.truncate(r.to_u64())
     }
-    t.sent += transmit(fd, t.outgoing.view_range(t.sent, t.outgoing.len()))?
+    let wrote = transmit(fd, t.outgoing.view_range(t.sent, t.outgoing.len()))?
+    t.sent += wrote
+    t.written_bytes += wrote
     if t.sent == t.outgoing.len() { t.outgoing.clear(); t.sent = 0 }
     n
 }
 
-fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes) -> bool needs { std.sys.Net, Native } fails { Error } {
-    let .Some(c) = t.conn else { let _ = receive(fd, mut plain)?; return true }
-    if !t.drain && !receive(fd, mut t.incoming)? { return true }
+fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes, limit: u64) needs { std.sys.Net, Native } fails { Error } {
+    let .Some(c) = t.conn else { t.read_bytes += receive(fd, mut plain, limit)?; return }
+    if !t.drain {
+        let n = receive(fd, mut t.incoming, limit)?
+        if n == 0 { return }
+        t.read_bytes += n
+    }
     let data = std.mem.replace(mut plain, std.bytes.Bytes.new()).into_vec()
     let base = data.len()
     data.resize_u8(base + 65536, 0)
@@ -83,7 +95,6 @@ fn Transport.read(mut t: Transport, fd: std.os.Fd, mut plain: std.bytes.Bytes) -
     plain = std.bytes.Bytes.from_vec(move data)
     t.drain = r == 65536
     t.pending = Native.pending(c.id) > 0
-    true
 }
 
 fn Transport.close(move t: Transport, fd: std.os.Fd) needs { std.sys.Net, Native } {

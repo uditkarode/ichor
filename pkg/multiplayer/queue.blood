@@ -1,0 +1,175 @@
+/// Weighted fair queuing by bytes. Each stream has one head, so a change
+/// in priority cannot overtake an earlier ordered message on that stream.
+namespace ichor.multiplayer
+
+pub const URGENT: u8 = 0
+pub const NORMAL: u8 = 1
+pub const BACKGROUND: u8 = 2
+
+@derive(std.Json) pub struct StreamStats {
+    pub stream: u16
+    pub bytes: u64 = 0
+    pub frames: u64 = 0
+    pub datagrams: u64 = 0
+    pub replaced: u64 = 0
+    pub expired: u64 = 0
+    pub stale: u64 = 0
+    pub refused: u64 = 0
+}
+
+@derive(std.Json) pub struct Stats {
+    pub connected: bool = false
+    pub secure: bool = false
+    pub datagrams: bool = false
+    pub mtu: u64 = 0
+    pub rtt: f64 = 0.0
+    pub jitter: f64 = 0.0
+    pub loss: f64 = 0.0
+    pub read: u64 = 0
+    pub written: u64 = 0
+    pub queued: u64 = 0
+    pub peak: u64 = 0
+    pub waiting: f64 = 0.0
+    pub queue_p99: f64 = 0.0
+    pub queue_max: f64 = 0.0
+    pub refused: u64 = 0
+    pub sent: u64 = 0
+    pub received: u64 = 0
+    pub replaced: u64 = 0
+    pub expired: u64 = 0
+    pub stale: u64 = 0
+    pub invalid: u64 = 0
+    pub lost: u64 = 0
+    pub throttled: u64 = 0
+    pub snapshots: u64 = 0
+    pub deltas: u64 = 0
+    pub saved: u64 = 0
+    pub last_poll: f64 = 0.0
+    pub max_poll_gap: f64 = 0.0
+}
+
+struct Traffic {
+    totals: Stats = Stats {}
+    streams: Map<u16, StreamStats> = Map.new()
+    delay: [u64; 128] = [0; 128]
+    samples: u64 = 0
+}
+
+fn Traffic.waited(mut t: Traffic, seconds: f64) {
+    let ms = std.f64.max(0.0, seconds) * 1000.0
+    let slot: u64 = if ms >= 127.0 { 127 } else { ms.to_u64() }
+    t.delay[slot] += 1
+    t.samples += 1
+    t.totals.queue_max = std.f64.max(t.totals.queue_max, seconds)
+}
+
+fn Traffic.p99(t: Traffic) -> f64 {
+    if t.samples == 0 { return 0.0 }
+    let target = t.samples - t.samples / 100
+    let n: u64 = 0
+    for i in 0..127 {
+        n += t.delay[i]
+        if n >= target { return (i + 1).to_f64() * 0.001 }
+    }
+    t.totals.queue_max
+}
+
+fn Traffic.sent(mut t: Traffic, stream: u16, bytes: u64, udp: bool) {
+    let i = t.streams.index_of(stream) ?? {
+        if t.streams.len() >= 1024 { return }
+        t.streams.insert(stream, StreamStats { stream })
+        t.streams.len() - 1
+    }
+    let entries = t.streams.values_view_mut()
+    entries[i].bytes += bytes
+    entries[i].frames += 1
+    if udp { entries[i].datagrams += 1 }
+}
+
+/// No pending work means no reserved slot. The vector head advances in
+/// constant time. Occasional compaction bounds space for long-lived streams.
+struct Item {
+    bytes: Vec<u8>
+    queued: f64
+    priority: u8
+}
+
+struct Lane {
+    stream: u16
+    from_index: u64 = 0
+    work: Vec<Item> = []
+    score: u64 = 0
+}
+
+struct Scheduler {
+    lanes: Vec<Lane> = []
+    bytes: u64 = 0
+    count: u64 = 0
+    floor_score: u64 = 0
+    prefix: u64 = 0
+}
+
+fn Scheduler.oldest(q: Scheduler, at: f64) -> f64 {
+    let time = at
+    for lane in q.lanes { time = std.f64.min(time, lane.work[lane.from_index].queued) }
+    at - time
+}
+
+fn Scheduler.push(mut q: Scheduler, move item: Item, stream: u16, max_streams: u64) -> bool {
+    let i = q.lanes.len()
+    for j in 0..i {
+        if q.lanes[j].stream == stream { i = j; break }
+    }
+    if i == q.lanes.len() {
+        if i >= max_streams { return false }
+        q.lanes.push(Lane { stream, score: q.floor_score })
+    }
+    q.bytes += item.bytes.len() + 4
+    q.count += 1
+    q.lanes[i].work.push(move item)
+    true
+}
+
+fn Scheduler.next(q: Scheduler) -> u64 {
+    let best: u64 = 0
+    let lowest = std.u64.MAX
+    for i in 0..q.lanes.len() {
+        let lane = q.lanes[i]
+        let item = lane.work[lane.from_index]
+        let cost = (item.bytes.len() + 4) << (item.priority.to_u64() * 2)
+        if lane.score + cost < lowest { lowest = lane.score + cost; best = i }
+    }
+    best
+}
+
+fn Scheduler.stage(mut q: Scheduler, mut tx: std.bytes.Bytes, mut traffic: Traffic, limit: u64, t: f64) -> f64 {
+    let earliest = t
+    while q.count > 0 && tx.len() < limit {
+        let i = if q.prefix != 0 { q.prefix -= 1; 0 } else { q.next() }
+        let at = q.lanes[i].from_index
+        let item = std.mem.replace(mut q.lanes[i].work[at], Item { bytes: [], queued: 0.0, priority: NORMAL })
+        let size = item.bytes.len() + 4
+        q.bytes -= size
+        q.count -= 1
+        q.lanes[i].score += size << (item.priority.to_u64() * 2)
+        q.floor_score = q.lanes[i].score
+        q.lanes[i].from_index += 1
+        tx.push_u32_le(item.bytes.len().to_u32())
+        tx.push_bytes(item.bytes)
+        earliest = std.f64.min(earliest, item.queued)
+        traffic.sent(q.lanes[i].stream, size, false)
+        let start = q.lanes[i].from_index
+        if q.lanes[i].work.len() == start {
+            let _ = try q.lanes.swap_remove(i)
+        } else if start >= 64 && start * 2 >= q.lanes[i].work.len() {
+            let before = std.mem.replace(mut q.lanes[i].work, [])
+            let index: u64 = 0
+            for elem in move before {
+                if index >= start { q.lanes[i].work.push(move elem) }
+                index += 1
+            }
+            q.lanes[i].from_index = 0
+        }
+    }
+    earliest
+}

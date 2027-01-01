@@ -4,6 +4,13 @@ namespace ichor.multiplayer
 pub struct Client {
     pub peer: u64 = 0
     pub ready: bool = false
+    /// Configure these before the first poll or reconnect.
+    pub limits: Limits = Limits {}
+    pub datagrams: bool = false
+    pub required: u64 = 0
+    pub credentials: std.json.Value = .Null
+    pub features: u64 = 0
+    priv started_hello: bool = false
     priv address: std.sys.SocketAddr
     priv protocol: str
     priv ticket: str = ""
@@ -23,7 +30,7 @@ pub fn Client.connect(address: std.sys.SocketAddr, protocol: str) -> Client need
 
 fn Client.start(address: std.sys.SocketAddr, protocol: str, move trust: Option<Context>, access: str) -> Client
     needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
-    let c = Client { address, protocol: "$VERSION$protocol", trust: move trust, ticket: access.clone() }
+    let c = Client { address, protocol: protocol.clone(), trust: move trust, ticket: access.clone() }
     try { validate_protocol(protocol)?; c.reconnect()? } catch { e => { c.close(); fail e } }
     move c
 }
@@ -41,7 +48,6 @@ pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.
         if c.trust is .Some(t) { t.open()? } else { Transport {} }
     } catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
     let wire = Wire { fd: move fd, transport: move transport }
-    wire.offer(std.json.encode(Event { kind: "hello", key: c.protocol.clone(), data: .Str { value: c.ticket.clone() } }))
     if std.mem.replace(mut c.wire, .Some(move wire)) is .Some(old) { old.close() }
 }
 
@@ -50,6 +56,8 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
     if c.wire.take() is .Some(w) { w.close() }
     c.ready = false
     c.connecting = false
+    c.started_hello = false
+    c.features = 0
     c.welcomed = false
     c.snapshot.clear()
     c.bytes = 0
@@ -60,7 +68,7 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
 pub fn Client.close(move c: Client) needs { std.sys.Net, Native } {
     let Client { wire, ready, trust, .. } = move c
     if move wire is .Some(w) {
-        if ready { w.offer(std.json.encode(Event { kind: "leave" })); w.flush() }
+        if ready { w.offer(Event { kind: "leave" }.frame()); w.flush() }
         w.close()
     }
     if move trust is .Some(t) { t.close() }
@@ -77,24 +85,16 @@ priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fai
 }
 
 priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { std.sys.Net, std.sys.Poll, Native } fails { Error } {
-    if !c.ready && now() - c.started > TIMEOUT { fail Error { why: "connection timed out" } }
+    if !c.welcomed && now() - c.started > c.limits.handshake { fail Error { why: "connection timed out" } }
     if c.connecting {
         if !(connected(w.fd) ?? fail Error { why: "could not connect to ${c.address.text()}" }) { return }
         c.connecting = false
     }
+    if !c.started_hello { c.hello(mut w)? }
     w.flush()
     for e in move w.read() {
-        if !c.ready && e.kind == "reject" { fail Error { why: e.key.clone() } }
-        if !c.welcomed {
-            if e.kind != "welcome" { fail Error { why: "expected a welcome" } }
-            let .Str { value } = e.data else { fail Error { why: "invalid welcome" } }
-            if e.peer == 0 || value.len() != 48 { fail Error { why: "invalid peer or ticket" } }
-            if c.peer != 0 && c.peer != e.peer { fail Error { why: "session identity changed" } }
-            c.peer = e.peer
-            c.ticket = value.clone()
-            c.welcomed = true
-            continue
-        }
+        if e.kind == "reject" || e.kind == "close" { fail Error { why: e.key.clone() } }
+        if !c.welcomed { c.accept(mut w, e)?; continue }
         if !c.ready && e.kind == "ready" && e.peer == c.peer && c.peer != 0 {
             c.ready = true
             out.append_move(std.mem.replace(mut c.snapshot, []))
@@ -110,8 +110,8 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
             out.push(move e)
         } else {
             if c.peer == 0 || (e.kind != "join" && e.kind != "state") { fail Error { why: "expected a snapshot" } }
-            c.bytes += std.json.encode(e).len()
-            if c.bytes > QUEUE { fail Error { why: "snapshot too large" } }
+            c.bytes += e.frame().len()
+            if c.bytes > c.limits.retained { fail Error { why: "snapshot too large" } }
             c.snapshot.push(move e)
         }
     }
@@ -137,11 +137,12 @@ pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Pol
 
 fn Client.request(mut c: Client, e: Event) fails { Error } {
     if !c.ready { fail Error { why: "not connected" } }
+    if e.target > MAX_ID { fail Error { why: "invalid recipient" } }
     if e.kind != "message" && (e.key.len() == 0 || e.key.len() > 256) { fail Error { why: "expected a state key of 1 to 256 bytes" } }
-    let text = std.json.encode(e)
-    if text.len() > FRAME - 128 { fail Error { why: "event exceeds the frame limit" } }
+    let text = e.frame()
+    if text.len() + 32 > c.limits.message { fail Error { why: "event exceeds the frame limit" } }
     let .Some(w) = move c.wire else { c.wire = .None; fail Error { why: "not connected" } }
-    let queued = w.queue(text)
+    let queued = w.push(e.stream, e.priority, move text)
     c.wire = .Some(move w)
     if queued { return }
     fail Error { why: "outgoing queue full" }
@@ -160,4 +161,19 @@ pub fn Client.publish(mut c: Client, target: u64, key: str, data: std.json.Value
 
 pub fn Client.remove(mut c: Client, target: u64, key: str) fails { Error } {
     c.request(Event { kind: "remove", target, key: key.clone(), sent: now() })?
+}
+
+pub fn Client.stats(c: Client) -> Stats {
+    if c.wire is .Some(w) { return w.stats() }
+    Stats {}
+}
+
+pub fn Client.streams(c: Client) -> Vec<StreamStats> {
+    if c.wire is .Some(w) { return [item.clone() for item in w.traffic.streams.values_view()] }
+    []
+}
+
+pub fn Client.server_time(c: Client) -> Option<Estimate> {
+    if c.wire is .Some(w) { return w.clock.estimate(now()) }
+    .None
 }

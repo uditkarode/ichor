@@ -1,0 +1,61 @@
+/// All sizes and rates use bytes and seconds. Set these before polling.
+/// Per-connection bounds also apply to the client. Separate admission,
+/// retained-world and aggregate budgets belong to the server.
+namespace ichor.multiplayer
+
+pub struct Limits {
+    pub message: u64 = FRAME
+    pub queue: u64 = QUEUE
+    pub queue_count: u64 = 4096
+    pub streams: u64 = 128
+    pub read_rate: u64 = 4194304
+    pub write_rate: u64 = 4194304
+    pub burst: u64 = 262144
+    pub events: u64 = 256
+    pub handshake: f64 = 10.0
+    pub idle: f64 = TIMEOUT
+    pub transfer: u64 = 16777216
+    pub transfers: u64 = 8
+    pub retained: u64 = 67108864
+    pub records: u64 = 131072
+    pub history: u64 = 8388608
+    pub datagram_rate: u64 = 262144
+}
+
+pub struct ServerLimits {
+    pub pending: u64 = 32
+    pub accepts: u64 = 8
+    pub read_rate: u64 = 134217728
+    pub write_rate: u64 = 134217728
+    pub queue: u64 = 134217728
+    pub burst: u64 = 2097152
+    pub events: u64 = 4096
+    pub datagrams: u64 = 2048
+}
+
+/// A bounded token bucket. Keep the fractional credit on each fill so that
+/// fast polls do not starve low-rate links.
+struct Budget {
+    last: f64 = 0.0
+    credit: f64 = 0.0
+}
+
+fn Budget.refill(mut b: Budget, now_at: f64, rate: u64, burst: u64) {
+    if b.last == 0.0 { b.credit = burst.to_f64() }
+    else { b.credit = std.f64.min(burst.to_f64(), b.credit + std.f64.max(0.0, now_at - b.last) * rate.to_f64()) }
+    b.last = now_at
+}
+
+fn Budget.available(b: Budget) -> u64 { std.f64.max(0.0, b.credit).to_u64() }
+
+fn Budget.spend(mut b: Budget, bytes: u64) { b.credit -= bytes.to_f64() }
+
+/// Total record bytes can exceed a single queue. An individual value and
+/// a bounded control exchange must always fit.
+fn Limits.valid(l: Limits) fails { Error } {
+    if l.message < 1024 || l.message > 16777216 || l.queue < l.message + 4 || l.queue_count == 0 ||
+        l.streams == 0 || l.read_rate == 0 || l.write_rate == 0 || l.burst == 0 || l.events == 0 ||
+        !std.f64.is_finite(l.handshake) || l.handshake <= 0.0 || !std.f64.is_finite(l.idle) || l.idle <= 0.0 {
+        fail Error { why: "invalid multiplayer limits" }
+    }
+}

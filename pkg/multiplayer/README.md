@@ -90,4 +90,18 @@ For physics, add `Dep { name: "ichor_motion", caps: [.Fs, .Scheduler], allow_ffi
 - The server sends the current connected peers and all visible records on each join or resume. A record is identified by `(peer, target, key)`. One-time messages have no history. The application owns any persistence beyond the running session.
 - Poll a native client until `ready`. The complete snapshot precedes `ready` in the same batch. `disconnected` ends a connection. Use `reconnect()` on that client to retry with its in-memory ticket and original transport. `close()` leaves and frees it. Native client polling also needs `std.sys.Poll`.
 
-A frame holds up to 256 KiB including the JSON envelope. Names and keys have a 256-byte limit. The session retains up to 4,096 records and 2 MiB total, with a 4 MiB pending write limit per connection. A slow peer that exceeds its queue is disconnected and can catch up from the latest snapshot. Split larger data across keys or send application-defined messages. TCP preserves order, so loss can delay later updates. The library never predicts, rewinds or advances game state on its own.
+## Admission
+
+Wire version 2 uses binary framing and checks the game protocol separately. Add other accepted protocol names to `server.compatible`. Both endpoints must upgrade from version 1.
+
+Set `server.approval = true` and call `poll()`. An event of kind `request` carries a request ID in `sequence`, the proposed game protocol in `key`, and the client's `credentials` in `data`. Treat these credentials as private, untrusted input. Peer zero means a fresh join. A positive peer is a request to resume that identity. Later call `approve(request)` or `reject(request, reason)`. A request can expire while your authentication service is working. Polling continues independently for other peers.
+
+A successful reconnect replaces the old socket and rotates the ticket. Use `disconnect(peer, reason)` to interrupt a connection, `invalidate(peer)` to disable resumption or `revoke(peer, reason)` to remove it. Close reasons are best effort. Set `draining = true` to refuse new joins but allow reconnects. `health()` reports occupancy, pending connections, retained bytes and queue usage.
+
+## Sending and observing traffic
+
+`send_bytes(target, bytes)` and `publish_bytes(target, key, bytes)` send raw bytes, including empty buffers. Check `event.binary` before reading `event.bytes`. For separate ordered streams use `client.post(Message { stream: 7, priority: URGENT, bytes: .Some([1, 2]) })` or `server.post(.Only { peers: [a, b] }, message)`. An empty set reaches nobody. `.All` reaches all connected peers, subject to the message target. A delivery report separates queued recipients from full or unavailable ones. Successful queueing gives no guarantee that the other application has processed the message.
+
+Priorities are `URGENT`, `NORMAL` and `BACKGROUND`. Scheduling considers bytes and preserves order on a stream. TCP loss, partially written frames and bytes handed to the OS can still delay every stream.
+
+Set `limits` before polling. Defaults include a 256 KiB frame, 256-byte name or key, 4 MiB send queue, 131,072 records and 64 MiB of retained data. See [Limits and ServerLimits](limits.blood) for rates, bursts and aggregate limits. Check `client.stats()`, `server.stats(peer)` and the corresponding `streams` calls for counters and queue times. `client.server_time()` returns an optional estimate with uncertainty and drift. Times are seconds. Estimates expire after ten seconds without a sample and reset on disconnect.

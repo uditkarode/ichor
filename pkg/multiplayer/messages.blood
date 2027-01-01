@@ -1,0 +1,100 @@
+/// One-time traffic has no history. Clients choose a destination for the
+/// forwarding host. A custom server always receives the request itself.
+namespace ichor.multiplayer
+
+/// Only a server can select multiple peers. An empty set selects nobody.
+pub enum Audience {
+    All
+    Only { peers: Vec<u64> }
+}
+
+fn Audience.includes(a: Audience, peer: u64) -> bool {
+    match a {
+        .All => true
+        .Only { peers } => peers.any(|id| id == peer)
+    }
+}
+
+pub struct Message {
+    pub target: u64 = 0
+    pub stream: u16 = 0
+    pub priority: u8 = NORMAL
+    pub data: std.json.Value = .Null
+    /// Some selects a raw payload, including a zero-length payload.
+    pub bytes: Option<Vec<u8>> = .None
+}
+
+/// A broadcast can succeed for some recipients while a slow peer has
+/// no queue space. A queued message has not been acknowledged by a peer.
+pub struct Delivery {
+    pub queued: u64 = 0
+    pub full: Vec<u64> = []
+    pub unavailable: Vec<u64> = []
+}
+
+fn Delivery.check(d: Delivery) fails { Error } {
+    if !d.unavailable.is_empty() { fail Error { why: "recipient or requested transport unavailable" } }
+    if !d.full.is_empty() { fail Error { why: "outgoing queue full" } }
+}
+
+fn Message.event(m: Message, server: bool) -> Event fails { Error } {
+    if m.target > MAX_ID || m.priority > BACKGROUND { fail Error { why: "invalid recipient or priority" } }
+    let t = now()
+    let e = Event { kind: "message", stream: m.stream, target: m.target, priority: m.priority, sent: t, server: if server { t } else { 0.0 } }
+    if m.bytes is .Some(bytes) {
+        if !(m.data is .Null) { fail Error { why: "choose a binary or JSON payload" } }
+        e.bytes = bytes.clone()
+        e.binary = true
+    } else { e.data = m.data.clone() }
+    move e
+}
+
+pub fn Client.post(mut c: Client, message: Message) fails { Error } {
+    c.request(message.event(false)?)?
+}
+
+pub fn Client.send_bytes(mut c: Client, target: u64, bytes: [u8]) fails { Error } {
+    c.request(Event { kind: "message", target, binary: true, bytes: copy_bytes(bytes), sent: now() })?
+}
+
+pub fn Client.publish_bytes(mut c: Client, target: u64, key: str, bytes: [u8]) fails { Error } {
+    c.request(Event { kind: "state", key: key.clone(), target, binary: true, bytes: copy_bytes(bytes), sent: now() })?
+}
+
+pub fn Server.post(mut s: Server, audience: Audience, message: Message) -> Delivery fails { Error } {
+    s.dispatch(audience, message.event(true)?)?
+}
+
+pub fn Server.send_bytes(mut s: Server, target: u64, bytes: [u8]) fails { Error } {
+    let t = now()
+    s.route(Event { kind: "message", target, binary: true, bytes: copy_bytes(bytes), sent: t, server: t })?
+}
+
+pub fn Server.publish_bytes(mut s: Server, target: u64, key: str, bytes: [u8]) fails { Error } {
+    let t = now()
+    s.route(Event { kind: "state", target, key: key.clone(), binary: true, bytes: copy_bytes(bytes), sent: t, server: t })?
+}
+
+fn Server.dispatch(mut s: Server, audience: Audience, e: Event) -> Delivery fails { Error } {
+    let frame = e.frame()
+    if frame.len() > s.limits.message { fail Error { why: "event exceeds the frame limit" } }
+    let result = Delivery {}
+    let queued = s.health().queued
+    let found = false
+    for link in mut s.links {
+        if link.peer == 0 || link.wire.broken || (e.target == 0 && link.peer == e.peer) ||
+            (e.target != 0 && link.peer != e.target) || !audience.includes(link.peer) { continue }
+        found = true
+        if frame.len() > link.wire.limits.message {
+            result.unavailable.push(link.peer)
+        } else if queued + frame.len() + 4 > s.aggregate.queue ||
+            !link.wire.push(e.stream, e.priority, frame.clone()) {
+            result.full.push(link.peer)
+        } else {
+            queued += frame.len() + 4
+            result.queued += 1
+        }
+    }
+    if !found && e.target != 0 { result.unavailable.push(e.target) }
+    move result
+}

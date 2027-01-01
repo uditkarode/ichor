@@ -1,0 +1,144 @@
+/// Transport-independent messages. A stream prefixes each frame with its
+/// little-endian length. A datagram carries its own packet number and one
+/// or more complete frames. Binary data never passes through a JSON writer.
+namespace ichor.multiplayer
+
+/// Times are monotonic seconds. sent is a sender claim. server is stamped
+/// by the server and received by the local poll. The sequence identifies
+/// an update within its stream, a revision, or a transfer, depending on kind.
+@derive(std.Json) pub struct Event {
+    pub kind: str
+    pub peer: u64 = 0
+    pub target: u64 = 0
+    pub key: str = ""
+    pub data: std.json.Value = .Null
+    pub binary: bool = false
+    pub bytes: Vec<u8> = []
+    pub stream: u16 = 0
+    pub priority: u8 = 1
+    pub sequence: u64 = 0
+    pub sent: f64 = 0.0
+    pub server: f64 = 0.0
+    pub received: f64 = 0.0
+}
+
+pub struct Error { pub why: str }
+
+pub fn now() -> f64 { std.perf.now_ns().to_f64() / 1.0e9 }
+
+const VERSION: u64 = 2
+const FRAME: u64 = 262144
+const QUEUE: u64 = 4194304
+const TIMEOUT: f64 = 30.0
+const KEY: u64 = 256
+const MAX_ID: u64 = 9007199254740991
+
+fn validate_protocol(protocol: str) fails { Error } {
+    if protocol.len() == 0 || protocol.len() > KEY { fail Error { why: "expected a protocol name of 1 to 256 bytes" } }
+}
+
+priv const KINDS: [str; 24] = [
+    "", "hello", "welcome", "reject", "join", "resume", "disconnect", "leave",
+    "ready", "message", "state", "remove", "error", "ping", "pong", "update",
+    "part", "cancel", "delta", "ack", "sync", "batch", "repair", "close"
+]
+
+priv fn opcode(kind: str) -> u8 {
+    for i in 1..KINDS.len { if KINDS[i] == kind { return i.to_u8() } }
+    0
+}
+
+fn copy_bytes(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(bytes)
+    out
+}
+
+fn Event.content(e: Event) -> Vec<u8> {
+    if e.binary { return e.bytes.clone() }
+    if e.data is .Null { return [] }
+    let w = std.json.Writer.new()
+    w.value(e.data)
+    w.finish_bytes().into_vec()
+}
+
+/// A small, fixed prefix precedes the optional fields. The hot path for a
+/// client input has no target, sender, server timestamp or key.
+fn Event.frame_with(e: Event, payload: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(50 + payload.len + e.key.len())
+    let flags: u8 = if e.binary { 1 } else { 0 }
+    if e.peer != 0 { flags |= 2 }
+    if e.target != 0 { flags |= 4 }
+    if e.sequence != 0 { flags |= 8 }
+    if e.server != 0.0 { flags |= 16 }
+    if e.key != "" { flags |= 32 }
+    b.push_byte(opcode(e.kind))
+    b.push_byte(flags)
+    b.push_byte(e.priority)
+    b.push_u16_le(e.stream)
+    b.push_u64_le(e.sent.to_bits())
+    if e.peer != 0 { b.push_u64_le(e.peer) }
+    if e.target != 0 { b.push_u64_le(e.target) }
+    if e.sequence != 0 { b.push_u64_le(e.sequence) }
+    if e.server != 0.0 { b.push_u64_le(e.server.to_bits()) }
+    if e.key != "" {
+        b.push_u16_le(e.key.len().to_u16())
+        b.push_str(e.key)
+    }
+    b.push_bytes(payload)
+    b.into_vec()
+}
+
+fn Event.frame(e: Event) -> Vec<u8> { e.frame_with(e.content()) }
+
+/// Bound tree expansion as well as encoded bytes. A short JSON array can
+/// otherwise allocate orders of magnitude more space than a binary message.
+fn parse_data(data: [u8]) -> std.json.Value fails { Error } {
+    if data.len == 0 { return .Null }
+    if data.len > 16384 {
+        let count: u64 = 0
+        let quoted = false
+        let escaped = false
+        for b in data {
+            if escaped { escaped = false; continue }
+            if quoted && b == '\\' { escaped = true; continue }
+            if b == '"' { quoted = !quoted; continue }
+            if !quoted && (b == ',' || b == '[' || b == '{') {
+                count += 1
+                if count > 16384 { fail Error { why: "too many JSON values" } }
+            }
+        }
+    }
+    std.json.decode_value_bytes(data, 32) ?? fail Error { why: "invalid JSON payload" }
+}
+
+fn decode_frame(data: [u8]) -> Event fails { Error } {
+    let bad = Error { why: "malformed frame" }
+    let r = std.bytes.Reader.new(data)
+    let .Some(op) = r.u8() else { fail bad }
+    if op == 0 || op.to_u64() >= KINDS.len { fail Error { why: "unknown wire operation" } }
+    let .Some(flags) = r.u8() else { fail bad }
+    let .Some(priority) = r.u8() else { fail bad }
+    let .Some(stream) = r.u16_le() else { fail bad }
+    let .Some(sent) = r.u64_le() else { fail bad }
+    if flags >= 64 || priority > 2 { fail bad }
+    let e = Event {
+        kind: KINDS[op.to_u64()].clone(), binary: (flags & 1) != 0,
+        stream, priority, sent: std.f64.from_bits(sent)
+    }
+    if (flags & 2) != 0 { let .Some(id) = r.u64_le() else { fail bad }; e.peer = id }
+    if (flags & 4) != 0 { let .Some(id) = r.u64_le() else { fail bad }; e.target = id }
+    if (flags & 8) != 0 { let .Some(seq) = r.u64_le() else { fail bad }; e.sequence = seq }
+    if (flags & 16) != 0 { let .Some(at) = r.u64_le() else { fail bad }; e.server = std.f64.from_bits(at) }
+    if e.peer > MAX_ID || e.target > MAX_ID || e.sequence > MAX_ID ||
+        !std.f64.is_finite(e.sent) || !std.f64.is_finite(e.server) { fail bad }
+    if (flags & 32) != 0 {
+        let .Some(n) = r.u16_le() else { fail bad }
+        if n.to_u64() > KEY { fail bad }
+        let .Some(key) = r.take(n.to_u64()) else { fail bad }
+        e.key = std.text.from_utf8_slice(key) ?? fail bad
+    }
+    let payload = data[r.pos()..data.len]
+    if e.binary { e.bytes = copy_bytes(payload) } else { e.data = parse_data(payload)? }
+    move e
+}

@@ -1,0 +1,204 @@
+/// Admission is separate from transport authentication. A valid TLS
+/// connection or reconnect ticket need not be sufficient to enter a game.
+namespace ichor.multiplayer
+
+/// Optional wire features. The base protocol includes binary messages,
+/// ordered streams, retained records, limits and clock synchronization.
+pub const DATAGRAMS: u64 = 1
+
+@derive(std.Json) struct Hello {
+    ticket: str
+    credentials: std.json.Value
+    features: u64
+    required: u64
+    secure: bool
+    message: u64
+}
+
+@derive(std.Json) struct Welcome {
+    ticket: str
+    features: u64
+    message: u64
+    binding: str = ""
+}
+
+struct Pending {
+    peer: u64
+    generation: u64
+    features: u64
+    message: u64
+}
+
+fn control_bytes<T: std.Json>(value: T) -> Vec<u8> {
+    let writer = std.json.Writer.new()
+    writer.value(value)
+    writer.finish_bytes().into_vec()
+}
+
+fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
+    c.limits.valid()?
+    w.limits = c.limits.clone()
+    let opening = Hello {
+        ticket: c.ticket.clone(), credentials: c.credentials.clone(),
+        features: if c.datagrams { DATAGRAMS } else { 0 }, required: c.required,
+        secure: c.trust.is_some(), message: c.limits.message
+    }
+    let e = Event { kind: "hello", sequence: VERSION, key: c.protocol.clone(), binary: true, bytes: control_bytes(opening) }
+    let frame = e.frame()
+    if frame.len() > 16384 || !w.push(0, URGENT, move frame) { fail Error { why: "join request too large" } }
+    c.started_hello = true
+}
+
+fn Client.accept(mut c: Client, mut w: Wire, e: Event) fails { Error } {
+    if e.kind != "welcome" || !e.binary || e.sequence != VERSION { fail Error { why: "incompatible Ichor wire version" } }
+    let result = std.json.decode_bytes<Welcome>(e.bytes) ?? fail Error { why: "invalid welcome" }
+    if e.peer == 0 || result.ticket.len() != 48 || result.message < 1024 ||
+        result.message > c.limits.message { fail Error { why: "invalid peer, ticket or message limit" } }
+    if c.peer != 0 && c.peer != e.peer { fail Error { why: "session identity changed" } }
+    if (result.features & c.required) != c.required || (result.features != 0 && !c.datagrams) {
+        fail Error { why: "incompatible transport features" }
+    }
+    c.peer = e.peer
+    c.ticket = result.ticket.clone()
+    c.features = result.features
+    w.limits.message = result.message
+    w.live = true
+    c.welcomed = true
+}
+
+fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
+    if s.links[i].pending.is_some() || e.kind != "hello" || !e.binary { fail Error { why: "expected a single join request" } }
+    if e.sequence != VERSION { fail Error { why: "incompatible Ichor wire version, expected $VERSION" } }
+    if e.key != s.protocol && !s.compatible.any(|p| p == e.key) {
+        fail Error { why: "different game or protocol version" }
+    }
+    let hello = std.json.decode_bytes<Hello>(e.bytes) ?? fail Error { why: "invalid request to join" }
+    if hello.message < 1024 { fail Error { why: "invalid message limit" } }
+    let features = s.features(hello.secure) & hello.features
+    if (hello.required & features) != hello.required || (s.required & features) != s.required {
+        fail Error { why: "required multiplayer feature unavailable" }
+    }
+    let peer: u64 = 0
+    let generation: u64 = 0
+    if std.crypto.ct_eq(s.access, hello.ticket) {
+        if s.draining { fail Error { why: "server draining" } }
+        if s.members.len() >= s.capacity { fail Error { why: "server full" } }
+    } else {
+        if hello.ticket.len() != 48 { fail Error { why: "invalid session invite" } }
+        for m in s.members {
+            if std.crypto.ct_eq(m.ticket, hello.ticket) && (m.expires == 0.0 || m.expires > now()) {
+                peer = m.peer
+                generation = m.generation
+                break
+            }
+        }
+        if peer == 0 { fail Error { why: "session expired" } }
+    }
+    let id = s.links[i].id
+    s.links[i].pending = .Some(Pending { peer, generation, features, message: std.num.min(hello.message, s.limits.message) })
+    if s.approval {
+        // Only the application-provided credential reaches the authenticator.
+        // Invite secrets and reconnect tickets never enter a public event.
+        s.notices.push(Event {
+            kind: "request", peer, sequence: id, key: e.key.clone(),
+            data: hello.credentials.clone(), received: e.received
+        })
+    } else { let _ = s.admit(i)? }
+}
+
+priv fn Server.find_request(s: Server, request: u64) -> u64 fails { Error } {
+    for i in 0..s.links.len() {
+        if s.links[i].id == request && s.links[i].pending.is_some() && !s.links[i].wire.broken { return i }
+    }
+    fail Error { why: "join request no longer pending" }
+}
+
+/// Approve a request returned by poll. Recheck the capacity, expiry and
+/// ticket generation here because an authenticator can take time to reply.
+pub fn Server.approve(mut s: Server, request: u64) -> u64 needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
+    let i = s.find_request(request)?
+    try { s.admit(i)? } catch { e => { s.links[i].finish(e.why); fail e } }
+}
+
+pub fn Server.reject(mut s: Server, request: u64, reason: str) needs { std.sys.Net, Native } fails { Error } {
+    let i = s.find_request(request)?
+    s.links[i].finish(reason)
+}
+
+priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
+    let .Some(p) = s.links[i].pending.take() else { fail Error { why: "join request no longer pending" } }
+    let t = now()
+    if t - s.links[i].opened >= s.limits.handshake { fail Error { why: "join timed out" } }
+    let peer = p.peer
+    let generation = s.links[i].id
+    let joining = peer == 0
+    let index = s.members.len()
+    if joining {
+        if s.draining { fail Error { why: "server draining" } }
+        if index >= s.capacity || s.next > MAX_ID { fail Error { why: "server full" } }
+        peer = s.next
+    } else {
+        for j in 0..s.members.len() {
+            let m = s.members[j]
+            if m.peer == peer && m.generation == p.generation && m.ticket != "" &&
+                (m.expires == 0.0 || m.expires > t) { index = j; break }
+        }
+        if index == s.members.len() { fail Error { why: "session expired" } }
+    }
+    let random = std.sys.Random.bytes(24) ?? fail Error { why: "could not start a session" }
+    defer random.zeroize()
+    let ticket = std.enc.hex_str(random)
+    let result = Welcome { ticket: ticket.clone(), features: p.features, message: p.message }
+    s.links[i].wire.limits.message = p.message
+    let welcome = Event { kind: "welcome", sequence: VERSION, peer, bytes: control_bytes(result), binary: true }
+    if !s.links[i].wire.push(0, URGENT, welcome.frame()) { fail Error { why: "welcome does not fit queue" } }
+    if joining {
+        s.next += 1
+        s.members.push(Member { peer, generation, ticket: move ticket })
+    } else {
+        // Replacement is atomic from the game's perspective. Retiring a
+        // half-open socket must never disconnect the replacement.
+        for link in mut s.links {
+            if link.peer == peer { link.finish("session replaced"); link.peer = 0 }
+        }
+        s.members[index].ticket = move ticket
+        s.members[index].generation = generation
+        s.members[index].expires = 0.0
+    }
+    s.links[i].peer = peer
+    s.links[i].wire.live = true
+    s.snapshot(i)
+    s.presence(if joining { "join" } else { "resume" }, peer)
+    peer
+}
+
+/// Invalidate even an already inspected ticket while leaving the current
+/// socket connected. The peer can no longer resume after it disconnects.
+pub fn Server.invalidate(mut s: Server, peer: u64) {
+    for m in mut s.members { if m.peer == peer { m.ticket = ""; break } }
+}
+
+pub fn Server.disconnect(mut s: Server, peer: u64, reason: str) needs { std.sys.Net, Native } {
+    for link in mut s.links {
+        if peer != 0 && link.peer == peer { link.finish(reason); break }
+    }
+}
+
+pub fn Server.revoke(mut s: Server, peer: u64, reason: str) needs { std.sys.Net, Native } {
+    if peer == 0 || !s.members.any(|m| m.peer == peer) { return }
+    for link in mut s.links {
+        if link.peer == peer { link.finish(reason); link.peer = 0 }
+    }
+    s.forget(peer)
+}
+
+fn Link.finish(mut link: Link, reason: str) needs { std.sys.Net, Native } {
+    let message = if reason.len() <= KEY { reason.clone() } else { "connection closed by server" }
+    let e = Event { kind: if link.peer == 0 { "reject" } else { "close" }, key: message }
+    link.pending = .None
+    // A close reason is best effort. Never let a slow reader hold a slot.
+    link.wire.outgoing = Scheduler {}
+    link.wire.offer(e.frame())
+    link.wire.flush()
+    link.wire.stop(reason)
+}

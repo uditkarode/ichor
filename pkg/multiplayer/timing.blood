@@ -1,0 +1,104 @@
+/// Four timestamps give a round trip and a midpoint offset without
+/// requiring synchronized wall clocks. Fit a small bounded history so that
+/// an estimate can follow drift as the game runs.
+namespace ichor.multiplayer
+
+@derive(std.Json) pub struct Estimate {
+    pub local: f64
+    pub remote: f64
+    pub uncertainty: f64
+    pub drift: f64
+}
+
+struct Sample { local: f64, offset: f64, delay: f64 }
+
+struct Timing {
+    recent: Vec<Sample> = []
+    serial: u64 = 0
+    pending: f64 = 0.0
+    last: f64 = 0.0
+    next: f64 = 0.0
+    origin: f64 = 0.0
+    offset: f64 = 0.0
+    drift: f64 = 0.0
+    error: f64 = 0.0
+    rtt: f64 = 0.0
+    jitter: f64 = 0.0
+}
+
+fn Timing.sample(mut clock: Timing, a: f64, b: f64, c: f64, d: f64) {
+    let delay = (d - a) - (c - b)
+    if !std.f64.is_finite(delay) || delay < -0.0001 || delay > 10.0 || a > d || b > c ||
+        !std.f64.is_finite(b) || std.f64.abs(b) > 1.0e12 { return }
+    if d - clock.last > 10.0 { clock.recent.clear() }
+    let dt = std.f64.max(delay, 0.0)
+    if clock.recent.is_empty() { clock.rtt = dt; clock.jitter = 0.0 } else {
+        clock.jitter += (std.f64.abs(dt - clock.rtt) - clock.jitter) * 0.25
+        clock.rtt += (dt - clock.rtt) * 0.125
+    }
+    clock.last = d
+    if clock.recent.len() == 32 { let _ = clock.recent.try_remove(0) }
+    clock.recent.push(Sample { local: (a + d) * 0.5, offset: ((b - a) + (c - d)) * 0.5, delay: dt })
+    let best = dt
+    for s in clock.recent { best = std.f64.min(best, s.delay) }
+    let x = 0.0
+    let y = 0.0
+    let xx = 0.0
+    let xy = 0.0
+    let total = 0.0
+    // Longer round trips are less informative about clock offset.
+    for s in clock.recent {
+        let k = (best + 0.001) / (s.delay + 0.001)
+        let weight = k * k
+        let t = s.local - d
+        x += weight * t
+        y += weight * s.offset
+        xx += weight * t * t
+        xy += weight * t * s.offset
+        total += weight
+    }
+    let variance = xx - x * x / total
+    let slope = if variance > 0.25 { (xy - x * y / total) / variance } else { 0.0 }
+    clock.drift = std.f64.max(-0.001, std.f64.min(0.001, slope))
+    clock.offset = (y - x * clock.drift) / total
+    clock.origin = d
+    let residual = 0.0
+    for s in clock.recent {
+        if s.delay <= best * 1.25 + 0.001 {
+            residual = std.f64.max(residual, std.f64.abs(s.offset - clock.offset - (s.local - d) * clock.drift))
+        }
+    }
+    clock.error = best * 0.5 + residual
+}
+
+fn Timing.estimate(clock: Timing, local: f64) -> Option<Estimate> {
+    let age = local - clock.origin
+    if clock.recent.is_empty() || age > 10.0 || age < 0.0 { return .None }
+    .Some(Estimate {
+        local, remote: local + clock.offset + age * clock.drift,
+        uncertainty: clock.error + age * 0.001, drift: clock.drift
+    })
+}
+
+fn Timing.ping(mut clock: Timing, t: f64) -> Option<Event> {
+    if t < clock.next { return .None }
+    if clock.pending != 0.0 && t - clock.pending < 2.0 { return .None }
+    clock.next = t + if clock.recent.len() < 4 { 0.25 } else { 1.0 }
+    clock.pending = t
+    clock.serial += 1
+    .Some(Event { kind: "ping", sequence: clock.serial, sent: t })
+}
+
+fn Timing.pong(mut clock: Timing, e: Event) {
+    if e.sequence != clock.serial || e.sent != clock.pending || clock.pending == 0.0 ||
+        !e.binary || e.bytes.len() != 8 { return }
+    let b = std.f64.from_bits(std.bytes.load_u64_le(e.bytes, 0))
+    clock.sample(e.sent, b, e.server, e.received)
+    clock.pending = 0.0
+}
+
+fn reply_ping(e: Event) -> Event {
+    let data = std.bytes.Bytes.new()
+    data.push_u64_le(e.received.to_bits())
+    Event { kind: "pong", sent: e.sent, sequence: e.sequence, server: now(), binary: true, bytes: data.into_vec() }
+}

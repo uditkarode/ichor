@@ -159,3 +159,130 @@ test "an oversized frame closes only the offending socket" {
         assert received.len() == 1 && received[0].peer == 0 && received[0].target == c.peer
     }
 }
+
+priv fn await_admission(mut s: Server, mut c: Client) -> Event needs { std.sys.Net, std.sys.Random, std.sys.Poll, Native } fails { Error } {
+    let until = now() + 2.0
+    while now() < until {
+        assert c.poll().is_empty()
+        for e in move s.poll()? { if e.kind == "request" { return move e } }
+    }
+    fail Error { why: "missing request" }
+}
+
+priv fn admitted(mut s: Server, mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Random, std.sys.Poll, Native } fails { Error } {
+    let until = now() + 2.0
+    let seen: Vec<Event> = []
+    while now() < until {
+        let _ = s.poll()?
+        seen.append_move(c.poll())
+        if c.ready || seen.any(|e| e.kind == "disconnected") { return seen }
+    }
+    fail Error { why: "missing admission outcome" }
+}
+
+test "pending peers are isolated and an in-flight duplicate reconnect can claim a session only once" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "build-2")?
+        defer s.close()
+        s.approval = true
+        s.compatible.push("build-1")
+        let waiting = Client.connect(s.address, "build-1")?
+        defer waiting.close()
+        waiting.credentials = .Str { value: "for the authenticator" }
+        let request = await_admission(mut s, mut waiting)?
+        assert request.peer == 0 && request.key == "build-1"
+        assert request.data.as_str_view() == .Some("for the authenticator")
+        let active = Client.connect(s.address, "build-2")?
+        defer active.close()
+        let join = await_admission(mut s, mut active)?
+        let peer = s.approve(join.sequence)?
+        let _ = admitted(mut s, mut active)?
+        assert active.ready && active.peer == peer
+        s.publish(peer, "secret", .Bool { value: true })?
+        s.publish(0, "visible", .Null)?
+        s.flush()
+        assert waiting.poll().is_empty() && waiting.peer == 0
+        assert s.health().connected == 1 && s.health().pending == 1
+        s.reject(request.sequence, "access denied")?
+        let denied = admitted(mut s, mut waiting)?
+        assert denied.len() == 1 && denied[0].key == "access denied"
+        let one = Client.connect(s.address, "build-2")?
+        defer one.close()
+        let two = Client.connect(s.address, "build-2")?
+        defer two.close()
+        one.ticket = active.ticket.clone()
+        two.ticket = active.ticket.clone()
+        let a = await_admission(mut s, mut one)?
+        let b = await_admission(mut s, mut two)?
+        assert a.peer == peer && b.peer == peer
+        s.draining = true
+        assert s.approve(a.sequence)? == peer
+        assert (s.approve(b.sequence) ?? 0) == 0
+        let fresh = admitted(mut s, mut one)?
+        assert one.ready && one.peer == peer && one.ticket != active.ticket
+        assert fresh.any(|e| e.kind == "state" && e.key == "secret")
+        let stale = admitted(mut s, mut two)?
+        assert stale.len() == 1 && stale[0].key == "session expired"
+        assert s.health().connected == 1
+        let newcomer = Client.connect(s.address, "build-2")?
+        defer newcomer.close()
+        assert admitted(mut s, mut newcomer)?[0].key == "server draining"
+        s.revoke(peer, "access revoked")
+        assert s.health().members == 0 && s.health().records == 1
+        let end = now() + 1.0
+        let reason = ""
+        while now() < end && one.ready {
+            for e in move one.poll() { if e.kind == "disconnected" { reason = e.key.clone() } }
+        }
+        assert reason == "access revoked"
+        one.reconnect()?
+        assert admitted(mut s, mut one)?[0].key == "session expired"
+    }
+}
+
+test "clock fit follows drift, downweights a delayed exchange and expires" {
+    let clock = Timing {}
+    for i in 0..24 {
+        let t = 50.0 + i.to_f64()
+        let peer = 10.0 + t * 1.00015
+        let extra = if i == 13 { 0.25 } else { 0.0 }
+        clock.sample(t, peer + 0.01 + extra, peer + 0.012 + extra, t + 0.022 + extra)
+    }
+    let .Some(at) = clock.estimate(74.0) else { assert false; return }
+    assert std.f64.abs(at.remote - (10.0 + 74.0 * 1.00015)) < 0.001
+    assert at.uncertainty >= 0.009 && at.uncertainty < 0.015
+    assert clock.estimate(90.0).is_none()
+}
+
+test "ordered streams preserve binary data and queue pressure leaves room for another peer" {
+    provide { std.sys.Host, Native } {
+        let server = Server.listen(std.sys.SocketAddr.localhost(0), "streams")?
+        defer server.close()
+        let a = Client.connect(server.address, "streams")?
+        defer a.close()
+        let b = Client.connect(server.address, "streams")?
+        defer b.close()
+        let _ = exchange(mut server, mut a, "ready")?
+        let _ = exchange(mut server, mut b, "ready")?
+        let _ = a.poll()
+        a.post(Message { target: b.peer, bytes: .Some([0, 255, 0]), stream: 7, priority: BACKGROUND })?
+        a.post(Message { target: b.peer, bytes: .Some([]), stream: 7, priority: URGENT })?
+        a.post(Message { target: b.peer, stream: 5, priority: URGENT, data: .Bool { value: true } })?
+        let _ = a.poll()
+        let seen: Vec<Event> = []
+        let until = now() + 2.0
+        while seen.len() < 3 && now() < until {
+            server.pump()?
+            for e in move b.poll() { if e.kind == "message" { seen.push(move e) } }
+        }
+        assert seen.len() == 3 && seen[0].stream == 5 && !seen[0].binary
+        assert seen[1].stream == 7 && seen[1].binary && seen[1].bytes == [0, 255, 0]
+        assert seen[2].stream == 7 && seen[2].binary && seen[2].bytes.is_empty()
+        for link in mut server.links { if link.peer == b.peer { link.wire.limits.queue_count = 1 } }
+        server.send_bytes(b.peer, [1, 2])?
+        let report = server.post(.Only { peers: [a.peer, b.peer, a.peer] }, Message { bytes: .Some([99]) })?
+        assert report.queued == 1 && report.full == [b.peer]
+        let other = exchange(mut server, mut a, "message")?
+        assert other.any(|e| e.binary && e.bytes == [99])
+    }
+}
