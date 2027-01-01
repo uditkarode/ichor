@@ -13,11 +13,12 @@ pub struct Client {
     priv started_hello: bool = false
     priv udp: Option<std.os.Fd> = .None
     priv address: std.sys.SocketAddr
+    priv endpoint: Endpoint
+    priv dialing: Option<Dial> = .None
     priv protocol: str
     priv ticket: str = ""
     priv trust: Option<Context> = .None
     priv wire: Option<Wire> = .None
-    priv connecting: bool = false
     priv welcomed: bool = false
     priv started: f64 = 0.0
     /// Incremental clients receive state batches before ready. All clients
@@ -34,7 +35,12 @@ pub fn Client.connect(address: std.sys.SocketAddr, protocol: str) -> Client need
 
 fn Client.start(address: std.sys.SocketAddr, protocol: str, move trust: Option<Context>, access: str) -> Client
     needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
-    let c = Client { address, protocol: protocol.clone(), trust: move trust, ticket: access.clone() }
+    Client.begin(Endpoint { address }, protocol, move trust, access)?
+}
+
+fn Client.begin(endpoint: Endpoint, protocol: str, move trust: Option<Context>, access: str) -> Client
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
+    let c = Client { address: endpoint.address, endpoint: endpoint.clone(), protocol: protocol.clone(), trust: move trust, ticket: access.clone() }
     try { validate_protocol(protocol)?; c.reconnect()? } catch { e => { c.close(); fail e } }
     move c
 }
@@ -43,16 +49,8 @@ fn Client.start(address: std.sys.SocketAddr, protocol: str, move trust: Option<C
 pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
     c.disconnect()
     c.started = now()
-    let start = std.sys.Net.connect_start(c.address) ?? fail Error { why: "could not connect to ${c.address.text()}" }
-    let fd = match move start {
-        .Connected { fd } => move fd
-        .InProgress { fd } => { c.connecting = true; move fd }
-    }
-    let transport = try {
-        if c.trust is .Some(t) { t.open()? } else { Transport {} }
-    } catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
-    let wire = Wire { fd: move fd, transport: move transport }
-    if std.mem.replace(mut c.wire, .Some(move wire)) is .Some(old) { old.close() }
+    let dial = Dial.start(c.endpoint)?
+    if std.mem.replace(mut c.dialing, .Some(move dial)) is .Some(old) { old.close() }
 }
 
 /// Interrupt the connection without relinquishing the session.
@@ -60,7 +58,7 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
     if c.udp.take() is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     if c.wire.take() is .Some(w) { w.close() }
     c.ready = false
-    c.connecting = false
+    if c.dialing.take() is .Some(d) { d.close() }
     c.started_hello = false
     c.features = 0
     c.welcomed = false
@@ -70,7 +68,8 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
 /// Leave permanently. If the final write cannot reach the server, the normal
 /// reconnect grace period bounds the lifetime of this peer's records.
 pub fn Client.close(move c: Client) needs { std.sys.Net, Native } {
-    let Client { wire, ready, trust, udp, .. } = move c
+    let Client { wire, ready, trust, udp, dialing, .. } = move c
+    if move dialing is .Some(d) { d.close() }
     if move udp is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     if move wire is .Some(w) {
         if ready { w.offer(Event { kind: "leave" }.frame()); w.flush() }
@@ -79,7 +78,7 @@ pub fn Client.close(move c: Client) needs { std.sys.Net, Native } {
     if move trust is .Some(t) { t.close() }
 }
 
-priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let p = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut p) }
     std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))?
@@ -91,10 +90,6 @@ priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fai
 
 priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { std.sys.Net, std.sys.Poll, Native } fails { Error } {
     if !c.welcomed && now() - c.started > c.limits.handshake { fail Error { why: "connection timed out" } }
-    if c.connecting {
-        if !(connected(w.fd) ?? fail Error { why: "could not connect to ${c.address.text()}" }) { return }
-        c.connecting = false
-    }
     if !c.started_hello { c.hello(mut w)? }
     w.flush()
     let acknowledge = false
@@ -133,9 +128,17 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
     c.service_udp(mut w, mut out)
 }
 
-/// A new snapshot arrives in a single batch ending in ready. Disconnected
+/// A new snapshot ends with ready. Disconnected
 /// means this connection has ended. The client can still reconnect.
 pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, Native } {
+    if c.dialing.is_some() {
+        try { c.advance()? } catch {
+            Error { why } => {
+                c.disconnect()
+                return [Event { kind: "disconnected", peer: c.peer, key: why, received: now() }]
+            }
+        }
+    }
     let .Some(w) = c.wire.take() else { return [] }
     let out: Vec<Event> = []
     try { c.receive(mut w, mut out)? } catch {

@@ -1,13 +1,12 @@
 namespace ichor.netbench
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.TlsRoots, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
     provide { ichor.multiplayer.Native } {
         try {
             if args.len() == 4 && args[0] == "probe" {
-                let address = std.sys.SocketAddr.parse(args[1]) ?? fail ichor.multiplayer.Error { why: "invalid address" }
                 let pem = std.sys.Fs.read(args[3]) ?? fail ichor.multiplayer.Error { why: "cannot read certificate" }
-                probe(address, args[2], .Pem { bytes: std.bytes.Bytes.from_vec(move pem) })?
+                probe(args[1], args[2], .Pem { bytes: std.bytes.Bytes.from_vec(move pem) })?
             } else if args.len() >= 3 && args.len() <= 6 && args[0] == "load" {
                 if args.len() == 6 && args[5] != "secure" && args[5] != "plain" {
                     fail ichor.multiplayer.Error { why: "expected secure or plain" }
@@ -21,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, 
                 let result = load_run(workload)?
                 let _ = try std.sys.Stdio.write_out("${std.json.encode(result)}\n")
             } else {
-                std.sys.Stdio.eprintln("usage: netbench probe IP:PORT NAME ROOT.pem\n       netbench load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain]]]")
+                std.sys.Stdio.eprintln("usage: netbench probe HOST:PORT NAME ROOT.pem\n       netbench load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain]]]")
                 return 1
             }
             0

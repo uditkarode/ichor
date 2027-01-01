@@ -1,0 +1,157 @@
+/// A name is resolved on each connection attempt. Keep ownership of
+/// pending sockets separate from the wire. Only one TCP winner can send
+/// a TLS handshake, credentials or an application frame.
+namespace ichor.multiplayer
+
+struct Endpoint { host: str = "", address: std.sys.SocketAddr }
+
+fn Endpoint.parse(text: str) -> Endpoint fails { Error } {
+    let bad = Error { why: "expected a hostname, IPv4 address or bracketed IPv6 address with a port" }
+    if text.len() > 260 { fail bad }
+    if (try std.sys.SocketAddr.parse(text)) is .Ok(addr) {
+        if addr.port() == 0 { fail bad }
+        return Endpoint { address: addr }
+    }
+    let parts = text.split(":")
+    if parts.len() != 2 { fail bad }
+    let host = parts[0]
+    let port = std.num.parse_u64(parts[1]) ?? fail bad
+    if port == 0 || port > 65535 || host.contains("/") || host.contains("@") ||
+        host.contains("[") || host.contains("]") || host.contains("?") || host.contains("#") { fail bad }
+    try { std.sys.dns_validate_host(host)? } catch { _ => fail bad }
+    Endpoint { host: host.clone(), address: std.sys.SocketAddr.unspecified(port.to_u16()) }
+}
+
+linear struct Query { id: ResolverId }
+
+fn Query.close(move query: Query) needs { Native } {
+    let Query { id } = move query
+    Native.resolve_free(id)
+}
+
+struct Attempt { fd: std.os.Fd, address: std.sys.SocketAddr, immediate: bool, began: f64 = now() }
+
+struct Dial {
+    query: Option<Query> = .None
+    addresses: Vec<std.sys.SocketAddr> = []
+    active: Vec<Attempt> = []
+    next: u64 = 0
+    started: f64 = 0.0
+}
+
+fn Dial.close(move d: Dial) needs { std.sys.Net, Native } {
+    let Dial { active, query, .. } = move d
+    if move query is .Some(q) { q.close() }
+    Vec.drain_with(move active) { move attempt =>
+        let Attempt { fd, .. } = move attempt
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+fn Dial.start(endpoint: Endpoint) -> Dial needs { std.sys.Net, Native } fails { Error } {
+    if endpoint.host != "" {
+        let .Some(id) = Native.resolve(std.bytes.of_str(endpoint.host)) else { fail Error { why: "address resolver busy" } }
+        return Dial { query: .Some(Query { id }) }
+    }
+    let d = Dial { addresses: [endpoint.address] }
+    d.launch(now())
+    move d
+}
+
+/// Preserve resolver preference within a family, trying the first address
+/// from the other family second if both are available.
+priv fn Dial.resolved(mut d: Dial, host: str, port: u16) -> bool needs { Native } fails { Error } {
+    let .Some(q) = d.query else { return true }
+    let bytes: [u8; 336] = [0; 336]
+    let n = Native.resolve_poll(q.id, mut bytes)
+    if n == 0 { return false }
+    if d.query.take() is .Some(done) { done.close() }
+    if n == -2 { fail Error { why: "temporary name resolution failure for $host" } }
+    if n < 0 || n > 16 { fail Error { why: "could not resolve $host" } }
+    let v4: Vec<std.sys.SocketAddr> = []
+    let v6: Vec<std.sys.SocketAddr> = []
+    for i in 0..n.to_u64() {
+        let off = i * 21
+        if bytes[off] == 4 {
+            let ip = std.sys.Ipv4Addr.from_octets([bytes[off + 5], bytes[off + 6], bytes[off + 7], bytes[off + 8]])
+            v4.push(std.sys.SocketAddr.v4(ip, port))
+        } else {
+            let ip: [u8; 16] = [0; 16]
+            for j in 0..16 { ip[j] = bytes[off + 5 + j] }
+            let scope_id = std.bytes.load_u32_le(bytes, off + 1)
+            v6.push(std.sys.SocketAddr.v6_scoped(std.sys.Ipv6Addr.from_octets(ip), port, scope_id))
+        }
+    }
+    if bytes[0] == 6 { std.mem.swap(mut v4, mut v6) }
+    for i in 0..std.num.max(v4.len(), v6.len()) {
+        if i < v4.len() { d.addresses.push(v4[i]) }
+        if i < v6.len() { d.addresses.push(v6[i]) }
+    }
+    true
+}
+
+priv fn Dial.launch(mut d: Dial, t: f64) needs { std.sys.Net } {
+    let address = d.addresses[d.next]
+    d.next += 1
+    d.started = t
+    let attempt = std.sys.Net.connect_start(address) ?? return
+    match move attempt {
+        .Connected { fd } => d.active.push(Attempt { address, fd: move fd, immediate: true })
+        .InProgress { fd } => d.active.push(Attempt { address, fd: move fd, immediate: false })
+    }
+}
+
+priv fn Dial.dismiss(mut d: Dial, i: u64) needs { std.sys.Net } {
+    let Attempt { fd, .. } = d.active.swap_remove(i) ?? return
+    std.sys.Net.close_quiet(move fd)
+}
+
+fn Dial.advance(mut d: Dial, endpoint: Endpoint) -> Option<Attempt> needs { std.sys.Net, std.sys.Poll, Native } fails { Error } {
+    if !d.resolved(endpoint.host, endpoint.address.port())? { return .None }
+    let t = now()
+    let i: u64 = 0
+    while i < d.active.len() {
+        let done = d.active[i].immediate || (connected(d.active[i].fd) ?? { d.dismiss(i); continue })
+        if done { return .Some(d.active.swap_remove(i) ?? return .None) }
+        i += 1
+    }
+    if d.next < d.addresses.len() {
+        let delay = if d.active.is_empty() { 0.010 } else { 0.250 }
+        if d.next == 0 || t - d.started >= delay {
+            if d.active.len() >= 4 {
+                let oldest: u64 = 0
+                for j in 1..d.active.len() {
+                    if d.active[j].began < d.active[oldest].began { oldest = j }
+                }
+                d.dismiss(oldest)
+            }
+            d.launch(t)
+        }
+    } else if d.active.is_empty() {
+        let where_ = if endpoint.host == "" { endpoint.address.text() } else { "${endpoint.host}:${endpoint.address.port()}" }
+        fail Error { why: "could not connect to $where_" }
+    }
+    .None
+}
+
+fn Client.advance(mut c: Client) needs { std.sys.Net, std.sys.Poll, Native } fails { Error } {
+    let .Some(d) = c.dialing.take() else { return }
+    if now() - c.started > c.limits.handshake {
+        let resolving = d.query.is_some()
+        d.close()
+        fail Error { why: if resolving { "name resolution timed out" } else { "connection timed out" } }
+    }
+    let outcome = try { d.advance(c.endpoint)? } catch { e => { d.close(); fail e } }
+    let .Some(a) = move outcome else {
+        if std.mem.replace(mut c.dialing, .Some(move d)) is .Some(old) { old.close() }
+        return
+    }
+    d.close()
+    let Attempt { fd, address, .. } = move a
+    c.address = address
+    let transport = try {
+        if c.trust is .Some(t) { t.open()? } else { Transport {} }
+    } catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
+    let wire = Wire { fd: move fd, transport: move transport }
+    if std.mem.replace(mut c.wire, .Some(move wire)) is .Some(old) { old.close() }
+}

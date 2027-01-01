@@ -3,12 +3,12 @@
 /// reliable reply. Either endpoint can run under a different OS.
 namespace ichor.netbench
 
-fn probe(address: std.sys.SocketAddr, name: str, roots: std.sys.RootSource)
-    needs { std.sys.Net, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Stdio, ichor.multiplayer.Native }
+fn probe(address: str, name: str, roots: std.sys.RootSource)
+    needs { std.sys.Net, std.sys.TlsRoots, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Stdio, ichor.multiplayer.Native }
     fails { ichor.multiplayer.Error } {
-    let a = ichor.multiplayer.Client.connect_trusted(address, "probe", name, roots)?
+    let a = ichor.multiplayer.Client.dial(address, "probe", .Trusted { name: name.clone(), roots: roots.clone() })?
     defer a.close()
-    let b = ichor.multiplayer.Client.connect_trusted(address, "probe", name, roots)?
+    let b = ichor.multiplayer.Client.dial(address, "probe", .Trusted { name: name.clone(), roots: roots.clone() })?
     defer b.close()
     a.datagrams = true
     b.datagrams = true

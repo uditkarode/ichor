@@ -5,10 +5,14 @@ namespace ichor.multiplayer
 @derive(Copy) @repr(transparent) struct ContextId { priv raw: u64 }
 @derive(Copy) @repr(transparent) struct ConnId { priv raw: u64 }
 @derive(Copy) @repr(transparent) struct DatagramId { priv raw: u64 }
+@derive(Copy) @repr(transparent) struct ResolverId { priv raw: u64 }
 linear struct Context { id: ContextId }
 linear struct Cipher { id: ConnId }
 
 pub shareable extern service Native {
+    priv fn resolve(host: [u8]) -> Option<ResolverId> = "ichor_net_resolve"
+    priv fn resolve_poll(q: ResolverId, mut out: [u8]) -> i32 = "ichor_net_resolve_poll"
+    priv fn resolve_free(q: ResolverId) = "ichor_net_resolve_free"
     priv fn server(chain: [u8], key: [u8]) -> Option<ContextId> = "ichor_net_server"
     priv fn invite(mut der: [u8], mut length: u32) -> Option<ContextId> = "ichor_net_invite"
     priv fn client(name: [u8]) -> Option<ContextId> = "ichor_net_client"
@@ -114,6 +118,11 @@ pub fn Server.listen_invite(address: std.sys.SocketAddr, protocol: str) -> Serve
 
 pub fn Client.connect_invite(address: std.sys.SocketAddr, protocol: str, invite: str) -> Client
     needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
+    Client.with_invite(Endpoint { address }, protocol, invite)?
+}
+
+priv fn Client.with_invite(endpoint: Endpoint, protocol: str, invite: str) -> Client
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
     if invite.len() > 2048 { fail Error { why: "invalid TLS invite" } }
     let raw = std.enc.base64_decode_vec(std.bytes.of_str(invite), .UrlNoPad) ?? fail Error { why: "invalid TLS invite" }
     defer raw.zeroize()
@@ -123,5 +132,35 @@ pub fn Client.connect_invite(address: std.sys.SocketAddr, protocol: str, invite:
         Native.free_context(id)
         fail Error { why: "invalid TLS invite" }
     }
-    Client.start(address, protocol, .Some(Context { id }), std.enc.hex_str(raw.view_range(0, 32)))?
+    Client.begin(endpoint, protocol, .Some(Context { id }), std.enc.hex_str(raw.view_range(0, 32)))?
+}
+
+/// TLS verifies the endpoint hostname or an explicit certificate name.
+/// Private trust anchors and player invites never fall back to system trust.
+pub enum Security {
+    Plain
+    Tls { name: str }
+    Trusted { name: str, roots: std.sys.RootSource }
+    Invite { code: str }
+}
+
+/// Accept host:port, IPv4:port or [IPv6]:port. A blank TLS name selects
+/// the hostname or IP literal from the address, even on dual-stack hosts.
+pub fn Client.dial(text: str, protocol: str, security: Security) -> Client
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, Native } fails { Error } {
+    let endpoint = Endpoint.parse(text)?
+    let expected = if endpoint.host != "" { endpoint.host.clone() } else { endpoint.address.ip().text() }
+    match security {
+        .Plain => Client.begin(endpoint, protocol, .None, "")?
+        .Invite { code } => Client.with_invite(endpoint, protocol, code)?
+        .Trusted { name, roots } => {
+            let ctx = trusted(if name == "" { expected } else { name }, roots)?
+            Client.begin(endpoint, protocol, .Some(move ctx), "")?
+        }
+        .Tls { name } => {
+            let roots = std.sys.TlsRoots.system_roots() ?? fail Error { why: "could not load system TLS trust roots" }
+            let ctx = trusted(if name == "" { expected } else { name }, roots)?
+            Client.begin(endpoint, protocol, .Some(move ctx), "")?
+        }
+    }
 }

@@ -1,0 +1,46 @@
+namespace ichor.multiplayer
+
+test "cancelling a hostname lookup leaves no session and reconnect resolves a fresh secure path" {
+    provide { std.sys.Host, Native } {
+        let server = Server.listen_invite(std.sys.SocketAddr.localhost(0), "dial")?
+        defer server.close()
+        server.enable_datagrams()?
+        let c = Client.dial("localhost:${server.address.port()}", "dial", .Invite { code: server.invite.clone() })?
+        defer c.close()
+        assert c.dialing.is_some() && c.wire.is_none()
+        c.disconnect()
+        assert c.dialing.is_none() && c.poll().is_empty()
+        assert server.poll()?.is_empty() && server.health().accepted == 0
+        c.datagrams = true
+        c.reconnect()?
+        wait_udp(mut server, mut c)?
+        assert c.ready && c.stats().secure && c.address == server.address
+        assert server.health().members == 1 && server.health().connected == 1
+        let peer = c.peer
+        c.reconnect()?
+        wait_udp(mut server, mut c)?
+        assert peer == c.peer && server.health().connected == 1
+    }
+}
+
+test "a refused first address cannot prevent a later address or receive application bytes" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "fallback")?
+        defer s.close()
+        let other = Server.listen(std.sys.SocketAddr.localhost(0), "unused")?
+        let refused = other.address
+        other.close()
+        let c = Client.connect(refused, "fallback")?
+        defer c.close()
+        let .Some(pending) = c.dialing.take() else { assert false; return }
+        pending.addresses.push(s.address)
+        if std.mem.replace(mut c.dialing, .Some(move pending)) is .Some(old) { old.close() }
+        let _ = exchange(mut s, mut c, "ready")?
+        assert c.ready && c.address == s.address && c.dialing.is_none()
+        for bad in ["", ":80", "host", "host:0", "::1:443", "user@host:30", "host:65536", "two words:7"] {
+            assert (try Endpoint.parse(bad)) is .Err(_)
+        }
+        let ipv6 = Endpoint.parse("[::1]:90")?
+        assert ipv6.host == "" && ipv6.address == std.sys.SocketAddr.localhost_v6(90)
+    }
+}

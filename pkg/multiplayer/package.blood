@@ -48,7 +48,7 @@ Package {
             },
         ]
         common: Link {
-            c_sources: ["secure.c", "datagram.c"]
+            c_sources: ["secure.c", "datagram.c", "resolve.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
             libs: ["anomaly_awslc_ssl", "anomaly_awslc_crypto"]
         }

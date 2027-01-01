@@ -8,7 +8,7 @@ build/netbench load 10000 90
 build/netbench load 100000 90
 ```
 
-`load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain]]]` prints a JSON report after convergence. The defaults are 16 shared writes per member, 64 clients and TLS with DTLS. `plain` explicitly selects TCP with UDP. These parameter ranges keep the measurement repeatable and are specific to this tool. `probe IP:PORT NAME ROOT.pem` tests a separate secure forwarding host as described in the [server guide](../multiplayer/README.md).
+`load RECORDS SECONDS [CHANGES [CLIENTS [secure|plain]]]` prints a JSON report after convergence. The defaults are 16 shared writes per member, 64 clients and TLS with DTLS. `plain` explicitly selects TCP with UDP. These parameter ranges keep the measurement repeatable and are specific to this tool. `probe HOST:PORT NAME ROOT.pem` tests a separate secure forwarding host as described in the [server guide](../multiplayer/README.md).
 
 ## What runs
 

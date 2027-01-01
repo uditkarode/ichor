@@ -13,7 +13,7 @@ build/ichor-host 127.0.0.1:9000 my-game/1
 
 Clients call `multiplayer.join("127.0.0.1:9000", "my-game/1")`. Plain TCP sends messages, private state and reconnect tickets unencrypted. Use it on a trusted link or behind a TLS proxy.
 
-To accept connections from other machines, bind a reachable interface or `0.0.0.0` and give clients the machine's reachable IP. Both ends accept IP literals with ports, including bracketed IPv6. The protocol name is a compatibility check. It defaults to the game title on the script side.
+To accept connections from other machines, bind a reachable interface or `0.0.0.0` and give clients the machine's reachable name or IP. Both ends accept IP literals with ports, including bracketed IPv6. The protocol name is a compatibility check. It defaults to the game title on the script side.
 
 ## Choose where to handle TLS
 
@@ -50,6 +50,10 @@ Dep { name: "ichor_multiplayer", caps: [.Net, .Random, .Fs, .Clock], allow_ffi: 
 ```
 
 Choose a listener and the matching native client. The types below live in `ichor.multiplayer`.
+
+For a hostname or an address with a port, use `Client.dial("play.example.org:9000", protocol, .Tls { name: "" })`. An empty name verifies the hostname or IP you dialed. Set an explicit name to verify a different certificate identity. The other modes are `.Trusted { name, roots }`, `.Invite { code }` and `.Plain`. System trust loading happens during construction. Poll to advance resolution, connection and handshakes. Use `disconnect` to cancel or `close` to release the client. A reconnect resolves the name again.
+
+The [system resolver adapter](resolve.c) permits eight outstanding OS lookups per process. Cancellation detaches a still-running lookup until the OS returns. It retains no socket or game state. The client interleaves up to 16 IPv4 and IPv6 addresses and staggers pending attempts by [250 ms](https://www.rfc-editor.org/rfc/rfc8305.html#section-5), with at most four sockets in flight. Only the first connected socket proceeds to authentication. A certificate failure ends that attempt. The handshake deadline includes name resolution.
 
 | Listener | Client |
 |---|---|
@@ -122,7 +126,7 @@ Each datagram fits 1,200 bytes. Ichor batches small updates and uses packet ackn
 
 `--capacity N` sets membership capacity. `--health` writes a JSON status line to stdout every five seconds. The traffic counters include departed connections. Stderr carries startup and shutdown messages. On an interrupt or termination signal the standalone host drains until no connections remain or thirty seconds elapse. A second signal requests an immediate stop.
 
-For a cross-platform check, run the host with protocol `probe`, `--udp` and `--tls`. Build `blood build ichor.netbench.main --release -o build/netbench` on the client machine. Run `build/netbench probe IP:PORT NAME ROOT.pem` with the server's certificate name and a trusted CA file. Two clients verify a binary datagram and a reliable reply over real connections.
+For a cross-platform check, run the host with protocol `probe`, `--udp` and `--tls`. Build `blood build ichor.netbench.main --release -o build/netbench` on the client machine. Run `build/netbench probe HOST:PORT NAME ROOT.pem` with the server's certificate name and a trusted CA file. Two clients verify a binary datagram and a reliable reply over real connections.
 
 ## Large reliable transfers
 
