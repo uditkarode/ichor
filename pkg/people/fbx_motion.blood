@@ -76,10 +76,12 @@ priv fn transfer_pose(mut d: Destination, frame: [ichor.scene.Place], travel: ma
         let turn = if d.links[i] is .Some(link) {
             let world = frame[link.node].turn.mul(link.offset).normalize_or_identity()
             pose.turn = parent.turn.conjugate().mul(world).normalize_or_identity()
-            if i == d.root { pose.at = pose.at.add(travel.scale(d.scale)) }
-            d.poses.push(pose)
             world
         } else { parent.turn.mul(pose.turn) }
+        // Without a separate source root, only the hips supply rotation.
+        // Root translation still carries the entire body through the scene.
+        if i == d.root { pose.at = pose.at.add(travel.scale(d.scale)) }
+        if i == d.root || d.links[i] is .Some { d.poses.push(pose) }
         joints.push(ichor.scene.Place { at: parent.at.add(parent.turn.mul_vec3(pose.at)), turn })
     }
     let ahead = joints[d.ankles[0]].at.z - joints[d.ankles[1]].at.z
@@ -100,7 +102,7 @@ priv fn destination(rig: ichor.scene.Skeleton, casting: Casting, indices: [u64],
     }
     let root = person.joint("root")
     let rise = base[person.joint("hips")].at.y - 0.5 * (base[person.joint("leftToes")].at.y + base[person.joint("rightToes")].at.y)
-    let mapped = [i for i in 0..links.len() if links[i] is .Some(_)]
+    let mapped = [i for i in 0..links.len() if i == root || links[i] is .Some(_)]
     Destination {
         rig: rig.clone(), links: move links, root, scale: rise / height, indices: move mapped, poses: []
         ball: person.ball, ankles: [person.joint("leftFoot"), person.joint("rightFoot")]

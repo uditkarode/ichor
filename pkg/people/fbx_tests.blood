@@ -80,6 +80,40 @@ test "a figure follows named joints and its closed contact surface has full skin
     for w in solid.weights { assert (w & 255) + ((w >> 8) & 255) + ((w >> 16) & 255) + (w >> 24) == 255 }
 } }
 
+test "an FBX armature can start at the hips and still provide root motion" { provide { std.sys.MemFs } {
+    let c = test_profile()
+    c.bones.retain({ b => b.role != "root" })
+    std.sys.Fs.make_dir_all("/a")?
+    write_profile(c)?
+    assert profile_problem() == ""
+    write_plain_body("/plain", "plain")?
+    let s = ichor.scene.figure_skeleton("/plain/plain.gltf")?
+    let .Some(person) = s.person.clone() else { assert false }
+    let (root, hips) = (person.joint("root"), person.joint("hips"))
+    let rest = s.bones(s.rest)
+    let frame = [ichor.scene.Place { at: rest[person.joint(b.role)].at.scale(0.8), turn: math.Quat.IDENTITY } for b in c.bones]
+    let joints: Map<str, math.Vec3> = Map.new()
+    for i in 0..c.bones.len() { joints.insert(c.bones[i].node.clone(), frame[i].at) }
+    let figure = s.clone()
+    bind_profile(c, mut figure, person, joints, "body.fbx")?
+    let bind = figure.bones(figure.bind_pose())
+    assert bind[root].at.distance(rest[hips].at.scale(0.8)) < 0.0001
+    assert bind[hips].at.distance(bind[root].at) < 0.0001
+
+    let height = rest[hips].at.y - rest[person.joint("leftToes")].at.y
+    let d = destination(s, c, [i for i in 0..frame.len()], frame, height * 0.8, "walk.fbx")?
+    let angle = math.Quat.from_rotation_y(0.4)
+    for p in mut frame { p.turn = angle }
+    transfer_pose(mut d, frame, math.Vec3.X.scale(0.4))
+    assert d.indices.len() == d.poses.len() && d.indices[0] == root
+    let poses = s.rest.clone()
+    for j in 0..d.indices.len() { poses[d.indices[j]] = d.poses[j] }
+    let now = s.bones(poses)
+    assert now[root].at.distance(rest[root].at.add(math.Vec3.X.scale(0.5))) < 0.0001
+    assert now[root].turn.dot(rest[root].turn).abs() > 0.9999
+    assert now[hips].turn.dot(angle.mul(rest[hips].turn)).abs() > 0.9999
+} }
+
 test "an FBX can start in its bind pose and switch to normal animation on the first step" {
     let s = someone()
     let .Some(person) = s.person.clone() else { assert false }

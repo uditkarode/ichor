@@ -102,7 +102,7 @@ priv fn casting_of(path: str) -> Casting needs { std.sys.Fs } fails { ichor.scen
         let norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]
         if !(norm > 0.99 && norm < 1.01) { fail ichor.scene.BadFile { path: file, why: "turn for ${b.role} must be a unit quaternion" } }
     }
-    for role in ["root", "hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes"] {
+    for role in ["hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes"] {
         if !roles.contains(role) { fail ichor.scene.BadFile { path: file, why: "missing role $role in bones" } }
     }
     for b in c.bones {
@@ -292,6 +292,13 @@ priv fn bind_profile(c: Casting, mut s: ichor.scene.Skeleton, person: ichor.scen
         mapped[person.joint(b.role)] = true
     }
     let bind = bind_frames(c, person, rest, points, path)?
+    // An armature can start at the pelvis. Keep the library's separate
+    // motion root at that pivot without taking any weights from the hips.
+    let root = person.joint("root")
+    if !mapped[root] {
+        bind[root].at = bind[person.joint("hips")].at
+        mapped[root] = true
+    }
     for i in 0..s.names.len() {
         let parent = s.parents[i].to_u64()
         if mapped[i] {
