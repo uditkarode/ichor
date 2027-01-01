@@ -140,6 +140,8 @@ Priorities are `URGENT`, `NORMAL` and `BACKGROUND`. Scheduling considers bytes a
 
 Set `limits` before polling. Defaults include a 256 KiB frame, 256-byte name or key, 4 MiB send queue, 131,072 records and 64 MiB of retained data. See [Limits and ServerLimits](limits.blood) for rates, bursts and aggregate limits. Check `client.stats()`, `server.stats(peer)` and the corresponding `streams` calls for counters and queue times. `client.server_time()` returns an optional estimate with uncertainty and drift. Times are seconds. Estimates expire after ten seconds without a sample and reset on disconnect.
 
+Reliable messages and pending updates share queue bytes and slots. A transfer occupies one slot and 64 bytes of scheduling space plus separate transfer storage. The aggregate queue check includes the transfer payload. A replacement can reuse its previous update's space. The queue budget governs application admission. Allow additional memory for control traffic, TLS records, a state batch in flight and socket buffers. Frame processing budgets count internal probes and transfer parts too. Stream writes and DTLS handshakes spend socket byte credit. For UDP set both burst sizes to at least 1,200 bytes so a full datagram fits.
+
 ## Optional datagrams
 
 Pass `--udp` to `ichor-host` or call `server.enable_datagrams()?` before accepting connections. Set `client.datagrams = true` before polling. UDP uses the same numeric port as TCP. Both directions must be reachable. The engine does no NAT traversal. A TLS proxy that terminates the connection can carry the TCP stream but cannot supply its TLS session to a plaintext backend. For encrypted datagrams, terminate TLS and DTLS in Ichor and forward both ports intact.

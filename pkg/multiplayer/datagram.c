@@ -137,6 +137,12 @@ int32_t ichor_net_dtls_write(Dtls *d, const uint8_t *in, size_t n) {
     return SSL_write(d->ssl, in, (int)n);
 }
 
+// Let the scheduler defer a whole flight until the socket has credit.
+// Peeking never removes or partly emits a datagram.
+uint32_t ichor_net_dtls_size(const Dtls *d) {
+    return d->count ? d->len[d->head] : 0;
+}
+
 int32_t ichor_net_dtls_take(Dtls *d, uint8_t *out, size_t cap) {
     if (!d->count) return 0;
     unsigned i = d->head;

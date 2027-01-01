@@ -29,6 +29,7 @@ pub shareable extern service Native {
     priv fn dtls(conn: ConnId, binding: [u8]) -> Option<DatagramId> = "ichor_net_dtls"
     priv fn dtls_read(id: DatagramId, packet: [u8], mut into: [u8], mut ready: u8) -> i32 = "ichor_net_dtls_read"
     priv fn dtls_write(id: DatagramId, data: [u8]) -> i32 = "ichor_net_dtls_write"
+    priv fn dtls_size(id: DatagramId) -> u32 = "ichor_net_dtls_size"
     priv fn dtls_take(id: DatagramId, mut out: [u8]) -> i32 = "ichor_net_dtls_take"
     priv fn dtls_free(id: DatagramId) = "ichor_net_dtls_free"
     priv fn free(conn: ConnId) = "ichor_net_free"

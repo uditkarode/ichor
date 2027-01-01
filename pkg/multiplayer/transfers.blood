@@ -76,7 +76,7 @@ fn Wire.transfer(mut w: Wire, source: u64, target: u64, stream: u16, bytes: [u8]
         w.outgoing.large > w.limits.transfer - bytes.len || w.outgoing.transfers >= w.limits.transfers {
         fail Error { why: "outgoing transfer limit exceeded" }
     }
-    if w.outgoing.count >= w.limits.queue_count || w.queued() + 64 > w.limits.queue || w.transfer_id > MAX_ID {
+    if w.outgoing.count + w.path.pending.len() >= w.limits.queue_count || w.queued() + 64 > w.limits.queue || w.transfer_id > MAX_ID {
         fail Error { why: "outgoing queue full" }
     }
     let id = w.transfer_id
@@ -90,6 +90,7 @@ fn Wire.transfer(mut w: Wire, source: u64, target: u64, stream: u16, bytes: [u8]
     }
     if !w.outgoing.push(move item, stream, w.limits.streams) { fail Error { why: "too many streams" } }
     w.transfer_id += 1
+    w.measure_peak()
     id
 }
 
@@ -163,7 +164,7 @@ pub fn Client.cancel(mut c: Client, id: u64) -> bool {
 /// pace each recipient independently.
 pub fn Server.transfer(mut s: Server, target: u64, stream: u16, bytes: [u8]) -> u64 fails { Error } {
     if target == 0 { fail Error { why: "a transfer needs one recipient" } }
-    if s.health().queued + bytes.len > s.aggregate.queue { fail Error { why: "aggregate queue full" } }
+    if s.queued_bytes() + bytes.len + 64 > s.aggregate.queue { fail Error { why: "aggregate queue full" } }
     for link in mut s.links {
         if link.peer == target { return link.wire.transfer(0, target, stream, bytes)? }
     }
@@ -176,15 +177,15 @@ pub fn Server.cancel(mut s: Server, target: u64, id: u64) -> bool {
 }
 
 fn Server.forward_transfer(mut s: Server, e: Event) fails { Error } {
-    let queued = s.health().queued
+    let queued = s.queued_bytes()
     let found = false
     let failed = false
     for link in mut s.links {
         if link.peer == 0 || (e.target != 0 && link.peer != e.target) || (e.target == 0 && link.peer == e.peer) { continue }
         found = true
-        if queued + e.bytes.len() > s.aggregate.queue { failed = true; continue }
+        if queued + e.bytes.len() + 64 > s.aggregate.queue { failed = true; continue }
         let id = link.wire.transfer(e.peer, e.target, e.stream, e.bytes) ?? { failed = true; continue }
-        if id != 0 { queued += e.bytes.len() }
+        if id != 0 { queued += e.bytes.len() + 64 }
     }
     if !found && e.target != 0 { fail Error { why: "no such recipient" } }
     if failed { fail Error { why: "transfer refused by one or more queues" } }

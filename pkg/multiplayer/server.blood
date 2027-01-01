@@ -310,6 +310,14 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
     pub state_waiting: u64 = 0
 }
 
+/// Admission checks only need queued bytes. Avoid walking subscriptions,
+/// aggregating counters and constructing a health report for every send.
+fn Server.queued_bytes(s: Server) -> u64 {
+    let n: u64 = 0
+    for link in s.links { n += link.wire.queued() + link.wire.outgoing.large }
+    n
+}
+
 pub fn Server.health(s: Server) -> Health {
     let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.world.values.len(), retained: s.world.bytes, subscriptions: s.subscriptions() }
     for view_info in s.views.values_view() { h.state_waiting += view_info.pending.len() + view_info.initial.len() }

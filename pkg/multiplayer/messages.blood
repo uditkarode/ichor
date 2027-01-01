@@ -79,7 +79,7 @@ fn Server.dispatch(mut s: Server, audience: Audience, e: Event) -> Delivery fail
     let frame = e.frame()
     if frame.len() > s.limits.message { fail Error { why: "event exceeds the frame limit" } }
     let result = Delivery {}
-    let queued = s.health().queued
+    let queued = s.queued_bytes()
     let found = false
     for link in mut s.links {
         if link.peer == 0 || link.wire.broken || (e.target == 0 && link.peer == e.peer) ||
@@ -87,8 +87,10 @@ fn Server.dispatch(mut s: Server, audience: Audience, e: Event) -> Delivery fail
         found = true
         if frame.len() > link.wire.limits.message {
             result.unavailable.push(link.peer)
-        } else if queued + frame.len() + 4 > s.aggregate.queue ||
-            !link.wire.push(e.stream, e.priority, frame.clone()) {
+        } else if queued + frame.len() + 4 > s.aggregate.queue {
+            link.wire.traffic.dropped(e.stream, .Refused)
+            result.full.push(link.peer)
+        } else if !link.wire.push(e.stream, e.priority, frame.clone()) {
             result.full.push(link.peer)
         } else {
             queued += frame.len() + 4

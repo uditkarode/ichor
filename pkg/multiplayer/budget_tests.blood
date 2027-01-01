@@ -60,3 +60,61 @@ test "internal probes consume the shared frame budget and a busy sender cannot s
         assert s.links[0].wire.traffic.processed == 2 && s.links[1].wire.traffic.processed == 1
     }
 }
+
+test "DTLS keeps a handshake reply intact until the aggregate socket budget permits it" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "handshake")?
+        defer s.close()
+        s.enable_datagrams()?
+        let c = Client.connect_invite(s.address, "handshake", s.invite)?
+        defer c.close()
+        c.datagrams = true
+        let _ = exchange(mut s, mut c, "ready")?
+        assert c.ready
+        s.output = Budget { credit: 20.0, last: now() }
+        s.aggregate.write_rate = 1
+        let until = now() + 1.0
+        while s.links[0].wire.path.received_bytes == 0 && now() < until {
+            let _ = c.poll()
+            let _ = s.poll()?
+        }
+        assert s.links[0].wire.path.received_bytes != 0 && s.links[0].wire.path.sent_bytes == 0
+        if s.links[0].wire.path.cipher is .Some(cipher) { assert Native.dtls_size(cipher.id) > 20 } else { assert false }
+        s.output.credit = 131072.0
+        let deadline = now() + 2.0
+        while !c.stats().datagrams && now() < deadline {
+            let _ = s.poll()?
+            let _ = c.poll()
+        }
+        assert c.stats().secure && c.stats().datagrams
+    }
+}
+
+test "reliable messages, transfers and datagrams share capacity and allow in-place replacement at the limit" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "shared")?
+        defer s.close()
+        s.enable_datagrams()?
+        s.limits.queue_count = 2
+        let c = Client.connect(s.address, "shared")?
+        defer c.close()
+        c.datagrams = true
+        wait_udp(mut s, mut c)?
+        let data = Message { stream: 2, bytes: .Some([1, 2, 3]) }
+        s.send_bytes(c.peer, [9])?
+        let baseline = s.health().queued
+        s.aggregate.queue = baseline + 3
+        assert s.update(.All, data, 1.0)?.full == [c.peer]
+        assert (try s.transfer(c.peer, 7, [1, 2, 3])) is .Err(_)
+        assert s.health().queued == baseline
+        s.aggregate.queue += 100
+        assert s.update(.All, data, 1.0)?.queued == 1
+        let both = s.health().queued
+        assert s.post(.All, Message {})?.full == [c.peer]
+        assert s.update(.All, Message { stream: 3 }, 1.0)?.full == [c.peer]
+        s.aggregate.queue = both
+        assert s.update(.All, Message { stream: 2, bytes: .Some([4, 5, 6]) }, 1.0)?.queued == 1
+        assert s.health().queued == both
+        assert s.stats(c.peer) is .Some(stats) && stats.peak >= both && stats.replaced == 1
+    }
+}

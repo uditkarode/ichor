@@ -48,6 +48,10 @@ fn Wire.queued(w: Wire) -> u64 {
     w.controls.len() + w.path.queued + w.outgoing.bytes + w.tx.len() - w.offset + w.transport.outgoing.len() - w.transport.sent
 }
 
+fn Wire.measure_peak(mut w: Wire) {
+    w.traffic.totals.peak = std.num.max(w.traffic.totals.peak, w.queued() + w.outgoing.large)
+}
+
 fn Wire.stats(w: Wire) -> Stats {
     let t = now()
     let s = w.traffic.totals.clone()
@@ -73,13 +77,12 @@ fn Wire.stats(w: Wire) -> Stats {
 
 fn Wire.push(mut w: Wire, stream: u16, priority: u8, move frame: Vec<u8>) -> bool {
     if w.broken || priority > BACKGROUND || frame.len() > w.limits.message ||
-        w.queued() + frame.len() + 4 > w.limits.queue || w.outgoing.count >= w.limits.queue_count ||
+        w.queued() + frame.len() + 4 > w.limits.queue || w.outgoing.count + w.path.pending.len() >= w.limits.queue_count ||
         !w.outgoing.push(Item { queued: now(), bytes: move frame, priority }, stream, w.limits.streams) {
         w.traffic.dropped(stream, .Refused)
         return false
     }
-    let n = w.queued()
-    if n > w.traffic.totals.peak { w.traffic.totals.peak = n }
+    w.measure_peak()
     true
 }
 
