@@ -48,21 +48,37 @@ fn Renderer.resize_raster(mut r: Renderer, width: u32, height: u32) needs { icho
     r.resized = true
 }
 
+// Wait for outstanding frames before changing a live rendering plan.
+// Allocate the new pair together so a failed reload leaves both old maps usable.
+fn Store.shadow_targets(mut s: Store, dev: ichor.gpu.Device, low: bool, lit: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if lit == (s.cloud_shadow.raw != 0) { return }
+    if !lit {
+        ichor.gpu.Gpu.free_texture(dev, s.cloud_shadow)
+        ichor.gpu.Gpu.free_texture(dev, s.fixed_shadow)
+        s.cloud_shadow = ichor.gpu.Texture {}
+        s.fixed_shadow = ichor.gpu.Texture {}
+        return
+    }
+    let side = if low { 1024u32 } else { 2048u32 }
+    let moving = attachment(dev, side, side, .R32F)?
+    errdefer ichor.gpu.Gpu.free_texture(dev, moving)
+    s.fixed_shadow = attachment(dev, side * 3 / 2, side * 3 / 2, .R32F)?
+    s.cloud_shadow = moving
+}
+
 /// Keep the same Frame declaration for animation and precompiled packages.
 /// The unused handles stay empty, including all path and denoiser histories.
-fn raster_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+fn raster_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32, lit: bool) -> Store needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let t = ichor.gpu.Texture {}
     let b = ichor.gpu.Buffer {}
     let (color, depth, ids) = raster_targets(dev, width, height)?
-    let side = if set.low { 1024u32 } else { 2048u32 }
     let display = storage(dev, set.width, set.height, .BGRA8)?
-    Store {
+    let s = Store {
         // A 32-bit light mask for each screen tile and logarithmic depth slice.
         light_tiles: ichor.gpu.Gpu.new_buffer(dev, 32 * 16 * 12 * 4, .Scratch)?
         pyramid: ichor.gpu.Gpu.new_buffer(dev, depth_words(width, height) * 4, .Scratch)?
         color, depth, normal: ids, display: [display, display]
-        cloud_shadow: attachment(dev, side, side, .R32F)?
-        fixed_shadow: attachment(dev, side * 3 / 2, side * 3 / 2, .R32F)?
+        cloud_shadow: t
         screens: new_screens(dev)?
         small: Small { words: ichor.gpu.Gpu.new_buffer(dev, SMALL_WIDTH.to_u64() * SMALL_HEIGHT.to_u64() * 4, .Shared)? }
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
@@ -84,6 +100,8 @@ fn raster_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -
             patch_keys: b, patches: b, patch_sums: b, apart: b, spots: b, spots_lit: b, shapes: b
         }
     }
+    s.shadow_targets(dev, set.low, lit)?
+    s
 }
 
 /// Each plane points inside. Test the support point of a fixed world box.
@@ -97,12 +115,12 @@ priv fn in_view(box: math.Aabb, eye: math.Vec3, planes: [math.Vec3], margin: f32
     true
 }
 
-fn World.raster_draws(w: World, camera: Camera, aspect: f32, secondary: bool = false) -> (Vec<ichor.gpu.Draw>, Vec<ichor.gpu.Draw>) {
+fn World.raster_draws(w: World, camera: Camera, aspect: f32, secondary: bool = false, lit: bool = true) -> (Vec<ichor.gpu.Draw>, Vec<ichor.gpu.Draw>) {
     let (forward, right, up) = axes(camera, aspect)
     let x = forward.scale(right.dot(right))
     let y = forward.scale(up.dot(up))
     let planes = [x.add(right), x.sub(right), y.add(up), y.sub(up)]
-    let shadows: Vec<ichor.gpu.Draw> = if secondary { [] } else { w.visibility.draws(0) }
+    let shadows: Vec<ichor.gpu.Draw> = if secondary || !lit { [] } else { w.visibility.draws(0) }
     let visible: Vec<ichor.gpu.Draw> = if secondary { [] } else { w.visibility.draws(2) }
     // The main view's visibility lists omit geometry outside its frustum.
     if secondary {
@@ -144,7 +162,7 @@ fn World.raster_draws(w: World, camera: Camera, aspect: f32, secondary: bool = f
             if draw.count == 0 { continue }
             if draw.blend { glass.push((0.0, draw)) }
             else {
-                if !secondary { shadows.push(ichor.gpu.Draw { command: draw.command + mold.parts * COMMAND_WORDS, list: lists + f.count, ..draw }) }
+                if !secondary && lit { shadows.push(ichor.gpu.Draw { command: draw.command + mold.parts * COMMAND_WORDS, list: lists + f.count, ..draw }) }
                 visible.push(draw)
             }
         }
@@ -174,7 +192,8 @@ priv fn Renderer.raster_pass(mut r: Renderer, w: Work, name: str, draws: [ichor.
 }
 
 fn Renderer.draw_raster(mut r: Renderer, w: Work, aspect: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let (shadows, visible) = r.world.raster_draws(r.camera, aspect)
+    let lit = r.drawing.plan.surface == ""
+    let (shadows, visible) = r.world.raster_draws(r.camera, aspect, false, lit)
     let n = r.world.visibility.count
     if n > 0 {
         // A workgroup measures each deforming range after skinning, wind and cloth.
@@ -192,16 +211,16 @@ fn Renderer.draw_raster(mut r: Renderer, w: Work, aspect: f32) needs { ichor.gpu
         r.step(w, "cull_clusters", n, 1)
     }
     // A game's vertex function may move an otherwise static caster each frame.
-    if (r.world.visibility.shadow.refresh || r.drawing.plan.vertex != "") && r.world.visibility.has_fixed() {
+    if lit && (r.world.visibility.shadow.refresh || r.drawing.plan.vertex != "") && r.world.visibility.has_fixed() {
         let fixed = [ichor.gpu.Draw { args: r.world.visibility.commands, ..d } for d in r.world.visibility.fixed]
         if r.world.visibility.shadow.calm {
             for d in r.world.visibility.wind { fixed.push(ichor.gpu.Draw { args: r.world.visibility.commands, ..d }) }
         }
         r.raster_pass(w, "fixed_shadows", fixed, .Fixed)
     }
-    r.raster_pass(w, "shadow_map", shadows, .Shadows)
+    if lit { r.raster_pass(w, "shadow_map", shadows, .Shadows) }
     r.draw_captures(w)
-    if r.world.lamps_near > 0 {
+    if lit && r.world.lamps_near > 0 {
         r.run(w, "raster_lamps", [[task("raster_lamps", 1, 1)], [task("cluster_lamps", 32, 16 * 12)]])
     }
     let depth = r.world.use_depth()
@@ -257,6 +276,21 @@ test "raster mode draws indexed instances and resizes without any tracing struct
         r.start_over()?
         let _ = r.draw(0.016)?
         assert r.steps.contains("raster_picture")
+        // Change lighting and the display route together while the game is live.
+        r.rendering("""
+            {"parameters":[],"assets":[],"traced":{},"raster":{
+             "surface":"ink","programs":[{"name":"ink","slang":"// ink","metal":""}],
+             "steps":[{"name":"paper","shader":"ink","slot":0,"keep":false,"display":true,"compute":false,
+                       "inputs":[{"name":"color","slot":0,"keep":false,"previous":false,"produced":false}]}]}}
+            """)?
+        let _ = r.draw(0.016)?
+        assert r.store.cloud_shadow.raw == 0 && r.store.fixed_shadow.raw == 0
+        assert r.drawing.resolved.width == r.store.display[0].width && r.steps.contains("game/paper")
+        assert !r.steps.contains("game/display") && !r.steps.contains("shadow_map") && !r.steps.contains("fixed_shadows")
+        r.rendering("")?
+        let _ = r.draw(0.016)?
+        assert r.store.cloud_shadow.width == 1024 && r.store.fixed_shadow.width == 1536
+        assert r.drawing.resolved.raw == 0 && r.steps.contains("shadow_map") && r.steps.contains("fixed_shadows")
         let empty = ichor.scene.Scene.new()
         r.change_scene(move empty)?
         let _ = r.draw(0.016)?

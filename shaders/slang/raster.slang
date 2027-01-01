@@ -136,8 +136,11 @@ bool visible_copy(FRAME, uint* head, float3 p, float radius, uint index, uint co
     bool camera = z + radius > F.near
         && abs(dot(d, right)) <= z * x + radius * sqrt(x * (1.0f + x))
         && abs(dot(d, up)) <= z * y + radius * sqrt(y * (1.0f + y));
+    bool shadow = false;
+#ifndef GAME_SURFACE
     float3 q = shadow_position(F, p, false);
-    bool shadow = max(abs(q.x), abs(q.y)) <= 1.0f + radius / 20.0f && abs(q.z - 0.5f) <= 0.5f + radius / 160.0f;
+    shadow = max(abs(q.x), abs(q.y)) <= 1.0f + radius / 20.0f && abs(q.z - 0.5f) <= 0.5f + radius / 160.0f;
+#endif
     uint parts = head[1], command = head[9], list = command + 10u * parts;
     if (F.occlusion != 0u) F.copy_words[list + 2u * count + index] = camera ? asuint(radius) : 0u;
     else if (camera) list_copy(F, command, list, parts, index);
@@ -285,6 +288,11 @@ Shaded forward_shade(FRAME, Varying o, bool masked) {
     float3 n = normalize(o.normal);
     if (dot(v, n) < 0.0f) n = -n;
     float3 base = m.base * tex.rgb;
+#ifdef GAME_SURFACE
+    // The game supplies the surface radiance for both views. Keep clip,
+    // cutout, depth, translucency, instance picking and the final resolve.
+    float3 c = game_surface(F, o.instance, F.instances[o.instance].material, o.p, o.uv, n, base * m.bright);
+#else
     float3 spec = m.specular;
     float rough = m.roughness;
     float skin = skin_of(m, 0.0f);
@@ -363,6 +371,7 @@ Shaded forward_shade(FRAME, Varying o, bool masked) {
         c = lerp(water ? float3(0.02f,0.11f,0.14f) : c, sky_color(F,reflect(-v,n)), 0.25f + 0.7f * fresnel);
     }
     c = lerp(c, horizon(F), 1.0f - exp(-distance_ * F.fog));
+#endif
     uint id = o.instance + 1u;
     Shaded result;
     result.color = float4(min(c,float3(64000.0f)), opacity);

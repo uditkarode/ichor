@@ -11,6 +11,7 @@ namespace ichor.render
     steps: Vec<ImageStep> = []
     slots: Vec<ImageSlot> = []
     vertex: str = ""
+    surface: str = ""
     material: str = ""
     lighting: str = ""
     environment: str = ""
@@ -58,7 +59,7 @@ fn drawing_for(text: str, raster: bool, language: str) -> Drawing fails { ichor.
         d.hooks.push("// capture_${c.name}\n")
     }
     let seen: Vec<str> = []
-    for hook in [("VERTEX", d.plan.vertex.clone()), ("MATERIAL", d.plan.material.clone()), ("LIGHTING", d.plan.lighting.clone()), ("ENVIRONMENT", d.plan.environment.clone())] {
+    for hook in [("VERTEX", d.plan.vertex.clone()), ("SURFACE", d.plan.surface.clone()), ("MATERIAL", d.plan.material.clone()), ("LIGHTING", d.plan.lighting.clone()), ("ENVIRONMENT", d.plan.environment.clone())] {
         let name = hook.1
         if name == "" { continue }
         d.hooks.push("#define GAME_${hook.0}\n")
@@ -263,7 +264,9 @@ pub fn Renderer.rendering(mut r: Renderer, text: str) needs { ichor.gpu.Gpu, std
         if next.hooks != r.drawing.hooks || (next.hooks != "" && next.parameters != r.drawing.parameters) {
             r.count_rays(false)?
             let b = r.frame_block()
-            r.kernels = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, next.scene(mut b), r.blocks, |_| {})?
+            let kernels = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, next.scene(mut b), r.blocks, |_| {})?
+            if r.dev.raster { r.store.shadow_targets(r.dev, r.settings.low, next.plan.surface == "")? }
+            r.kernels = move kernels
             r.counting.others = Kernels {}
             r.world.visibility.shadow = ShadowView {}
         }

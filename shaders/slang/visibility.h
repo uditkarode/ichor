@@ -121,7 +121,9 @@ KERNEL_LINE(cull_clusters) {
     bool camera = false, shadow = false, early = false;
     if (flags != 0u) {
         Bounds b = world_bounds(inst, range);
+#ifndef GAME_SURFACE
         shadow = (flags & 1u) != 0u && shadow_visible(F,b,(flags & 8u) != 0u);
+#endif
         Projected q = project_box(F,b);
         camera = (flags & 2u) != 0u && all(q.low <= 1.0f) && all(q.high >= -1.0f);
         // Shade large nearby opaque ranges just once. They supply actual

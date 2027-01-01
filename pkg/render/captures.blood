@@ -60,7 +60,7 @@ fn Renderer.draw_captures(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
             r.step(view_, "capture_scene", c.width, c.height)
             continue
         }
-        if r.world.lamps_near > 0 {
+        if r.drawing.plan.surface == "" && r.world.lamps_near > 0 {
             r.run(view_, "raster_lamps", [[task("raster_lamps", 1, 1)], [task("cluster_lamps", 32, 16 * 12)]])
         }
         let t = r.drawing.targets[i]

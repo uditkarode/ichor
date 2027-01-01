@@ -1573,7 +1573,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
             ichor.gpu.Cleaner {}
         }
     }
-    let store = if dev.raster { raster_store(dev, settings, width, height)? } else { new_store(dev, settings, shaders, width, height)? }
+    let store = if dev.raster { raster_store(dev, settings, width, height, drawing.plan.surface == "")? } else { new_store(dev, settings, shaders, width, height)? }
     write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y, roll: view_.roll }
     let b = Block.new(true)
@@ -2603,7 +2603,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         r.store.make_material_room(r.dev, r.settings, r.world)?
     }
     r.store.covered = r.settings.requires_overlay() || r.look.fog != 0.0 || r.world.plume_count() > 0
-    if r.dev.raster { r.shadow_view() }
+    if r.dev.raster && r.drawing.plan.surface == "" { r.shadow_view() }
     let w = r.start(seconds, true)?
     // Setup and fitting also settle the world, but do not measure bounds.
     if r.dev.raster { r.world.raster_flags(w.block / BLOCK_BYTES) }

@@ -157,7 +157,12 @@ declare module "ichor" {
     /** Texture names mapped to PNG filenames in assets/. List the name among a pass's inputs. */
     textures?: Readonly<Record<string, string>>
     /** Complete replacement plans for the corresponding renderer. */
-    raster?: RenderPlan & { vertex?: string }
+    raster?: RenderPlan & {
+      vertex?: string
+      /** File defining game_surface to supply linear surface color directly.
+       * Replaces built-in lighting, shadows, material and lighting hooks. */
+      surface?: string
+    }
     traced?: RenderPlan
   }
   export interface RenderPlan {

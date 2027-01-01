@@ -102,6 +102,8 @@ function plan(def: RenderPlan, files: Record<string, string>, raster: boolean, a
     steps.push({ name: "display", inputs: [outputs[0]!.name], shader: "", slot: 0, keep: false, display: true, compute: false })
   }
   const vertex = raster && "vertex" in def && typeof def.vertex === "string" ? shader(def.vertex) : ""
+  const surface = raster && "surface" in def && typeof def.surface === "string" ? shader(def.surface) : ""
+  if (surface && (def.material || def.lighting)) refuse("raster.surface replaces material and lighting")
   const material = def.material ? shader(def.material) : ""
   const lighting = def.lighting ? shader(def.lighting) : ""
   const environment = def.environment ? shader(def.environment) : ""
@@ -113,7 +115,7 @@ function plan(def: RenderPlan, files: Record<string, string>, raster: boolean, a
     const from = steps.find(s => s.name === (previous ? name.slice(9) : name) && s.shader)
     return { name, previous, produced: !!from, slot: from?.slot ?? 0, keep: from?.keep ?? false }
   }) }))
-  return { programs: sources, vertex, material, lighting, environment, steps: bound, slots: slots.map(({ scale, words }) => ({ scale, words })) }
+  return { programs: sources, vertex, surface, material, lighting, environment, steps: bound, slots: slots.map(({ scale, words }) => ({ scale, words })) }
 }
 
 export function renderingPlan(def: Rendering | undefined, text: string): string {

@@ -189,6 +189,12 @@ float3 game_environment(FRAME, float3 direction, float3 sky) {
     return sky;
 }
 
+// raster.surface
+float3 game_surface(FRAME, uint instance, uint material, float3 p, float2 uv,
+                    float3 normal, float3 base) {
+    return base;
+}
+
 // raster.vertex
 float3 game_vertex(FRAME, uint instance, uint material, uint vertex, float3 p) {
     return p;
@@ -196,6 +202,10 @@ float3 game_vertex(FRAME, uint instance, uint material, uint vertex, float3 p) {
 ```
 
 `material` runs after material textures and before lighting. Keep normals normalized and roughness positive. `lighting` gets combined light. Raster calls it during forward shading before emission and fog. Tracing calls it after reconstruction and lens filtering, before rain, bloom blending and tone mapping. The traced guides describe the front surface. The hook has no per-lamp shadow or visibility guarantee. `environment` affects the visible sky. It leaves the illumination used by the light solver intact.
+
+Use `raster: { surface: "ink" }` for a game that supplies its own surface colors. `game_surface` returns linear RGB before the main camera's display processing. It receives a normalized, camera-facing geometric vertex normal and the base color with its texture and brightness. It also runs for camera textures, where `F.capture_view != 0u`. Instance tags, clipping, cutout alpha, material blend opacity, depth, picking, the sky and post-processing still work.
+
+This choice applies to the whole raster plan. It skips the engine's surface lighting, shadow passes, normal and specular textures, emission, glass and water shading, and fog. Omit `material` and `lighting` in that plan. Use those hooks instead when combining custom code with built-in lighting.
 
 `raster.vertex` changes world-space vertex positions for raster drawing and shadows. Stay within the original bounds. Culling, collision, normals and ray tracing still use the original geometry. A vertex hook refreshes fixed shadows each frame.
 
