@@ -105,6 +105,32 @@ test "an FBX with every mesh hidden stays hidden" { provide { std.sys.MemFs, Fbx
     assert o.g.meshes.len() == 0
 } }
 
+test "packed FBX weights keep a shared vertex in place at bind" { provide { std.sys.MemFs, Fbx } {
+    // Both bones have the same weight on the top edge. Rounding each
+    // half to a byte makes a sum of 256, so dividing by 255 moves it.
+    write_panel("wall.tga", true, [
+        "Model: 21, 'Model::Left', 'LimbNode' { Version: 232 }"
+        "Model: 22, 'Model::Right', 'LimbNode' { Version: 232 }"
+        "Deformer: 23, 'Deformer::Skin', 'Skin' { Version: 101 }"
+        "Deformer: 24, 'SubDeformer::Left', 'Cluster' { Version: 100"
+        "Indexes: *2 { a: 2,3 }"
+        "Weights: *2 { a: 0.5,0.5 }"
+        "Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }"
+        "TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 } }"
+        "Deformer: 25, 'SubDeformer::Right', 'Cluster' { Version: 100"
+        "Indexes: *2 { a: 2,3 }"
+        "Weights: *2 { a: 0.5,0.5 }"
+        "Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }"
+        "TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 } }"
+    ], ["C: 'OO',21,0", "C: 'OO',22,0", "C: 'OO',23,10", "C: 'OO',24,23", "C: 'OO',25,23", "C: 'OO',21,24", "C: 'OO',22,25"])?
+    let s = Scene.new()
+    let rigs = s.fbx_parts(WALL_FILE, [], Map.new())?
+    let part = rigs[0].parts[0]
+    let mesh = s.meshes[part.mesh.to_u64()]
+    assert part.weights.any(|w| w == 0x8080)
+    assert mesh.bounds.max.distance(math.Vec3.new(2.0, 3.0, 0.0)) < 1.0e-5
+} }
+
 test "an FBX skin normalizes the weights and leaves unweighted corners on the mesh" { provide { std.sys.MemFs, Fbx } {
     // The top corners are posed half a meter to the right. Only
     // TransformLink gives the bind pose here. The bottom stays put.

@@ -717,14 +717,19 @@ fn Scene.bend_to_rest(mut s: Scene, r: Rig) {
             let normal = unpack_direction(s.attributes[a])
             let tangent = unpack_direction(s.attributes[a + 1])
             let (to, n, t) = (math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO)
+            // Use the packed sum as in RigSolid.posed and the vertex shader.
+            // Rounding four weights separately need not leave exactly 255.
+            let sum = 0.0f32
             for k in 0..4 {
-                let share = ((p.weights[i] >> (k * 8).to_u32()) & 255).to_f32() / 255.0
+                let share = ((p.weights[i] >> (k * 8).to_u32()) & 255).to_f32()
                 if share == 0.0 { continue }
+                sum += share
                 let b = bones[((p.joints[i] >> (k * 8).to_u32()) & 255).to_u64()]
                 to = to.add(b.transform_point3(from_).scale(share))
                 n = n.add(b.transform_vector3(normal).scale(share))
                 t = t.add(b.transform_vector3(tangent).scale(share))
             }
+            to = to.scale(1.0 / std.f32.max(sum, 1.0))
             for w in 0..3 { s.positions[v * 3 + w] = [to.x, to.y, to.z][w].to_bits() }
             s.attributes[a] = pack_direction(n.normalize_or_zero())
             s.attributes[a + 1] = (pack_direction(t.normalize_or_zero()) & 0xfffe_ffff) | (s.attributes[a + 1] & 0x1_0000)
