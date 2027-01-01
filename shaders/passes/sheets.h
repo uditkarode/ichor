@@ -2945,6 +2945,7 @@ KERNEL_LINE(sheet_wear) {
         }
     } else {
         float count = 0.0f;
+        float tension = 0.0f;
         bool soften = push.b + 1u == push.c && !open_ring(F, i);
         bool loose = push.b + 3u >= push.c && skin.shared > 0.018f;
         float3 bend = float3(0.0f), facing = float3(0.0f);
@@ -2975,6 +2976,7 @@ KERNEL_LINE(sheet_wear) {
                 if (strain < 0.0f) strain *= smoothstep(0.004f, 0.06f, skin.shared);
                 // Neighbouring points can be bound to different limbs. Give
                 // the seam priority over the fit while the limbs pull apart.
+                tension = max(tension, strain);
                 if (moving && d > 1.5f * rest) fit = false;
                 // After the seams have settled, check the other side of a bend.
                 // Use the deepest nearby contact once, fading out the plane
@@ -3017,7 +3019,11 @@ KERNEL_LINE(sheet_wear) {
             float out_ = dot(panel, way_to(skin, s) + shift);
             shift += panel * (room * clamp(0.05f - out_, 0.0f, 0.004f));
         }
-        if (fit) shift += way_to(s, skin) * mix(0.10f, 0.005f, skin.light);
+        // Ease off the attraction to the fit and the other side of a
+        // crease as a seam approaches the same limit as in sheet_move.
+        float slack = 1.0f - smoothstep(0.0f, 1.0f - 1.0f / EDGE_MOST, tension);
+        influence *= slack;
+        if (fit) shift += way_to(s, skin) * (slack * mix(0.10f, 0.005f, skin.light));
     }
     float3 home = way_to(before, skin), away = way_to(skin, s) + shift, n = skin.v;
     away += support * (0.8f * influence * clamp(depth - dot(shift, support), 0.0f, limit));

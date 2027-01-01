@@ -1262,12 +1262,17 @@ priv fn Checks.stride(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     c.within("stride: rejected frames", r.sheets.recoveries.to_f32(), 2.0, 2.0)?
 }
 
-/// The inside of a bending joint shortens. The fabric must clear both sides
-/// of the crease, even where adjacent points follow opposite sides of it.
+/// A snug panel on the inside of a joint must clear the crease as it
+/// shortens. A looser panel should slide over the outside without tearing.
 priv fn Checks.knee(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    c.crease("inside", 0.004, 0.9)?
+    c.crease("outside", 0.020, -0.9)?
+}
+
+priv fn Checks.crease(mut c: Checks, side: str, high: f32, bend: f32) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let body = ichor.cloth.grid(0.4, 0.4, 0.012, 0)
     let cloth = ichor.cloth.grid(0.24, 0.24, 0.015, 0)
-    for p in mut cloth.points { p.y = 0.004 }
+    for p in mut cloth.points { p.y = high }
     let room = ichor.cloth.Cloth { sheets: [cloth], fabrics: [ichor.cloth.Fabric {}] }
     room.meshes.push(ichor.cloth.SolidMesh { points: body.points.clone(), triangles: [t.points for t in body.triangles], bends: true })
     room.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
@@ -1277,20 +1282,24 @@ priv fn Checks.knee(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
     r.sheets.wear(0, 0, false)
     let before = body.points.clone()
     let gap = 1.0f32
+    let strain = 0.0f32
     for k in 0..=32 {
-        let angle = 0.9 * (1.0 - (k.to_f32() / 16.0 - 1.0).abs())
+        let angle = bend * (1.0 - (k.to_f32() / 16.0 - 1.0).abs())
         let now = body.points.clone()
         for p in mut now {
-            let z = p.z - 0.6 * angle * std.f32.clamp(p.z, -0.04, 0.04)
+            let z = p.z - 0.6 * std.f32.max(0.0, angle) * std.f32.clamp(p.z, -0.04, 0.04)
             p = at(p.x, z.abs() * angle.sin(), z * angle.cos())
         }
         r.sheets.move_solid(0, r.bend(0, now, before)?)
         r.frame()?
-        for p in r.points(0) { gap = std.f32.min(gap, p.y * angle.cos() - p.z.abs() * angle.sin()) }
+        let points = r.points(0)
+        strain = std.f32.max(strain, stretch(r.cloth.sheets[0], points).0)
+        for p in points { gap = std.f32.min(gap, p.y * angle.cos() - p.z.abs() * angle.sin()) }
         before = move now
     }
-    c.within("knee: millimeters clear of the joint", gap * 1000.0, 0.0, 4.1)?
-    c.within("knee: rejected frames", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+    c.within("knee $side: millimeters clear of the joint", gap * 1000.0, 0.0, high * 1000.0 + 0.1)?
+    c.within("knee $side: greatest stretch at the crease", strain, 0.0, 0.3)?
+    c.within("knee $side: rejected frames", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
 }
 
 /// A loose hem goes past the rounded end of a peg at running speed. The peg clears the
