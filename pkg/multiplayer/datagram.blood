@@ -431,12 +431,6 @@ pub fn Server.enable_datagrams(mut s: Server, buffer: u32 = 2097152) needs { std
     if std.mem.replace(mut s.udp, .Some(move socket)) is .Some(old) { std.sys.Net.close_quiet(move old) }
 }
 
-fn Server.features(s: Server, secure: bool) -> u64 {
-    // A TLS-terminating proxy can still carry reliable traffic. It cannot
-    // authenticate a datagram path on behalf of a plaintext backend.
-    if s.udp.is_some() && secure == s.secure.is_some() { DATAGRAMS } else { 0 }
-}
-
 fn Client.open_udp(mut c: Client, mut w: Wire, binding: str) needs { std.sys.Net, Native } {
     let tag = std.enc.hex_decode_vec(binding) ?? { w.path.fail_path(); return }
     if tag.len() != 16 { w.path.fail_path(); return }

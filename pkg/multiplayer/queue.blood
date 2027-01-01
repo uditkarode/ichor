@@ -51,6 +51,7 @@ pub const BACKGROUND: u8 = 2
     pub state_in_flight: u64 = 0
     pub state_checkpoint: u64 = 0
     pub state_confirmed: u64 = 0
+    pub state_withdrawn: u64 = 0
     pub refused: u64 = 0
     pub sent: u64 = 0
     pub received: u64 = 0

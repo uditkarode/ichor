@@ -347,18 +347,66 @@ test "a split commit shares the link with urgent messages and resumes before any
         let .Some(got_y) = c.value(0, 0, "y") else { assert false; return }
         assert got_x.bytes == x && got_y.bytes == y
         wait_for_ack(mut s, mut c, 2)?
+        // Revoke inside a stream frame. Finishing it would disclose
+        // further bytes and inserting a cancellation would corrupt it.
+        s.aggregate.burst = 100
         s.commit([Change { key: "x", bytes: .Some(y.clone()) }, Change { key: "y", bytes: .Some(x.clone()) }])?
         let _ = s.poll()?
         let _ = c.poll()
         assert c.cache.token == 2 && s.links[0].wire.state_tx.is_some()
         s.visibility("y", .Only { peers: [] })?
         assert s.links[0].wire.discard
+        s.aggregate.burst = 262144
         let _ = s.poll()?
         c.reconnect()?
         until_ready(mut s, mut c)?
         assert c.progress.resumed && c.value(0, 0, "y").is_none()
         let .Some(latest) = c.value(0, 0, "x") else { assert false; return }
         assert latest.bytes == y
+    }
+}
+
+test "publisher departure between encrypted fragments retracts the remaining state without losing the recipient" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "withdraw")?
+        defer s.close()
+        let a = Client.connect_invite(s.address, "withdraw", s.invite)?
+        defer a.close()
+        let b = Client.connect_invite(s.address, "withdraw", s.invite)?
+        defer b.close()
+        b.limits.message = 1024
+        b.required = STATE_REPAIR
+        until_ready(mut s, mut a)?
+        until_ready(mut s, mut b)?
+        let original = s.connection_id(b.peer)
+        a.publish_bytes(0, "departing", Vec.filled<u8>(4700, 55))?
+        let end = now() + 3.0
+        let revoked = false
+        let syncing = false
+        let restored = false
+        while now() < end {
+            let _ = a.poll()
+            s.pump()?
+            if !revoked && s.stats(b.peer) is .Some(stats) && stats.state_in_flight != 0 {
+                s.send_bytes(b.peer, [41])?
+                s.revoke(a.peer, "departed")
+                s.publish_bytes(0, "later", [13])?
+                revoked = true
+            }
+            for e in move b.poll() {
+                assert e.kind != "disconnected" && e.key != "departing"
+                if e.kind == "sync" { assert !syncing && e.key == "resume"; syncing = true }
+                if e.kind == "ready" { assert syncing; restored = true }
+                if e.kind == "message" {
+                    assert revoked && restored && e.bytes == [41] && s.connection_id(b.peer) == original
+                    let .Some(stats) = s.stats(b.peer) else { assert false; return }
+                    assert b.stats().state_withdrawn == 1 && stats.state_withdrawn == 1
+                    assert b.value(a.peer, 0, "departing").is_none()
+                    return
+                }
+            }
+        }
+        assert false
     }
 }
 

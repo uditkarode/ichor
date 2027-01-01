@@ -159,6 +159,23 @@ priv fn Server.ready(mut s: Server, i: u64, token: u64) {
     s.links[i].wire.synchronizing = false
 }
 
+/// Protect related changes with a readiness barrier while a recipient
+/// rebuilds outstanding state from its last complete checkpoint.
+fn Server.repair(mut s: Server, i: u64, index: u64) {
+    let views = s.views.values_view_mut()
+    let notify = !views[index].syncing
+    views[index].clear_groups()
+    views[index].syncing = true
+    views[index].repairing = true
+    views[index].mark_outstanding()
+    if notify {
+        let peer = s.links[i].peer
+        let total = s.visible_count(peer)
+        s.links[i].wire.synchronizing = true
+        s.links[i].wire.control(Event { kind: "sync", peer, key: "resume", sequence: total })
+    }
+}
+
 /// Generate state only when it can be handed straight to the transport.
 /// An ordinary queue can never contain stale serialized state.
 fn Server.replicate(mut s: Server, i: u64, t: f64) needs { std.sys.Net, Native } {
@@ -186,16 +203,7 @@ fn Server.replicate(mut s: Server, i: u64, t: f64) needs { std.sys.Net, Native }
         // A succession of individually valid overlapping writes can
         // outgrow one batch. Reuse the existing cache and stage just the
         // outstanding records behind a new ready barrier on this link.
-        let notify = !views[index].syncing
-        views[index].clear_groups()
-        views[index].syncing = true
-        views[index].repairing = true
-        views[index].mark_outstanding()
-        if notify {
-            let total = s.visible_count(peer)
-            s.links[i].wire.synchronizing = true
-            s.links[i].wire.control(Event { kind: "sync", peer, key: "resume", sequence: total })
-        }
+        s.repair(i, index)
         return
     }
     views[index].mark_outstanding()

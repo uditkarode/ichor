@@ -300,6 +300,8 @@ declare module "ichor" {
     readonly queue_samples: number
     /** Last complete batch in the client's native view. The game may still have queued events to apply. */
     readonly state_checkpoint: number
+    /** Incomplete batches withdrawn after a visibility change. */
+    readonly state_withdrawn: number
     /** Server-side counters. These are zero on a client. */
     readonly state_waiting: number
     readonly state_in_flight: number
@@ -379,7 +381,7 @@ declare module "ichor" {
     /** Current usable payload bytes for update, or zero while unavailable. Watch transport events for changes. */
     readonly maxDatagramBytes: number
   }
-  /** sync starts catch-up, including when overlapping commits outgrow the batch budget on a live connection.
+  /** sync starts catch-up, including when a live batch outgrows its budget or loses visibility during delivery.
    * Wait for ready to access the complete view. Later changes from one batch are applied together. */
   export interface MultiplayerEvent {
     readonly kind: "sync" | "ready" | "join" | "disconnect" | "resume" | "leave" | "message" | "update" | "state" | "remove" | "transfer" | "cancel" | "transport" | "disconnected" | "error"

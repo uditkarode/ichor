@@ -5,6 +5,19 @@ namespace ichor.multiplayer
 /// Optional wire features. The base protocol includes binary messages,
 /// ordered streams, retained records, limits and clock synchronization.
 pub const DATAGRAMS: u64 = 1
+/// Discard an unfinished state batch at a frame boundary and recover on
+/// the same stream. Negotiated automatically when both sides support it.
+pub const STATE_REPAIR: u64 = 2
+
+priv fn Client.offered(c: Client) -> u64 {
+    if c.datagrams { STATE_REPAIR | DATAGRAMS } else { STATE_REPAIR }
+}
+
+priv fn Server.features(s: Server, secure: bool) -> u64 {
+    // A TLS-terminating proxy can still carry reliable traffic. It cannot
+    // authenticate a datagram path on behalf of a plaintext backend.
+    if s.udp.is_some() && secure == s.secure.is_some() { STATE_REPAIR | DATAGRAMS } else { STATE_REPAIR }
+}
 
 @derive(std.Json) struct Hello {
     ticket: str
@@ -58,7 +71,7 @@ fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
     w.limits = c.limits.clone()
     let opening = Hello {
         epoch: c.cache.epoch, token: c.cache.token, ticket: c.ticket.clone(), proposal: c.proposal.clone(),
-        features: if c.datagrams { DATAGRAMS } else { 0 }, required: c.required,
+        features: c.offered(), required: c.required,
         secure: c.trust.is_some(), message: c.limits.message, state_batch: c.limits.state_batch,
         transfer: c.limits.transfer, transfers: c.limits.transfers
     }
@@ -91,7 +104,7 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
         (result.state_batch != 0 && result.state_batch < 1024) ||
         result.transfer > c.limits.transfer || result.transfers > c.limits.transfers || result.message > c.limits.message { fail Error { why: "invalid peer, ticket or message limit" } }
     if c.peer != 0 && c.peer != e.peer { fail Error { why: "session identity changed" } }
-    let offered = if c.datagrams { DATAGRAMS } else { 0 }
+    let offered = c.offered()
     if (result.features & c.required) != c.required || (result.features & offered) != result.features {
         fail Error { why: "incompatible transport features" }
     }
@@ -260,6 +273,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     s.links[i].wire.limits.state_batch = p.state_batch
     s.links[i].wire.limits.transfer = p.transfer
     s.links[i].wire.limits.transfers = p.transfers
+    s.links[i].wire.can_repair = (p.features & STATE_REPAIR) != 0
     result.progress = s.begin_view(peer, generation, p.epoch, p.token, limits)
     result.epoch = if result.progress.resumed { p.epoch } else { generation }
     result.token = if result.progress.resumed { p.token } else { 0 }

@@ -324,5 +324,6 @@ fn Server.forget_records(mut s: Server, peer: u64) {
         s.world.release(name.owner, value.size(name))
         s.world.unindex(name, value.audience)
         s.mark(name, value.audience, URGENT, true)
+        s.check_in_flight(name)
     }
 }

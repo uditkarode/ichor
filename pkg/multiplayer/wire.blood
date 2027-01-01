@@ -24,6 +24,7 @@ struct Wire {
     reply_at: f64 = 0.0
     live: bool = false
     synchronizing: bool = false
+    can_repair: bool = false
     discard: bool = false
     in_flight: Vec<Name> = []
     server: bool = false

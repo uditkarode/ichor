@@ -142,6 +142,15 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             }
             continue
         }
+        if e.kind == "repair" {
+            if (c.features & STATE_REPAIR) == 0 || w.state_rx.is_empty() || e.peer != c.peer ||
+                e.sequence != c.cache.token + 1 || e.binary || !(e.data is .Null) {
+                fail Error { why: "invalid state batch cancellation" }
+            }
+            w.state_rx.clear()
+            w.traffic.totals.state_withdrawn += 1
+            continue
+        }
         if e.kind == "sync" {
             if !c.ready || e.peer != c.peer || e.key != "resume" || e.binary || !(e.data is .Null) ||
                !w.state_rx.is_empty() || w.limits.state_batch == 0 {
