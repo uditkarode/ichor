@@ -659,7 +659,7 @@ function fill(parent: Box, children: JSX.Child, means: Now): void {
     if (words.some(r => r.text.trim() !== "")) parent.children.push(new_box("text", words_at, parent, {}, parent.look, means, letters_of(words, parent.look, means.fonts)))
     words = []
   }
-  const add = (c: JSX.Child, at: string): void => {
+  const add = function add(c: JSX.Child, at: string): void {
     if (is_words(c)) {
       if (!words.length) words_at = `${parent.path}/${at || "0"}`
       words.push({ text: String(c), look: parent.look })
@@ -1174,6 +1174,19 @@ function lay_tip(b: Box, text: string, lay_root: (name: string, made: JSX.Elemen
   return lay_root(TIP, line({ left: between(b.x + b.width / 2 - width / 2, BESIDE, Math.max(whole.width - width - BESIDE, BESIDE)), top: above >= BESIDE ? above : b.y + b.height + BESIDE, width: width + 0.5 }))
 }
 
+// Children also point back to their parents for layout and hit testing.
+// Release the private tree when its screen is replaced so that QuickJS
+// can reclaim it immediately instead of waiting for cyclic collection.
+function releaseTree(b: Box): void {
+  if (!b.children.length) return
+  for (const child of b.children) releaseTree(child)
+  b.children.length = 0
+}
+export function releaseLayout(laid: Laid): void {
+  for (const screen of laid.screens) releaseTree(screen)
+  if (laid.preview) releaseTree(laid.preview)
+}
+
 function each(b: Box, what: (b: Box) => void): void {
   what(b)
   for (const c of b.children) each(c, what)
@@ -1195,9 +1208,13 @@ const window_of = (b: Box): Area => { const e = b.style.borderWidth ?? 0; return
 const root_of = (b: Box): Box => { while (b.parent) b = b.parent; return b }
 const mark_around = (b: Box): Box | null => { for (let p: Box | null = b; p; p = p.parent) if (p.mark) return p; return null }
 /** The marks of a screen, with the opacity of the boxes that they are in. */
-function marks_in(b: Box, outside = 1): (readonly [mark: Box, outside: number])[] {
+function marks_in(b: Box, outside = 1, found: [mark: Box, outside: number][] = []): [Box, number][] {
   const opacity = outside * (b.style.opacity ?? 1)
-  return b.children.flatMap(c => c.mark ? [[c, opacity] as const] : marks_in(c, opacity))
+  for (const c of b.children) {
+    if (c.mark) found.push([c, opacity])
+    else if (c.children.length) marks_in(c, opacity, found)
+  }
+  return found
 }
 /** All marks, in the order that `paint` has them in. */
 export const marks = (laid: Laid): Box[] => laid.screens.flatMap(root => marks_in(root).map(m => m[0]))
@@ -1220,7 +1237,9 @@ function shown(b: Box, a: Area, ever = false): Area {
 /** Layout stays in local coordinates. Blood composes the transformed branches in parent order in one call. */
 export function geometry(screens: readonly Box[], moves?: Moves): void {
   const data: number[] = [], boxes: Box[] = []
-  const visit = (b: Box, parent: number): void => {
+  // Named recursion here and in paint avoids a closure pointing to itself.
+  // That would keep the frame's arrays alive until the next cycle collection.
+  const visit = function visit(b: Box, parent: number): void {
     const s = b.style
     // Controls and implicit relative positions can have a copy of the bound style.
     if (moves && (b.tag in USUAL || s.position === "relative")) {
@@ -1370,7 +1389,7 @@ export function paint(laid: Laid, pointer: readonly [x: number, y: number] | nul
     }
   }
 
-  const draw = (b: Box, outside: number): void => {
+  const draw = function draw(b: Box, outside: number): void {
     const s = b.style, own = (s.opacity ?? 1) * (b.path === laid.held.lifted && b !== lifted ? 0.35 : 1)
     if (own === 0) return
     // One thing alone needs no group.

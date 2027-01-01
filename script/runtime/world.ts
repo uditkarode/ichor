@@ -323,6 +323,9 @@ function inLocal(t: ThingState, p: V3): V3 {
 
 /** The other way around, for what a rule gives as `who` or `by`. */
 const STATE = Symbol("state")
+function holdsThing(x: unknown, deep: number): boolean {
+  return !!x && typeof x === "object" && (STATE in x || (deep > 0 && Array.isArray(x) && x.some(y => holdsThing(y, deep - 1))))
+}
 /** What things and people have from the engine that a state can have under the same name, for games that count it by themselves. */
 const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle", "climbs", "swims", "dives"])
 
@@ -607,8 +610,8 @@ export class World {
 
   private check(owner: string, key: string, v: unknown): Data {
     if (v === undefined || typeof v === "function" || typeof v === "symbol" || (typeof v === "number" && !Number.isFinite(v))) throw new Refusal(`${owner}.${key} can't be ${String(v)}: state is plain data`)
-    const hold = (x: unknown, deep: number): boolean => !!x && typeof x === "object" && (STATE in x || (deep > 0 && Array.isArray(x) && x.some(y => hold(y, deep - 1))))
-    if (hold(v, 3)) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    if (v === null || typeof v !== "object") return v as Data
+    if (holdsThing(v, 3)) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
     const odd = noNumber(v)
     if (odd) throw notNumber(`${owner}.${key} gets`, odd)
     // Each place in the state has a state of a kernel for itself.
@@ -867,6 +870,28 @@ export class World {
   }
   private makeWorld(): any {
     const w = this
+    const render = Object.freeze({
+      camera(name: string, pose: CameraFrame | null) {
+        if (!Object.hasOwn(w.files.game.rendering?.captures ?? {}, name)) throw new Refusal("undeclared capture " + name)
+        const views = w.s.captureViews ??= {}
+        if (pose) views[name] = cameraValues(pose)
+        else delete views[name]
+      },
+      updateMesh(name: string, positions: readonly Vec3[], normals?: readonly Vec3[]) {
+        const part = dynamicPart(w.files.models.get(name))
+        if (!part || positions.length !== part.geometry.positions.length) throw new Refusal("updateMesh needs a dynamic model with the same vertex count: " + name)
+        const data = deformation(part, positions, normals)
+        const meshes = w.s.meshVertices ??= {}
+        meshes[name] = data
+        host.deform(name, new Float32Array(data).buffer)
+      },
+      set(name: string, value: number) {
+        if (!Object.hasOwn(w.files.game.rendering?.parameters ?? {}, name)) throw new Refusal("undeclared rendering parameter " + name)
+        if (typeof value !== "number" || !Number.isFinite(Math.fround(value))) throw new Refusal(name + " needs a finite float")
+        const values = w.s.shaderValues ??= {}
+        values[name] = value
+      },
+    })
     return Object.defineProperties({}, props({
       time: () => w.s.time,
       uiTime: () => w.uiTime,
@@ -878,28 +903,7 @@ export class World {
       ending: () => w.s.ending,
       message: () => { w.reads("message"); return w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null },
       prompt: () => { w.reads("prompt"); return w.prompt() },
-      render: () => Object.freeze({
-        camera(name: string, pose: CameraFrame | null) {
-          if (!Object.hasOwn(w.files.game.rendering?.captures ?? {}, name)) throw new Refusal("undeclared capture " + name)
-          const views = w.s.captureViews ??= {}
-          if (pose) views[name] = cameraValues(pose)
-          else delete views[name]
-        },
-        updateMesh(name: string, positions: readonly Vec3[], normals?: readonly Vec3[]) {
-          const part = dynamicPart(w.files.models.get(name))
-          if (!part || positions.length !== part.geometry.positions.length) throw new Refusal("updateMesh needs a dynamic model with the same vertex count: " + name)
-          const data = deformation(part, positions, normals)
-          const meshes = w.s.meshVertices ??= {}
-          meshes[name] = data
-          host.deform(name, new Float32Array(data).buffer)
-        },
-        set(name: string, value: number) {
-          if (!Object.hasOwn(w.files.game.rendering?.parameters ?? {}, name)) throw new Refusal("undeclared rendering parameter " + name)
-          if (typeof value !== "number" || !Number.isFinite(Math.fround(value))) throw new Refusal(name + " needs a finite float")
-          const values = w.s.shaderValues ??= {}
-          values[name] = value
-        },
-      }),
+      render: () => render,
       camera: () => w.camera,
       pointer: () => { const p = w.s.pointer; return p && { at: p.at && [...p.at], over: p.over && w.faceOf(p.over), moved: [...p.moved] } },
       cutscene: () => w.s.cutscene?.name ?? null,
@@ -965,11 +969,17 @@ export class World {
     }))
   }
   private readonly camera: object = cameraFace(this)
-  private get sharedFace(): any {
+  // Restart and snapshot restore can replace the shared state of this world.
+  private shared?: { target: WorldState["shared"]; face: WorldState["shared"] }
+  private get sharedFace(): WorldState["shared"] {
+    const target = this.s.shared
+    if (this.shared?.target === target) return this.shared.face
     const w = this
-    return new Proxy(this.s.shared, {
+    const face = new Proxy(target, {
       set(all, key, v) { w.note("world.state", key as string, all[key as string], v); all[key as string] = w.check("state", key as string, v); return true },
     })
+    this.shared = { target, face }
+    return face
   }
 
   log(text: string): void { this.logs.push(text); host.log(text) }

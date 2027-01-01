@@ -8,7 +8,7 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./thumbnails.js"
 import { input, ui } from "./devices.js"
-import { again, buttonNames, buttons, controlAt, FAMILIES, find, geometry, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, meets, paint, press, problems, same, written } from "./ui.js"
+import { again, buttonNames, buttons, controlAt, FAMILIES, find, geometry, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, meets, paint, press, problems, releaseLayout, same, written } from "./ui.js"
 import type { Act, Fonts, Held, Laid, Means, Past, Problem, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
@@ -251,7 +251,11 @@ export class Screens {
       const begins = all.held.focus === null && (modal !== null || (w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")))
       const available = all.held.focus === null ? buttons(all) : []
       const first = available.find(b => b.first) ?? (begins ? available.find(b => !chooses || b.path.startsWith("dialogue/")) : undefined)
-      if (first) all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
+      if (first) {
+        releaseLayout(all)
+        all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
+      }
+      if (this.last) releaseLayout(this.last)
       w.s.screens = holding(w.s.screens, all.held)
       this.last = { ...all, held: heldIn(w.s.screens) }
     } catch (error) { w.fail("screens", error) }
@@ -430,6 +434,7 @@ export class Screens {
         const root = jsx("box", { style: { position: "absolute", left: x / scale, top: y / scale, width: 0, height: 0 }, children: child })
         const layer = lay([{ name: "@cursor", layer: 0, root }], width, height, { ...this.means, moves: this.cursorMoves ??= new Moves(), theme: undefined })
         const records = paint(layer).slice(2)
+        releaseLayout(layer)
         return records.length ? out.concat(records) : this.views.length ? out : []
       } catch (error) { this.w!.fail("theme.cursor", error); return out }
     }
