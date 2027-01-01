@@ -23,6 +23,8 @@ pub struct Client {
     priv confirming: bool = false
     priv trust: Option<Context> = .None
     priv wire: Option<Wire> = .None
+    priv final_stats: Stats = Stats {}
+    priv final_streams: Vec<StreamStats> = []
     priv welcomed: bool = false
     priv started: f64 = 0.0
     /// Incremental clients receive state batches before ready. All clients
@@ -51,7 +53,9 @@ fn Client.begin(endpoint: Endpoint, protocol: str, move trust: Option<Context>, 
 
 /// Drop any pending traffic. Only the native client holds the reconnect ticket.
 pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
-    c.disconnect()
+    c.detach(false)
+    c.final_stats = Stats {}
+    c.final_streams = []
     c.started = now()
     let dial = Dial.start(c.endpoint)?
     if std.mem.replace(mut c.dialing, .Some(move dial)) is .Some(old) { old.close() }
@@ -65,10 +69,30 @@ pub fn Client.reconnect_from(mut c: Client, batch: u64) needs { std.sys.Net, std
     c.reconnect()?
 }
 
+/// Preserve the counters at failure, including the abandoned queue size.
+/// The new connection starts with fresh counters and a fresh clock.
+priv fn Client.save_stats(mut c: Client, w: Wire) {
+    let stats = w.stats()
+    stats.connected = false
+    stats.synchronizing = false
+    stats.datagrams = false
+    stats.mtu = 0
+    if w.live { stats.state_checkpoint = c.cache.token }
+    c.final_stats = move stats
+    c.final_streams = [item.clone() for item in w.traffic.streams.values_view()]
+}
+
 /// Interrupt the connection without relinquishing the session.
 pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
+    c.detach(true)
+}
+
+priv fn Client.detach(mut c: Client, remember: bool) needs { std.sys.Net, Native } {
     if c.udp.take() is .Some(fd) { std.sys.Net.close_quiet(move fd) }
-    if c.wire.take() is .Some(w) { w.close() }
+    if c.wire.take() is .Some(w) {
+        if remember { c.save_stats(w) }
+        w.close()
+    }
     c.ready = false
     if c.dialing.take() is .Some(d) { d.close() }
     c.started_hello = false
@@ -140,10 +164,15 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
         if e.kind == "batch" {
             if !c.ready { c.progress.bytes += e.bytes.len() }
             if !w.assemble_state(mut e, c.cache.token + 1)? { continue }
-            try { c.cache.apply(e, c.peer, w.limits, c.incremental || c.ready, mut out)? } catch {
+            let applied = try { c.cache.apply(e, c.peer, w.limits, c.incremental || c.ready, mut out)? } catch {
                 reason => { c.cache = Cache {}; fail reason }
             }
-            if !c.ready { c.progress.applied = c.cache.records.len() }
+            w.traffic.totals.deltas += applied.deltas
+            w.traffic.totals.saved += applied.saved
+            if !c.ready {
+                w.traffic.totals.snapshots += applied.count
+                c.progress.applied = c.cache.records.len()
+            }
             acknowledge = true
             continue
         }
@@ -190,6 +219,7 @@ pub fn Client.poll_with_reads(mut c: Client, read_stream: bool) -> Vec<Event> ne
     let out: Vec<Event> = []
     try { c.receive(mut w, mut out, read_stream)? } catch {
         Error { why } => {
+            c.save_stats(w)
             w.close()
             c.disconnect()
             out.push(Event { kind: "disconnected", peer: c.peer, key: why, received: now() })
@@ -205,10 +235,10 @@ fn Client.request(mut c: Client, e: Event) fails { Error } {
     if e.target > MAX_ID { fail Error { why: "invalid recipient" } }
     if e.kind != "message" && (e.key.len() == 0 || e.key.len() > 256) { fail Error { why: "expected a state key of 1 to 256 bytes" } }
     let text = e.frame()
-    if text.len() + 32 > c.limits.message { fail Error { why: "event exceeds the frame limit" } }
     let .Some(w) = move c.wire else { c.wire = .None; fail Error { why: "not connected" } }
+    defer { c.wire = .Some(move w) }
+    if text.len() > w.limits.message { fail Error { why: "event exceeds the negotiated frame limit" } }
     let queued = w.push(e.stream, e.priority, move text)
-    c.wire = .Some(move w)
     if queued { return }
     fail Error { why: "outgoing queue full" }
 }
@@ -229,8 +259,12 @@ pub fn Client.remove(mut c: Client, target: u64, key: str) fails { Error } {
 }
 
 pub fn Client.stats(c: Client) -> Stats {
-    if c.wire is .Some(w) { return w.stats() }
-    Stats {}
+    if c.wire is .Some(w) {
+        let s = w.stats()
+        if w.live { s.state_checkpoint = c.cache.token }
+        return s
+    }
+    c.final_stats.clone()
 }
 
 /// True while resolving, connecting, synchronizing or connected.
@@ -238,7 +272,7 @@ pub fn Client.active(c: Client) -> bool { c.dialing.is_some() || c.wire.is_some(
 
 pub fn Client.streams(c: Client) -> Vec<StreamStats> {
     if c.wire is .Some(w) { return [item.clone() for item in w.traffic.streams.values_view()] }
-    []
+    c.final_streams.clone()
 }
 
 pub fn Client.server_time(c: Client) -> Option<Estimate> {

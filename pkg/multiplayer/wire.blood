@@ -64,14 +64,27 @@ fn Wire.stats(w: Wire) -> Stats {
     let t = now()
     let s = w.traffic.totals.clone()
     s.connected = w.live && !w.broken
+    s.synchronizing = s.connected && w.synchronizing
+    if w.live {
+        s.message_limit = w.limits.message
+        s.state_batch_limit = w.limits.state_limit()
+        s.transfer_limit = w.limits.transfer
+        s.transfer_slots = w.limits.transfers
+    }
     s.secure = w.transport.conn.is_some()
     s.rtt = w.clock.rtt
     s.jitter = w.clock.jitter
     s.queued = w.backlog()
+    s.state_in_flight = w.in_flight.len()
     s.datagrams = s.connected && !w.synchronizing && w.path.up
     s.mtu = if s.datagrams { DATAGRAM_BYTES } else { 0 }
     s.loss = w.path.feedback.loss()
     s.lost = w.path.feedback.lost
+    s.datagram_read = w.path.received_bytes
+    s.datagram_written = w.path.sent_bytes
+    if w.path.feedback.sampled { s.datagram_rtt = w.path.feedback.rtt }
+    if w.path.up { s.datagram_window = w.path.feedback.window }
+    s.datagram_in_flight = w.path.feedback.in_flight
     s.written += w.path.sent_bytes
     s.read += w.path.received_bytes
     s.read += w.transport.read_bytes
@@ -218,6 +231,7 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64, packet_turn: bool = fal
             continue
         }
         if w.live && e.kind == "pong" { w.clock.pong(e); continue }
+        if !w.server && e.kind == "batch" { w.traffic.totals.state_bytes += length + 4 }
         if e.kind == "message" || e.kind == "part" || e.kind == "cancel" || e.kind == "state" || e.kind == "remove" {
             w.traffic.received(e.stream, length + 4, false)
         }

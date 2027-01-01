@@ -341,6 +341,9 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
     pub retained: u64
     pub subscriptions: u64
     pub state_waiting: u64 = 0
+    pub state_in_flight: u64 = 0
+    pub synchronizing: u64 = 0
+    pub incoming_transfers: u64 = 0
 }
 
 /// Admission checks only need queued bytes. Avoid walking subscriptions,
@@ -357,7 +360,10 @@ pub fn Server.health(s: Server) -> Health {
     for link in s.links {
         if !link.wire.broken {
             if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
+            if link.wire.synchronizing { h.synchronizing += 1 }
         }
+        h.state_in_flight += link.wire.in_flight.len()
+        h.incoming_transfers += link.wire.assembly.reserved
         h.queued += link.wire.backlog()
         h.traffic.add(link.wire)
     }
@@ -388,6 +394,8 @@ pub fn Server.stats(s: Server, peer: u64) -> Option<Stats> {
         let snapshot = link.wire.stats()
         if s.views.get_view(peer) is .Some(v) {
             snapshot.state_waiting = v.initial.len() + v.pending.len()
+            snapshot.state_checkpoint = v.token
+            snapshot.state_confirmed = v.acknowledged
             let at = now()
             if !v.initial.is_empty() { snapshot.waiting = std.f64.max(snapshot.waiting, at - v.started) }
             let names = v.pending.keys_view()

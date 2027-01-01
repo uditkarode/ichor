@@ -22,14 +22,25 @@ pub const BACKGROUND: u8 = 2
 
 @derive(std.Json) pub struct Stats {
     pub connected: bool = false
+    pub synchronizing: bool = false
     pub secure: bool = false
     pub datagrams: bool = false
     pub mtu: u64 = 0
+    /// Negotiated limits, zero until the handshake completes.
+    pub message_limit: u64 = 0
+    pub state_batch_limit: u64 = 0
+    pub transfer_limit: u64 = 0
+    pub transfer_slots: u64 = 0
     pub rtt: f64 = 0.0
     pub jitter: f64 = 0.0
     pub loss: f64 = 0.0
     pub read: u64 = 0
     pub written: u64 = 0
+    pub datagram_read: u64 = 0
+    pub datagram_written: u64 = 0
+    pub datagram_rtt: f64 = 0.0
+    pub datagram_window: u64 = 0
+    pub datagram_in_flight: u64 = 0
     pub queued: u64 = 0
     pub peak: u64 = 0
     pub waiting: f64 = 0.0
@@ -37,6 +48,9 @@ pub const BACKGROUND: u8 = 2
     pub queue_max: f64 = 0.0
     pub queue_samples: u64 = 0
     pub state_waiting: u64 = 0
+    pub state_in_flight: u64 = 0
+    pub state_checkpoint: u64 = 0
+    pub state_confirmed: u64 = 0
     pub refused: u64 = 0
     pub sent: u64 = 0
     pub received: u64 = 0

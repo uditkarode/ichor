@@ -270,22 +270,41 @@ declare module "ichor" {
   /** Sampled connection statistics. Times are seconds, sizes in bytes, packet loss a fraction from 0 to 1. */
   export interface MultiplayerStats {
     readonly connected: boolean
+    readonly synchronizing: boolean
     readonly secure: boolean
     readonly datagrams: boolean
     readonly mtu: number
+    /** Negotiated frame and reconstructed state batch limits include their headers. Zero during setup. */
+    readonly message_limit: number
+    readonly state_batch_limit: number
+    /** Shared byte and concurrency limits for transfers in each direction. */
+    readonly transfer_limit: number
+    readonly transfer_slots: number
     readonly rtt: number
     readonly jitter: number
     readonly loss: number
     readonly read: number
     readonly written: number
+    /** The UDP portion of socket traffic, including protocol overhead. */
+    readonly datagram_read: number
+    readonly datagram_written: number
+    /** Round trip from packet feedback, zero before acknowledgement. Window and outstanding sizes are bytes. */
+    readonly datagram_rtt: number
+    readonly datagram_window: number
+    readonly datagram_in_flight: number
     readonly queued: number
     readonly peak: number
     readonly waiting: number
     readonly queue_p99: number
     readonly queue_max: number
     readonly queue_samples: number
-    /** Replication counters on this side of the connection. Some apply only to the sender. */
+    /** Last complete batch in the client's native view. The game may still have queued events to apply. */
+    readonly state_checkpoint: number
+    /** Server-side counters. These are zero on a client. */
     readonly state_waiting: number
+    readonly state_in_flight: number
+    readonly state_confirmed: number
+    /** Records received during catch-up, total framed state bytes, patches and bytes saved. */
     readonly snapshots: number
     readonly state_bytes: number
     readonly deltas: number
@@ -351,6 +370,7 @@ declare module "ichor" {
     readonly now: number
     /** Estimated server time, uncertainty and drift at this tick. Null before synchronization or after disconnect. */
     readonly clock: MultiplayerClock | null
+    /** The last sample remains available on a network disconnect until a new attempt or leave. */
     readonly stats: MultiplayerStats | null
     readonly gameQueue: MultiplayerQueue | null
     readonly streams: readonly MultiplayerStream[]

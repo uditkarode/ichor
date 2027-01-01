@@ -394,7 +394,9 @@ test "abandoned credential checks are canceled once and disconnect reasons stay 
             let _ = s.poll()?
         }
         assert told && observed && s.health().traffic.interruptions == 1
+        assert !a.stats().connected && a.stats().read > 0 && a.server_time().is_none()
         a.reconnect()?
+        assert a.stats().read == 0
         let _ = exchange(mut s, mut a, "ready")?
         assert a.ready && s.health().traffic.resumes == 1
     }

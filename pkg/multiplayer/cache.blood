@@ -80,12 +80,15 @@ fn Wire.assemble_state(mut w: Wire, mut e: Event, expected: u64) -> bool fails {
     true
 }
 
-fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: bool, mut out: Vec<Event>) fails { Error } {
+struct Applied { count: u64 = 0, deltas: u64 = 0, saved: u64 = 0 }
+
+fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: bool, mut out: Vec<Event>) -> Applied fails { Error } {
     let bad = Error { why: "invalid state batch" }
     let expanded = batch.bytes.len()
     if !batch.binary || batch.stream != 0 || expanded == 0 || expanded > limits.state_limit() ||
        batch.sequence != cache.token + 1 { fail bad }
     let changes: Vec<Event> = []
+    let applied = Applied {}
     let distinct: Set<Name> = Set.new()
     let at: u64 = 0
     let count = cache.records.len()
@@ -108,9 +111,12 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
             if e.kind == "delta" {
                 // Charge the full reconstructed payload before allocating
                 // it. A short patch can refer to a very large baseline.
-                expanded -= e.bytes.len()
+                let compressed = e.bytes.len()
+                expanded -= compressed
                 e.bytes = apply_patch(old, e.bytes, limits.state_limit() - expanded)?
                 expanded += e.bytes.len()
+                applied.deltas += 1
+                if compressed < e.bytes.len() { applied.saved += e.bytes.len() - compressed }
                 e.kind = "state"
             }
         } else if e.kind == "delta" { fail Error { why: "missing state baseline" } }
@@ -125,6 +131,7 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
         changes.push(move e)
     }
     if total > limits.retained || count > limits.records { fail Error { why: "client state limit exceeded" } }
+    applied.count = changes.len()
     for e in move changes {
         let name = Name.of(e)
         if e.kind == "remove" { let _ = cache.records.remove(name) }
@@ -139,6 +146,7 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
     }
     cache.bytes = total
     cache.token = batch.sequence
+    applied
 }
 
 fn Client.complete(mut c: Client, e: Event, mut path: Path, mut out: Vec<Event>) fails { Error } {

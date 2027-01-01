@@ -136,6 +136,8 @@ A successful send means the command entered the local queue. A full command queu
 
 On `disconnected`, call `multiplayer.reconnect()` during the grace period to recover the same peer. Pass refreshed credentials if needed. A complete checkpoint can resume. If either side lacks the matching view, the next `ready` follows a fresh snapshot. `leave()` cancels setup or ends a session, including any local host.
 
+After `ready`, check `multiplayer.stats` for the negotiated frame, state batch and transfer limits. `state_checkpoint` tracks the network worker's installed view. Your callbacks can still be draining older batches. The [counter reference](../pkg/multiplayer/README.md#reading-the-counters) covers traffic, datagram feedback, queue age and replication. A network disconnect leaves a final sample available until the next attempt or leave.
+
 ### Timing and recording
 
 A background task runs the live client and the default forwarding host. A custom player host runs in its own process. Only the game loop calls scripts. The command queue accepts up to 4,096 requests, 4 MiB of ordinary data and 16 MiB of transfers per handoff. Session switches discard obsolete commands and events. The task sleeps without opening sockets during offline play.

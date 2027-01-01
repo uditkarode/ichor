@@ -211,7 +211,7 @@ export function receive(input: readonly NetworkInput[], at: number, notify: (eve
         peer = sender
         if (sender === 0) { hosting = false; states.clear() }
         peers.clear()
-        quality = null
+        if (quality?.stats.connected) quality = null
         mtu = 0
         break
     }

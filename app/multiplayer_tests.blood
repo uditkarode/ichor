@@ -124,7 +124,10 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                 if (e.kind === "ready") {
                   const seed = net.get("seed")
                   if (seed instanceof Uint8Array && seed.length === 4 && seed[0] === 255 && seed[2] === 10 &&
-                      net.progress?.applied === 1 && net.stats?.secure && net.supportsDatagrams) world.state.mask |= 1
+                      net.progress?.applied === 1 && net.stats?.secure && net.supportsDatagrams &&
+                      net.stats.message_limit === 4096 && net.stats.state_batch_limit === 32768 &&
+                      net.stats.transfer_slots === 3 && net.stats.transfer_limit === 650000 &&
+                      net.stats.state_checkpoint === 1 && net.stats.snapshots === 1 && net.stats.state_bytes > 4) world.state.mask |= 1
                   net.send(new Uint8Array([11, 0, 254, 10, 12]).subarray(1, 4), 0, { stream: 17, priority: "urgent" })
                   net.send(new ArrayBuffer(0), 0, { stream: 18 })
                   const large = new Uint8Array(300001)
@@ -140,10 +143,13 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                 if (e.kind === "update" && e.stream === 20 && e.bytes?.[2] === 255 && net.now >= e.received) world.state.mask |= 2
                 if (e.kind === "message" && e.stream === 18 && e.bytes?.length === 0) world.state.mask |= 4
                 if (e.kind === "transfer" && e.bytes?.length === 300001 && e.bytes[0] === 128 && e.bytes[300000] === 255) world.state.mask |= 8
-                if (e.kind === "state" && e.batch && net.get("b") === true) {
+                if (e.kind === "state" && e.key === "a" && e.batch && net.get("b") === true) {
                   const a = net.get("a")
-                  if (a instanceof Uint8Array && a[1] === 254) world.state.mask |= 16
+                  if (a instanceof Uint8Array && a.length === 12000 && a[1] === 254 && a[11999] === 7) world.state.mask |= 16
                 }
+                if (e.kind === "disconnected" && e.key === "end" && net.stats?.connected === false &&
+                    net.stats.read > 300001 && net.stats.datagram_written > 0 && net.clock === null &&
+                    net.streams.some(s => s.stream === 19 && s.received_bytes > 300001)) world.state.mask |= 32
               },
             })
             """
@@ -164,6 +170,7 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
         let peer: u64 = 0
         let transfers: u64 = 0
         let done = false
+        let closing = false
         let until = ichor.multiplayer.now() + 4.0
         while ichor.multiplayer.now() < until && !done {
             let commands = g.take_outbound()
@@ -173,12 +180,19 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                 match e.kind {
                     "request" => {
                         assert e.data.as_str_view() == .Some("credential-stays-out")
-                        peer = s.approve(e.sequence)?
+                        let limits = s.limits.clone()
+                        limits.message = 4096
+                        limits.state_batch = 32768
+                        limits.transfer = 650000
+                        limits.transfers = 3
+                        peer = s.approve(e.sequence, .Some(limits))?
                     }
                     "message" if e.stream == 17 => {
                         assert e.peer == peer && e.priority == 0 && e.bytes == [0, 254, 10]
+                        let body = Vec.filled<u8>(12000, 7)
+                        body[1] = e.bytes[1]
                         s.commit([
-                            ichor.multiplayer.Change { key: "a", bytes: .Some(e.bytes.clone()) },
+                            ichor.multiplayer.Change { key: "a", bytes: .Some(move body) },
                             ichor.multiplayer.Change { key: "b", data: .Bool { value: true } }
                         ])?
                     }
@@ -199,13 +213,18 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                 }
             }
             if events.is_empty() { continue }
-            assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
+            assert !events.any(|e| e.kind == "error" || (!closing && e.kind == "disconnected"))
             let input = network_tick(mut g, mut events)
             assert !input.contains("credential-stays-out") && !input.contains(s.invite) && input.len() < 16384
             raw.push_bytes(g.incoming_bytes())
             let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)?
             lines.push(move input)
-            done = g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":31")
+            let saved = g.call(mut set.stage, mut set.motion, "engine_save", "")?
+            if !closing && saved.contains("\"mask\":31") {
+                closing = true
+                s.disconnect(peer, "end")
+            }
+            done = saved.contains("\"mask\":63")
         }
         assert done && transfers == 1 && raw.len() > 300001
         n.reset()
@@ -219,7 +238,7 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
         g.receive_bytes(move tail)
         for input in replay { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)? }
         assert g.take_outbound().is_empty()
-        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":31")
+        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":63")
     }
 }
 

@@ -224,7 +224,8 @@ fn Network.service(mut n: Network, commands: [ichor.game.NetworkCommand], mut in
         let failed = false
         let events = c.poll_with_reads(read_stream)
         let t = ichor.multiplayer.now()
-        if c.active() && (t >= n.report_at || events.any(|e| e.kind == "ready" || e.kind == "sync" || e.kind == "transport")) {
+        if events.any(|e| e.kind == "disconnected") ||
+            (c.active() && (t >= n.report_at || events.any(|e| e.kind == "ready" || e.kind == "sync" || e.kind == "transport"))) {
             inbox.push(link_quality(c, n.queue))
             n.report_at = t + 0.25
         }

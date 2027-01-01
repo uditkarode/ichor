@@ -114,6 +114,7 @@ test "out-of-order feedback and stream freshness are independent across senders"
     for _ in 0..4 { f.sent(100, 1.0) }
     f.feedback(4, 11, 1.02)
     assert f.delivered == 3 && f.in_flight == 100
+    assert f.sampled && std.f64.abs(f.rtt - 0.02) < 0.000001
     let before = f.window
     f.feedback(0, 0, 1.4)
     assert f.lost == 1 && f.window < before && f.loss() == 0.25

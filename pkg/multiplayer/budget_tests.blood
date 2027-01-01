@@ -154,7 +154,8 @@ test "per-connection limits isolate publishers and release charges when a privat
         let _ = s.approve(other.sequence)?
         let _ = admitted(mut s, mut b)?
         assert a.ready && b.ready
-        assert (try a.send_bytes(0, Vec.filled<u8>(2048, 0))) is .Err(_)
+        assert a.stats().message_limit == 2048
+        assert (try a.send_bytes(0, Vec.filled<u8>(2048, 0))) is .Err(error) && error.why.contains("frame limit")
         request_state(mut s, mut a, b.peer, "k", [1, 2, 3])?
         let initial = s.health().retained
         let too_many = try request_state(mut s, mut a, 0, "two", [4])

@@ -118,6 +118,9 @@ test "confirmed baselines compress small edits and an atomic visibility change n
         }
         let .Some(stats) = s.stats(c.peer) else { assert false; return }
         assert observed && stats.deltas == 1 && stats.saved >= 2000
+        let receiver = c.stats()
+        assert receiver.deltas == 1 && receiver.saved == stats.saved && receiver.snapshots == 1
+        assert receiver.state_bytes == stats.state_bytes && receiver.state_checkpoint == 2
         // A change and a revocation before the next flush must not leak the
         // new value, even to a client that saw the old one.
         s.publish_bytes(0, "body", [77])?
@@ -162,7 +165,7 @@ test "history eviction starts a fresh snapshot and a delayed batch cannot resurr
         body.push_u32_le(stale.len().to_u32())
         body.push_bytes(stale)
         let batch = Event { kind: "batch", sequence: c.cache.token + 1, binary: true, bytes: body.into_vec() }
-        let rejected = try { c.cache.apply(batch, c.peer, c.limits, false, mut [])?; false } catch { _ => true }
+        let rejected = try { let _ = c.cache.apply(batch, c.peer, c.limits, false, mut [])?; false } catch { _ => true }
         let .Some(latest) = c.value(0, 0, "reused") else { assert false; return }
         assert rejected && latest.bytes == [2]
     }
@@ -308,6 +311,10 @@ test "a split commit shares the link with urgent messages and resumes before any
         s.commit([Change { key: "y", bytes: .Some(y.clone()) }, Change { key: "z", bytes: .Some([55]) }])?
         let _ = s.poll()?
         assert s.links[0].wire.state_tx.is_some()
+        let .Some(staging) = s.stats(c.peer) else { assert false; return }
+        assert staging.state_in_flight == 3 && s.health().state_in_flight == 3
+        assert staging.state_checkpoint == 2 && staging.state_confirmed == 1
+        assert staging.message_limit == 1024 && staging.state_batch_limit == 8192
         let d = s.post(.All, Message { priority: URGENT, bytes: .Some([99]) })?
         assert d.queued == 1
         let end = now() + 3.0
@@ -365,7 +372,7 @@ test "small deltas cannot expand past the negotiated atomic budget or change a p
     let out: Vec<Event> = []
     let limits = Limits { state_batch: 1024 }
     let e = Event { kind: "batch", sequence: 8, binary: true, bytes: batch.into_vec() }
-    let rejected = try { cache.apply(e, 1, limits, true, mut out)?; false } catch { _ => true }
+    let rejected = try { let _ = cache.apply(e, 1, limits, true, mut out)?; false } catch { _ => true }
     assert rejected && cache.token == 7 && out.is_empty() && cache.records.values_view()[0].revision == 7
 }
 
