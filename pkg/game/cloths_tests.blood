@@ -269,8 +269,14 @@ test "a hand without a named grip reaches the surface between vertices" {
     c.now = points.to_vec()
     let grip = c.taken(g, .Some(at)).0
     assert grip.points == [0u32, 1, 2] && (grip.gap(c, at) - 0.01).abs() < 1.0e-6
+    let probe = ClothGrip { id: 2, cloth: 0, near: [0.04, 0.04, 0.01] }
+    let (world, off) = c.taken(probe)
+    assert world.points == grip.points && world.at(c) == grip.at(c) && (off - 0.01).abs() < 1.0e-6
     c.now[0].z = -0.15
     assert c.taken(g, .Some(at)).0.points == [3u32, 4, 5]
+    // The probe is now over a corner. Its neighbours are more than 3 cm away.
+    let (corner, gap) = c.taken(probe)
+    assert corner.points == [3u32] && (gap - 0.02).abs() < 1.0e-6
     assert (grip.at(c).z + 0.05).abs() < 1.0e-6
 }
 
