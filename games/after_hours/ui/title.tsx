@@ -8,7 +8,7 @@ export default screen({
   view: ({ world }) => {
     const choices: readonly (readonly [string, () => void])[] = [
       ["New game", () => { world.state.begun = true; world.play("opening") }],
-      ["Settings", () => { world.openMenu("settings") }],
+      ["Menu", () => { world.openScreen("pause") }],
       ["Quit", () => { world.quit() }],
     ]
     return (

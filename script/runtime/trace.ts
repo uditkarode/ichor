@@ -81,7 +81,7 @@ export function places(stack: string): string[] {
   const out: string[] = []
   for (const m of stack.matchAll(/([\w./-]+\.js):(\d+)(?::(\d+))?/g)) {
     const file = m[1]!
-    if (file.startsWith("runtime/") || file.startsWith("bases/") || file === "ichor") continue
+    if (file.startsWith("runtime/") || file.startsWith("standard/") || file.startsWith("bases/") || file === "ichor") continue
     const at = inSource(file, Number(m[2]), Number(m[3] ?? 1))
     if (!out.includes(at)) out.push(at)
   }

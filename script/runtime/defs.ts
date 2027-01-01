@@ -73,13 +73,14 @@ export interface GameDef {
   title: string
   first: string
   state?: Record<string, Data>
-  preferences?: Record<string, string | number | boolean>
+  display?: () => import("ichor").Display
+  start?: Rule
+  back?: Rule
   theme?: import("ichor").GameDef<{}>["theme"]
   uiScale?: (width: number, height: number) => number
   player?: PlayerDef
   keys?: Record<string, string | readonly string[]>
   effects?: boolean
-  menu?: false | import("ichor").MenuDef
 }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
@@ -107,7 +108,7 @@ export type FileMaterials = Readonly<Record<string, { readonly is?: string; read
 export interface ModelDef extends ThingFacts { size: V3; file?: string; origin?: "middle" | "file"; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; vessel?: boolean; body?: "thin"; drives?: Drives; climb?: "ladder" | "rope"; hinge?: "middle" | "left" | "right"; top?: number; credit?: string; placeholder?: boolean }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; thin?: boolean; glow?: number; beam?: number; grain?: boolean; grip?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
-export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; back?: Rule; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
+export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; back?: Rule; modal?: boolean; open?: Rule; close?: Rule; page?: Rule; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
 /** What the engine shows of a game by itself. */
 export type EngineLine = "prompt" | "message" | "lines"
 /** What a file in texts/ has. `main` is the one that says which texts there are. */
@@ -130,6 +131,9 @@ export const base = (def: Scene): Made => ({ of: "base", def: { ...def, own: tru
 export const each = <T>(of: number | readonly T[], part: (item: T | number, i: number) => object | readonly object[]): object =>
   ({ parts: (typeof of === "number" ? Array.from({ length: of }, (_, i) => i) : of).flatMap((x: T | number, i) => part(x, i)) })
 export { motion, stagger } from "./ui.js"
+export { audio, graphics, input, ui } from "./devices.js"
+export { storage } from "./storage.js"
+export { thumbnails } from "./thumbnails.js"
 export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
 export const test = (def: TestDef): Made => ({ of: "test", def })
 export const cutscene = (def: CutsceneDef): Made => ({ of: "cutscene", def })

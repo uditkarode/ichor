@@ -1,4 +1,4 @@
-import { screen } from "ichor"
+import { input, screen } from "ichor"
 import { INK, PAPER, RED, SOFT } from "../shared/colors.js"
 import { clock, delivered, ROUND, secondsLeft } from "../shared/round.js"
 
@@ -35,7 +35,7 @@ export default screen({
           ))}
           {world.prompt && (
             <box style={{ backgroundColor: "#23262be0", borderRadius: 10, padding: [10, 20], flexDirection: "row", alignItems: "center", gap: 14 }}>
-              <text style={{ fontSize: 20, fontWeight: "bold", color: INK, backgroundColor: PAPER, borderRadius: 6, padding: [3, 11] }}>{world.settings.keys.use.toUpperCase()}</text>
+              <text style={{ fontSize: 20, fontWeight: "bold", color: INK, backgroundColor: PAPER, borderRadius: 6, padding: [3, 11] }}>{input.keys.use.toUpperCase()}</text>
               <text style={{ fontSize: 24 }}>{world.prompt}</text>
             </box>
           )}

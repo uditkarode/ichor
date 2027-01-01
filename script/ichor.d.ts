@@ -34,6 +34,8 @@ declare module "ichor" {
   /** Movements that `ichor add clip FILE game=FOLDER name=NAME` made for this game, for `act` and `stance`. */
   export interface Clips {}
   export interface Places {}
+  export interface ModalScreens {}
+  export type ScreenName = keyof ModalScreens & string
   export interface Bases {}
   /** Sounds of the engine, and those of files in assets/. */
   export interface Sounds {}
@@ -124,8 +126,7 @@ declare module "ichor" {
   type State<S> = { -readonly [K in keyof S]: Wide<S[K]> }
   type StateOf<K extends KindName> = Kinds[K] extends Kind<infer S> ? S : Kinds[K] extends CharacterKind<infer S> ? S : never
   type ThingOf<K extends KindName> = { readonly kind: K } & (Kinds[K] extends CharacterKind<infer S> ? Character<S> : Kinds[K] extends Kind<infer S> ? Thing<S> : never)
-  type SharedState = Shared extends { readonly game: Game<infer S, unknown> } ? S : {}
-  type Preferences = Shared extends { readonly game: Game<unknown, infer P> } ? P : {}
+  type SharedState = Shared extends { readonly game: Game<infer S> } ? S : {}
 
   // ---------------------------------------------------------------------------------------------------------------
   // The game
@@ -135,17 +136,21 @@ declare module "ichor" {
    * @example
    * export default game({ title: "Night at the café", first: "cafe_night", state: { alarm: false } })
    */
-  export function game<const S extends Record<string, Data> = {}, const P extends Record<string, string | number | boolean> = {}>(def: GameDef<S, P>): Game<State<S>, State<P>>
-  export interface Game<S, P = {}> { readonly game: S; readonly preferences: P }
-  export interface GameDef<S, P = {}> {
+  export function game<const S extends Record<string, Data> = {}>(def: GameDef<S>): Game<State<S>>
+  export interface Game<S> { readonly game: S }
+  export interface GameDef<S> {
     title: string
     /** The place that the game begins in. */
     first: PlaceName
     /** State that all places and rules share, as `world.state`. */
     state?: S
-    /** Defaults for world.preferences. Saved per player with the settings, independently of game saves. */
-    preferences?: P
-    /** Artwork for every screen, including the built-in menus. A function can choose a theme at runtime. */
+    /** Called before renderer creation. Can read storage. Launch arguments take priority. */
+    display?: () => Display
+    /** Runs once per session before the first place starts. Travel and restores keep live controls. */
+    start?: (e: Event) => void
+    /** Escape or controller Menu when no visible screen handles Back. */
+    back?: (e: Event) => void
+    /** Artwork for every screen. A function can choose a theme at runtime. */
     theme?: Theme | ((e: Event) => Theme)
     /** Picture pixels per layout pixel before the player's interface size is applied. Defaults to height / 1080. */
     uiScale?: (width: number, height: number) => number
@@ -158,36 +163,9 @@ declare module "ichor" {
     keys?: Readonly<Record<string, Key | Button | readonly (Key | Button)[]>>
     /** Whether rules or poses of the game make effects, such as sparks, dust or fire: `ichor help effects`. Their pieces and lamps are made when a place is loaded. false by default. */
     effects?: boolean
-    /** The pause screen, which the escape key opens. It is there without this. false for a game without one. */
-    menu?: false | MenuDef
-  }
-  /**
-   * What the pause screen leaves out: `menu: { save: false }` in game.ts for a game that is not saved. A file ui/pause.tsx, ui/settings.tsx,
-   * ui/save.tsx or ui/load.tsx takes the place of that part of it, and shows while `world.menu` is its name.
-   * @example
-   * // ui/pause.tsx
-   * export default screen({
-   *   pauses: true,
-   *   layer: 900,
-   *   view: ({ world }) => (
-   *     <box style={{ width: "100%", height: "100%", backgroundColor: "#000000c0", justifyContent: "center", alignItems: "center", gap: 20 }}>
-   *       <button press={() => { world.closeMenu() }}><text style={{ fontSize: 32 }}>Go on</text></button>
-   *       <button press={() => { world.openMenu("settings") }}><text style={{ fontSize: 32 }}>Settings</text></button>
-   *     </box>
-   *   ),
-   * })
-   */
-  export interface MenuDef {
-    /** Saving and loading. */
-    save?: boolean
-    settings?: boolean
-    restart?: boolean
-    quit?: boolean
-    /** Extra controls at the bottom of the Game page of the built-in settings. */
-    preferences?: (e: Event) => JSX.Child
   }
   export type Key = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" | "tab" | "space" | "shift" | "ctrl" | "click" | "right_click" | "middle_click" | "up" | "down" | "left" | "right" | "return"
-  /** The buttons of a gamepad by their place: `pad_a` is the lower one of the four at the right thumb. `left_stick` and `right_stick` are the sticks pressed down. `pad_menu` opens the pause screen. */
+  /** The buttons of a gamepad by their place: `pad_a` is the lower one of the four at the right thumb. `left_stick` and `right_stick` are the sticks pressed down. `pad_menu` sends Back. */
   export type Button = "pad_a" | "pad_b" | "pad_x" | "pad_y" | "pad_up" | "pad_down" | "pad_left" | "pad_right" | "left_bumper" | "right_bumper" | "left_trigger" | "right_trigger" | "left_stick" | "right_stick" | "pad_view"
   /**
    * The player, in game.ts.
@@ -1139,28 +1117,20 @@ declare module "ichor" {
     goTo(place: PlaceName, how?: { readonly at?: Spot }): void
     /** Begins this place anew, with `world.state` and the things of the player as they were when they came to it. */
     restart(): void
-    /**
-     * Saves the game as it is at the end of this tick: the place, all state, and what moves in it. A slot has one saved game, and the
-     * next one with its name takes its place. "auto" by default, which is right for a checkpoint. `ichor help Save` has an example.
-     */
-    save(slot?: string): void
-    /** Loads the game of a slot, or the one that was saved last, and goes on from there. When it can't be loaded the player reads why. */
-    load(slot?: string): void
-    /** The saved games, the last one first. */
-    readonly saves: readonly Save[]
-    /** What the player chose in the settings. A rule and a screen can change it too. */
-    readonly settings: Settings
-    /** Game-specific settings. Declare defaults in game.ts, e.g. preferences: { hints: true, difficulty: "normal" }. */
-    readonly preferences: Preferences
-    /** Device information, rebinding and changes awaiting approval on a custom settings screen. */
-    readonly settingsMenu: SettingsMenu
+    /** Capture the simulation now as an opaque string. Physics defaults to exact when paused and lightweight during play. */
+    snapshot(options?: { readonly exact?: boolean }): string
+    /** Validate a snapshot and resume it at the end of this tick. Storage and device controls are independent. */
+    restore(snapshot: string): void
+    /** Run after the current tick's rules, before a pending restore or restart. */
+    atEnd(run: () => void): void
     /** What texts/ has in the language of the player: `world.texts.found_key`. `ichor help texts` tells how. */
     readonly texts: Texts
-    /** Which part of the pause screen is open. */
-    readonly menu: Menu | null
-    /** Opens the pause screen or a part of it, such as the settings from a title screen. */
-    openMenu(which?: Menu): void
-    closeMenu(): void
+    /** The active modal screen, or null. */
+    readonly modal: ScreenName | null
+    readonly paused: boolean
+    /** Pause the simulation and give one modal screen exclusive input. */
+    openScreen(name: ScreenName): void
+    closeScreen(): void
     /** Ends the program. In a test nothing happens. */
     quit(): void
     /** Another time of day or weather, or parts of one. */
@@ -1219,105 +1189,115 @@ declare module "ichor" {
     readonly choices: readonly { readonly text: string; choose(): void }[]
     next(): void
   }
-  export type Menu = "pause" | "settings" | "save" | "load"
   /**
-   * Tools for a custom ui/settings.tsx. Changes normally persist directly. For an Apply button, call begin() before
-   * the first edit. Closing the menu drops uncommitted changes. Escape sets leaving when there are pending changes.
-   * Call apply() or discard() and then back() to leave, or back() alone to cancel the prompt.
-   */
-  export interface SettingsMenu {
-    readonly device: "keys" | "xbox" | "playstation" | "nintendo"
-    readonly actions: readonly string[]
-    readonly languages: readonly Language[]
-    readonly resolutions: readonly string[]
-    readonly upscaler: string
-    readonly frameGeneration: boolean
-    readonly photoLook: boolean
-    readonly currentResolution: string
-    readonly currentDetail: string
-    readonly binding: string | null
-    /** Capture the next key or pad button for an action. null cancels. */
-    rebind(action: string | null): void
-    readonly dirty: boolean
-    readonly leaving: boolean
-    begin(): void
-    apply(): void
-    discard(): void
-    reset(): void
-    back(): void
-  }
-  /**
-   * A saved game, one of `world.saves`.
+   * Per-game JSON storage. Read and write in callbacks. Tests, bots and replays have isolated memory stores.
+   * Keys use 1 to 96 ASCII letters, digits, _ or -. Each write replaces one value atomically.
    * @example
-   * // A checkpoint, in the file of a place:
-   * enter({ who, area, world }) { if (who.is_player && area === "office") world.save() },
-   * // On a title screen:
-   * {world.saves.length > 0 && <button press={() => { world.load() }}><text>Continue</text></button>}
-   * // A list of them:
-   * {world.saves.map(s => (
-   *   <button key={s.slot} press={() => { world.load(s.slot) }}>
-   *     {s.picture !== null && <image src={s.picture} style={{ width: 160, height: 90 }} />}
-   *     <text>{`${s.place}, ${s.when}`}</text>
-   *   </button>
-   * ))}
+   * import { storage } from "ichor"
+   * storage.write("profile", { unlocked: ["harbor"], best: 12 })
+   * const profile = storage.read("profile")
+   * storage.write("run", world.snapshot())
+   * const run = storage.read("run")
+   * if (typeof run === "string") world.restore(run)
    */
-  export interface Save {
-    readonly slot: string
-    readonly place: PlaceName
-    /** Seconds in that place. */
-    readonly time: number
-    /** Date and time of day, such as "2027-03-01 18:30". It is empty in a test, which is the same on every day. */
-    readonly when: string
-    /** For `src` of an image, 320 by 180, or null while there is none. */
-    readonly picture: string | null
-    /** Why it can't be loaded, or null. */
-    readonly broken: string | null
+  export const storage: Storage
+  export interface Storage {
+    /** Returns a fresh value, or undefined for a missing key. Invalid JSON and I/O errors throw. */
+    read(key: string): Data | undefined
+    /** Optional metadata (up to 8192 characters of JSON) is readable without loading the body. */
+    write(key: string, value: Data, options?: { readonly metadata?: Data }): void
+    /** Removing a missing key succeeds. */
+    remove(key: string): void
+    /** All keys, in alphabetical order. */
+    list(): string[]
+    /** Metadata for all keys, newest first. */
+    entries(): StorageEntry[]
   }
-  /**
-   * What the player chose in the settings. The engine applies all of it and keeps it for the next time. `keys` can be read with the
-   * names of `keys` in game.ts and "forward", "back", "left", "right", "run", "sneak", "jump", "use" and "throw". It has the names of keys, such
-   * as "e", and once the player takes a gamepad what is printed on its buttons, such as "X", "RT" or "Cross". So a text that names a key is right
-   * for both.
-   * @example
-   * <text>{`${world.settings.keys.use} to open`}</text>
-   * <slider value={world.settings.volume} set={v => { world.settings.volume = v }} />
-   */
-  export interface Settings {
-    /** How loud all is, and music, speech and all other sounds of that, from 0 to 1. */
+  export interface StorageEntry {
+    readonly key: string
+    readonly metadata: Data
+    /** UTC modification time in ISO 8601 format, or null in memory. */
+    readonly modified: string | null
+  }
+  /** Player screenshots, separate from JSON storage. Names follow the same rules as storage keys. */
+  export const thumbnails: {
+    /** Request a 320 x 180 capture. Only the latest outstanding request is kept. */
+    capture(name: string): void
+    /** Image source or null. Screens refresh available images when a place or modal opens. */
+    get(name: string): string | null
+    remove(name: string): void
+  }
+
+  /** Live audio gains from 0 to 1. Changes last for this session. */
+  export const audio: Audio
+  export interface Audio {
     volume: number
     music: number
     speech: number
     effects: number
-    /** 1 is as it comes. */
+  }
+  export type Upscaling = "auto" | "ultra_performance" | "performance" | "balanced" | "quality" | "native"
+  export type Detail = "auto" | "low" | "high"
+  /** Options needed before the renderer opens. Return them from game.display(). */
+  export interface Display {
+    /** "auto" or a pixel size such as "1920x1080". */
+    resolution?: string
+    detail?: Detail
+    upscaling?: Upscaling
+    photo_look?: boolean
+  }
+  /** Live rendering controls and device capabilities. */
+  export const graphics: Graphics
+  export interface Graphics {
+    upscaling: Upscaling
+    frame_generation: "auto" | "off" | "on"
+    photo_look: boolean
+    full_screen: boolean
+    camera_shake: boolean
+    readonly resolution: string
+    readonly resolutions: readonly string[]
+    readonly detail: Detail
+    readonly upscaler: string
+    readonly supportsFrameGeneration: boolean
+    readonly supportsPhotoLook: boolean
+    readonly rejectedUpscaling: Upscaling | null
+  }
+  /** Text language and layout controls. */
+  export const ui: InterfaceControls
+  export interface InterfaceControls {
+    /** Scale of all screens, from 0.7 to 1.4. */
+    scale: number
+    /** Subtitle scale from 0.5 to 2. */
+    subtitles: number
+    language: Language
+    readonly languages: readonly Language[]
+  }
+  /**
+   * Input controls and bindings. Sensitivities range from 0.1 to 5.
+   * @example
+   * import { input } from "ichor"
+   * input.bind("use", "f")
+   * input.bind("jump", "pad_y")
+   * const prompt = `${input.keys.use} to open`
+   */
+  export const input: InputControls
+  export interface InputControls {
     mouse_speed: number
-    /** Whether the view goes down when the mouse goes up. */
     invert_look: boolean
-    /** The same two for the right stick of a gamepad, and whether it shakes. */
     stick_speed: number
     invert_stick: boolean
     rumble: boolean
-    /** How many pixels are drawn before the picture is enlarged to the size of the screen, with DLSS where the graphics card has it: "native" draws all of them, "quality" 1 / 1.5 of the width, "balanced" 58 percent, "performance" half and "ultra_performance" a third. "auto" follows the speed of the computer. */
-    upscaling: "auto" | "ultra_performance" | "performance" | "balanced" | "quality" | "native"
-    /** Whether DLSS makes up a picture between every two drawn ones, on graphics cards that have it. "auto" does that when the computer draws fewer than 60 a second. */
-    frame_generation: "auto" | "off" | "on"
-    /** Whether DLSS 5 changes the picture so that it looks more like a photo, on graphics cards that have it. */
-    photo_look: boolean
-    /** "low" has small textures and simpler light, for computers that are slow or have little memory. "auto" picks it on graphics cards that have less than 6 GB or share the memory of the computer. Another choice counts from the next start of the game on. */
-    detail: "auto" | "low" | "high"
-    /** The width and the height of the picture in pixels, such as "1920x1080". "auto" goes by the speed of the graphics card. Another choice counts from the next start of the game on. */
-    resolution: string
-    full_screen: boolean
-    /** How large texts with `subtitles` are, and all screens: 1 is as the game has them. */
-    subtitles: number
-    interface_size: number
-    /** Whether the camera shakes when a rule wants that. */
-    camera_shake: boolean
-    /** The name of a file in texts/. */
-    language: Language
-    /** What each action is on. To change one: `world.settings.keys = { ...world.settings.keys, use: "f" }`, or `use: "pad_y"` for its button on a gamepad. */
-    keys: KeyNames
+    readonly device: "keys" | "xbox" | "playstation" | "nintendo"
+    readonly actions: readonly string[]
+    readonly keys: KeyNames
+    readonly bindings: { readonly keys: Readonly<Record<string, string>>; readonly buttons: Readonly<Record<string, string>> }
+    bind(action: string, key: Key | Button): void
+    resetBindings(): void
+    /** Capture the next key or gamepad button while a screen has focus. null cancels. */
+    capture(action: string | null): void
+    readonly capturing: string | null
   }
-  /** The names of keys or buttons for a text. Those of the game's own keys are there too: `world.settings.keys["torch"]`. `walk` is all four that walk, such as "W A S D" or "left stick", and `look` is "mouse" or "right stick". */
+  /** The names of keys or buttons for a text. Those of the game's own keys are there too: `input.keys["torch"]`. `walk` is all four that walk, such as "W A S D" or "left stick", and `look` is "mouse" or "right stick". */
   export type KeyNames = { readonly [action in "walk" | "look" | "forward" | "back" | "left" | "right" | "run" | "sneak" | "jump" | "use" | "throw"]: string } & { readonly [own: string]: string }
   export type Language = keyof Languages & string
   type Text = string | ((...given: never[]) => string)
@@ -1336,8 +1316,7 @@ declare module "ichor" {
    */
   export function texts<const T extends Readonly<Record<string, Text>>>(all: T): MainTexts<AllTexts<T>>
   /**
-   * The same texts in another language, the default export of a file in texts/ with the short name of that language. The player finds it in the
-   * settings. For ja, zh, zh_tw and ko run `uv run tools/fonts.py GAME` in the engine's folder, which makes a font with the letters that these texts have.
+   * The same texts in another language, the default export of a file in texts/ with the short name of that language. Use `ui.language` to switch languages. For ja, zh, zh_tw and ko run `uv run tools/fonts.py GAME` in the engine's folder, which makes a font with the letters that these texts have.
    * @example
    * // texts/fr.ts
    * export default translation({
@@ -2270,7 +2249,7 @@ declare module "ichor" {
    * // ui/pause.tsx
    * import { motion, screen, stagger } from "ichor"
    * export default screen({
-   *   pauses: true,
+   *   modal: true,
    *   view: ({ world }) => (
    *     <motion.box initial="out" animate="in" exit={{ x: -500 }}
    *       transition={{ delayChildren: stagger(0.05) }} style={{ gap: 12 }}>
@@ -2280,7 +2259,7 @@ declare module "ichor" {
    *           transition={{ type: "spring", stiffness: 300, damping: 24 }}
    *           whileFocus={{ x: 38, rotate: -4, scale: 1.08 }}
    *           style={{ width: 320, height: 80, backgroundColor: "#c30b42", fontSize: 48 }}
-   *           press={() => label === "Play" ? world.closeMenu() : world.openMenu("settings")}>
+   *           press={() => label === "Play" ? world.closeScreen() : world.openScreen("options")}>
    *           <text>{label}</text>
    *         </motion.button>
    *       ))}
@@ -2313,6 +2292,12 @@ declare module "ichor" {
   export interface ScreenDef {
     show?: (e: Event) => boolean
     view: (e: Event) => JSX.Element
+    /** Only visible through world.openScreen(name). It pauses play and hides other game screens. */
+    modal?: boolean
+    open?: (e: Event) => void
+    close?: (e: Event) => void
+    /** Left or right bumper on an open modal screen. */
+    page?: (e: Event & { readonly by: -1 | 1 }) => void
     /** Handle Escape or controller Back while this screen is visible. The frontmost handler wins. */
     back?: (e: Event) => void
     /** Whether the world stands still while it shows, and the mouse is free. */
@@ -2422,6 +2407,45 @@ declare module "ichor" {
     /** Waits until something is true. The test fails when it takes longer than `within`, 30 seconds by default. */
     waitUntil(fact: (e: Event) => boolean, why: string, within?: number): void
   }
+}
+
+/** Optional game code built entirely on the public API. */
+declare module "ichor/standard" {
+  import type { Display, Screen, World } from "ichor"
+  /** Pass display and start to game() to opt into restoring these controls. Call save() to persist changes. */
+  export const standardSettings: {
+    display(): Display
+    start(): void
+    save(display?: Display): void
+    reset(): void
+  }
+  /** Named checkpoints in storage. The default slot is "auto". Loading without a slot uses the newest checkpoint. */
+  export const standardSaves: {
+    save(world: World, slot?: string): void
+    load(world: World, slot?: string): void
+    list(): Save[]
+    remove(slot: string): void
+  }
+  export interface Save {
+    readonly slot: string
+    readonly place: string
+    readonly time: number
+    readonly when: string
+    readonly picture: string | null
+  }
+  /**
+   * A modal screen. Export it from any ui/ file and open it by that file's name.
+   * @example
+   * // ui/pause.tsx
+   * import { pauseMenu } from "ichor/standard"
+   * export default pauseMenu()
+   * // game.ts
+   * import { game } from "ichor"
+   * import { standardSettings } from "ichor/standard"
+   * export default game({ title: "Home", first: "home", display: standardSettings.display,
+   *   start: standardSettings.start, back: ({ world }) => world.openScreen("pause") })
+   */
+  export function pauseMenu(options?: { saves?: boolean; settings?: boolean; restart?: boolean; quit?: boolean }): Screen
 }
 
 declare module "ichor/jsx-runtime" {

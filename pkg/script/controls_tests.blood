@@ -7,7 +7,7 @@ test "sliders, switches, texts to type and slots do what someone does with them,
     compile(folder.path(), "controls.tsx")?
     let s = Script.new()
     defer s.drop()
-    for name in ["runtime/ui.js", "runtime/moving.js", "runtime/refusal.js", "runtime/metrics.js", "runtime/settings.js", "runtime/buttons.js", "runtime/host.js"] { s.add(name, std.sys.Fs.read_text(folder.join(name)?)?) }
+    for name in ["runtime/ui.js", "runtime/moving.js", "runtime/refusal.js", "runtime/metrics.js", "runtime/devices.js", "runtime/storage.js", "runtime/buttons.js", "runtime/host.js"] { s.add(name, std.sys.Fs.read_text(folder.join(name)?)?) }
     s.add("ichor/jsx-runtime", "export { jsx, jsxs, Fragment } from 'runtime/ui.js'")
     if s.run("tests/controls.js", std.sys.Fs.read_text(folder.join("tests/controls.js")?)?) is .Failed { why, stack } { let _ = wrong("$why\n$stack")? }
 } }

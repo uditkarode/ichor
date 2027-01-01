@@ -77,10 +77,11 @@ pub struct News {
     pub names: Vec<(u64, str)> = []
     /// Those who aim with something now.
     pub aims: Vec<Aimer> = []
-    /// What someone who plays asked for: see saves.blood. The settings as JSON, the slot of a game that was saved just now, the slots
+    /// What someone who plays asked for: see player.blood. Live device values, a requested thumbnail and the keys
     /// whose pictures the screens show, the end of the program, and the mouse back.
-    pub settings: Option<str> = .None
-    pub snapshot: Option<str> = .None
+    pub devices: Option<str> = .None
+    pub thumbnail: Option<str> = .None
+    pub removed_thumbnails: Vec<str> = []
     pub small: Option<Vec<str>> = .None
     pub quit: bool = false
     pub leaves: bool = false
@@ -197,7 +198,7 @@ pub struct Stage {
     pub pictures: str = "[]"
     /// How wide the letters of the game's own fonts are, as `tools/fonts.py` writes it.
     pub letters: str = ""
-    /// Where saved games go. Nothing is kept without a `user`.
+    /// Per-game storage. An empty user directory disables disk access.
     pub keeps: Folders = Folders { engine: "", game: "" }
 }
 

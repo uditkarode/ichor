@@ -7,7 +7,7 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `runtime/ui.ts` turns screens into boxes, texts and buttons, with flexbox as CSS defines it. It has the format of the list that `host.paint` takes. `pkg/interface` reads that list, and `pkg/render` draws it.
 - `runtime/pads.ts` turns what a gamepad does in a step into walking, looking, keys of the game and choices on a screen, and `runtime/buttons.ts` has the names of the buttons and which action is on which. `app/pads.blood` hands over the gamepad as it is, so the inputs of a mark have it too. `pkg/gpu/pad.blood` makes a gamepad out of the bytes of each system, and the readers are `pkg/metal/pads.blood`, `pkg/vulkan/pads.blood` for Linux and `tools/windows/desk.cpp`.
 - `runtime/moving.ts` binds keyed elements and their targets to native animation tracks. `pkg/animation` samples the tracks on the UI clock and composes transforms. A replay advances the same clock, even while the game is paused.
-- `runtime/menu.tsx` is the pause screen with its settings, and `runtime/words.ts` has its texts in each language. `runtime/settings.ts` has what the player chose, and `app/keeping.blood` applies it.
+- `runtime/storage.ts` and `pkg/game/storage.blood` store JSON by key. `runtime/devices.ts` and `app/devices.blood` apply live device controls. The optional `standard/` library imports the same public API as a game.
 - A `<mark>` is laid out beside the point 0, 0, and the list has what it is over beside its records. `pkg/game/marks.blood` puts these where the camera of each picture has that, so a mark that moves needs no script and no layout. Tests ask the same code with `host.sights`, for a camera that came to rest.
 - `pkg/game/camera.blood` works out where the camera behind the player is, for the picture and for `host.sights`.
 - `runtime/camera.ts` works out all other views, once for each tick: from above, at an angle, from the side, from fixed cameras, and those that a cutscene or a dialogue asks for. It also has zoom, shake, focus, fades and the speed of the world. `host.film` hands it over as numbers, `pkg/game/film.blood` reads them, and `app/film.blood` applies them. The world is the same with and without a picture, so tests can check cameras.
@@ -41,7 +41,7 @@ The same scripts run with and without a picture. A test has no renderer, and the
 
 ## Custom screens and controls
 
-A game can share a `Theme` across all its screens, including the pause menu. Define it in a helper such as `shared/theme.tsx`, import it from `game.ts` and pass it to `game({ title, first, theme })`. A function such as `theme: ({ world }) => world.preferences.contrast ? highContrast : regular` can choose between themes. Keep rendering functions pure. The engine can call them several times for different sizes or reuse a layout.
+A game can share a `Theme` across all its screens, including the pause menu. Define it in a helper such as `shared/theme.tsx`, import it from `game.ts` and pass it to `game({ title, first, theme })`. A function such as `theme: ({ world }) => world.state.contrast ? highContrast : regular` can choose between themes. Keep rendering functions pure. The engine can call them several times for different sizes or reuse a layout.
 
 ```tsx
 import type { Theme } from "ichor"
@@ -69,16 +69,61 @@ export const theme: Theme = {
 - The slider's `fractionAt` and the selector's `indexAt` map pointer positions to a fraction or an option index. Their theme equivalents are `sliderAt` and `choiceAt`. Set either local mapping to `false` to use the stock mapping. The game receives layout coordinates relative to the padded content, with transforms undone. For instance, `fractionAt={({ v }) => 1 - v}` increases upwards. Keyboard adjustment, clamping and stepping stay with the slider.
 - For a new interaction, use `<control>`. Its `hitTest` can define a shape. `onPointer` receives down, move and up, including moves and release outside the control after a press. `onWheel` receives the wheel delta. `onAction` handles activation with Enter or a controller, plus any directions the control requests. Remaining directions move focus. See `ichor help Control`.
 - `theme.cursor`, `theme.tooltip`, `theme.dragPreview` and `theme.scrollbar` take JSX renderers or `false`. The cursor and drag preview start at the pointer, so negative margins position their hotspots. Tooltips use screen coordinates. Scrollbars use the list viewport. These decorations keep input with the controls underneath.
-- `theme.screen` receives the name, layer and root of each screen, including engine overlays. Return the root, wrap it, replace it or return `null` to hide the drawing. The screen's pause behavior stays active. For different menu behavior, use `ui/pause.tsx`, `ui/settings.tsx`, `ui/save.tsx` or `ui/load.tsx`. A screen can handle Escape and controller Back with `back`. Give a control `first` to choose the initial focus.
+- `theme.screen` receives the name, layer and root of each screen, including engine overlays. Return the root, wrap it, replace it or return `null` to hide the drawing. The screen's pause behavior stays active. Use `modal: true` on any screen to show it only when explicitly opened. A screen can handle Escape and controller Back with `back`. Give a control `first` to choose the initial focus.
 - `world.uiSize` gives the width and height in layout pixels and the scale. By default a picture 1080 pixels tall has scale 1 before the player's interface size is applied. For a different design size, pass e.g. `uiScale: (w, h) => Math.min(w / 1440, h / 900)` in `game.ts`.
 
-## Game preferences
+## Device controls and storage
 
-Declare string, boolean or number defaults with `preferences: { hints: true, contrast: false }` in `game.ts`. Use `world.preferences.hints` in rules and screens. The player keeps these choices across game saves. New preferences use their defaults, removed ones are ignored and a change of type resets that preference.
+A game decides what to keep. The live controls are `audio`, `graphics`, `input` and `ui`. The game can read storage in `display()` before renderer creation, and set the live controls in `start()` once per session. Changing places or restoring a snapshot leaves those controls alone.
 
-Pass a function as `menu.preferences` to append arbitrary JSX to the Game page of the built-in settings. It receives the same event as a screen. The built-in Apply, discard and reset operations include the game's preferences.
+```ts
+import { audio, game, storage } from "ichor"
 
-In a replacement settings screen, edits persist directly by default. For staged edits, call `world.settingsMenu.begin()` while the settings menu is open, before changing a value. Repeated calls keep the original snapshot. Use `dirty` to enable Apply and `leaving` to show a confirmation after Escape. Call `apply()` or `discard()` followed by `back()` to leave, or `back()` alone to return from the confirmation. Closing without applying drops staged changes. Use `actions`, `binding` and `rebind(action)` for keyboard and gamepad capture. See `ichor help SettingsMenu` for the available display and device information.
+export default game({
+  title: "Home",
+  first: "home",
+  start() {
+    const volume = storage.read("volume")
+    if (typeof volume === "number" && volume >= 0 && volume <= 1) audio.volume = volume
+  },
+})
+
+export function changeVolume(value: number) {
+  audio.volume = value
+  storage.write("volume", value)
+}
+```
+
+Call storage from callbacks after the modules have loaded. Reads return a copy or `undefined` for a missing key. Each write atomically replaces one value. `storage.remove(key)` deletes it and `storage.list()` returns the keys. `storage.entries()` reads just the metadata, newest first. See `ichor help storage`. The separate `thumbnails` API captures and removes named images independently of these records.
+
+## Optional pause screen
+
+A screen declared with `modal: true` pauses play and takes input while open. Use any filename. Escape and controller Menu go to the front screen’s `back` handler first. An unhandled Back closes the active modal, or calls `game.back` when there is none.
+
+The following game opts into the standard library. Each part is independent. The game can also open its own modal, or use storage without a menu.
+
+```ts
+// game.ts
+import { game } from "ichor"
+import { standardSettings } from "ichor/standard"
+
+export default game({
+  title: "Home",
+  first: "home",
+  display: standardSettings.display,
+  start: standardSettings.start,
+  back: ({ world }) => world.openScreen("break"),
+})
+```
+
+```ts
+// ui/break.tsx
+import { pauseMenu } from "ichor/standard"
+
+export default pauseMenu()
+```
+
+`standardSettings.save()` persists the current controls. The optional menu supports preview, save, discard and reset. Use `pauseMenu({ saves: false })` to leave out the checkpoint controls.
 
 ## Animated screens
 
@@ -134,14 +179,27 @@ Rules and tests can ask how bright a place is (`world.light`, `player.lit`), als
 
 A new effect needs a line in `EFFECTS` of `runtime/effects.ts` and in `EffectName` of `ichor.d.ts`, and its look in `flights_of` or `plumes_of` of `app/effects.blood`.
 
-## Saved games
+## Snapshots and checkpoints
 
-`runtime/saves.ts` keeps the list of slots and writes and reads them, with `pkg/game/saves.blood` behind it. A saved game is the text of `engine_save`, which hot reload uses too, together with what moves in the physics.
+`world.snapshot()` returns an opaque string containing simulation state, including kernel data and physics. It excludes screen state, player storage and device controls. Exact physics is the default when paused. During play the default captures moved objects, speeds and spins. Override either with `world.snapshot({ exact: true })` or `{ exact: false }`. A restore takes effect between ticks.
 
-- While the world stands still, as behind the pause screen, it has the exact state of the physics. That takes 30 to 50 ms. A save of a rule while someone plays has places, speeds and spins in its stead, which takes a millisecond or two.
-- Writing the file takes less than a millisecond. The small picture comes from the graphics card some frames later (`pkg/render/small.blood`).
-- Loading a game in the place that is open keeps the place and changes only what is in it. In a test it goes on inside of the same tick.
-- Files are in `out/saves` of a game that `ichor play` runs, in `out/saves_of_agents` for `ichor serve`, and in the folder of the player for a packaged game (`user_folder`). `settings.json` is beside them. Tests, bots and replays write no files.
+```ts
+import { storage } from "ichor"
+import type { World } from "ichor"
+
+export function checkpoint(world: World) {
+  world.atEnd(() => storage.write("run", world.snapshot()))
+}
+
+export function resume(world: World) {
+  const run = storage.read("run")
+  if (typeof run === "string") world.restore(run)
+}
+```
+
+`standardSaves` in `ichor/standard` implements named slots with metadata and thumbnails. Call `standardSaves.save(world)` to write the default slot, `auto`. The game decides when to checkpoint. Its storage keys begin with `save_`. `standardSettings` uses `settings`. Games using those helpers should choose other keys for their own data.
+
+`ichor play` uses the game’s `out/player` directory and `ichor serve` uses `out/agent`. A packaged game uses its own directory under the player’s application data. Tests, bots and replays use isolated memory stores.
 
 ## Marks
 

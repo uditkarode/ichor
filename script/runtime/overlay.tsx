@@ -1,7 +1,7 @@
 /** What each game has over its picture without writing it: what the use key does, messages and what people say while no screen of the game shows those, the bars of a cutscene, what is said in it, dialogues, and a picture that fades. A screen of the game with the name captions or dialogue takes the place of that one. */
 import { covers, hasPointer } from "./camera.js"
 import { narrated } from "./cutscene.js"
-import { settings } from "./settings.js"
+import { input } from "./devices.js"
 import type { World } from "./world.js"
 
 /** Pixels of each of the two bars, for a picture that is 2.39 times as wide as it is high. */
@@ -11,7 +11,7 @@ const FULL = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0 } as c
 const HINTS = 5
 
 /** What an action is on, as the player finds it on a key or a gamepad. */
-const keyOf = (action: string): string => { const name = settings().face.keys[action] ?? ""; return name.charAt(0).toUpperCase() + name.slice(1) }
+const keyOf = (action: string): string => { const name = input.keys[action] ?? ""; return name.charAt(0).toUpperCase() + name.slice(1) }
 const LINE = { color: "#ffffff", backgroundColor: "#00000090", padding: [6, 16] } as const
 
 interface Spoken { who: string; text: string; choices: { text: string; choose: () => void }[] }

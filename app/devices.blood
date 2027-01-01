@@ -1,10 +1,15 @@
-/// What someone who plays a game chose in its settings, and their saved games. The scripts have the settings
-/// (script/runtime/settings.ts), and here they are applied and written into a file.
+/// The game supplies display requirements before renderer creation. Later
+/// changes to input, audio and graphics only affect the running session.
 namespace ichor
 
-pub struct Keeping {
-    /// The settings as the scripts told them last, as JSON.
-    settings: str = "null"
+@derive(std.Json) struct Startup {
+    resolution: str = "auto"
+    detail: str = "auto"
+    upscaling: str = "auto"
+    photo_look: bool = true
+}
+
+pub struct Devices {
     /// How much of the mouse's way counts, to the right and up.
     pub turn: math.Vec2 = math.Vec2 { x: 1.0, y: 1.0 }
     /// From 0 to 1, for sounds of each sort.
@@ -17,15 +22,15 @@ pub struct Keeping {
     priv counts: Vec<(str, str)> = []
     /// The scale from the traced size to the picture that the game was opened with.
     priv scale: f32 = 2.0
-    /// What is new since the last frame: settings, the slot of a saved game that wants a picture, pictures that the screens show, the
+    /// Changes since the last frame include device values, thumbnail requests, the
     /// full screen, and the mouse, which goes back to the system.
     priv fresh: Option<str> = .None
-    priv snapshot: Option<str> = .None
+    priv thumbnail: Option<str> = .None
     priv small: Option<Vec<str>> = .None
     pub fills: Option<bool> = .None
     pub leaves: bool = false
     quits: bool = false
-    /// The slot that the picture is for that the graphics card makes now, and the pictures of saved games that are loaded.
+    /// Pending thumbnail and the current set of thumbnail textures.
     priv waits: Option<str> = .None
     pictured: Vec<str> = []
     priv filled: bool = false
@@ -36,46 +41,20 @@ pub struct Keeping {
     /// Whether the graphics card has DLSS 5, and whether it makes up frames: see `Session.makes_frames`.
     priv paints: bool = false
     priv frames: bool = false
-    /// What was chosen for the detail when the game was opened.
-    priv detail: str = "auto"
-    /// The sizes of the picture that the settings offer, and what was chosen when the game was opened.
+    priv startup: Startup = Startup {}
+    /// Available display sizes.
     priv sizes: Vec<str> = []
-    priv resolution: str = "auto"
 }
 
-priv const FILE: str = "settings.json"
-
-priv fn settings_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
-    if f.user == "" { return "null" }
-    let text = std.sys.Fs.read_text(std.path.join(f.user, FILE)) ?? "null"
-    if (try std.json.Value.parse(text)).ok() is .Some(_) { text } else { "null" }
-}
-
-/// How many times wider the picture is than what is traced, for each choice in the settings. They are those of DLSS.
+/// Output width divided by render width for each upscaling mode.
 priv fn scale_of(choice: str) -> Option<f32> {
     match choice { "native" => .Some(1.0f32), "quality" => .Some(1.5), "balanced" => .Some(1.7241), "performance" => .Some(2.0), "ultra_performance" => .Some(3.0), _ => .None }
 }
 /// The scale that a game opens with, for someone who chose one of these or none: `usual`, or a coarser one. A finer one comes with the
 /// first frame, when the engine can go back to the usual one if the graphics card has no room for it.
-fn opening_scale(f: ichor.game.Folders, usual: f32) -> f32 needs { std.sys.Fs } {
-    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return usual }
-    std.f32.max(scale_of(text_in(v, "upscaling")) ?? usual, usual)
+fn opening_scale(startup: Startup, usual: f32) -> f32 {
+    std.f32.max(scale_of(startup.upscaling) ?? usual, usual)
 }
-/// Whether a game opens with DLSS 5, which whoever plays can turn off.
-fn opening_photo_look(f: ichor.game.Folders) -> bool needs { std.sys.Fs } {
-    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return true }
-    if v.get_view("photo_look") is .Some(x) { x.as_bool() ?? true } else { true }
-}
-
-test "a game opens with DLSS 5 unless whoever plays turned it off" { provide { std.sys.MemFs } {
-    let f = ichor.game.Folders { engine: "", game: "", user: "/saves" }
-    std.sys.Fs.make_dir_all(f.user)?
-    assert opening_photo_look(f) && opening_photo_look(ichor.game.Folders { engine: "", game: "" })
-    for x in [("{\"photo_look\":false}", false), ("{\"photo_look\":true}", true), ("{\"volume\":0.5}", true), ("{", true)] {
-        std.sys.Fs.write(std.path.join(f.user, FILE), std.bytes.of_str(x.0))?
-        assert opening_photo_look(f) == x.1
-    }
-} }
 
 /// Sizes of a picture that most screens can show, from the smallest.
 priv const SIZES: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
@@ -88,30 +67,14 @@ priv fn sizes_for(screen: Option<(u32, u32)>) -> Vec<str> {
     out
 }
 
-test "the settings offer the sizes that fit on the screen" {
+test "the display offers the sizes that fit on the screen" {
     assert sizes_for(.None) == ["1280x720", "1920x1080", "2560x1440", "3840x2160"]
     assert sizes_for(.Some((1920, 1080))) == ["1280x720", "1920x1080"]
     assert sizes_for(.Some((2880, 1800))) == ["1280x720", "1920x1080", "2560x1440", "2880x1800"]
     assert sizes_for(.Some((1366, 768))) == ["1280x720", "1366x768"]
 }
 
-priv fn resolution_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
-    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return "auto" }
-    let choice = text_in(v, "resolution")
-    if choice == "" { "auto" } else { choice }
-}
-/// The size of the picture that someone chose, or none where the engine picks it.
-fn size_chosen(f: ichor.game.Folders) -> Option<(u32, u32)> needs { std.sys.Fs } { (try size_of(resolution_of(f))).ok() }
-
-/// Goes back to the size that the engine picks, since the graphics card can't open the game with the one that was chosen.
-fn forget_size(f: ichor.game.Folders) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.write_atomic(std.path.join(f.user, FILE), std.bytes.of_str(without_size(settings_of(f), resolution_of(f))))?
-}
-priv fn without_size(settings: str, choice: str) -> str { settings.replace("\"resolution\":\"$choice\"", "\"resolution\":\"auto\"").clone() }
-
-test "a size that the graphics card can't do is forgotten, and the other settings stay" {
-    assert without_size("{\"volume\":0.5,\"resolution\":\"3840x2160\",\"detail\":\"low\"}", "3840x2160") == "{\"volume\":0.5,\"resolution\":\"auto\",\"detail\":\"low\"}"
-}
+fn size_chosen(startup: Startup) -> Option<(u32, u32)> { (try size_of(startup.resolution)).ok() }
 
 /// The longest side of a picture on a surface, with little detail.
 const LOW_TEXTURES: u32 = 1024
@@ -119,14 +82,8 @@ const LOW_TEXTURES: u32 = 1024
 priv const LITTLE_MEMORY: u64 = 6442450944
 
 /// Whether a game opens with little detail: by what someone chose, and otherwise by the graphics card.
-fn wants_low(f: ichor.game.Folders, dev: ichor.gpu.Device) -> bool needs { ichor.gpu.Gpu, std.sys.Fs } { low_for(detail_of(f), ichor.gpu.Gpu.info(dev).shares_memory && !(std.os.target() is .MacOs), ichor.gpu.Gpu.memory(dev).most) }
+fn wants_low(startup: Startup, dev: ichor.gpu.Device) -> bool needs { ichor.gpu.Gpu } { low_for(startup.detail, ichor.gpu.Gpu.info(dev).shares_memory && !(std.os.target() is .MacOs), ichor.gpu.Gpu.memory(dev).most) }
 priv fn low_for(choice: str, shares: bool, memory: u64) -> bool { choice == "low" || (choice != "high" && (shares || (memory > 0 && memory < LITTLE_MEMORY))) }
-priv fn detail_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
-    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return "auto" }
-    let choice = text_in(v, "detail")
-    if choice == "" { "auto" } else { choice }
-}
-
 test "little detail is for those who chose it, and for cards with little memory" {
     let gigabyte: u64 = 1073741824
     assert low_for("low", false, 12 * gigabyte) && !low_for("high", true, 4 * gigabyte)
@@ -138,25 +95,28 @@ priv fn text_in(v: std.json.Value, name: str) -> str { if v.get_view(name) is .S
 priv fn share_in(v: std.json.Value, name: str) -> f32 { if v.get_view(name) is .Some(x) { (x.as_f64() ?? 1.0).to_f32() } else { 1.0 } }
 priv fn yes_in(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .Some(x) { x.as_bool() ?? false } else { false } }
 
-fn Keeping.read(f: ichor.game.Folders, scale: f32, paints: bool, frames: bool, screen: Option<(u32, u32)>) -> Keeping needs { std.sys.Fs } fails { std.sys.IoError } {
-    Keeping { settings: settings_of(f), scale, paints, frames, detail: detail_of(f), sizes: sizes_for(screen), resolution: resolution_of(f) }
+fn Devices.new(move startup: Startup, scale: f32, paints: bool, frames: bool, screen: Option<(u32, u32)>) -> Devices {
+    Devices { startup: move startup, scale, paints, frames, sizes: sizes_for(screen) }
 }
 
-/// What the scripts get about whoever plays.
-fn Keeping.person(k: Keeping, f: ichor.game.Folders, upscaler: str) -> str needs { std.sys.Fs } {
-    "{\"upscaler\":\"$upscaler\",\"frames\":${k.frames},\"paints\":${k.paints},\"detail\":${std.json.encode(k.detail)},\"sizes\":${std.json.encode(k.sizes)},\"resolution\":${std.json.encode(k.resolution)},\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
+fn Devices.description(k: Devices, upscaler: str) -> str {
+    "{\"upscaler\":\"$upscaler\",\"frames\":${k.frames},\"paints\":${k.paints},\"detail\":${std.json.encode(k.startup.detail)},\"sizes\":${std.json.encode(k.sizes)},\"resolution\":${std.json.encode(k.startup.resolution)},\"upscaling\":${std.json.encode(k.startup.upscaling)},\"photo_look\":${k.startup.photo_look}}"
 }
 
 /// What a key counts as for the game: another one, or an empty text for none.
-fn Keeping.counts_as(k: Keeping, key: str) -> str {
+fn Devices.counts_as(k: Devices, key: str) -> str {
     for c in k.counts { if c.0 == key { return c.1.clone() } }
     key.clone()
 }
 
 /// Notes what the scripts asked for.
-fn Keeping.hear(mut k: Keeping, n: ichor.game.News) {
-    if n.settings is .Some(x) { k.fresh = .Some(x.clone()) }
-    if n.snapshot is .Some(x) { k.snapshot = .Some(x.clone()) }
+fn Devices.hear(mut k: Devices, n: ichor.game.News) {
+    if n.devices is .Some(x) { k.fresh = .Some(x.clone()) }
+    for name in n.removed_thumbnails {
+        if k.thumbnail is .Some(id) && id == name { k.thumbnail = .None }
+        if k.waits is .Some(id) && id == name { k.waits = .None }
+    }
+    if n.thumbnail is .Some(x) { k.thumbnail = .Some(x.clone()) }
     if n.small is .Some(x) { k.small = .Some(x.clone()) }
     k.leaves = k.leaves || n.leaves
     k.quits = k.quits || n.quit
@@ -164,20 +124,22 @@ fn Keeping.hear(mut k: Keeping, n: ichor.game.News) {
 
 /// Does what whoever plays asked for since the last frame.
 fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
-    if s.plays[0].keeping.quits { s.quit = true }
+    if s.plays[0].devices.quits { s.quit = true }
     try {
         if std.mem.replace(mut s.no_room, false) { let _ = s.ask_play("engine_no_room", "")? }
-        if std.mem.replace(mut s.plays[0].keeping.fresh, .None) is .Some(text) { s.take_settings(text)? }
-        if std.mem.replace(mut s.plays[0].keeping.small, .None) is .Some(slots) { s.show_small(slots)? }
-        if std.mem.replace(mut s.plays[0].keeping.snapshot, .None) is .Some(slot) {
+        if std.mem.replace(mut s.plays[0].devices.fresh, .None) is .Some(text) { s.apply_devices(text) }
+        if std.mem.replace(mut s.plays[0].devices.small, .None) is .Some(slots) { s.show_small(slots)? }
+        if std.mem.replace(mut s.plays[0].devices.thumbnail, .None) is .Some(slot) {
             s.r.ask_small()
-            s.plays[0].keeping.waits = .Some(slot)
-        } else if s.plays[0].keeping.waits is .Some(_) {
+            s.plays[0].devices.waits = .Some(slot)
+        } else if s.plays[0].devices.waits is .Some(_) {
             if s.r.small() is .Some(pixels) {
-                let slot = s.plays[0].keeping.waits.clone() ?? ""
-                s.plays[0].keeping.waits = .None
+                let slot = s.plays[0].devices.waits.clone() ?? ""
+                s.plays[0].devices.waits = .None
                 let png = image.png_encode(image.Image { w: ichor.render.SMALL_WIDTH, h: ichor.render.SMALL_HEIGHT, pixels: bytes_of(pixels) })?
-                std.sys.Fs.write_atomic(std.path.join(s.plays[0].folders.user, "$slot.png"), png)?
+                let user = s.plays[0].folders.user.clone()
+                std.sys.Fs.make_dir_all(user)?
+                std.sys.Fs.write_atomic(std.path.join(user, "$slot.png"), png)?
             }
         }
     } catch {
@@ -188,22 +150,21 @@ fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, s
     }
 }
 
-/// Loads the pictures of saved games that the screens show now, when these are others than before.
+/// Loads the storage thumbnails that the screens show now, when these are others than before.
 priv fn Session.show_small(mut s: Session, slots: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, std.sys.IoError } {
     let folders = s.plays[0].folders.clone()
     let now: Vec<str> = []
     for x in slots { now.push("$x ${std.sys.Fs.stat(std.path.join(folders.user, "$x.png"))?.modified.ns}") }
-    if now == s.plays[0].keeping.pictured { return }
+    if now == s.plays[0].devices.pictured { return }
     s.open_screens(folders, slots)?
-    s.plays[0].keeping.pictured = now
+    s.plays[0].devices.pictured = now
 }
 
-/// Applies the settings, and writes them into the file once they are saved. Those that someone only tries have the field `tries`.
-priv fn Session.take_settings(mut s: Session, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Session.apply_devices(mut s: Session, text: str) {
     let .Some(v) = (try std.json.Value.parse(text)).ok() else { return }
     let speed = share_in(v, "mouse_speed")
-    let k = std.mem.replace(mut s.plays[0].keeping, Keeping {})
-    defer s.plays[0].keeping = move k
+    let k = std.mem.replace(mut s.plays[0].devices, Devices {})
+    defer s.plays[0].devices = move k
     k.turn = math.Vec2.new(speed, if yes_in(v, "invert_look") { -speed } else { speed })
     k.volume = share_in(v, "volume")
     k.music = share_in(v, "music")
@@ -237,11 +198,5 @@ priv fn Session.take_settings(mut s: Session, text: str) needs { std.sys.Fs } fa
     if full != k.filled {
         k.filled = full
         k.fills = .Some(full)
-    }
-    if text != k.settings && !yes_in(v, "tries") {
-        k.settings = text.clone()
-        let user = s.plays[0].folders.user.clone()
-        std.sys.Fs.make_dir_all(user)?
-        std.sys.Fs.write_atomic(std.path.join(user, FILE), std.bytes.of_str(text))?
     }
 }

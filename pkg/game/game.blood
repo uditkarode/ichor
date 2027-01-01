@@ -53,6 +53,7 @@ priv fn engine_scripts(folders: Folders) -> ichor.script.Script needs { ichor.sc
     }
     s.add("library.js", gathered("library/", library, "files_of_library"))
     s.add("ichor", "export * from 'runtime/defs.js'")
+    s.add("ichor/standard", "export * from 'standard/index.js'")
     s.add("ichor/jsx-runtime", "export * from 'runtime/jsx.js'")
     s
 }

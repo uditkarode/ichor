@@ -53,6 +53,7 @@ ${main === undefined ? "" : "  interface TextFile { texts: typeof the_texts }\n"
   interface GarmentGrips { ${all(known.grips)} }
   interface Clips { ${all(known.clips)} }
   interface Places { ${all(files.places.keys())} }
+  interface ModalScreens { ${all([...files.screens].filter(([, def]) => def.modal).map(([name]) => name))} }
   interface Cutscenes { ${all(files.cutscenes.keys())} }
   interface Dialogues { ${all(files.dialogues.keys())} }
   interface Bases { ${all(known.bases)} }

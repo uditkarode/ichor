@@ -87,7 +87,7 @@ You need a C++ compiler and the Vulkan headers for this.
 
 [Open Image Denoise](https://github.com/RenderKit/oidn) from Intel removes the noise from each frame, and then DLSS makes the picture bigger. If you only install DLSS, it does both, but some noise stays. Use `denoiser=dlss` to compare the two. If you install neither, Ichor uses its own denoiser. DLSS has [its own license from NVIDIA](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt).
 
-DLSS 5 changes each finished picture so that skin, cloth and light look more real. It needs driver 615 or newer. NVIDIA only made it for Windows, so on Linux Ichor runs it with [Proton](https://github.com/GloriousEggroll/proton-ge-custom). This starts by itself, but `DISPLAY` must be set on your desktop. Use `dlss5=0.5` to make the effect half as strong, or `dlss5=0` to turn it off. In a game, you can also turn it off in the graphics settings. While it is off, Proton does not start, and turning it on later takes about 3 seconds. There you can turn on frame generation too, which makes an extra picture between every two drawn ones. If you leave it on automatic, a game uses it when it draws fewer than 60 pictures per second.
+DLSS 5 changes each finished picture so that skin, cloth and light look more real. It needs driver 615 or newer. NVIDIA only made it for Windows, so on Linux Ichor runs it with [Proton](https://github.com/GloriousEggroll/proton-ge-custom). This starts by itself, but `DISPLAY` must be set on your desktop. Use `dlss5=0.5` to make the effect half as strong, or `dlss5=0` to turn it off. Games using the optional pause menu can also turn it off in the graphics panel. While it is off, Proton does not start, and turning it on later takes about 3 seconds. There you can turn on frame generation too, which makes an extra picture between every two drawn ones. If you leave it on automatic, a game uses it when it draws fewer than 60 pictures per second.
 
 With the command above, one frame of the café takes 30 ms on an RTX 5070. Open Image Denoise is 6 ms of that, and DLSS 5 is 5.6 ms.
 
@@ -326,7 +326,7 @@ If a game is slow, press `F3` while you play. Ichor then writes a file that tell
 
 To change how a material looks, press `F4` while you play and look at it. Its name shows at the top. The up and down arrows change how rough it is, left and right how much it shines, and `-` and `=` how bright it is. `f` goes through the fabrics, such as denim or wool. Backspace undoes all of that, and `F4` closes the line. Ichor saves the changes in the file `materials.json` of the game. A packed game uses them too, but it has no `F4`.
 
-On a computer with little graphics memory, like many laptops, games start with smaller textures and simpler light. You can change this in the settings under "Detail", or start the game with `detail=high` or `detail=low`.
+On a computer with little graphics memory, like many laptops, games start with smaller textures and simpler light. Games can request a detail level through `game.display`. You can also start the game with `detail=high` or `detail=low`.
 
 ### What a game can have
 
@@ -341,7 +341,7 @@ On a computer with little graphics memory, like many laptops, games start with s
 - **Clothes:** people can wear trousers, shirts and jackets of real cloth, in any color, and change them while you play. A jacket can also lie on a chair until someone puts it on. They need a body without clothes: `ichor help clothes` tells how
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
 - **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
-- **Saves and settings:** saved games, a pause menu, and settings for sound, mouse, keys and gamepads
+- **Storage and snapshots** — games choose what to persist. The optional `ichor/standard` library supplies checkpoints, device preferences and a pause screen.
 - **Sound:** steps, doors, voices and music. You can also add your own sound files
 
 `ichor help` tells the agent how to use each of these.
@@ -477,7 +477,7 @@ The files are in `out/pack` in the folder of your game. Use `out=` to choose ano
 - **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements, pictures or sound files, write who made each one: in `credit` in the script of a model, or in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file and a colon before the rest. Name the license as `licenses/sources.json` does, for example `CC BY 4.0`, and `CREDITS.txt` also says where to read it. A figure has it in its own file. If it is missing somewhere, `pack` stops, because maybe you are not allowed to share that file. For all that comes with the engine, `licenses/sources.json` says it.
 - **DLSS:** if you ran the scripts that download DLSS, DLSS 5 and Open Image Denoise, `pack` puts them into the package, and the game uses them on RTX cards. On Linux, DLSS 5 comes with Proton, which makes the zip about 0.6 GB bigger. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Use `dlss=0` to leave all of it out. The game then uses the denoiser of Ichor.
 
-The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. Players can choose another size in the settings under "Resolution". It changes with the next start. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the saved games and settings. You find that folder here:
+The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. Games can choose another size at launch through `game.display`. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the game’s storage. You find that folder here:
 
 - Mac: `~/Library/Application Support`
 - Windows: `%APPDATA%`

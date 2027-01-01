@@ -1,7 +1,8 @@
 /** Tests of the controls of runtime/ui.ts and of what moves in runtime/moving.ts. pkg/script/controls_tests.blood runs them. */
 import { buttons, geometry, lay, paint, press, UNTOUCHED, written, type Act, type Box, type Held, type Means, type View } from "../runtime/ui.js"
 import type { Files } from "../runtime/defs.js"
-import { settings, useSettings } from "../runtime/settings.js"
+import { audio, input, useDevices } from "../runtime/devices.js"
+import { storage, useStorage } from "../runtime/storage.js"
 import { fonts } from "../runtime/metrics.js"
 import { Moves } from "../runtime/moving.js"
 
@@ -174,19 +175,19 @@ equal("a part of a picture, and a color for it", paint(lay([one(<image src="icon
   equal("custom hit testing, pointer capture and actions", events, ["down true true", "move true false", "up true false", "4", "up", "enter"])
 }
 {
-  const files: Pick<Files, "game" | "texts"> = { game: { title: "", first: "", preferences: { count: 3, hints: true } }, texts: new Map() }
-  useSettings(files as Files, { preferences: { count: 7, hints: "old", removed: true } }, false)
-  const s = settings(), p = s.preferences
-  equal("only known preferences of the right type load", p, { count: 7, hints: true })
-  s.follow(true)
-  p["count"] = 8
-  s.save()
-  p["hints"] = false
-  equal("edits after saving are pending", s.unsaved, true)
-  s.follow(false)
-  equal("an uncommitted edit rolls back on close", p, { count: 8, hints: true })
-  s.reset()
-  equal("reset restores game defaults", p, { count: 3, hints: true })
+  const files: Pick<Files, "game" | "texts"> = { game: { title: "", first: "" }, texts: new Map() }
+  useDevices(files as Files, null)
+  useStorage(false)
+  audio.music = 0.2
+  input.bind("use", "f")
+  equal("bindings change independently", input.keys["use"], "f")
+  equal("device changes do not write storage", storage.list(), [])
+  const profile = { music: audio.music, levels: [1, 2] }
+  storage.write("profile", profile)
+  profile.levels.push(3)
+  equal("values are copied", storage.read("profile"), { music: 0.2, levels: [1, 2] })
+  useStorage(false)
+  equal("independent sessions", storage.list(), [])
 }
 
 // --- What moves

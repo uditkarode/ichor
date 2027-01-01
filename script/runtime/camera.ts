@@ -10,7 +10,7 @@ import { ANYBODY } from "./figures.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
-import { settings } from "./settings.js"
+import { graphics } from "./devices.js"
 import { headingOf, add, ahead, clamp, distance, headingTo, mix, RADIANS, scale, sub, turned, unit, wrapped } from "./vec.js"
 import type { World } from "./world.js"
 
@@ -388,7 +388,7 @@ export function direct(w: World, dt: number): void {
   c.pose = pose
   const directed = w.filming !== null || c.blend !== null || looksOn(w)
   // Whoever plays may have turned this off. The pointer goes by the camera at rest, so the world is the same either way.
-  const seen = settings().face.camera_shake ? shaken(w, pose) : pose
+  const seen = graphics.camera_shake ? shaken(w, pose) : pose
   const s = section(w)
   const blur = value(c.blur, c.time)
   const sharp = blur > 0 && c.focus ? distance(pose.eye, w.middle(c.focus)) : (w.filming && pose.sharp) || 0

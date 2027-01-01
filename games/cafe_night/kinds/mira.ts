@@ -1,4 +1,4 @@
-import { character } from "ichor"
+import { character, input } from "ichor"
 
 export default character({
   figure: "Female_Adult_15",
@@ -7,10 +7,10 @@ export default character({
   state: { along: false, whistled: -60 },
   hint: ({ self }) => (self.along ? "Ask Mira to wait" : "Ask Mira to come with you"),
   on: {
-    use({ self, by, world }) {
+    use({ self, by }) {
       self.along = !self.along
       if (self.along) {
-        self.say(`I'll follow you. Press ${(world.settings.keys["whistle"] ?? "f").toUpperCase()} and I'll whistle to distract the guard.`)
+        self.say(`I'll follow you. Press ${(input.keys["whistle"] ?? "f").toUpperCase()} and I'll whistle to distract the guard.`)
         self.follow(by, { distance: 2.5 })
       } else {
         self.say("I'll wait here.")

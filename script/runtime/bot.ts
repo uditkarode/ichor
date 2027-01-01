@@ -8,7 +8,7 @@ import { nearest, Refusal } from "./refusal.js"
 import { BUTTONS, isButton } from "./buttons.js"
 import { takePad } from "./pads.js"
 import type { PadInput } from "./pads.js"
-import { keyboardKeys, ownKeys, settings } from "./settings.js"
+import { flushDevices, keyboardKeys, ownKeys } from "./devices.js"
 import { add, clamp, distance, flat, headingTo, sub, turned, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
 import { endsOf, isStraight, onward, wayTo } from "./climbing.js"
@@ -46,7 +46,7 @@ export function moment(w: World, screens: Screens, i: Input): boolean {
   if (i.escape) screens.escape(w)
   const plays = !w.s.screens.paused && w.s.stage === "play"
   if (plays) w.look(i)
-  if (w.s.screens.menu === null) w.keys(w.s.cutscene || w.s.talk ? [] : i.keys, i.down)
+  if (w.s.screens.modal === null) w.keys(w.s.cutscene || w.s.talk ? [] : i.keys, i.down)
   if (i.button !== undefined) screens.click(w, i.button)
   if (i.set) screens.set(w, ...i.set)
   if (i.drag) screens.drag(w, ...i.drag)
@@ -54,13 +54,9 @@ export function moment(w: World, screens: Screens, i: Input): boolean {
   // What a button of a screen that stops the world did can reach the goal too.
   else if (!w.s.next) w.judge()
   for (let k = 0; k < SKIPS && !w.s.screens.paused && w.s.cutscene?.skipping && w.s.stage === "play" && !w.s.next; k++) { if (k % 60 === 0) breathe(); w.step({ ...REST, yaw: w.s.player.heading, by_yaw: true }) }
-  const again = w.keep() || w.restarts()
-  const { word, quit } = w.wants
-  if (word !== null) { screens.note(word); w.wants.word = null }
-  if (quit) { host.quit(); w.wants.quit = false }
-  // Custom settings screens opt in with settingsMenu.begin(). Always close an existing transaction on exit.
-  if (w.s.screens.menu !== "settings" || !w.files.screens.has("settings")) settings().follow(w.s.screens.menu === "settings")
-  settings().tell()
+  const again = w.finishTick() || w.restarts()
+  if (w.quit) { host.quit(); w.quit = false }
+  flushDevices()
   screens.update(w)
   return again
 }
@@ -296,6 +292,7 @@ export class Bot {
   }
   /** The screens that stop the world now. */
   protected stoppers(): string[] {
+    if (this.w.s.screens.modal !== null) return [this.w.s.screens.modal]
     const e = { world: this.w.face, player: this.w.playerFace }
     return [...this.files.screens].filter(([, d]) => d.pauses && (!d.show || d.show(e))).map(([name]) => name)
   }

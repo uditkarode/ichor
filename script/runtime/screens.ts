@@ -2,13 +2,12 @@
 import { hasPointer } from "./camera.js"
 import type { Files } from "./defs.js"
 import { host } from "./host.js"
-import { MENU_LAYER, MENUS, menus, PAGES } from "./menu.js"
 import { fonts } from "./metrics.js"
 import { overlays } from "./overlay.js"
 import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
-import { picturesThere } from "./saves.js"
-import { settings } from "./settings.js"
+import { picturesThere } from "./thumbnails.js"
+import { input, ui } from "./devices.js"
 import { again, buttonNames, buttons, controlAt, FAMILIES, find, geometry, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, meets, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Fonts, Held, Laid, Means, Past, Problem, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
@@ -16,7 +15,7 @@ import type { ScreensState, World } from "./world.js"
 
 /**
  * What someone does with a screen in one frame: how far the mouse went, whether its button went down or up, the wheel, and keys.
- * `raw` has the keys as they are on the keyboard, whatever the settings put on them, and `typed` the letters.
+ * `raw` has the keys as they are on the keyboard, before rebinding, and `typed` the letters.
  */
 export interface Handling { mouse: readonly [number, number]; click: boolean; release?: boolean; wheel: number; keys: readonly string[]; raw?: readonly string[]; typed?: string }
 
@@ -29,7 +28,7 @@ const EDITS = ["back", "delete", "left", "right", "home", "end"] as const
 const heldIn = ({ focus, scroll, hover, grab, lifted, caret }: ScreensState): Held => ({
   focus, scroll, ...(hover == null ? {} : { hover }), ...(grab == null ? {} : { grab }), ...(lifted == null ? {} : { lifted }), ...(caret == null ? {} : { caret }),
 })
-const holding = (s: ScreensState, held: Held): ScreensState => ({ ...held, scroll: { ...held.scroll }, paused: s.paused, menu: s.menu, within: s.within, page: s.page, asks: s.asks, leaves: s.leaves })
+const holding = (s: ScreensState, held: Held): ScreensState => ({ ...held, scroll: { ...held.scroll }, paused: s.paused, modal: s.modal })
 const alike = (a: Held, b: Held): boolean => a === b || (a.scroll === b.scroll || JSON.stringify(a.scroll) === JSON.stringify(b.scroll)) && a.focus === b.focus && (a.hover ?? null) === (b.hover ?? null) && (a.grab ?? null) === (b.grab ?? null) && (a.lifted ?? null) === (b.lifted ?? null) && (a.caret ?? null) === (b.caret ?? null)
 /** Seconds between two checks of how the screens look in a test. */
 const LOOKS_AGAIN = 2
@@ -93,8 +92,7 @@ export class Screens {
   private cursorMoves: Moves | null = null
   /** Whether something moved in the last layout, which then needs another one, and the layers of screens that may fade when they go. */
   private moving = false
-  /** Whether the pictures of saved games are asked for since the pause screen opened. */
-  private asked = false
+  private lastModal: string | null = null
   private readonly layers = new Map<string, number>()
   /** The game's own fonts for each language whose letters the engine lacks, and the language that shows. */
   private readonly own = gameFonts(host.letters())
@@ -147,33 +145,28 @@ export class Screens {
   update(w: World): void {
     this.w = w
     w.uiTime = this.moves.now
-    const event = { world: w.face, player: w.playerFace }, { menu } = w.s.screens
+    const event = { world: w.face, player: w.playerFace }, { modal } = w.s.screens
     const source = this.files.game.theme
     const theme = typeof source === "function" ? w.call("theme", source, event) as Means["theme"] : source
     if (theme !== this.means.theme) { this.means = { ...this.means, theme }; this.stale = true }
     let views: View[] = []
-    let paused = menu !== null
+    let paused = modal !== null
+    if (modal !== this.lastModal) {
+      this.lastModal = modal
+      if (modal !== null) this.means = { ...this.means, pictures: this.pictures() }
+    }
     const film = w.s.cutscene !== null
     for (const [name, def] of this.files.screens) {
-      // Behind a menu there is only the picture.
-      if (menu !== null || MENUS.includes(name)) continue
+      if (modal === null ? def.modal : name !== modal) continue
       // In a cutscene there are only the screens that say so, and these two are for what they are named after.
-      if (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes) continue
-      if (def.show && w.view(name, () => w.call(`${name}.show`, def.show, event)) !== true) continue
+      if (!def.modal && (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes)) continue
+      if (!def.modal && def.show && w.view(name, () => w.call(`${name}.show`, def.show, event)) !== true) continue
       const root = this.view(name, () => w.view(name, () => w.call(`${name}.view`, def.view, event))) as View["root"] | undefined
       if (!root) continue
-      views.push({ name, layer: def.layer ?? 0, root })
+      views.push({ name, layer: def.layer ?? (def.modal ? 900 : 0), root })
       if (def.pauses) paused = true
     }
-    views.push(...again(this.over, () => overlays(w)))
-    if (menu === null) this.asked = false
-    else {
-      // Another game may be saved since the last time.
-      if (!this.asked) { this.means = { ...this.means, pictures: this.pictures() }; this.asked = true }
-      const own = this.files.screens.get(menu)
-      const root = this.view(menu, () => own ? w.view(menu, () => w.call(`${menu}.view`, own.view, event)) as View["root"] | undefined : menus[menu](w))
-      if (root) views.push({ name: menu, layer: own?.layer ?? MENU_LAYER, root })
-    }
+    if (modal === null) views.push(...again(this.over, () => overlays(w)))
     if (this.left > 0) {
       if (--this.left === 0) this.stale = true
       else views.push({ name: "note", layer: 1000, root: noted(this.line) })
@@ -185,17 +178,17 @@ export class Screens {
         return root ? [{ ...v, root }] : []
       })
     }
-    // Exiting screens have no input. A menu owns Back even if an overlay is above it.
+    // Exiting screens have no input. A modal screen owns Back even if an overlay is above it.
     let front = -Infinity
     this.backScreen = null
-    for (const v of views) if ((menu === null || v.name === menu) && v.layer >= front && this.files.screens.get(v.name)?.back) {
+    for (const v of views) if ((modal === null || v.name === modal) && v.layer >= front && this.files.screens.get(v.name)?.back) {
       this.backScreen = v.name
       front = v.layer
     }
     // A screen that went may still fade.
     for (const v of views) this.layers.set(v.name, v.layer)
     for (const name of this.moves.screens()) if (!views.some(v => v.name === name)) views.push({ name, layer: this.layers.get(name) ?? 0, root: NOTHING })
-    const { interface_size: size, subtitles, language } = settings().face
+    const { scale: size, subtitles, language } = ui
     if (this.means.size !== size || this.means.subtitles !== subtitles || this.language !== language) {
       this.language = language
       const { large: all, own } = this.own, large = all[language] ?? Object.values(all)[0]
@@ -222,12 +215,12 @@ export class Screens {
   }
   private lay(w: World): void {
     this.due = false
-    const held = heldIn(w.s.screens), { menu } = w.s.screens
+    const held = heldIn(w.s.screens), { modal } = w.s.screens
     try {
       let all = lay(this.views, ...this.size, this.means, held)
-      // The keys begin at the first button of the engine's own screens, and in those of a game at one that says so. A gamepad does on all.
+      // The keys begin at the first button of modal screens, and in those of a game at one that says so. A gamepad does on all.
       const { paused } = w.s.screens, chooses = w.s.talk?.chooses === true && !paused
-      const begins = all.held.focus === null && (menu !== null || (w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")))
+      const begins = all.held.focus === null && (modal !== null || (w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")))
       const available = all.held.focus === null ? buttons(all) : []
       const first = available.find(b => b.first) ?? (begins ? available.find(b => !chooses || b.path.startsWith("dialogue/")) : undefined)
       if (first) all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
@@ -237,13 +230,12 @@ export class Screens {
   }
 
   handlesBack(): boolean { return this.backScreen !== null }
-  /** A visible screen can handle Back before the pause menu. */
+  /** A visible screen handles Back first, then the game, then the host. */
   escape(w: World): void {
-    const { menu, asks } = w.s.screens
-    if (asks !== null) w.s.screens = { ...w.s.screens, asks: null }
+    if (input.capturing !== null) input.capture(null)
     else if (this.backScreen !== null) w.call(`${this.backScreen}.back`, this.files.screens.get(this.backScreen)?.back, {})
-    else if (menu !== null) w.back()
-    else if (w.files.game.menu !== false) w.openMenu("pause")
+    else if (w.s.screens.modal !== null) w.face.closeScreen()
+    else if (this.files.game.back) w.call("game.back", this.files.game.back, {})
     else host.release()
     this.update(w)
   }
@@ -271,15 +263,16 @@ export class Screens {
     this.act(w, { let_go: at })
     return taken
   }
-  /** Puts the action that the settings ask about on a key or a button. */
   answer(w: World, key: string): void {
-    const { asks } = w.s.screens
-    if (asks === null) return
-    w.s.screens = { ...w.s.screens, asks: null }
-    settings().bind(asks, key)
+    const action = input.capturing
+    if (action === null) return
+    input.capture(null)
+    if (key !== "escape") w.call("input.bind", () => input.bind(action, key), {})
   }
-  /** Goes to the next page of the settings, or to the one before. */
-  turnPage(w: World, by: number): void { if (w.s.screens.menu === "settings" && !w.s.screens.leaves && !this.files.screens.has("settings")) w.s.screens = { ...w.s.screens, page: PAGES[(PAGES.indexOf(w.s.screens.page) + by + PAGES.length) % PAGES.length]!, focus: null, scroll: {} } }
+  turnPage(w: World, by: number): void {
+    const name = w.s.screens.modal
+    if (name !== null) w.call(`${name}.page`, this.files.screens.get(name)?.page, { by })
+  }
 
   /** Whether the mouse belongs to the screens. */
   isFree(w: World): boolean { return w.s.screens.paused || hasPointer(w) || w.s.talk?.chooses === true || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
@@ -304,8 +297,7 @@ export class Screens {
     }
     if (!this.laid) return false
     if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
-    const { asks } = w.s.screens
-    if (asks !== null && h.raw?.length) {
+    if (input.capturing !== null && h.raw?.length) {
       this.answer(w, h.raw[0]!)
       return true
     }
@@ -424,9 +416,9 @@ export class Screens {
     return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w).map(toldOf) }
   }
   private wrong(w: World): Problem[] {
-    // What is behind the pause screen waits.
-    const { menu } = w.s.screens
-    return problems(menu === null ? this.views : this.views.filter(v => v.name === menu), this.means, heldIn(w.s.screens))
+    // What is behind a modal screen waits.
+    const { modal } = w.s.screens
+    return problems(modal === null ? this.views : this.views.filter(v => v.name === modal), this.means, heldIn(w.s.screens))
   }
   /** Looks at the screens in a test: those that were not there yet, and the others now and then. */
   check(w: World): ToldProblem[] {

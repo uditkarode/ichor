@@ -248,16 +248,14 @@ function standsIn(scene: string, scenes: Readonly<Record<string, Scene>>): objec
   return { without: { about: "What a place can take away. `without: [\"square.trees\"]` takes all of them, and `without: [\"square.tree_2\"]` one. What stands in none of its areas is `elsewhere.trees`. ichor plan square draws where each one stands.", areas } }
 }
 
-/** The spots that every area has. */
-const SAVES = `export default rule({
-  every: 0.5,
-  run({ world, player }) {
-    if (!world.state.checkpoint && player.in("cellar")) {
-      world.state.checkpoint = true
-      world.save()
-    }
-  },
-})`
+const SAVES = `import { storage } from "ichor"
+
+// Capture a checkpoint after the current tick.
+world.atEnd(() => storage.write("checkpoint", world.snapshot()))
+
+// Resume from a later rule or button.
+const checkpoint = storage.read("checkpoint")
+if (typeof checkpoint === "string") world.restore(checkpoint)`
 
 const BAR = `// ui/hearts.tsx
 export default screen({
@@ -412,57 +410,51 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
   if (/^(effects?|particles?|sparks?|embers?|splinters?|chips?|shards?|drops?|dust|smoke|steam|fires?|flames?)$/.test(w)) return effectsHelp()
   if (/^(keys?|keyboard|controls?|mouse|buttons?|input|wasd)$/.test(w)) return {
     ok: true, about: "What the keys do for a player at the window. A game that explains its keys should name these.",
-    keys: { "w a s d": "walk", mouse: "look around", shift: "run while it is down", ctrl: "sneak while it is down", space: "jump", "e or a click": "use what is in front, take what can be carried", q: "throw what is in the hand", esc: "the pause screen: save, load, settings, restart, quit", m: "marks the moment for the agent that makes the game" },
+    keys: { "w a s d": "walk", mouse: "look around", shift: "run while it is down", ctrl: "sneak while it is down", space: "jump", "e or a click": "use what is in front, take what can be carried", q: "throw what is in the hand", esc: "Back on a screen or game.back", m: "marks the moment for the agent that makes the game" },
     screens: "While a screen with a button shows, the mouse is free and a click presses the button.",
     own: "Keys of the game's own have names in game.ts, and its places and screens get them by these names:", example: `export default game({ title: "Dark", first: "home", keys: { torch: "f" } })
 // places/home.ts
 on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } } }`,
     try_them: "ichor do press w shift seconds=1 holds keys down in the game that runs, and bot.press(\"f\") does in a test.",
     gamepad: "Every game can be played with a gamepad too: ichor help gamepad",
-    others_can_change_them: "The player gives keys other places in the settings, so a text names world.settings.keys.use.",
+    others_can_change_them: "Import input from ichor. Use input.bind to change an action and input.keys.use for its label.",
     on_a_screen: "ichor help slider: sliders, switches, inputs and things to drag",
   }
   if (/^(game_?pads?|joypads?|joysticks?|controllers?|sticks?|triggers?|rumble|vibration|xbox|playstation)$/.test(w)) return {
     ok: true, about: "Every game can be played with a gamepad, and needs nothing for that. It can be plugged in and out while the game runs.",
     buttons: {
-      "left stick": "walk, as fast as the stick is out", "right stick": "look around", left_stick: "pressed down: run until the stick is let go", pad_b: "sneak, until it is pressed again", pad_a: "jump", pad_x: "use what is in front, take what can be carried", right_bumper: "throw what is in the hand", pad_menu: "the pause screen",
+      "left stick": "walk, as fast as the stick is out", "right stick": "look around", left_stick: "pressed down: run until the stick is let go", pad_b: "sneak, until it is pressed again", pad_a: "jump", pad_x: "use what is in front, take what can be carried", right_bumper: "throw what is in the hand", pad_menu: "Back",
     },
-    screens: "On a screen with buttons the left stick and the arrows move the focus, pad_a presses, and pad_b goes back in the pause screen. ichor help button has `focused`, the style of the button that has the focus.",
+    screens: "On a screen with buttons the left stick and the arrows move the focus, pad_a presses, and pad_b goes back on a modal screen. ichor help button has `focused`, the style of the button that has the focus.",
     other_views: "In a view from outside the left stick goes by the camera. Where the mouse is a pointer over the world, the right stick moves it, the right trigger clicks, and the arrows up and down zoom. Without a figure pad_a clicks too.",
     cutscenes_and_dialogues: "pad_a skips a cutscene and goes on in a dialogue. The left stick or the arrows go to a choice, and pad_a takes it.",
     own_keys: 'Each of the game\'s own keys gets a button by itself: "click" the right trigger, "right_click" the left one, "middle_click" the right stick pressed down, "space", "e", "q" and "ctrl" the button that jumps, uses, throws and sneaks. All others get, in the order of game.ts, pad_y, left_bumper, pad_right, pad_left, pad_up, pad_down, right_stick and pad_view. A list says which one it is:',
     example: 'keys: { fire: "click", reload: ["r", "pad_x"] }',
-    hints: "A text names world.settings.keys.use, which is \"e\" or \"X\", or \"Cross\" on the gamepad of a PlayStation, whichever the player used last. world.settings.keys.walk is \"W A S D\" or \"left stick\".",
+    hints: "A text names input.keys.use, which is \"e\" or \"X\", or \"Cross\" on the gamepad of a PlayStation, whichever the player used last. input.keys.walk is \"W A S D\" or \"left stick\".",
     aiming: "The view turns slower while the left trigger is down, and while someone or something with events that the player aims at is in the middle of it.",
     driving: "A car goes by the left stick, and pad_a is its hand brake: ichor help drive. player.stick has the left stick, or W A S D, as numbers for something of your own that the player steers, and player.amount(\"gas\") how far a trigger is down, with keys: { gas: [\"shift\", \"right_trigger\"] }.",
     rumble: "player.rumble(0.8, 0.3) shakes the gamepad. Shots and blasts do that by themselves.",
-    the_player_chooses: "The settings have the speed of the stick, up and down swapped, the rumble, and the button of each action.",
-    in_a_test: 'bot.stick("left", [0, 1], 2) walks for two seconds, bot.stick("right", [0.5, 0]) looks to the right, bot.press("right_trigger") fires, bot.press("right_trigger", 1, { pull: 0.5 }) holds it half down, and bot.press("pad_menu") pauses.',
+    the_player_chooses: "Import input from ichor for stick_speed, invert_stick, rumble and bind.",
+    in_a_test: 'bot.stick("left", [0, 1], 2) walks for two seconds, bot.stick("right", [0.5, 0]) looks to the right, bot.press("right_trigger") fires, bot.press("right_trigger", 1, { pull: 0.5 }) holds it half down, and bot.press("pad_menu") sends Back.',
     try_it: "ichor do press right_trigger seconds=0.2, and ichor do press stick=0,1 look_stick=0.5,0 seconds=1 with the two sticks",
   }
   if (/^(saves?|saving|saved|load|loading|checkpoints?)$/.test(w)) return {
     ok: true,
-    about: "The player saves and loads with the pause screen, which every game has. A rule saves with world.save() at a checkpoint, and world.load() goes back to the last saved game. All state goes on as it was, and so do characters with their tasks, doors, loose things and kernels.",
-    a_checkpoint: "The state says that it was saved, so that it happens once:", example: SAVES,
-    slots: 'world.save("before_the_end") is another saved game beside "auto", and world.saves lists all of them, the last one first, with place, time, when, picture and broken.',
-    older: "After a change of the game its saved games still load. State that is new gets its first value, and what is gone from the game is left out. When the place itself is gone, `broken` says so and the player reads it.",
-    where: "out/saves of the game while it is made, out/saves_of_agents for ichor serve, and the folder of the player for a packaged game. Tests and bots keep theirs in memory: `world.save()` and `world.load()` work there too.",
-    without: "menu: { save: false } in game.ts",
+    about: "A game chooses which data to persist. storage accepts JSON values, including a complete snapshot string. See ichor help storage.",
+    example: SAVES,
+    slots: 'Import standardSaves from "ichor/standard" for named checkpoints. Use standardSaves.save(world, "before_the_end"), standardSaves.list() and standardSaves.load(world).',
+    where: "out/player for play, out/agent for serve, and the player’s application data directory for packed games. Tests, bots and replays use isolated memory.",
   }
   if (/^(settings?|options?|pause|pausing|menus?|escape|volume|full_?screen)$/.test(w)) return {
     ok: true,
-    about: "Escape opens the pause screen: go on, save, load, settings, begin again and quit. It is there in every game and works with the mouse and with the keys. What the player sets is applied by the engine and kept for the next time.",
-    read_and_write: "world.settings in rules and screens. `ichor help Settings` lists all of them.",
-    custom: "Declare preferences in game.ts and change world.preferences in a screen. menu.preferences adds controls to the Game page. See ichor help SettingsMenu for key capture and Apply on a replacement screen.",
-    example: "<text>{`${world.settings.keys.use} to open`}</text>",
-    from_a_title_screen: 'world.openMenu("settings"), world.openMenu("load") and world.quit() for its buttons.',
-    another_look: "A file ui/pause.tsx, ui/settings.tsx, ui/save.tsx or ui/load.tsx takes the place of that part. `ichor help MenuDef` has one.",
-    without: "menu: { save: false, restart: false } in game.ts leaves out parts, and menu: false all of it.",
-    in_a_test: 'bot.press("escape"), then bot.click("Settings")',
+    about: "Import audio, graphics, input and ui from ichor to control them live. Use storage for the values you want to keep. Return startup graphics options from game.display.",
+    example: 'import { audio, storage } from "ichor"\nfunction volume(value: number) { audio.volume = value; storage.write("volume", value) }',
+    menus: 'Use a modal screen with any name and open it from game.back. See ichor help ScreenDef.',
+    optional: 'Import standardSettings and pauseMenu from "ichor/standard" for a complete example. See ichor help pauseMenu.',
   }
   if (/^(texts?|languages?|translations?|words)$/.test(w)) return {
     ok: true,
-    about: "The texts of a game in more than one language: texts/en.ts has all of them, and each other file has the same keys. ichor try names the file and the key that lacks one. The player picks the language in the settings, and the pause screen follows it.",
+    about: "The texts of a game in more than one language: texts/en.ts has all of them, and each other file has the same keys. ichor try names the file and the key that lacks one. Set ui.language to choose the active translation.",
     example: TEXTS,
     in_a_kind: "label: ({ world }) => world.texts.key",
     names: "Files have the short name of the language: en, de, fr, es, it, pt, pl, ru, uk, el, ja, zh, zh_tw, ko.",

@@ -34,10 +34,10 @@ import type { ActState } from "./moves.js"
 import type { PadInput, PadState } from "./pads.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
-import { AUTO, checkSlot, list, read, write } from "./saves.js"
-import type { Kept } from "./saves.js"
+import { keptIn, snapshot } from "./snapshot.js"
+import type { Kept } from "./snapshot.js"
 import { needHold, needSeat, told as factOf } from "./facts.js"
-import { actionsOf, detailNow, hasPhotoLook, makesFrames, resolutionNow, resolutions, settings, upscalerName } from "./settings.js"
+import { input, ui } from "./devices.js"
 import { Story, short } from "./story.js"
 import { noNumber, notNumber, Refusal, unknown } from "./refusal.js"
 import { CLEAR, COVERS, FAINT } from "./sounds.js"
@@ -50,8 +50,6 @@ import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANC
 import type { StanceState } from "./stances.js"
 import { canWear, clothTrack, moveCloth, needWithout, piecesOff, putOn } from "./clothes.js"
 import type { Clothes, ClothCue, Wardrobe } from "./clothes.js"
-import { MENUS } from "./menu.js"
-import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
 import { layoutSize } from "./ui.js"
 import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatedEyes, seatLeft, speedOf, vehicleOf, driveTask } from "./vehicles.js"
@@ -208,15 +206,15 @@ export interface WorldState {
   keys: Record<string, number>
   /** What the player does with a gamepad. */
   pad: PadState
-  /** What has the focus and so on, whether a screen lets the world stand still, and where the player is in the pause screen. */
+  /** Screen focus, pause state and active modal. */
   screens: ScreensState
   /** What a rule changed about the look of the place, all in one. */
   look?: Readonly<Record<string, unknown>> | null
   loops: Loop[]
   /** The sound file that plays as music. */
   music: { name: string; loud: number } | null
-  /** What the program has to do next: another place, the same one from the start, or the saved game of another place, as its text. */
-  next: { place: string; at?: string; saved?: string; /** The place that is open begins again, with what the player came with. */ anew?: boolean } | null
+  /** A pending place change, restart or snapshot restore. */
+  next: { place: string; at?: string; snapshot?: string; /** The place that is open begins again, with what the player came with. */ anew?: boolean } | null
   /** What came along from another place. */
   arrival: Arrival | null
   camera: CameraState
@@ -228,16 +226,9 @@ export interface WorldState {
 }
 export interface ScreensState extends UiHeld {
   paused: boolean
-  /** The part of the pause screen that is open, whether it was opened from the first one, and the page of the settings. */
-  menu: Menu | null
-  within: boolean
-  page: string
-  /** The action that the next key is for. */
-  asks: string | null
-  /** Whether the settings ask what to do with changes that are not saved. */
-  leaves: boolean
+  modal: string | null
 }
-export const NO_SCREENS: ScreensState = { focus: null, scroll: {}, paused: false, menu: null, within: false, page: "sound", asks: null, leaves: false }
+export const NO_SCREENS: ScreensState = { focus: null, scroll: {}, paused: false, modal: null }
 /** The shared state and the things of the player as they were on the way in, and the spot that they come in at. */
 export interface Arrival { shared: Record<string, Data>; items: ThingState[]; at: string | null }
 
@@ -297,7 +288,7 @@ const STILL = 0.02
 const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
 /** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
 const FORGETS = 6
-/** Sounds of the engine that the loudness of speech in the settings counts for. */
+/** Sounds affected by audio.speech. */
 const SPOKEN = ["voice", "whisper", "shout"]
 /** How deep rules can call rules. */
 const DEEPEST = 32
@@ -318,12 +309,11 @@ export class World {
   readonly def: PlaceDef
   readonly map: Level
   s: WorldState
-  /** What rules and screens asked for in this tick, which happens at its end, and a word for the player. */
-  wants: { save: string | null; still: boolean; load: string | null | undefined; quit: boolean; word: string | null } = { save: null, still: false, load: undefined, quit: false, word: null }
-  /** Goes on from a saved game of this place, in a test. For whoever plays, the engine begins the place with it. */
-  bringBack: ((text: string) => void) | null = null
-  /** What `write` keeps beside the state. */
-  keeps: (() => Omit<Kept, "state">) | null = null
+  quit = false
+  private pending: { text: string; kept: Kept } | null = null
+  private deferred: (() => void)[] = []
+  bringBack: ((kept: Kept) => void) | null = null
+  capture!: (exact: boolean) => Omit<Kept, "state">
   /** Of the tick that runs, for bots and pictures. */
   problems: Problem[] = []
   /** Names of the rules that ran. */
@@ -848,36 +838,10 @@ export class World {
   }
   private makeWorld(): any {
     const w = this
-    const options: import("ichor").SettingsMenu = {
-      get device() { return settings().by },
-      get actions() { return actionsOf(w.files).filter(a => settings().by === "keys" || settings().buttons[a] !== undefined) },
-      get languages() { return [...w.files.texts.keys()] as import("ichor").Language[] },
-      get resolutions() { return resolutions() },
-      get upscaler() { return upscalerName() },
-      get frameGeneration() { return makesFrames() },
-      get photoLook() { return hasPhotoLook() },
-      get currentResolution() { return resolutionNow() },
-      get currentDetail() { return detailNow() },
-      get binding() { return w.s.screens.asks },
-      get dirty() { return settings().unsaved },
-      get leaving() { return w.s.screens.leaves },
-      rebind(action) {
-        if (action !== null && !options.actions.includes(action)) throw unknown("action", action, options.actions)
-        w.s.screens = { ...w.s.screens, asks: action }
-      },
-      begin() {
-        if (w.s.screens.menu !== "settings") throw new Refusal('open the settings with world.openMenu("settings") before calling settingsMenu.begin()')
-        settings().follow(true)
-      },
-      apply() { settings().save(); w.s.screens = { ...w.s.screens, leaves: false } },
-      discard() { settings().drop(); w.s.screens = { ...w.s.screens, leaves: false } },
-      reset() { settings().reset() },
-      back() { w.back() },
-    }
     return Object.defineProperties({}, props({
       time: () => w.s.time,
       uiTime: () => w.uiTime,
-      uiSize: () => layoutSize(...w.size, settings().face.interface_size, w.files.game.uiScale),
+      uiSize: () => layoutSize(...w.size, ui.scale, w.files.game.uiScale),
       dt: () => w.s.dt,
       place: () => w.s.place,
       state: () => w.sharedFace,
@@ -890,21 +854,26 @@ export class World {
       cutscene: () => w.s.cutscene?.name ?? null,
       dialogue: () => dialogueFace(w),
       lines: () => { w.reads("lines"); return [w.s.player, ...w.s.people].filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })) },
-      saves: () => list(w.files),
-      settings: () => settings().face,
-      preferences: () => settings().preferences,
-      settingsMenu: () => options,
-      texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
-      menu: () => w.s.screens.menu,
+      texts: () => w.files.texts.get(ui.language)?.all ?? {},
+      modal: () => w.s.screens.modal,
+      paused: () => w.s.screens.paused,
       grips: () => gripsOf(w, null),
     }, {
       grip: (_, name: string, how: GripDef) => { const t = grip(w, null, name, how); return t && w.shapeOf(t) },
       release: (_, name?: string) => release(w, null, name),
-      save: (_, slot: string = AUTO) => { checkSlot(slot); w.askSave(slot) },
-      load: (_, slot: string | null = null) => { w.wants.load = slot },
-      openMenu: (_, which: Menu = "pause") => { if (!MENUS.includes(which)) throw unknown("part of the menu", which, MENUS); w.openMenu(which) },
-      closeMenu: () => w.closeMenu(),
-      quit: () => { w.wants.quit = true },
+      snapshot: (_, how?: { exact?: boolean }) => snapshot({ ...w.s, screens: NO_SCREENS }, w.capture(how?.exact ?? w.s.screens.paused)),
+      restore: (_, text: string) => {
+        const kept = keptIn(text)
+        if (!w.files.places.has(kept.state.place)) throw unknown("place", kept.state.place, [...w.files.places.keys()])
+        w.pending = { text, kept }
+      },
+      atEnd: (_, run: () => void) => { w.deferred.push(run) },
+      openScreen: (_, name: string) => {
+        if (!w.files.screens.get(name)?.modal) throw unknown("modal screen", name, [...w.files.screens].filter(([, def]) => def.modal).map(([n]) => n))
+        w.setModal(name)
+      },
+      closeScreen: () => w.setModal(null),
+      quit: () => { w.quit = true },
       thing: (_, name: string) => w.faceOf(name),
       all: (_, kind: string) => [...w.s.things.filter(t => t.kind === kind && !t.gone), ...w.s.people.filter(p => p.kind === kind)].map(x => w.faceOf(x.name)),
       spawn: (_, kind: string, where: SpawnDef) => spawn(w, kind, where),
@@ -1480,7 +1449,7 @@ export class World {
     this.use(p, name)
   }
   /** Shakes the gamepad that the player has in their hands, unless they do not want that. */
-  rumble(much: number, seconds: number): void { if (this.s.pad.by !== "keys" && settings().face.rumble && much > 0) host.rumble(clamp(much, 0, 1), clamp(seconds, 0, 5)) }
+  rumble(much: number, seconds: number): void { if (this.s.pad.by !== "keys" && input.rumble && much > 0) host.rumble(clamp(much, 0, 1), clamp(seconds, 0, 5)) }
   /** Turns the player's view to where the mouse has it. It comes before all rules, so that a shot goes where the picture shows. */
   look(i: Input): void {
     this.orbitInput = null
@@ -1578,11 +1547,12 @@ export class World {
     tellGrips(this, true)
   }
 
-  /** Whether a rule asked for another place, or for a saved game that the engine has to begin with. */
+  /** Whether the host needs to load a place or resume a snapshot. */
   leaves(): boolean { return this.s.next !== null && !this.s.next.anew }
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
     if (!this.s.next?.anew) return false
+    this.setModal(null)
     this.s = this.fresh()
     this.name()
     this.heard = []
@@ -1592,42 +1562,30 @@ export class World {
     return true
   }
 
-  // --- Saved games and the pause screen
-
-  openMenu(which: Menu): void { const { screens } = this.s; this.s.screens = { ...screens, menu: which, within: screens.menu !== null, asks: null, leaves: false, focus: null, scroll: {} } }
-  closeMenu(): void { this.s.screens = { ...this.s.screens, menu: null, within: false, asks: null, leaves: false, focus: null, scroll: {} } }
-  /** From a part of the pause screen to its first one, or back to the game. */
-  back(): void {
-    const { screens } = this.s
-    if (screens.leaves || (screens.menu === "settings" && settings().unsaved)) { this.s.screens = { ...screens, leaves: !screens.leaves, focus: null, scroll: {} }; return }
-    if (!screens.within) return this.closeMenu()
-    this.openMenu("pause")
-    this.s.screens = { ...this.s.screens, within: false }
+  private setModal(name: string | null): void {
+    const old = this.s.screens.modal
+    if (old === name) return
+    input.capture(null)
+    this.s.screens = { ...NO_SCREENS, modal: name, paused: name !== null }
+    if (old !== null) this.call(`${old}.close`, this.files.screens.get(old)?.close, {})
+    if (name !== null) this.call(`${name}.open`, this.files.screens.get(name)?.open, {})
   }
-  /** Saves at the end of the tick. While the world stands still nobody is held up by a save that keeps all to the last bit. */
-  askSave(slot: string): void { this.wants.save = slot; this.wants.still = this.s.screens.paused }
-  /** Does what this tick asked for: saves, and loads. Returns whether another moment of this place goes on now. */
-  keep(): boolean {
-    const { save, load } = this.wants
-    this.wants.save = null
-    this.wants.load = undefined
-    try {
-      // A game that is over has nothing to go on with.
-      if (save !== null && this.keeps && this.s.stage === "play") {
-        write(save, this.files.game.title, this.keeps(), { ...this.s, screens: NO_SCREENS })
-        this.tale("saved", `the game is saved as ${save}`)
-      }
-      if (load === undefined) return false
-      const { place, text } = read(load, this.files)
-      if (!this.bringBack || place !== this.s.place) { this.s.next = { place, saved: text }; return false }
-      this.bringBack(text)
-      return true
-    } catch (e) {
-      if (!(e instanceof Refusal)) throw e
-      this.wants.word = e.why.charAt(0).toUpperCase() + e.why.slice(1)
-      this.log(e.why)
-      return false
+
+  /** Restore only between ticks, after the last rule has returned. */
+  finishTick(): boolean {
+    if (this.deferred.length) {
+      const work = this.deferred
+      this.deferred = []
+      for (const run of work) this.call("atEnd", run, {})
     }
+    const next = this.pending
+    if (!next) return false
+    this.pending = null
+    this.setModal(null)
+    const place = next.kept.state.place
+    if (!this.bringBack || place !== this.s.place) { this.s.next = { place, snapshot: next.text }; return false }
+    this.bringBack(next.kept)
+    return true
   }
   /** Takes over another state of the same place. */
   goOnAs(s: WorldState): void {

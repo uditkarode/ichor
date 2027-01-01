@@ -101,7 +101,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
                 }
                 // The keys belong to the screens of the game first.
                 if down { s.plays[0].raw.push(name.clone()) }
-                let counts = s.plays[0].keeping.counts_as(name)
+                let counts = s.plays[0].devices.counts_as(name)
                 if counts != "" { if down { s.hold(counts, LONG_AGO)? } else { s.let_go(counts) } }
             }
             .Key { name, down } => {
@@ -111,7 +111,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
             }
             .Typed { text } => if s.plays.len() > 0 { s.plays[0].typed.push(text) }
             .Mouse { x, y } => if holds && s.plays.len() > 0 && s.plays[0].mouse_free { s.point(x, y) } else if holds {
-                let much = if s.plays.len() > 0 { s.plays[0].keeping.turn } else { math.Vec2.new(1.0, 1.0) }
+                let much = if s.plays.len() > 0 { s.plays[0].devices.turn } else { math.Vec2.new(1.0, 1.0) }
                 s.turn(x * TURN * much.x, -y * TURN * much.y)
                 s.stale = true
             }
@@ -145,8 +145,8 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
     if s.plays.len() > 0 {
         if focused { s.plays[0].hands.take(pads) } else { s.plays[0].hands.leave() }
         if std.mem.replace(mut s.plays[0].hands.shake, .None) is .Some(x) { if s.plays[0].hands.now is .Some(p) { ichor.gpu.Screen.rumble(w, p.id, x.0, x.1) } }
-        if std.mem.replace(mut s.plays[0].keeping.leaves, false) { holds = false }
-        if std.mem.replace(mut s.plays[0].keeping.fills, .None) is .Some(yes) { ichor.gpu.Screen.fill_screen(w, yes) }
+        if std.mem.replace(mut s.plays[0].devices.leaves, false) { holds = false }
+        if std.mem.replace(mut s.plays[0].devices.fills, .None) is .Some(yes) { ichor.gpu.Screen.fill_screen(w, yes) }
     }
     if holds != grabbed { ichor.gpu.Screen.grab_mouse(w, holds) }
     holds

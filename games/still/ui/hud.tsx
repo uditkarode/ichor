@@ -1,4 +1,4 @@
-import { screen } from "ichor"
+import { input, screen } from "ichor"
 import { HOURS } from "../shared/hours.js"
 
 export default screen({
@@ -22,11 +22,11 @@ export default screen({
           </box>
         ) : null}
         <box style={{ position: "absolute", right: 30, bottom: 26, padding: [6, 14], backgroundColor: "#00000080" }}>
-          <text style={{ fontSize: 20, color: "#ffffffe0" }}>{`${world.settings.keys["hour"]!.toUpperCase()}   ${HOURS[hour]!.name}`}</text>
+          <text style={{ fontSize: 20, color: "#ffffffe0" }}>{`${input.keys["hour"]!.toUpperCase()}   ${HOURS[hour]!.name}`}</text>
         </box>
         {world.prompt && opened < 0 ? (
           <box style={{ position: "absolute", left: 0, top: 610, width: "100%", alignItems: "center" }}>
-            <text style={{ fontSize: 26, color: "#ffffff" }}>{`${world.settings.keys.use.toUpperCase()}   ${world.prompt}`}</text>
+            <text style={{ fontSize: 26, color: "#ffffff" }}>{`${input.keys.use.toUpperCase()}   ${world.prompt}`}</text>
           </box>
         ) : null}
         {white > 0 ? <box style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", backgroundColor: "#fff6e6", opacity: white * white }} /> : null}

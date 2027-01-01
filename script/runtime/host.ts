@@ -239,13 +239,20 @@ export const host = {
   effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },
 
-  // --- The player at the computer. The engine's side is in pkg/game/saves.blood.
+  // --- The player at the computer. The engine's side is in pkg/game/player.blood.
 
-  /** All settings, for the engine to apply and to keep. */
-  settings(all: object): void { ask("settings", JSON.stringify(all)) },
-  /** Writes a saved game, with a picture of what shows now. Returns the day and the time. */
-  save(slot: string, text: string): string { return ask("save", `${slot}\n${text}`) as string },
-  load(slot: string): string { return ask("load", slot) as string },
+  /** Live device configuration. The caller decides what to persist. */
+  devices(all: object): void { ask("devices", JSON.stringify(all)) },
+  storageEnabled(): boolean { return numbers("storage_enabled").length !== 0 },
+  storage(action: "read" | "write" | "list" | "entries" | "remove", text = ""): string {
+    const answer = ask(`storage_${action}`, text) as string
+    if (answer.startsWith("error: ")) throw new Refusal(`storage ${action} failed: ${answer.slice(7)}`)
+    return answer
+  },
+  thumbnail(action: "capture" | "remove", name: string): void {
+    const error = ask(`thumbnail_${action}`, name)
+    if (typeof error === "string" && error) throw new Refusal(`thumbnail ${action} failed: ${error}`)
+  },
   quit(): void { ask("quit") },
   /** Shakes the gamepad, from 0 to 1. */
   rumble(much: number, seconds: number): void { ask("rumble", "", [much, seconds]) },

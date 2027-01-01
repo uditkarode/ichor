@@ -39,12 +39,12 @@ import { carrySpawned, FLASH, mostOf, NO_SPARES, sparesIn } from "./spawn.js"
 import type { Spares } from "./spawn.js"
 import { freshPose, inWords, keyOf, NO_SCREENS, SOFT, World } from "./world.js"
 import type { Input, Arrival, PersonState, WorldState } from "./world.js"
-import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
-import type { Kept, Row } from "./saves.js"
+import { isExact, keptIn, mended } from "./snapshot.js"
+import type { Kept } from "./snapshot.js"
 import { NO_PAD } from "./pads.js"
-import { noRoom } from "./menu.js"
-import { keyboardKeys, ownKeys, settings, takenKeys, useSettings } from "./settings.js"
-import type { SavedSettings } from "./settings.js"
+import { useStorage } from "./storage.js"
+import { flushDevices, keyboardKeys, ownKeys, rejectUpscaling, setDevice, takenKeys, useDevices } from "./devices.js"
+import type { Hardware } from "./devices.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { scenes } from "../bases/all.js"
@@ -69,15 +69,14 @@ let filling: Filling | null = null
 /** What was made ready for the kinds that rules spawn. */
 let spares: Spares = NO_SPARES
 let world: World | null = null
+let playing = false
 let screens: Screens | null = null
 /** What the player brought to the place that is open. */
 let arrival: Arrival | null = null
-/** The saved game that the place begins with. */
+/** The simulation snapshot to resume in the next place. */
 let coming: Kept | null = null
 /** Which filling is there, to tell whether a save fits it. That takes a while for many things, and most tests never ask. */
 let filled = (): string => ""
-/** Whoever plays: their settings and their saved games. A test has none. */
-interface Person { upscaler?: string; frames?: boolean; paints?: boolean; detail?: string; sizes?: string[]; resolution?: string; settings: SavedSettings | null; saves: Row[] }
 /** Whether the mouse was free in the last frame. */
 let free = false
 let loadProblems: Told[] = []
@@ -111,7 +110,7 @@ function tame(): void {
 }
 tame()
 
-/** Variables of a file last longer than the state of the world, so that a saved game would miss them. */
+/** Module variables are outside the simulation and cannot be restored from a snapshot. */
 function hidden(made: Record<string, unknown>): Refusal[] {
   const out: Refusal[] = []
   for (const path of Object.keys(made)) {
@@ -236,10 +235,10 @@ const calls: Record<string, (text: string) => unknown> = {
     coming = null
     if (!text) { arrival = null; return undefined }
     const was = revived(JSON.parse(text) as WorldState)
-    if (was.next?.saved !== undefined) {
-      coming = keptIn(was.next.saved)
+    if (was.next?.snapshot !== undefined) {
+      coming = keptIn(was.next.snapshot)
       arrival = coming.state.arrival
-      // The place can stay as it was made when the save is about the same things.
+      // Reuse the existing scene when the snapshot matches its layout.
       return coming.filling === filled() ? { stays: true } : undefined
     }
     arrival = was.next && !was.next.anew ? { shared: was.shared, items: was.player.items.flatMap(n => was.things.find(t => t.name === n) ?? []), at: was.next.at ?? null } : was.arrival
@@ -316,9 +315,15 @@ const calls: Record<string, (text: string) => unknown> = {
     return { answer: { ok: !found.failed.length, ...(found.failed.length ? { failed: found.failed } : {}), plan: made.text.split("\n") }, parts: partsOf(made.shapes, fonts.sans.normal) }
   },
 
+  /** Let the game choose startup options before the renderer is created. */
+  engine_display() {
+    useStorage(host.storageEnabled())
+    return game().files.game.display?.() ?? {}
+  },
+
   /** Begins the place anew. */
   engine_begin(text: string) {
-    const { seed, keep, anew, person } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState; anew?: boolean; person?: Person }
+    const { seed, keep, anew, person } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState; anew?: boolean; person?: Hardware }
     world = begin(seed ?? 1, keep ?? null, anew || keep ? null : coming, person ?? null)
     screens = new Screens(game().files)
     world.show()
@@ -332,10 +337,8 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** The graphics card can’t do the upscaling that the player chose, and the engine traces the size before again. */
   engine_no_room() {
-    const w = running(), { menu, page, leaves } = w.s.screens
-    settings().refuse()
-    // The settings say it on their page.
-    if (menu !== "settings" || page !== "picture" || leaves) w.wants.word = noRoom()
+    rejectUpscaling()
+    flushDevices()
     return undefined
   },
 
@@ -403,16 +406,16 @@ const calls: Record<string, (text: string) => unknown> = {
     const { click } = i
     i.click = click && !cutscene && !w.s.screens.paused
     if (free) {
-      // The keys belong to a text that someone types, and to the pause screen.
-      const menu = w.s.screens.menu !== null
+      // The keys belong to a text that someone types, and to modal screens.
+      const modal = w.s.screens.modal !== null
       if (i.pointer) screens!.pointAt(w, i.pointer, false)
       // A key that leaves a screen is for that screen alone.
       if (w.s.screens.paused) i.use = i.throw = i.jump = false
-      if (screens!.types() || menu) i.keys = []
-      if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) {
+      if (screens!.types() || modal) i.keys = []
+      if (screens!.handle(w, { ...i, click, keys: modal ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) {
         // Nor does it do what the game has on the mouse.
         i.click = false
-        i.keys = actionsOn(pressed.filter(k => k !== "click"))
+        if (!modal) i.keys = actionsOn(pressed.filter(k => k !== "click"))
       }
       i.pointer = screens!.mouse
       if (click && !holdsUse(pressed)) i.use = false
@@ -686,7 +689,6 @@ const calls: Record<string, (text: string) => unknown> = {
     const { files } = game()
     const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
     // At a mark, the place that runs is the one that someone played up to there.
-    if (!marked) noSaves()
     const w = marked ? running() : (world = begin(seed ?? 1, null))
     if (!marked) screens = new Screens(files)
     const bot = new Bot(w, files, { place: w.s.place, ...(timeout ? { timeout } : {}), play() {} }, screens!)
@@ -733,7 +735,7 @@ const asked = ({ questions: q }: Laid): object => ({
 
 /** `ways` is what another process found already. */
 function botsHere(seconds: number, ways?: WayTold[]): Bots {
-  const all = new Bots(game().files, laid!.name, seed => { noSaves(); return (world = begin(seed, null)) }, seconds)
+  const all = new Bots(game().files, laid!.name, seed => (world = begin(seed, null)), seconds)
   all.prepare(ways)
   return all
 }
@@ -758,7 +760,6 @@ function now(since: number): object {
 /** Lets a bot play a test from the start of the place that is open. */
 function playTest(def: TestDef, seed: number): { error: unknown; bot: Bot; w: World } {
   const { files } = game()
-  noSaves()
   const w = (world = begin(seed, null))
   const bot = new Bot(w, files, def, new Screens(files))
   try {
@@ -803,28 +804,33 @@ const modelMade = (def: ModelDef | undefined, name: string, size: [number, numbe
 
 /**
  * The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files, and `kept` a saved
- * game. Without a person, settings are the usual ones and saves stay in memory.
+ * simulation snapshot. Each headless run has an isolated storage backend.
  */
-function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, person: Person | null = null): World {
+function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, person: Hardware | null = null): World {
   const { files } = game()
-  useSettings(files, person?.settings ?? null, person !== null, person?.upscaler, person?.detail, person?.paints, person?.sizes, person?.resolution, person?.frames)
-  useSaves(person?.saves ?? null)
+  // Device state belongs to a session. Travel and restores only replace the simulation.
+  const live = person !== null && host.storageEnabled()
+  const starting = !live || !playing
+  playing = live
+  if (starting) {
+    useStorage(live)
+    useDevices(files, person)
+  }
   const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))
   if (from) carryOver(from, s, kept)
   remade = from ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
-  settings().by = s.pad.by
+  setDevice(s.pad.by)
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
   w.figure = filling!.player
   w.wardrobes = ready
   laid!.follow(name => w.person(name)?.at ?? null, name => { const t = w.thing(name); return !!t && (t.gone || !t.shown || t.holder !== null) })
-  w.keeps = () => ({
-    filling: filled(), motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard, heldShapes: heldShapes(w),
+  w.capture = exact => ({
+    filling: filled(), motion: exact ? host.motion() : "", heard: w.heard, heldShapes: heldShapes(w),
     moved: w.s.things.filter(t => { if (t.spawned) return false; const p = filling!.things[t.slot]!; return t.home.at.some((x, k) => x !== p.at[k]) || t.home.turn.some((x, k) => x !== p.turn[k]) }).map(t => t.name),
     speeds: Object.fromEntries(host.speeds().flatMap(({ thing, ...how }) => { const t = w.slots[thing]; return t ? [[t.name, how]] : [] })),
   })
-  if (!person) w.bringBack = text => {
-    const k = keptIn(text)
+  if (!person) w.bringBack = k => {
     arrival = k.state.arrival
     const now = fresh(seed)
     carryOver(k.state, now, k)
@@ -832,9 +838,11 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
     goOn(w, k)
     w.show()
   }
+  if (starting) w.call("game.start", files.game.start, {})
   if (from) goOn(w, kept)
   else w.begin()
-  // A save of a rule should not hold up whoever plays.
+  flushDevices()
+  // Cache the layout fingerprint before the first snapshot.
   if (person) filled()
   return w
 }
@@ -908,7 +916,7 @@ function fresh(seed: number): WorldState {
       return { ...person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2), slot }
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: builtAs(files, filling!.player).eyes, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
-    turns: {}, named: {}, removed: [], keys: {}, pad: { ...NO_PAD, pulls: {} }, timers: [], effects: [], effects_made: 0, grips: [], grips_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
+    turns: {}, named: {}, removed: [], keys: {}, pad: { ...NO_PAD, pulls: {} }, timers: [], effects: [], effects_made: 0, grips: [], grips_made: 0, touching: [], inside: {}, screens: { ...NO_SCREENS }, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
     camera: freshCamera(), pointer: null, going: null, cutscene: null, talk: null,
   }
   host.reset()
@@ -924,16 +932,16 @@ function fresh(seed: number): WorldState {
   return s
 }
 
-/** Lets what was going on in `from` go on in `to`, as far as the same things are in both. `kept` is the saved game that `from` is of. */
 /** Whether something or someone is there that can hold a cloth. */
 const holds = (s: WorldState, who: string): boolean => who === "player" || [...s.things, ...s.people].some(x => x.name === who)
+/** Transfer simulation state after a script reload or a snapshot restore. */
 function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): void {
   if (from.place !== to.place) return
   const { files } = game()
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
   const keepState = (was: Record<string, Data>, now: Record<string, Data>): void => { for (const k of Object.keys(now)) if (k in was && fits(was[k], now[k]) && (typeof was[k] === typeof now[k] || now[k] === null || was[k] === null)) now[k] = was[k]! }
-  Object.assign(to, { turns: from.turns ?? {}, named: from.named ?? {}, time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, pad: { ...to.pad, ...from.pad }, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null, camera: from.camera ?? to.camera, going: from.going ?? null, cutscene: from.cutscene ?? null, talk: from.talk ?? null })
-  if (kept && from.next && from.next.saved === undefined && files.places.has(from.next.place)) to.next = from.next
+  Object.assign(to, { turns: from.turns ?? {}, named: from.named ?? {}, time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, pad: { ...to.pad, ...from.pad }, screens: from.screens.modal ? { ...NO_SCREENS } : { ...from.screens }, look: from.look ?? null, camera: from.camera ?? to.camera, going: from.going ?? null, cutscene: from.cutscene ?? null, talk: from.talk ?? null })
+  if (kept && from.next && from.next.snapshot === undefined && files.places.has(from.next.place)) to.next = from.next
   keepState(from.shared, to.shared)
   const exact = kept !== null && isExact(kept, filled())
   // All goes on as it was, beside the numbers of the engine and what the files tell.

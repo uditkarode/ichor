@@ -186,7 +186,7 @@ test "a gamepad at the window turns the view, shakes, and keeps what its owner c
         let r = run_in(folders)?
         defer r.game.close()
         let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"settings\":{\"invert_stick\":true,\"stick_speed\":2,\"buttons\":{\"use\":\"pad_y\",\"torch\":\"pad_x\",\"jump\":\"nose\"}},\"saves\":[]}}")?
-        assert (r.stage.news.settings.clone() ?? "").contains("\"use\":\"pad_y\"") && (r.stage.news.settings.clone() ?? "").contains("\"jump\":\"pad_a\"")
+        assert (r.stage.news.devices.clone() ?? "").contains("\"use\":\"pad_y\"") && (r.stage.news.devices.clone() ?? "").contains("\"jump\":\"pad_a\"")
         let _ = r.ask("engine_paint", "[1280,720]")?
         assert r.ask("engine_tick", pad_step("0.5", "{\"make\":\"playstation\",\"left\":[0.1,0]}"))? == ""
         let turned = std.json.Value.parse(r.ask("engine_tick", pad_step("0.5", "{\"make\":\"playstation\",\"right\":[0,1]}"))?)?

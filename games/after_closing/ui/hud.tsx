@@ -1,4 +1,4 @@
-import { screen } from "ichor"
+import { input, screen } from "ichor"
 import { GOLD, PAPER, SOFT } from "../shared/colors.js"
 
 const Loot = ({ name, got, must }: { name: string; got: boolean; must?: boolean }): JSX.Element => (
@@ -12,7 +12,7 @@ export default screen({
   shows: ["prompt", "message", "lines"],
   show: ({ world }) => world.stage === "play" && !world.dialogue,
   view: ({ world, player }) => {
-    const { diamond, mask, portrait } = world.state, { keys } = world.settings
+    const { diamond, mask, portrait } = world.state, { keys } = input
     return (
       <>
         <box style={{ position: "absolute", left: 44, top: 40, gap: 10, padding: [18, 24], borderRadius: 10, backgroundColor: "#12141ac0" }}>

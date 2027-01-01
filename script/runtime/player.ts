@@ -9,7 +9,7 @@ import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
 import type { Screens } from "./screens.js"
-import { keyboardKeys } from "./settings.js"
+import { keyboardKeys } from "./devices.js"
 import { clamp, flat, headingTo, wrapped } from "./vec.js"
 import type { Input, PersonState, ThingState, World } from "./world.js"
 

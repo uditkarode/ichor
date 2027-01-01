@@ -1,0 +1,105 @@
+/// Device output, storage and native simulation snapshots for the script host.
+namespace ichor.game
+
+pub const SMALL_WIDTH: u32 = 320
+pub const SMALL_HEIGHT: u32 = 180
+
+/// Questions about the player device, storage and native simulation state.
+fn Stage.answer_player(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: str, n: [f64]) -> Option<Answer> needs { std.sys.Fs } fails { ichor.motion.MotionError } {
+    let done = Answer.Numbers { list: [] }
+    match what {
+        "devices" => {
+            if st.keeps.user != "" { st.news.devices = .Some(text.clone()) }
+            .Some(done)
+        }
+        "quit" => {
+            st.news.quit = true
+            .Some(done)
+        }
+        "release" => {
+            st.news.leaves = true
+            .Some(done)
+        }
+        "storage_enabled" => .Some(.Numbers { list: if st.keeps.user == "" { [] } else { [1.0] } })
+        "storage_read" | "storage_write" | "storage_list" | "storage_entries" | "storage_remove" => .Some(storage_answer(st.keeps, what, text))
+        "thumbnail_capture" | "thumbnail_remove" => {
+            if st.keeps.user == "" || !storage_id(text) { return .Some(.Text { text: "invalid thumbnail name" }) }
+            if what == "thumbnail_capture" {
+                st.news.thumbnail = .Some(text.clone())
+            } else {
+                let path = std.path.join(st.keeps.user, "$text.png")
+                try {
+                    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+                } catch { std.sys.IoError { kind, .. } => return .Some(.Text { text: "$kind" }) }
+                if st.news.thumbnail is .Some(id) && id == text { st.news.thumbnail = .None }
+                st.news.removed_thumbnails.push(text.clone())
+            }
+            .Some(done)
+        }
+        "motion" => {
+            let bytes = m.save()
+            let out: Vec<u8> = std.Vec.filled(std.enc.base64_encoded_len(bytes.len(), .Standard), 0u8)
+            let _ = std.enc.base64_encode_into(bytes, .Standard, mut out)
+            // Behind the things, how the spring in the player's legs moves, and what they stand on.
+            .Some(.Text { text: "${std.text.from_utf8_lossy(out)} ${st.pawn.lift.to_bits()} ${if st.pawn.stands_on is .Some(b) { "$b" } else { "" }}" })
+        }
+        "bring_motion" => {
+            let parts = text.split(" ")
+            let fits = try {
+                m.load(std.enc.base64_decode_vec(std.bytes.of_str(parts[0]), .Standard)?)?
+                st.pawn.lift = std.f32.from_bits((std.num.parse_u64(parts[1]) ?? 0).to_u32())
+                st.pawn.stands_on = (try std.num.parse_u64(parts[2])).ok()
+                true
+            } catch { _ => false }
+            if fits {
+                st.arranged = false
+                for t in 0..m.things() { st.close(m, t)? }
+            }
+            .Some(.Numbers { list: if fits { [1.0] } else { [] } })
+        }
+        // For each loose thing that moves: its number, its speed and its spin.
+        "speeds" => {
+            let list: Vec<f64> = []
+            for t in 0..m.things() {
+                if m.mode(t) != .Loose || !m.is_awake(t)? { continue }
+                let (speed, spin) = (m.where_is(t)?.speed, m.spin_of(t)?)
+                for x in [t.to_f64(), speed.x.to_f64(), speed.y.to_f64(), speed.z.to_f64(), spin.x.to_f64(), spin.y.to_f64(), spin.z.to_f64()] { list.push(x) }
+            }
+            .Some(.Numbers { list })
+        }
+        "move_as" => {
+            m.push_thing(n[0].to_u64(), vec(n, 1))?
+            m.spin_thing(n[0].to_u64(), vec(n, 4))?
+            .Some(done)
+        }
+        "stand_as" => {
+            st.pawn = ichor.motion.Pawn.new(vec(n, 0))
+            st.pawn.velocity = vec(n, 3)
+            st.pawn.on_ground = n[6] != 0.0
+            st.pawn.swims = n[7] != 0.0
+            st.news.stood = st.news.stood || n[8] != 0.0
+            .Some(done)
+        }
+        "letters" => .Some(.Text { text: st.letters.clone() })
+        "pictures" => {
+            let slots = thumbnail_names(st.keeps) ?? []
+            if slots.len() == 0 {
+                st.news.small = .Some([])
+                return .Some(.Text { text: st.pictures.clone() })
+            }
+            let all = (try { std.json.decode<Vec<PictureFile>>(st.pictures)? }).ok() ?? []
+            for s in slots { all.push(PictureFile { name: "thumbnail:$s", width: SMALL_WIDTH, height: SMALL_HEIGHT }) }
+            st.news.small = .Some(slots)
+            .Some(.Text { text: std.json.encode(all) })
+        }
+        _ => .None
+    }
+}
+
+/// Available captures in a stable order for the renderer.
+priv fn thumbnail_names(f: Folders) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if f.user == "" || !std.sys.Fs.exists(f.user)? { return [] }
+    let out = [e.name[0..e.name.len() - 4].clone() for e in std.sys.Fs.list(f.user)? if e.name.ends_with(".png") && storage_id(e.name[0..e.name.len() - 4])]
+    out.sort()
+    out
+}

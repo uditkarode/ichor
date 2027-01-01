@@ -57,9 +57,6 @@ test "a translation that lacks a text tells where, and one of more texts what th
     }
 }
 
-/// A folder with a saved game, for someone who plays the place `yard`.
-priv const PLAYS: str = "{\"seed\":1,\"person\":{\"settings\":{\"music\":0.25,\"upscaling\":\"best\",\"resolution\":\"huge\",\"keys\":{\"use\":\"x\"}},\"saves\":SAVES}}"
-
 /// A game that someone plays, up to the end of the call `f`.
 struct Run { game: Game, stage: Stage, motion: ichor.motion.Motion }
 
@@ -72,7 +69,7 @@ priv fn run_in(folders: Folders) -> Run needs { ichor.scene.Fbx, ichor.script.Js
 }
 fn Run.ask(mut r: Run, what: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { r.game.call(mut r.stage, mut r.motion, what, text)? }
 fn Run.begin(mut r: Run) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError, std.sys.IoError } {
-    let _ = r.ask("engine_begin", PLAYS.replace("SAVES", std.json.encode(saved_games(r.stage.keeps)?)))?
+    let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{}}")?
     let _ = r.ask("engine_paint", "[1280,720]")?
 }
 /// Lets some ticks pass, with keys that go down in the first one. Returns what the last one told.
@@ -160,7 +157,7 @@ test "settings that do not fit are the usual ones, and the others hold" {
         let r = run_in(folders)?
         defer r.game.close()
         r.begin()?
-        let told = r.stage.news.settings.clone() ?? ""
+        let told = r.stage.news.devices.clone() ?? ""
         assert told.contains("\"music\":0.25") && told.contains("\"upscaling\":\"auto\"") && told.contains("\"resolution\":\"auto\"")
         // What is on the keyboard counts as the key that the rules go by, and that one is free.
         assert told.contains("\"counts\":{") && told.contains("\"x\":\"e\"") && told.contains("\"e\":\"\"")
@@ -195,10 +192,10 @@ test "a graphics card without room for the upscaling gets the one before, or the
         let r = run_in(folders)?
         defer r.game.close()
         let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"upscaler\":\"DLSS\",\"settings\":{\"upscaling\":\"native\",\"resolution\":\"2560x1440\"},\"saves\":[]}}")?
-        let first = r.stage.news.settings.clone() ?? ""
+        let first = r.stage.news.devices.clone() ?? ""
         assert first.contains("\"upscaling\":\"native\"") && first.contains("\"resolution\":\"2560x1440\"")
         let _ = r.ask("engine_no_room", "")?
         let _ = r.tick(1, "")?
-        assert (r.stage.news.settings.clone() ?? "").contains("\"upscaling\":\"auto\"")
+        assert (r.stage.news.devices.clone() ?? "").contains("\"upscaling\":\"auto\"")
     }
 }

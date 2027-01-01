@@ -1,4 +1,4 @@
-import { screen } from "ichor"
+import { input, screen } from "ichor"
 
 const Button = ({ press, children }: { press: () => void; children?: string }) => (
   <button press={press} style={{ backgroundColor: "#f2e6cf", borderRadius: 8, padding: [14, 44] }}>
@@ -19,15 +19,14 @@ export default screen({
       <box style={{ flexDirection: "row", gap: 44 }}>
         {([["walk", "Walk"], ["look", "Look around"], ["run", "Run"], ["sneak", "Sneak"], ["use", "Use"], ["throw", "Throw"]] as const).map(([action, what]) => (
           <box key={action} style={{ alignItems: "center", gap: 6 }}>
-            <text style={{ fontSize: 22, fontWeight: "bold" }}>{world.settings.keys[action].toUpperCase()}</text>
+            <text style={{ fontSize: 22, fontWeight: "bold" }}>{input.keys[action].toUpperCase()}</text>
             <text style={{ fontSize: 20, color: "#b9c0c9" }}>{what}</text>
           </box>
         ))}
       </box>
       <box style={{ flexDirection: "row", gap: 16 }}>
         <Button press={() => { world.state.reading = false }}>Begin</Button>
-        {world.saves.length > 0 && <Button press={() => world.openMenu("load")}>Load</Button>}
-        <Button press={() => world.openMenu("settings")}>Settings</Button>
+        <Button press={() => world.openScreen("pause")}>Menu</Button>
       </box>
     </box>
   ),

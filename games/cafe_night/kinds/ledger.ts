@@ -1,4 +1,5 @@
 import { kind } from "ichor"
+import { standardSaves } from "ichor/standard"
 
 export default kind({
   model: "ledger",
@@ -9,7 +10,7 @@ export default kind({
   on: {
     taken({ by, world }) {
       by.hint("Now go back across the street")
-      world.save()
+      standardSaves.save(world)
     },
   },
 })

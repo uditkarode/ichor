@@ -1,4 +1,4 @@
-import { screen } from "ichor"
+import { input, screen } from "ichor"
 import { DIM, INK, PALE, PAPER, RED, YELLOW } from "../shared/colors.js"
 import { ITEMS, money, NAMES } from "../shared/items.js"
 
@@ -12,7 +12,7 @@ export default screen({
   shows: ["prompt", "message", "lines"],
   show: ({ world }) => world.stage === "play" && world.state.begun && !world.dialogue,
   view: ({ world, player }) => {
-    const { taken, alarm_until } = world.state, { keys } = world.settings
+    const { taken, alarm_until } = world.state, { keys } = input
     const goal = taken.includes("diamond") ? "Go back to Ines in the lobby" : player.has("keycard") ? "Steal the diamond from the vault" : "Find the keycard in the office"
     const alarm = world.time < alarm_until
     return (

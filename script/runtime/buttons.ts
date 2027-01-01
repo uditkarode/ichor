@@ -18,9 +18,6 @@ const PRINTED: Readonly<Record<Make, readonly string[]>> = {
 }
 /** What is printed on a button. */
 export const printed = (make: Make, button: Button): string => PRINTED[make][BUTTONS.indexOf(button)]!
-/** The button that has this printed on it, or that has this name. */
-export const buttonOf = (make: Make, name: string): Button | null => (isButton(name) ? name : BUTTONS[PRINTED[make].indexOf(name)] ?? null)
-
 /** What the actions of the engine are on. The left stick walks and the right one looks. */
 const USUAL: Readonly<Record<string, Button>> = { run: "left_stick", sneak: "pad_b", jump: "pad_a", use: "pad_x", throw: "right_bumper" }
 /** What keys and the buttons of the mouse are on. */
