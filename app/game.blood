@@ -353,7 +353,7 @@ priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails {
     let title = name.replace("_", " ")
     // A game inside the engine's folder gets a path that is right on every computer.
     let launcher = if folder.starts_with("$engine/") { "${"../".repeat(folder.split("/").len() - engine.split("/").len())}bin/ichor" } else { "$engine/bin/ichor" }
-    for f in ["game.ts", "AGENTS.md", "brief.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
+    for f in ["game.ts", "AGENTS.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
         let to = std.path.join(folder, if f == "gitignore" { ".gitignore" } else { f })
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? folder)?
         let text = try { std.sys.Fs.read_text(std.path.join(engine, "script/new/$f"))? } catch { std.Malformed { .. } => "", _ => ? }
@@ -363,13 +363,14 @@ priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails {
 }
 
 test "a new game can be in a folder that is nearer to the root than the engine" { provide { std.sys.MemFs } {
-    for f in ["game.ts", "AGENTS.md", "brief.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
+    for f in ["game.ts", "AGENTS.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
         let path = "/home/me/tools/ichor/script/new/$f"
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
         std.sys.Fs.write(path, std.bytes.of_str("Run LAUNCHER"))?
     }
     assert begin_game("/home/me/tools/ichor", "/heist")?.contains("\"game\":\"/heist\"")
     assert std.sys.Fs.read_text("/heist/AGENTS.md")? == "Run /home/me/tools/ichor/bin/ichor"
+    assert !std.sys.Fs.exists("/heist/brief.md")?
     let _ = begin_game("/home/me/tools/ichor", "/home/me/tools/ichor/games/heist")?
     assert std.sys.Fs.read_text("/home/me/tools/ichor/games/heist/AGENTS.md")? == "Run ../../bin/ichor"
 } }

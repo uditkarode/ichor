@@ -81,10 +81,10 @@ export function help(word: string, text: string, names: string): object {
       ok: true,
       files: {
         "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing with rules or a state, character({ ... }) for someone. What only stands there needs no file: a place puts any model by its name", "places/NAME.ts": "place({ areas, things, start, goal })",
-        "ui/NAME.tsx": "screen({ show, view })", "cutscenes/NAME.ts": "cutscene({ place, shots, end })", "dialogues/NAME.ts": "dialogue({ with, steps, end })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "shared/NAME.ts": "what several files import, as in import { x } from \"../shared/NAME.js\"", "brief.md": "what the game is, in the words of whoever asked for it",
+        "ui/NAME.tsx": "screen({ show, view })", "cutscenes/NAME.ts": "cutscene({ place, shots, end })", "dialogues/NAME.ts": "dialogue({ with, steps, end })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "shared/NAME.ts": "what several files import, as in import { x } from \"../shared/NAME.js\"",
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
-      begin: "Write brief.md, then the files, and after each change run ichor try. Look at the game with ichor serve and ichor do shot",
+      begin: "After each change run ichor try. Look at the game with ichor serve and ichor do shot",
       lists: "ichor help scenes, models, materials, sounds, figures, clothes and animals list what is there, ichor help buildings tells about houses, windows and what of a street can be taken away, ichor help light about lamps and the dark, and ichor help shooting about spawning, aiming and what flies",
       more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
     }
