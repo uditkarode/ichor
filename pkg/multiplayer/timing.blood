@@ -97,8 +97,12 @@ fn Timing.pong(mut clock: Timing, e: Event) {
     clock.pending = 0.0
 }
 
-fn reply_ping(e: Event) -> Event {
+/// Keep only the fields needed to reply. A peer can send arbitrary data
+/// with a probe, which must not stay resident behind a blocked write.
+struct Probe { sequence: u64, sent: f64, received: f64 }
+
+fn Probe.reply(e: Probe, t: f64) -> Event {
     let data = std.bytes.Bytes.new()
     data.push_u64_le(e.received.to_bits())
-    Event { kind: "pong", sent: e.sent, sequence: e.sequence, server: now(), binary: true, bytes: data.into_vec() }
+    Event { kind: "pong", sent: e.sent, sequence: e.sequence, server: t, binary: true, bytes: data.into_vec() }
 }

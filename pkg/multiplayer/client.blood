@@ -133,10 +133,15 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
     w.flush()
     let acknowledge = false
     let frames = if read_stream { w.read() } else { w.read_up_to(0, 0) }
+    let handshake_write = !c.welcomed && w.transport.pending
     for e in move frames {
         if e.kind == "reject" || e.kind == "close" { fail Error { why: e.key.clone() } }
         if !c.welcomed {
-            if e.kind == "offer" { c.claim(mut w, e)?; continue }
+            if e.kind == "offer" {
+                c.claim(mut w, e)?
+                handshake_write = true
+                continue
+            }
             c.accept(mut w, e)?
             if c.incremental {
                 out.push(Event { kind: "sync", peer: c.peer, sequence: c.progress.total, batch: c.cache.token, received: e.received,
@@ -204,6 +209,9 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
         out.push(move e)
     }
     if acknowledge { w.control(Event { kind: "ack", sequence: c.cache.token }) }
+    // TLS might have just established the channel or a claim might
+    // be ready. Avoid adding another poll interval to each exchange.
+    if handshake_write && !c.welcomed { w.flush() }
     if w.broken { fail Error { why: w.problem.clone() } }
     c.service_udp(mut w, mut out)
 }

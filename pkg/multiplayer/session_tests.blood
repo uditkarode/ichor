@@ -326,9 +326,17 @@ test "interrupting either side of ticket rotation restores just one identity and
         let end = now() + 2.0
         while !c.confirming && now() < end {
             let _ = s.poll()?
+            if s.links.any(|link| link.pending.is_some()) {
+                // The normal client now sends the claim in the same
+                // turn as the offer. Hold that write at the byte limit.
+                let .Some(w) = move c.wire else { c.wire = .None; assert false; return }
+                w.limits.write_rate = 1
+                w.output = Budget { last: now() }
+                c.wire = .Some(move w)
+            }
             let _ = c.poll()
         }
-        assert c.confirming && c.proposal != "" && s.members[0].ticket == first
+        assert c.confirming && c.proposal != "" && c.stats().queued != 0 && s.members[0].ticket == first
         c.reconnect()?
         let retry = await_admission(mut s, mut c)?
         assert retry.peer == id && s.approve(retry.sequence)? == id

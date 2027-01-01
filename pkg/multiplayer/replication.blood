@@ -267,6 +267,7 @@ fn Wire.stage_part(mut w: Wire) -> bool {
     let header = Event { kind: "batch", sequence: part.token, binary: true, stream: if more { 1 } else { 0 } }
     let frame = header.frame_with(part.data.view_range(part.offset, end))
     w.traffic.totals.state_bytes += frame.len() + 4
+    w.stage_controls(now())
     w.tx.push_u32_le(frame.len().to_u32())
     w.tx.push_bytes(frame)
     if more {

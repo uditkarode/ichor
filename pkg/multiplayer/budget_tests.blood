@@ -52,10 +52,13 @@ test "internal probes consume the shared frame budget and a busy sender cannot s
         // independently of how the OS splits the writes.
         s.aggregate.events = 3
         s.cursor = 1
+        s.links[0].wire.reply_at = 0.0
+        s.publish_bytes(a.peer, "during-probes", [8])?
         for n in 1..21 { buffered(mut s.links[0].wire, Event { kind: "ping", sequence: n, sent: now() }) }
         buffered(mut s.links[1].wire, Event { kind: "message", binary: true, bytes: [73] })
         assert !s.poll()?.any(|e| e.kind == "message")
         assert s.links[0].wire.traffic.processed == 3 && s.links[1].wire.traffic.processed == 0
+        assert s.stats(a.peer) is .Some(stats) && stats.state_waiting == 0 && stats.state_checkpoint == 1
         let events = s.poll()?
         assert events.any(|e| e.kind == "message" && e.peer == b.peer && e.bytes == [73])
         assert s.links[0].wire.traffic.processed == 2 && s.links[1].wire.traffic.processed == 1

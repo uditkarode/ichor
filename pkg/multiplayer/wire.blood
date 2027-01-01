@@ -23,6 +23,7 @@ struct Wire {
     traffic: Traffic = Traffic {}
     heard: f64 = now()
     reply_at: f64 = 0.0
+    probe: Option<Probe> = .None
     live: bool = false
     synchronizing: bool = false
     can_repair: bool = false
@@ -137,6 +138,14 @@ fn Wire.flush(mut w: Wire) needs { std.sys.Net, Native } {
     w.write_up_to(65536)
 }
 
+/// Stamp probes when staging a write. Both state frames and ordinary
+/// messages can share this turn with clock traffic.
+fn Wire.stage_controls(mut w: Wire, t: f64) {
+    if w.probe.take() is .Some(probe) { w.control(probe.reply(t)) }
+    if w.live && w.clock.ping(t) is .Some(e) { w.control(e) }
+    if !w.controls.is_empty() { std.mem.swap(mut w.tx, mut w.controls) }
+}
+
 /// Closing the connection abandons unsent work. Give the terminal
 /// frame one chance even during catch-up or with a full game queue.
 /// A previous frame already in the transport has to finish first.
@@ -153,15 +162,12 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     let t = now()
     w.output.refill(t, w.limits.write_rate, w.limits.burst, w.path.sending(t))
     if limit == 0 { return }
-    if w.live && w.clock.ping(t) is .Some(e) {
-        w.control(e)
-    }
     let budget = std.num.min(limit, w.output.stream())
     if budget == 0 { return }
     if w.tx.is_empty() && w.transport.outgoing.is_empty() {
         // A steady stream of acknowledgements must leave room for game
         // messages. A ready barrier still precedes the first message.
-        if !w.controls.is_empty() { std.mem.swap(mut w.tx, mut w.controls) }
+        w.stage_controls(t)
         let quantum = std.num.min(budget, std.num.min(w.limits.queue / 2, 32768))
         if !w.synchronizing && w.outgoing.count != 0 && w.tx.len() < quantum {
             w.state_turn = true
@@ -252,7 +258,7 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64, packet_turn: bool = fal
             // A legitimate clock probes at most every 250 ms. Allow
             // jitter while bounding work for a burst of probes.
             if t >= w.reply_at {
-                w.control(reply_ping(e))
+                w.probe = .Some(Probe { sequence: e.sequence, sent: e.sent, received: e.received })
                 w.reply_at = t + 0.05
             }
             continue
