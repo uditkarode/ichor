@@ -1,0 +1,120 @@
+/// Whole values over the existing validated path. There is no packet
+/// retransmit queue. A pending name always points at today's world.
+namespace ichor.multiplayer
+
+/// A receipt is useful only if this exact publication is still pending.
+/// A later write, a reliable repair or a new connection invalidates it.
+fn Replica.confirm(mut v: Replica, receipts: [Flight]) {
+    for packet in receipts {
+        for name in packet.names {
+            let .Some(dirty) = v.pending.get_view(name) else { continue }
+            if dirty.flight != packet.number { continue }
+            let i = v.known.index_of(name) ?? continue
+            let bases = v.known.values_view_mut()
+            let .Some(revision) = bases[i].unconfirmed.take() else { continue }
+            if revision == 0 { let _ = v.known.remove(name) }
+            else { bases[i].revision = revision }
+            v.remove_dirty(name)
+        }
+    }
+}
+
+fn Cache.packet(mut cache: Cache, mut w: Wire, peer: u64, mut out: Vec<Event>) fails { Error } {
+    let batch = Event {
+        kind: "batch", binary: true, datagram: true,
+        bytes: std.mem.replace(mut w.path.state_packet, []), received: now()
+    }
+    let result = cache.apply(batch, peer, w.limits, true, mut out)?
+    if result.count == 0 { w.traffic.totals.stale += 1 }
+}
+
+priv fn Replica.dispatched(mut v: Replica, chunk: Chunk, number: u64, t: f64, repair: f64) {
+    for k in 0..chunk.names.len() {
+        let name = chunk.names[k]
+        let i = v.known.index_of(name) ?? continue
+        let j = v.pending.index_of(name) ?? continue
+        let bases = v.known.values_view_mut()
+        bases[i].unconfirmed = .Some(chunk.revisions[k])
+        bases[i].at = t
+        let pending = v.pending.values_view_mut()
+        pending[j].flight = number
+        pending[j].release = repair
+    }
+}
+
+priv fn Replica.send_state(mut v: Replica, world: World, mut w: Wire, fd: std.os.Fd, budget: u64) needs { std.sys.Net, Native } {
+    let t = now()
+    if !w.path.up || w.path.failed || t - w.path.heard > 3.0 || w.path.answer != 0 { return }
+    let overhead: u64 = if w.path.encrypted { 48 } else { 16 }
+    let credit = std.num.min(budget, w.output.available())
+    let room = std.num.min(credit, w.path.feedback.allowance(t, w.limits.datagram_rate))
+    if room <= FEEDBACK + overhead { return }
+    let limit = std.num.min(PLAINTEXT - FEEDBACK, w.limits.state_limit())
+    let (names, _) = v.live_names(t, true, true)
+    let at: u64 = 0
+    while at < names.len() && room > FEEDBACK + overhead && w.path.feedback.outstanding.len() < 64 {
+        let available = std.num.min(limit, room - FEEDBACK - overhead)
+        let chunk = Chunk { since: t }
+        while at < names.len() {
+            let name = names[at]
+            let .Some(base) = v.known.get_view(name) else { at += 1; continue }
+            // Don't let an update overtake the stream commit that created
+            // this name or installed a new atomic group containing it.
+            if base.token > v.acknowledged { at += 1; continue }
+            let .Some(value) = v.encode(world, name, true) else {
+                v.remove_dirty(name)
+                at += 1
+                continue
+            }
+            let size = value.frame.len() + 4
+            if size > limit {
+                if (try v.pending.index_of(name)) is .Ok(i) {
+                    let pending = v.pending.values_view_mut()
+                    pending[i].datagram = false
+                    v.datagrams -= 1
+                }
+                at += 1
+                continue
+            }
+            if size + chunk.data.len() > available { break }
+            if v.pending.get_view(name) is .Some(dirty) {
+                chunk.since = std.f64.min(chunk.since, v.eligible(dirty))
+            }
+            chunk.add(name, move value)
+            at += 1
+        }
+        if chunk.names.is_empty() { break }
+        let number = w.path.feedback.next
+        let packet = w.path.header(STATE_PACKET, number)
+        packet.push_bytes(chunk.data.view_of())
+        let before = w.path.sent_bytes
+        if !w.path.send(fd, packet.view_of(), mut w.transport.simulation) {
+            w.traffic.totals.throttled += 1
+            break
+        }
+        let size = w.path.sent_bytes - before
+        w.output.packet(size)
+        room = std.u64.saturating_sub(room, size)
+        w.traffic.waited(t - chunk.since)
+        w.traffic.totals.state_bytes += packet.len()
+        w.traffic.totals.state_datagrams += 1
+        v.dispatched(chunk, number, t, t + std.f64.min(1.0, w.path.feedback.timeout()))
+        let Chunk { names: sent, .. } = move chunk
+        w.path.feedback.sent(size, t, move sent)
+    }
+}
+
+/// Share the same congestion window and bandwidth credits with disposable
+/// updates. Alternate first use of the window when both have work.
+fn Replica.flush_packets(mut v: Replica, world: World, mut w: Wire, fd: std.os.Fd, budget: u64) needs { std.sys.Net, Native } {
+    if w.broken || w.synchronizing || v.reset { return }
+    let before = w.path.sent_bytes
+    w.path.state_turn = !w.path.state_turn
+    if w.path.state_turn {
+        v.send_state(world, mut w, fd, budget)
+        w.datagrams(fd, std.u64.saturating_sub(budget, w.path.sent_bytes - before))
+    } else {
+        w.datagrams(fd, budget)
+        v.send_state(world, mut w, fd, std.u64.saturating_sub(budget, w.path.sent_bytes - before))
+    }
+}

@@ -305,6 +305,10 @@ declare module "ichor" {
     readonly state_checkpoint: number
     /** Incomplete batches withdrawn after a visibility change. */
     readonly state_withdrawn: number
+    /** State packets received via UDP, separate from disposable updates. */
+    readonly state_datagrams: number
+    /** Records sent reliably after a missing packet receipt. Server-side only. */
+    readonly state_repairs: number
     /** Server-side counters. These are zero on a client. */
     readonly state_waiting: number
     readonly state_in_flight: number
@@ -362,8 +366,10 @@ declare module "ichor" {
     transfer(data: ArrayBuffer | Uint8Array, target?: number, stream?: number): number | false
     /** Request cancellation of the unsent remainder. A late cancellation produces an error with the transfer ID. */
     cancel(id: number): boolean
-    /** Request a retained value. The forwarding host scopes it by sender, target and key. */
-    publish(key: string, data: MultiplayerPayload, target?: number): boolean
+    /** Request a retained value. The forwarding host scopes it by sender, target and key.
+     * The request is reliable. With datagram enabled the host can send later versions by UDP,
+     * repairing missing final values or removals reliably. Returns false if the option was not negotiated. */
+    publish(key: string, data: MultiplayerPayload, target?: number, options?: { datagram?: boolean }): boolean
     remove(key: string, target?: number): boolean
     /** A current JSON value or Uint8Array, or undefined. Owner and target default to public server state.
      * Treat values from the network as read-only. A positive target identifies a separate private record. */
@@ -381,6 +387,8 @@ declare module "ichor" {
     readonly streams: readonly MultiplayerStream[]
     /** True when the session negotiated datagrams, even if the network blocks them. */
     readonly supportsDatagrams: boolean
+    /** The server can replicate state over datagrams, with reliable fallback per recipient. */
+    readonly supportsDatagramState: boolean
     /** Current usable payload bytes for update, or zero while unavailable. Watch transport events for changes. */
     readonly maxDatagramBytes: number
   }
@@ -395,6 +403,8 @@ declare module "ichor" {
     /** JSON payload. Null for a binary event. */
     readonly data: Data
     readonly binary: boolean
+    /** True for an update, state or removal delivered by datagram. */
+    readonly datagram: boolean
     /** Raw payload including an empty Uint8Array, or null for a JSON event. */
     readonly bytes: Uint8Array | null
     readonly stream: number

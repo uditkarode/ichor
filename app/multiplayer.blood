@@ -21,6 +21,7 @@ struct Network {
     server_name: str = ""
     invite: str = ""
     datagrams: bool = false
+    datagram: bool = false
     required: bool = false
     credentials: std.json.Value = .Null
     renew: bool = false
@@ -132,8 +133,8 @@ fn Network.request(mut n: Network, r: Request, command: ichor.game.NetworkComman
             } else { c.post(m)? }
         }
         "state" => {
-            if r.binary { c.publish_bytes(r.target, r.key, command.bytes)? }
-            else { c.publish(r.target, r.key, r.data)? }
+            if r.binary { c.publish_bytes(r.target, r.key, command.bytes, r.datagram)? }
+            else { c.publish(r.target, r.key, r.data, r.datagram)? }
         }
         "remove" => c.remove(r.target, r.key)?
         "transfer" => c.transfer_as(r.id, r.target, r.stream, command.bytes)?

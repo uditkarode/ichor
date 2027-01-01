@@ -5,6 +5,7 @@ namespace ichor.multiplayer
 struct CopyOf {
     revision: u64
     binary: bool
+    datagram: bool = false
     sent: f64
     server: f64
     received: f64
@@ -14,7 +15,11 @@ struct CopyOf {
 struct Cache {
     epoch: u64 = 0
     token: u64 = 0
+    // Local checkpoint covers both transports. The cumulative stream
+    // token must still advance when a repair turned out to be redundant.
+    delivery: u64 = 0
     records: Map<Name, CopyOf> = Map.new()
+    owned: Index = Index {}
     bytes: u64 = 0
 }
 
@@ -23,6 +28,19 @@ fn Cache.begin(mut cache: Cache, epoch: u64, token: u64, progress: Progress) fai
     if progress.resumed {
         if cache.epoch != epoch || cache.token != token { fail Error { why: "invalid resume point" } }
     } else { cache = Cache { epoch } }
+}
+
+/// Retire a departed publisher immediately, even if the reliable
+/// removals are queued behind other work. A delayed packet must not
+/// resurrect a name the game has already discarded on leave.
+fn Cache.departed(mut cache: Cache, owner: u64) -> u64 {
+    let .Some(names) = cache.owned.entries.remove(owner) else { return 0 }
+    cache.owned.size -= names.len()
+    for name in names.items_view() {
+        if cache.records.remove(name) is .Some(r) { cache.bytes -= r.payload.len() + name.key.len() + 64 }
+    }
+    cache.delivery += 1
+    cache.delivery
 }
 
 priv fn apply_patch(old: CopyOf, patch: [u8], limit: u64) -> Vec<u8> fails { Error } {
@@ -43,7 +61,7 @@ priv fn apply_patch(old: CopyOf, patch: [u8], limit: u64) -> Vec<u8> fails { Err
 priv fn CopyOf.event(r: CopyOf, name: Name) -> Event fails { Error } {
     let e = Event {
         kind: "state", peer: name.owner, target: name.target, key: name.key.clone(), sequence: r.revision,
-        binary: r.binary, sent: r.sent, server: r.server, received: r.received
+        binary: r.binary, datagram: r.datagram, sent: r.sent, server: r.server, received: r.received
     }
     if e.binary { e.bytes = r.payload.clone() }
     else { e.data = parse_data(r.payload)? }
@@ -86,7 +104,7 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
     let bad = Error { why: "invalid state batch" }
     let expanded = batch.bytes.len()
     if !batch.binary || batch.stream != 0 || expanded == 0 || expanded > limits.state_limit() ||
-       batch.sequence != cache.token + 1 { fail bad }
+       (!batch.datagram && batch.sequence != cache.token + 1) || cache.delivery >= MAX_ID { fail bad }
     let changes: Vec<Event> = []
     let applied = Applied {}
     let distinct: Set<Name> = Set.new()
@@ -103,9 +121,17 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
         if (e.kind != "state" && e.kind != "remove" && e.kind != "delta") ||
             e.key == "" || (e.target != 0 && e.target != peer) { fail bad }
         let name = Name.of(e)
-        if !distinct.insert(name.clone()) { fail bad }
+        if !distinct.insert(name.clone()) || (e.kind == "remove" && !e.bytes.is_empty()) { fail bad }
+        if batch.datagram && (e.sequence == 0 || e.kind == "delta") { fail bad }
         if cache.records.get_view(name) is .Some(old) {
-            if e.kind != "remove" && e.sequence <= old.revision { fail bad }
+            if batch.datagram {
+                if e.sequence < old.revision || (e.sequence == old.revision && e.kind != "remove") { continue }
+            } else if e.kind != "remove" && e.sequence <= old.revision {
+                // The data arrived but its datagram ACK may have been lost.
+                if old.datagram && e.sequence == old.revision && e.kind == "state" &&
+                    old.binary == e.binary && old.payload == e.bytes { continue }
+                fail bad
+            }
             total -= old.payload.len() + e.key.len() + 64
             count -= 1
             if e.kind == "delta" {
@@ -119,14 +145,19 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
                 if compressed < e.bytes.len() { applied.saved += e.bytes.len() - compressed }
                 e.kind = "state"
             }
-        } else if e.kind == "delta" { fail Error { why: "missing state baseline" } }
+        } else {
+            // A late datagram can never create or resurrect a name.
+            if batch.datagram || e.kind == "remove" { continue }
+            if e.kind == "delta" { fail Error { why: "missing state baseline" } }
+        }
         if e.kind == "state" {
             if e.sequence == 0 { fail bad }
             total += e.bytes.len() + e.key.len() + 64
             count += 1
             if !e.binary { e.data = parse_data(e.bytes)? }
-        } else if e.bytes.len() != 0 { fail bad }
-        e.batch = batch.sequence
+        }
+        e.batch = cache.delivery + 1
+        e.datagram = batch.datagram
         e.received = batch.received
         changes.push(move e)
     }
@@ -134,18 +165,22 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
     applied.count = changes.len()
     for e in move changes {
         let name = Name.of(e)
-        if e.kind == "remove" { let _ = cache.records.remove(name) }
-        else {
+        if e.kind == "remove" {
+            let _ = cache.records.remove(name)
+            if name.owner != 0 { cache.owned.drop_name(name.owner, name) }
+        } else {
+            if name.owner != 0 && !cache.records.contains(name) { cache.owned.add(name.owner, name) }
             let payload = if e.binary && emit { e.bytes.clone() } else { std.mem.replace(mut e.bytes, []) }
             cache.records.insert(move name, CopyOf {
-                revision: e.sequence, binary: e.binary, sent: e.sent, server: e.server,
+                revision: e.sequence, binary: e.binary, datagram: e.datagram, sent: e.sent, server: e.server,
                 received: e.received, payload: move payload
             })
         }
         if emit { out.push(move e) }
     }
     cache.bytes = total
-    cache.token = batch.sequence
+    if !batch.datagram { cache.token = batch.sequence }
+    if applied.count != 0 { cache.delivery += 1 }
     applied
 }
 
@@ -168,5 +203,5 @@ fn Client.complete(mut c: Client, e: Event, mut path: Path, mut out: Vec<Event>)
     c.progress.applied = c.cache.records.len()
     c.progress.total = c.progress.applied
     c.ready = true
-    out.push(Event { kind: "ready", peer: e.peer, batch: c.cache.token, server: e.server, received: e.received })
+    out.push(Event { kind: "ready", peer: e.peer, batch: c.cache.delivery, server: e.server, received: e.received })
 }

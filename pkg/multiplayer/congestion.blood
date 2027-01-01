@@ -1,5 +1,5 @@
-/// Acknowledgements for datagrams are feedback for pacing and loss
-/// measurement only. A lost update is never retransmitted.
+/// All data packets share pacing and loss feedback. One-time updates
+/// expire. State receipts also confirm the recipient's latest baseline.
 namespace ichor.multiplayer
 
 struct Window {
@@ -22,12 +22,13 @@ fn Window.accept(mut w: Window, number: u64) -> bool {
     true
 }
 
-struct Flight { number: u64, at: f64, bytes: u64 }
+struct Flight { number: u64, at: f64, bytes: u64, names: Vec<Name> = [] }
 
 struct Feedback {
     received: Window = Window {}
     next: u64 = 1
     outstanding: Vec<Flight> = []
+    confirmed: Vec<Flight> = []
     in_flight: u64 = 0
     ack_due: f64 = 0.0
     pacing: Budget = Budget {}
@@ -62,8 +63,8 @@ priv fn Feedback.sample(mut f: Feedback, t: f64, sent: f64) {
     f.last_sample = t
 }
 
-fn Feedback.sent(mut f: Feedback, bytes: u64, t: f64) {
-    f.outstanding.push(Flight { number: f.next, at: t, bytes })
+fn Feedback.sent(mut f: Feedback, bytes: u64, t: f64, move names: Vec<Name> = []) {
+    f.outstanding.push(Flight { number: f.next, at: t, bytes, names: move names })
     f.next += 1
     f.in_flight += bytes
     f.pacing.spend(bytes)
@@ -75,8 +76,8 @@ fn Feedback.feedback(mut f: Feedback, newest: u64, mask: u64, t: f64) {
     let timeout = f.timeout()
     let misses = false
     let good: u64 = 0
-    let keep: u64 = 0
-    for i in 0..f.outstanding.len() {
+    let i: u64 = 0
+    while i < f.outstanding.len() {
         let p = f.outstanding[i]
         let distance = if newest >= p.number { newest - p.number } else { 0 }
         let acked = newest >= p.number && distance < 64 && ((mask >> distance) & 1) != 0
@@ -88,13 +89,13 @@ fn Feedback.feedback(mut f: Feedback, newest: u64, mask: u64, t: f64) {
             f.lost += 1
             misses = true
         } else {
-            if i != keep { f.outstanding[keep] = p.clone() }
-            keep += 1
+            i += 1
             continue
         }
         f.in_flight -= p.bytes
+        let retired = f.outstanding.swap_remove(i) ?? break
+        if acked && !retired.names.is_empty() { f.confirmed.push(move retired) }
     }
-    f.outstanding.truncate(keep)
     // With a sudden rise in delay every reply can arrive after its
     // packet expired. Let the next flight measure the new path.
     if misses && good == 0 && t - f.last_sample >= timeout {

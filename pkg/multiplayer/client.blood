@@ -68,7 +68,7 @@ pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.
 /// an interrupted handoff must not skip changes on the next connection.
 /// Pass the last complete batch the application actually applied.
 pub fn Client.reconnect_from(mut c: Client, batch: u64) needs { std.sys.Net, std.sys.Random, std.sys.Clock, Native } fails { Error } {
-    if batch != c.cache.token { c.cache = Cache {} }
+    if batch != c.cache.delivery { c.cache = Cache {} }
     c.reconnect()?
 }
 
@@ -80,7 +80,7 @@ priv fn Client.save_stats(mut c: Client, w: Wire) {
     stats.synchronizing = false
     stats.datagrams = false
     stats.mtu = 0
-    if w.live { stats.state_checkpoint = c.cache.token }
+    if w.live { stats.state_checkpoint = c.cache.delivery }
     c.final_stats = move stats
     c.final_emulation = w.transport.emulation_stats()
     c.final_streams = [item.clone() for item in w.traffic.streams.values_view()]
@@ -148,7 +148,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             }
             c.accept(mut w, e)?
             if c.incremental {
-                out.push(Event { kind: "sync", peer: c.peer, sequence: c.progress.total, batch: c.cache.token, received: e.received,
+                out.push(Event { kind: "sync", peer: c.peer, sequence: c.progress.total, batch: c.cache.delivery, received: e.received,
                     key: if c.progress.resumed { "resume" } else { "fresh" } })
             }
             continue
@@ -171,7 +171,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             c.ready = false
             w.synchronizing = true
             w.path.present.clear()
-            e.batch = c.cache.token
+            e.batch = c.cache.delivery
             out.push(move e)
             continue
         }
@@ -209,6 +209,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             w.path.present.insert(e.peer, e.server)
         } else if e.kind == "leave" || e.kind == "disconnect" {
             let _ = w.path.present.remove(e.peer)
+            if e.kind == "leave" { e.batch = c.cache.departed(e.peer) }
         }
         out.push(move e)
     }
@@ -218,7 +219,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
     if handshake_write && !c.welcomed { w.flush() }
     if w.broken { fail Error { why: w.problem.clone() } }
     if !w.transport.simulation.is_empty() { w.transport.flush_stream(w.fd, now())? }
-    c.service_udp(mut w, mut out)
+    c.service_udp(mut w, mut out, read_stream)?
 }
 
 /// A new snapshot ends with ready. Disconnected
@@ -256,6 +257,7 @@ pub fn Client.poll_with_reads(mut c: Client, read_stream: bool) -> Vec<Event> ne
 
 fn Client.request(mut c: Client, e: Event) fails { Error } {
     if !c.ready { fail Error { why: "not connected" } }
+    if e.datagram && (c.features & DATAGRAM_STATE) == 0 { fail Error { why: "datagram replication was not negotiated" } }
     if e.target > MAX_ID { fail Error { why: "invalid recipient" } }
     if e.kind != "message" && (e.key.len() == 0 || e.key.len() > 256) { fail Error { why: "expected a state key of 1 to 256 bytes" } }
     let text = e.frame()
@@ -274,8 +276,8 @@ pub fn Client.send(mut c: Client, target: u64, data: std.json.Value) fails { Err
 }
 
 /// Target zero publishes publicly. A positive target keeps the value private to that peer.
-pub fn Client.publish(mut c: Client, target: u64, key: str, data: std.json.Value) fails { Error } {
-    c.request(Event { kind: "state", target, key: key.clone(), data: data.clone(), sent: now() })?
+pub fn Client.publish(mut c: Client, target: u64, key: str, data: std.json.Value, datagram: bool = false) fails { Error } {
+    c.request(Event { kind: "state", datagram, target, key: key.clone(), data: data.clone(), sent: now() })?
 }
 
 pub fn Client.remove(mut c: Client, target: u64, key: str) fails { Error } {
@@ -285,7 +287,7 @@ pub fn Client.remove(mut c: Client, target: u64, key: str) fails { Error } {
 pub fn Client.stats(c: Client) -> Stats {
     if c.wire is .Some(w) {
         let s = w.stats()
-        if w.live { s.state_checkpoint = c.cache.token }
+        if w.live { s.state_checkpoint = c.cache.delivery }
         return s
     }
     c.final_stats.clone()

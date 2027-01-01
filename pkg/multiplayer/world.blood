@@ -22,12 +22,15 @@ pub struct Change {
     pub audience: Audience = .All
     pub priority: u8 = NORMAL
     pub interval: f64 = 0.0
+    /// Prefer datagrams for subsequent independent updates to this record.
+    pub datagram: bool = false
 }
 
 struct Record {
     audience: Audience
     priority: u8
     interval: f64
+    datagram: bool = false
     binary: bool
     payload: Vec<u8>
     revision: u64 = 0
@@ -221,12 +224,13 @@ priv fn Server.apply(mut s: Server, move edits: Vec<Edit>) fails { Error } {
         let recheck = previous.is_some()
         if previous is .Some(before) {
             s.world.unindex(name, before.audience)
-            s.mark(name, before.audience, URGENT, true)
+            s.mark(name, before.audience, URGENT, true, 0.0, before.datagram && !atomic)
         }
         if move value is .Some(record) {
             record.revision = s.world.revision
             if !same { s.world.index(name, record.audience) }
-            s.mark(name, record.audience, record.priority, !same || atomic, record.interval)
+            s.mark(name, record.audience, record.priority, !same || atomic, record.interval,
+                record.datagram && same && !atomic && record.payload.len() <= PLAINTEXT - FEEDBACK)
             s.world.charge(name.owner, record.size(name))
             if same { previous = s.world.values.replace(name.clone(), move record) }
             else { s.world.values.insert(name.clone(), move record) }
@@ -252,7 +256,7 @@ fn Server.retain_event(mut s: Server, e: Event) fails { Error } {
         else { Audience.All }
     let value = Record {
         audience: move audience, priority: e.priority, interval: 0.0, sent: e.sent, server: e.server,
-        binary: e.binary, payload: e.content()
+        binary: e.binary, datagram: e.datagram, payload: e.content()
     }
     if name.owner != 0 {
         let count = if s.world.owned.entries.get_view(name.owner) is .Some(keys) { keys.len() } else { 0 }
@@ -285,7 +289,7 @@ pub fn Server.commit(mut s: Server, changes: [Change]) fails { Error } {
         } else if change.data is .Null { [] } else { control_bytes(change.data) }
         let value = Record {
             audience: move audience, priority: change.priority, interval: change.interval,
-            binary: change.bytes.is_some(), payload: move payload, sent: t, server: t
+            binary: change.bytes.is_some(), datagram: change.datagram, payload: move payload, sent: t, server: t
         }
         edits.push(Edit { name: move name, value: .Some(move value) })
     }

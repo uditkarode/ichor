@@ -57,8 +57,8 @@ pub fn Client.send_bytes(mut c: Client, target: u64, bytes: [u8]) fails { Error 
     c.request(Event { kind: "message", target, binary: true, bytes: copy_bytes(bytes), sent: now() })?
 }
 
-pub fn Client.publish_bytes(mut c: Client, target: u64, key: str, bytes: [u8]) fails { Error } {
-    c.request(Event { kind: "state", key: key.clone(), target, binary: true, bytes: copy_bytes(bytes), sent: now() })?
+pub fn Client.publish_bytes(mut c: Client, target: u64, key: str, bytes: [u8], datagram: bool = false) fails { Error } {
+    c.request(Event { kind: "state", datagram, key: key.clone(), target, binary: true, bytes: copy_bytes(bytes), sent: now() })?
 }
 
 pub fn Server.post(mut s: Server, audience: Audience, message: Message) -> Delivery fails { Error } {
@@ -70,9 +70,9 @@ pub fn Server.send_bytes(mut s: Server, target: u64, bytes: [u8]) fails { Error 
     s.route(Event { kind: "message", target, binary: true, bytes: copy_bytes(bytes), sent: t, server: t })?
 }
 
-pub fn Server.publish_bytes(mut s: Server, target: u64, key: str, bytes: [u8]) fails { Error } {
+pub fn Server.publish_bytes(mut s: Server, target: u64, key: str, bytes: [u8], datagram: bool = false) fails { Error } {
     let t = now()
-    s.route(Event { kind: "state", target, key: key.clone(), binary: true, bytes: copy_bytes(bytes), sent: t, server: t })?
+    s.route(Event { kind: "state", datagram, target, key: key.clone(), binary: true, bytes: copy_bytes(bytes), sent: t, server: t })?
 }
 
 fn Server.dispatch(mut s: Server, audience: Audience, e: Event) -> Delivery fails { Error } {

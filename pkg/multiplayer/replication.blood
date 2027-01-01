@@ -24,7 +24,7 @@ struct Encoded {
     saved: u64 = 0
 }
 
-priv fn Replica.encode(v: Replica, world: World, name: Name) -> Option<Encoded> {
+fn Replica.encode(v: Replica, world: World, name: Name, datagram: bool = false) -> Option<Encoded> {
     let base = v.known.get_cloned(name)
     if world.values.get_view(name) is .Some(r) && r.audience.includes(v.peer) {
         let header = Event {
@@ -33,7 +33,7 @@ priv fn Replica.encode(v: Replica, world: World, name: Name) -> Option<Encoded> 
         }
         if base is .Some(b) {
             if b.revision == r.revision { return .None }
-            if b.token <= v.acknowledged && world.history.versions.get_view(b.revision) is .Some(previous) {
+            if !datagram && b.unconfirmed.is_none() && b.token <= v.acknowledged && world.history.versions.get_view(b.revision) is .Some(previous) {
                 if difference(previous.view_of(), r.payload, b.revision) is .Some(patch) {
                     header.kind = "delta"
                     return .Some(Encoded {
@@ -46,7 +46,7 @@ priv fn Replica.encode(v: Replica, world: World, name: Name) -> Option<Encoded> 
     }
     // Never disclose even the key of a record the client never received.
     if base.is_none() { return .None }
-    let removal = Event { kind: "remove", peer: name.owner, target: name.target, key: name.key.clone(), server: now() }
+    let removal = Event { kind: "remove", peer: name.owner, target: name.target, key: name.key.clone(), sequence: if datagram { world.revision } else { 0 }, server: now() }
     .Some(Encoded { frame: removal.frame(), revision: 0 })
 }
 
@@ -56,11 +56,12 @@ struct Chunk {
     data: std.bytes.Bytes = std.bytes.Bytes.new()
     names: Vec<Name> = []
     revisions: Vec<u64> = []
+    repairs: u64 = 0
     deltas: u64 = 0
     saved: u64 = 0
 }
 
-priv fn Chunk.add(mut chunk: Chunk, name: Name, move encoded: Encoded) {
+fn Chunk.add(mut chunk: Chunk, name: Name, move encoded: Encoded) {
     if encoded.saved != 0 { chunk.saved += encoded.saved; chunk.deltas += 1 }
     chunk.data.push_u32_le(encoded.frame.len().to_u32())
     chunk.data.push_bytes(encoded.frame)
@@ -72,14 +73,21 @@ priv fn Chunk.add(mut chunk: Chunk, name: Name, move encoded: Encoded) {
 /// offline and an intentional minimum publication interval are excluded.
 fn Replica.eligible(v: Replica, dirty: Dirty) -> f64 {
     let since = std.f64.max(v.started, dirty.since)
+    if !v.syncing && dirty.flight != 0 { return dirty.release }
     if dirty.immediate || v.syncing { return since }
     std.f64.max(since, dirty.release)
+}
+
+/// Waiting for the path or a baseline ACK must never strand a final
+/// change. Once in flight, release is the deadline for a reliable repair.
+priv fn Dirty.use_packet(d: Dirty, enabled: bool, since: f64, t: f64) -> bool {
+    enabled && d.datagram && d.group == 0 && d.flight == 0 && t - since < 1.0
 }
 
 /// Start with the most overdue eligible record, giving urgent records a
 /// head start. An old group competes on the same terms as an old single
 /// value. Nothing is scheduled from the deferred side of a snapshot.
-priv fn Replica.live_names(mut v: Replica, t: f64) -> (Vec<Name>, u64) {
+fn Replica.live_names(mut v: Replica, t: f64, enabled: bool, packet: bool) -> (Vec<Name>, u64) {
     let names = v.pending.keys_view()
     let work = v.pending.values_view()
     let first = names.len
@@ -87,7 +95,7 @@ priv fn Replica.live_names(mut v: Replica, t: f64) -> (Vec<Name>, u64) {
     for i in 0..names.len {
         if v.finishing && !work[i].required { continue }
         let since = v.eligible(work[i])
-        if since > t { continue }
+        if since > t || work[i].use_packet(enabled, since, t) != packet { continue }
         let due = since + work[i].priority.to_f64() * 0.015
         if due < score { first = i; score = due }
     }
@@ -100,7 +108,9 @@ priv fn Replica.live_names(mut v: Replica, t: f64) -> (Vec<Name>, u64) {
     for priority in 0..3 {
         for i in 0..names.len {
             if i == first || work[i].group != 0 || (v.finishing && !work[i].required) { continue }
-            if work[i].priority.to_u64() == priority && t >= v.eligible(work[i]) {
+            if work[i].priority.to_u64() != priority { continue }
+            let since = v.eligible(work[i])
+            if t >= since && work[i].use_packet(enabled, since, t) == packet {
                 out.push(names[i].clone())
                 if out.len() == 256 { return (move out, 0) }
             }
@@ -109,10 +119,10 @@ priv fn Replica.live_names(mut v: Replica, t: f64) -> (Vec<Name>, u64) {
     (move out, 0)
 }
 
-fn Replica.batch(mut v: Replica, world: World, limits: Limits, t: f64, space: u64) -> Chunk fails { Error } {
+fn Replica.batch(mut v: Replica, world: World, limits: Limits, t: f64, space: u64, enabled: bool) -> Chunk fails { Error } {
     let chunk = Chunk { since: if v.initial.is_empty() { t } else { v.started } }
     let initial = !v.initial.is_empty()
-    let (candidates, group): (Vec<Name>, u64) = if initial { ([], 0) } else { v.live_names(t) }
+    let (candidates, group): (Vec<Name>, u64) = if initial { ([], 0) } else { v.live_names(t, enabled, false) }
     let atomic = group != 0
     let count = if initial { std.num.min(256, v.initial.len()) } else { candidates.len() }
     for i in 0..count {
@@ -137,6 +147,7 @@ fn Replica.batch(mut v: Replica, world: World, limits: Limits, t: f64, space: u6
             }
             if !initial && v.pending.get_view(name) is .Some(dirty) {
                 chunk.since = std.f64.min(chunk.since, v.eligible(dirty))
+                if dirty.flight != 0 { chunk.repairs += 1 }
             }
             chunk.add(name, move encoded)
         }
@@ -210,7 +221,7 @@ fn Server.replicate(mut s: Server, i: u64, t: f64, space: u64 = std.u64.MAX) nee
     let needed = views[index].staging_needed
     if needed > space && needed <= s.aggregate.staged_state { return }
     views[index].staging_needed = 0
-    let chunk = try { views[index].batch(s.world, limits, t, space)? } catch {
+    let chunk = try { views[index].batch(s.world, limits, t, space, s.links[i].wire.path.state_due)? } catch {
         Error { why } => { views[index].invalidate(); s.links[i].finish(why); return }
     }
     if views[index].staging_needed != 0 { return }
@@ -248,6 +259,7 @@ fn Wire.staged_state(w: Wire) -> u64 {
 }
 
 fn Wire.stage_state(mut w: Wire, move chunk: Chunk, token: u64) {
+    w.traffic.totals.state_repairs += chunk.repairs
     let Chunk { names, saved, deltas, since, data, .. } = move chunk
     if w.synchronizing { w.traffic.totals.snapshots += names.len() }
     w.traffic.totals.deltas += deltas

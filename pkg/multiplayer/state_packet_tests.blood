@@ -1,0 +1,185 @@
+namespace ichor.multiplayer
+
+priv fn settled(mut s: Server, mut c: Client) -> Vec<Event>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, Native } fails { Error } {
+    let stop = now() + 3.0
+    let changes: Vec<Event> = []
+    while now() < stop {
+        let _ = s.poll()?
+        for e in move c.poll() {
+            if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+            if e.kind == "state" || e.kind == "remove" { changes.push(move e) }
+        }
+        if s.views.get_view(c.peer) is .Some(v) && v.idle() && v.acknowledged == v.token { return move changes }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    fail Error { why: "outstanding state did not settle" }
+}
+
+test "DTLS state skips a missing intermediate value and repairs lost final changes and receipts" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "receipts")?
+        defer s.close()
+        s.enable_datagrams()?
+        s.publish_bytes(0, "x", [1], true)?
+        let c = Client.connect_invite(s.address, "receipts", s.invite)?
+        defer c.close()
+        c.datagrams = true
+        c.required = DATAGRAM_STATE
+        wait_udp(mut s, mut c)?
+        wait_for_ack(mut s, mut c, 1)?
+        let drop = Emulation { download: Conditions { loss: 1.0 } }
+        c.emulate(drop)?
+        s.publish_bytes(0, "x", [2], true)?
+        let stop = now() + 1.0
+        while c.emulation_stats().download.lost == 0 && now() < stop {
+            let _ = s.poll()?
+            assert !c.poll().any(|e| e.kind == "state")
+        }
+        assert c.emulation_stats().download.lost == 1
+        c.emulate(Emulation {})?
+        s.publish_bytes(0, "x", [3], true)?
+        let latest = settled(mut s, mut c)?
+        assert latest.len() == 1 && latest[0].bytes == [3] && latest[0].datagram && latest[0].batch == 2
+        assert c.cache.token == 1 && c.cache.delivery == 2
+
+        c.emulate(Emulation { upload: Conditions { loss: 1.0 } })?
+        s.publish_bytes(0, "x", [4], true)?
+        let received = settled(mut s, mut c)?
+        assert received.len() == 1 && received[0].bytes == [4] && received[0].datagram
+        assert c.emulation_stats().upload.lost > 0 && c.cache.token == 2 && c.cache.delivery == 3
+
+        c.emulate(drop)?
+        s.publish(0, "x", .Bool { value: true }, true)?
+        let repaired = settled(mut s, mut c)?
+        assert repaired.len() == 1 && !repaired[0].datagram && repaired[0].data == .Bool { value: true }
+        s.remove(0, "x")?
+        let removed = settled(mut s, mut c)?
+        assert removed.len() == 1 && removed[0].kind == "remove" && !removed[0].datagram
+        assert c.value(0, 0, "x").is_none() && c.stats().state_datagrams == 2
+        let .Some(stats) = s.stats(c.peer) else { assert false; return }
+        assert stats.state_datagrams == 5 && stats.state_repairs == 3
+    }
+}
+
+test "late state and removal packets cannot cross visibility changes, atomic commits or name reuse" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "ordering")?
+        defer s.close()
+        s.enable_datagrams()?
+        s.publish_bytes(0, "hide", [0], true)?
+        s.publish_bytes(0, "reuse", [0], true)?
+        s.publish_bytes(0, "pair", [0], true)?
+        let c = Client.connect(s.address, "ordering")?
+        defer c.close()
+        c.datagrams = true
+        wait_udp(mut s, mut c)?
+        wait_for_ack(mut s, mut c, 1)?
+        c.emulate(Emulation { download: Conditions { reorder: 1.0, reorder_delay: 0.20 } })?
+        s.publish_bytes(0, "hide", [1], true)?
+        s.remove(0, "reuse")?
+        s.publish_bytes(0, "pair", [1], true)?
+        let stop = now() + 2.0
+        while c.emulation_stats().download.queued_packets == 0 && now() < stop {
+            let _ = s.poll()?
+            assert !c.poll().any(|e| e.kind == "state" || e.kind == "remove")
+        }
+        assert c.emulation_stats().download.queued_packets != 0
+        c.emulate(Emulation {})?
+        s.visibility("hide", .Only { peers: [] })?
+        s.publish_bytes(0, "reuse", [2], true)?
+        s.commit([
+            Change { key: "pair", bytes: .Some([2]), datagram: true },
+            Change { key: "second", bytes: .Some([9]) }
+        ])?
+        let result = settled(mut s, mut c)?
+        let group: u64 = 0
+        for e in result {
+            if e.key == "hide" { assert e.kind == "remove" && e.datagram }
+            else if e.key == "reuse" { assert e.kind == "state" && e.bytes == [2] && !e.datagram }
+            else {
+                assert !e.datagram && (group == 0 || e.batch == group)
+                group = e.batch
+            }
+        }
+        assert result.len() == 4 && group != 0
+        while c.emulation_stats().download.queued_packets > 0 && now() < stop {
+            let _ = s.poll()?
+            assert !c.poll().any(|e| e.kind == "state" || e.kind == "remove")
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+        assert c.stats().stale > 0 && c.value(0, 0, "hide").is_none()
+        assert c.value(0, 0, "reuse") is .Some(reused) && reused.bytes == [2]
+        assert c.value(0, 0, "pair") is .Some(pair) && pair.bytes == [2]
+    }
+}
+
+test "a resume after an unconfirmed datagram and an interrupted stream commit does not patch the wrong baseline" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "resume-state")?
+        defer s.close()
+        s.enable_datagrams()?
+        let payload = Vec.filled<u8>(400, 0)
+        s.publish_bytes(0, "x", payload, true)?
+        let c = Client.connect(s.address, "resume-state")?
+        defer c.close()
+        c.datagrams = true
+        wait_udp(mut s, mut c)?
+        wait_for_ack(mut s, mut c, 1)?
+        let peer = c.peer
+        c.emulate(Emulation { upload: Conditions { loss: 1.0 } })?
+        payload[19] = 3
+        s.publish_bytes(0, "x", payload, true)?
+        let stop = now() + 1.0
+        while c.cache.delivery == 1 && now() < stop {
+            let _ = s.poll()?
+            let _ = c.poll()
+        }
+        assert c.cache.token == 1 && c.cache.delivery == 2
+        payload[11] = 5
+        s.publish_bytes(0, "x", payload)?
+        s.flush()
+        assert s.stats(peer) is .Some(sent) && sent.state_checkpoint == 2 && sent.deltas == 0
+        c.disconnect()
+        c.emulate(Emulation {})?
+        c.reconnect_from(2)?
+        wait_udp(mut s, mut c)?
+        assert c.progress.resumed && c.peer == peer
+        assert c.value(0, 0, "x") is .Some(value) && value.bytes == payload
+
+        // A background client received and confirmed a datagram that
+        // the game never observed. Its older local checkpoint is unsafe.
+        wait_for_ack(mut s, mut c, 2)?
+        let checkpoint = c.cache.delivery
+        payload[31] = 6
+        s.publish_bytes(0, "x", payload, true)?
+        let delivered = settled(mut s, mut c)?
+        assert delivered.len() == 1 && delivered[0].datagram
+        c.reconnect_from(checkpoint)?
+        until_ready(mut s, mut c)?
+        assert !c.progress.resumed && c.peer == peer
+        assert c.value(0, 0, "x") is .Some(fresh) && fresh.bytes == payload
+    }
+}
+
+test "a departure invalidates only the departing owner's baselines ahead of delayed packets" {
+    let cache = Cache {}
+    let events: Vec<Event> = []
+    let first = std.bytes.Bytes.new()
+    for peer in [0u64, 3, 7] {
+        let frame = Event { kind: "state", peer, key: "shared", sequence: 1, binary: true, bytes: [0] }.frame()
+        first.push_u32_le(frame.len().to_u32())
+        first.push_bytes(frame)
+    }
+    let initial = Event { kind: "batch", sequence: 1, binary: true, bytes: first.into_vec() }
+    let _ = cache.apply(initial, 7, Limits {}, true, mut events)?
+    assert cache.departed(3) == 2 && cache.departed(3) == 0
+    let late = std.bytes.Bytes.new()
+    let frame = Event { kind: "state", peer: 3, key: "shared", sequence: 2, binary: true, bytes: [4] }.frame()
+    late.push_u32_le(frame.len().to_u32())
+    late.push_bytes(frame)
+    let batch = Event { kind: "batch", datagram: true, binary: true, bytes: late.into_vec() }
+    assert cache.apply(batch, 7, Limits {}, true, mut events)?.count == 0
+    assert cache.records.len() == 2 && cache.owned.size == 1 && cache.bytes == 142
+    assert cache.delivery == 2 && events.len() == 3
+}

@@ -148,6 +148,11 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                 }
                 if (e.kind === "transport" && net.maxDatagramBytes > 0) {
                   net.update(new Uint8Array([0, 10, 255]), 0, { stream: 20, lifetime: 1 })
+                  if (net.supportsDatagramState) net.publish("live", 1, 0, { datagram: true })
+                }
+                if (e.kind === "state" && e.key === "live" && e.peer === net.peer) {
+                  if (e.data === 1 && !e.datagram) net.publish("live", new Uint8Array([19]), 0, { datagram: true })
+                  if (e.datagram && e.bytes?.[0] === 19 && net.get("live", net.peer) === e.bytes) world.state.mask |= 64
                 }
                 if (e.kind === "update" && e.stream === 20 && e.bytes?.[2] === 255 && net.now >= e.received) world.state.mask |= 2
                 if (e.kind === "message" && e.stream === 18 && e.bytes?.length === 0) world.state.mask |= 4
@@ -196,6 +201,10 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
                         limits.transfers = 3
                         peer = s.approve(e.sequence, .Some(limits))?
                     }
+                    "state" => {
+                        assert e.datagram && e.peer == peer && e.key == "live"
+                        s.relay(e)?
+                    }
                     "message" if e.stream == 17 => {
                         assert e.peer == peer && e.priority == 0 && e.bytes == [0, 254, 10]
                         let body = Vec.filled<u8>(12000, 7)
@@ -229,11 +238,11 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
             let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)?
             lines.push(move input)
             let saved = g.call(mut set.stage, mut set.motion, "engine_save", "")?
-            if !closing && saved.contains("\"mask\":31") {
+            if !closing && saved.contains("\"mask\":95") {
                 closing = true
                 s.disconnect(peer, "end")
             }
-            done = saved.contains("\"mask\":63")
+            done = saved.contains("\"mask\":127")
         }
         assert done && transfers == 1 && raw.len() > 300001
         n.reset()
@@ -247,7 +256,7 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
         g.receive_bytes(move tail)
         for input in replay { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", input)? }
         assert g.take_outbound().is_empty()
-        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":63")
+        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":127")
     }
 }
 

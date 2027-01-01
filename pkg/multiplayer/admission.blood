@@ -8,15 +8,17 @@ pub const DATAGRAMS: u64 = 1
 /// Discard an unfinished state batch at a frame boundary and recover on
 /// the same stream. Negotiated automatically when both sides support it.
 pub const STATE_REPAIR: u64 = 2
+/// Optional server-to-client retained state on a validated datagram path.
+pub const DATAGRAM_STATE: u64 = 4
 
 priv fn Client.offered(c: Client) -> u64 {
-    if c.datagrams { STATE_REPAIR | DATAGRAMS } else { STATE_REPAIR }
+    if c.datagrams { STATE_REPAIR | DATAGRAMS | DATAGRAM_STATE } else { STATE_REPAIR }
 }
 
 priv fn Server.features(s: Server, secure: bool) -> u64 {
     // A TLS-terminating proxy can still carry reliable traffic. It cannot
     // authenticate a datagram path on behalf of a plaintext backend.
-    if s.udp.is_some() && secure == s.secure.is_some() { STATE_REPAIR | DATAGRAMS } else { STATE_REPAIR }
+    if s.udp.is_some() && secure == s.secure.is_some() { STATE_REPAIR | DATAGRAMS | DATAGRAM_STATE } else { STATE_REPAIR }
 }
 
 @derive(std.Json) struct Hello {
@@ -105,7 +107,8 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
         result.transfer > c.limits.transfer || result.transfers > c.limits.transfers || result.message > c.limits.message { fail Error { why: "invalid peer, ticket or message limit" } }
     if c.peer != 0 && c.peer != e.peer { fail Error { why: "session identity changed" } }
     let offered = c.offered()
-    if (result.features & c.required) != c.required || (result.features & offered) != result.features {
+    if (result.features & c.required) != c.required || (result.features & offered) != result.features ||
+       ((result.features & DATAGRAM_STATE) != 0 && (result.features & DATAGRAMS) == 0) {
         fail Error { why: "incompatible transport features" }
     }
     c.cache.begin(result.epoch, result.token, result.progress)?
@@ -138,6 +141,7 @@ fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.s
         fail Error { why: "invalid message or state batch limit" }
     }
     let features = s.features(hello.secure) & hello.features
+    if (features & DATAGRAMS) == 0 { features &= ~DATAGRAM_STATE }
     if (hello.required & features) != hello.required || (s.required & features) != s.required {
         fail Error { why: "required multiplayer feature unavailable" }
     }
@@ -266,6 +270,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
         let binding = tag.view_range(0, 16)
         result.binding = std.enc.hex_str(binding)
         s.links[i].wire.start_path(binding)
+        s.links[i].wire.path.state_enabled = (p.features & DATAGRAM_STATE) != 0
         s.links[i].wire.path.challenge = std.bytes.load_u64_le(tag, 16) | 1
         s.routes.insert(route, i)
     }

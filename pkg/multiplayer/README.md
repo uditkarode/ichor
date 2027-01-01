@@ -123,7 +123,7 @@ Leaving, switching sessions or closing the game closes stdin. Check `host_runnin
 
 ## Session lifetime
 
-- `join` assigns a new peer number. `disconnect` keeps the peer and its records during `server.grace` (60 seconds by default). `resume` restores the same number. An explicit leave or expiry sends `leave` and removes owned and private records. `server.capacity` defaults to 64 including reserved peers.
+- `join` assigns a new peer number. `disconnect` keeps the peer and its records during `server.grace` (60 seconds by default). `resume` restores the same number. An explicit leave or expiry sends `leave` and removes owned and private records. Discard a departing publisher's records on `leave`. There may be no separate `remove` callbacks for those records. `server.capacity` defaults to 64 including reserved peers.
 - `message`, `state` and `remove` carry `peer`, `target`, `key` and `data`. `sent` is sender-supplied, `server` is stamped at the server and `received` is local. Each clock measures monotonic seconds with its own origin.
 - Events returned by `server.poll()` include the local `connection` ID. It matches the admission request ID and changes on resume. Before applying a delayed result, check `server.connection_id(event.peer) == .Some(event.connection)`. The `relay` helper refuses requests from a retired connection. The ID is private to this server instance and stays out of forwarded frames.
 - `server.peer_time(peer)` returns an optional clock estimate for an active peer with recent samples. Use it to interpret timestamps. A remote clock is under that peer's control.
@@ -245,7 +245,27 @@ A commit validates the whole write before modifying the world. Clients receive t
 
 `health().staged_state` counts full encoded buffers including parts already sent, while `queued` includes only bytes still waiting. These figures overlap. `waiting_for_staging` counts recipients waiting for buffer space. Allow additional memory for encoding one new batch, allocator overhead, record references, stream frames, TLS and socket buffers.
 
-The server indexes public records and per-peer memberships, rechecks the audience as it serializes, and sends a removal when a previously sent value leaves a view. State travels reliably. The server sends a prefix/suffix patch only when a client has acknowledged the base revision and the patch is smaller. Old baselines share a bounded history across recipients. A missing base causes a full send.
+The server indexes public records and per-peer memberships, rechecks the audience as it serializes, and sends a removal when a previously sent value leaves a view. State travels reliably by default. The server sends a prefix/suffix patch only when a client has acknowledged the base revision and the patch is smaller. Old baselines share a bounded history across recipients. A missing base causes a full send.
+
+### Choosing datagrams for state
+
+Enable datagrams on both ends. The separate `DATAGRAM_STATE` capability is negotiated automatically. Set `client.required` to include this flag only when negotiation is essential.
+
+```blood
+server.publish_bytes(0, "sample", payload, true)?
+server.commit([ichor.multiplayer.Change {
+    key: "filtered", bytes: .Some(other), audience: .Only { peers: [p, q] },
+    datagram: true, interval: 0.05
+}])?
+```
+
+Choose the preference on each write. The final argument to `publish` and `publish_bytes` defaults to false on both endpoints. The request from a client always travels reliably. It requires the capability when true. A custom server can inspect `event.datagram` and validate, override or ignore that request before relaying it. On a receiving client `event.datagram` reports how the value arrived.
+
+The server reliably establishes each recipient's baseline. Later independent values and removals can travel as full records over UDP or DTLS. A datagram can replace or remove an existing record. It can never introduce a name. Revisions discard late data, including after reuse. Atomic commits, newly visible records, snapshots, records too large for one packet and paths without support use the stream. Delivery of an unrelated datagram can overtake a stream write.
+
+The server retains pending names until confirmed or superseded. If a receipt is missing, the server checks current visibility again and repairs the latest state on the stream. The feedback deadline for repair ranges from 100 ms to one second. A new edit can use the path before the previous deadline. Losing an acknowledgement alone does not cause a duplicate game event. This recovery applies only to retained state. A missed one-time `update` stays missed.
+
+### Synchronization and recovery
 
 If permission changes between fragments, including when a publisher leaves, both endpoints can discard the unfinished batch. They automatically negotiate `STATE_REPAIR`. The server rechecks the pending data and sends a new `sync` and `ready` if the client was already playing. `stats().state_withdrawn` counts canceled batches. If a frame is partly written, the necessary history is gone or the peer lacks this capability, Ichor can close the affected connection to protect the remaining bytes. The client can reconnect. Revocation cannot erase information already disclosed.
 
@@ -261,13 +281,13 @@ A reconnect presents a per-session ticket and the last complete delivery positio
 
 For a sampling interval call `client.take_queue_timing()` or `server.take_queue_timing(peer)`. Each call reports the count, maximum and p99 in seconds since the previous call on that connection, or since connection setup for the first call. Sends count in the interval when they finish. An empty interval returns zero samples. A missing connection returns `.None`. Reading an interval leaves the lifetime counters in `stats()` intact.
 
-`stats()` reports bytes read and written at the sockets, including TLS and datagram framing. `queued` includes remaining transfer storage. `state_waiting` counts pending record references on the server, separately from serialized bytes. `waiting` is the age of the oldest eligible item. `queue_p99` is an upper bound in seconds using 1 ms bins through 127 ms and the observed maximum above that. `queue_samples` counts completed stream writes (oldest item in each staged batch) and individual updates packed for datagram transmission. A record's wait begins when eligible, including time waiting to be serialized. The send queue measurement ends at the local socket, before network transit, peer processing and game callbacks.
+`stats()` reports bytes read and written at the sockets, including TLS and datagram framing. `queued` includes remaining transfer storage. `state_waiting` counts pending record references on the server, including records waiting for packet receipts. `waiting` is the age of the oldest eligible item. `queue_p99` is an upper bound in seconds using 1 ms bins through 127 ms and the observed maximum above that. `queue_samples` counts completed stream writes (oldest item in each staged batch) and individual updates packed for datagram transmission. Each state datagram adds one sample for its oldest record. A record's wait begins when eligible, including time waiting to be serialized. The send queue measurement ends at the local socket, before network transit, peer processing and game callbacks.
 
-Read `message_limit`, `state_batch_limit`, `transfer_limit` and `transfer_slots` after admission for the negotiated sizes. `synchronizing` indicates that a view is still being assembled. `state_checkpoint` is the last batch staged on the server or fully installed in the client's native view. `state_confirmed` on the server reports the last client acknowledgement. This does not prove that a game callback ran or that a remote client is honest. `state_in_flight` counts records still crossing the sending transport. `health()` reports these in-flight records across peers, the number synchronizing and the aggregate `incoming_transfers` byte reservation.
+Read `message_limit`, `state_batch_limit`, `transfer_limit` and `transfer_slots` after admission for the negotiated sizes. `synchronizing` indicates that a view is still being assembled. On the server, `state_checkpoint` and `state_confirmed` count staged and acknowledged stream batches. On the client, `state_checkpoint` counts installed batches on both transports, excluding redundant repairs. Use the local `batch` number with `client.reconnect_from` when the game consumes changes asynchronously. These numbers can differ between endpoints. This does not prove that a game callback ran or that a remote client is honest. `state_in_flight` counts records still crossing the sending transport. `health()` reports these in-flight records across peers, the number synchronizing and the aggregate `incoming_transfers` byte reservation.
 
 `sent` and `received` count unreliable updates. `datagram_read` and `datagram_written` are the UDP portions of socket traffic. Packet feedback supplies `lost` and a smoothed `datagram_rtt` including acknowledgement delay. The latter stays zero until measured. Compare `datagram_in_flight` with `datagram_window` to diagnose pacing. `read_limited` counts deferred stream reads. `streams()` shows application frame sizes in both directions, including transfer parts, with datagram counts and reasons for dropping individual updates. Packet-level failures may have no stream ID. Details cover the first 1,024 stream IDs on a connection.
 
-`state_bytes`, `deltas` and `saved` report replication separately on both endpoints. `last_poll` and `max_poll_gap` describe service cadence. A disconnected client retains final counters including the abandoned queue size until the next connection attempt. The clock estimate expires immediately. The server's health totals also include departed connections.
+`state_bytes`, `deltas` and `saved` report replication separately on both endpoints. `state_datagrams` counts state packets sent or received. `state_repairs` on the server counts records sent over the stream after missing feedback. `last_poll` and `max_poll_gap` describe service cadence. A disconnected client retains final counters including the abandoned queue size until the next connection attempt. The clock estimate expires immediately. The server's health totals also include departed connections.
 
 ## Reproducing the workload
 

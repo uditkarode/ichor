@@ -68,8 +68,9 @@ function bytesOf(data: MultiplayerPayload): Uint8Array | undefined {
 }
 
 function request(kind: "message" | "update" | "state" | "remove", target: number, payload: MultiplayerPayload,
-                 key = "", options?: SendOptions, lifetime = 0): boolean {
+                 key = "", options?: SendOptions, lifetime = 0, datagram = false): boolean {
   if (!available || status !== "connected") return false
+  if (datagram && !multiplayer.supportsDatagramState) return false
   if (kind === "update") {
     if (mtu === 0) return false
     if (!(lifetime > 0 && Number.isFinite(lifetime))) throw new Refusal("an update needs a positive lifetime in seconds")
@@ -78,7 +79,7 @@ function request(kind: "message" | "update" | "state" | "remove", target: number
   if (kind === "update" && bytes && bytes.byteLength > mtu) throw new Refusal("datagram payload exceeds " + mtu + " bytes")
   const priority = options?.priority === "urgent" ? 0 : options?.priority === "background" ? 2 : 1
   return host.multiplayer({
-    kind, target: id(target, "target"), key, data: bytes ? null : payload as Data, binary: !!bytes,
+    kind, target: id(target, "target"), key, datagram, data: bytes ? null : payload as Data, binary: !!bytes,
     stream: id(options?.stream ?? 0, "stream", 65535), priority, lifetime, id: id(options?.tag ?? 0, "tag"),
   }, bytes)
 }
@@ -108,6 +109,7 @@ export const multiplayer: Multiplayer = {
   get gameQueue() { return quality?.queue ?? null },
   get streams() { return quality?.streams ?? [] },
   get supportsDatagrams() { return !!((quality?.features ?? 0) & 1) },
+  get supportsDatagramState() { return !!((quality?.features ?? 0) & 4) },
   get maxDatagramBytes() { return status === "connected" ? mtu : 0 },
   get(key, owner = 0, target = 0) {
     if (status !== "connected") return undefined
@@ -136,7 +138,7 @@ export const multiplayer: Multiplayer = {
   },
   send(data, target = 0, options) { return request("message", target, data, "", options) },
   update(data, target = 0, options) { return request("update", target, data, "", options, options?.lifetime ?? 0.1) },
-  publish(key, data, target = 0) { return request("state", target, data, key) },
+  publish(key, data, target = 0, options) { return request("state", target, data, key, undefined, 0, options?.datagram) },
   remove(key, target = 0) { return request("remove", target, null, key) },
   transfer(data, target = 0, stream = 0) {
     if (!available || status !== "connected") return false
@@ -203,6 +205,7 @@ export function receive(input: readonly NetworkInput[], at: number, notify: (eve
       case "disconnect": peers.delete(sender); break
       case "leave":
         peers.delete(sender)
+        if (event.batch) checkpoint = event.batch
         for (const [name, entry] of states) if (entry.peer === sender || entry.target === sender) states.delete(name)
         break
       case "transport": mtu = event.sequence; break

@@ -10,7 +10,14 @@ namespace ichor.multiplayer
     pub bytes: u64 = 0
 }
 
-struct Base { revision: u64, token: u64, at: f64 }
+struct Base {
+    revision: u64
+    token: u64
+    at: f64
+    // A datagram may have changed the client's baseline without an ACK.
+    // Zero denotes a possible removal. Keep this through reliable undo.
+    unconfirmed: Option<u64> = .None
+}
 struct Undo { name: Name, previous: Option<Base> }
 struct Receipt { token: u64, changes: Vec<Undo>, size: u64 }
 struct Dirty {
@@ -20,6 +27,8 @@ struct Dirty {
     immediate: bool
     required: bool = false
     group: u64 = 0
+    datagram: bool = false
+    flight: u64 = 0
 }
 
 struct Replica {
@@ -44,6 +53,7 @@ struct Replica {
     history: std.VecDeque<Receipt> = std.VecDeque.new()
     bytes: u64 = 0
     wait: u64 = 0
+    datagrams: u64 = 0
     pending_limit: u64 = 0
     history_limit: u64 = 0
     paused_bytes: u64 = 0
@@ -55,7 +65,7 @@ fn Replica.start(world: World, peer: u64, epoch: u64) -> Replica {
     Replica { peer, epoch, initial: move names }
 }
 
-fn Replica.changed(mut v: Replica, name: Name, priority: u8, immediate: bool, interval: f64 = 0.0) {
+fn Replica.changed(mut v: Replica, name: Name, priority: u8, immediate: bool, interval: f64 = 0.0, prefer: bool = false) {
     if v.reset { return }
     // A replacement, deletion or visibility change can shrink the batch.
     v.staging_needed = 0
@@ -64,14 +74,31 @@ fn Replica.changed(mut v: Replica, name: Name, priority: u8, immediate: bool, in
     let release = if !immediate && interval > 0.0 && v.known.get_view(name) is .Some(base) {
         base.at + interval
     } else { 0.0 }
+    // A datagram can only replace or remove a previously installed
+    // value. After a possible removal, establish the next value reliably.
+    let datagram = false
+    if prefer && v.online && !v.syncing && v.known.get_view(name) is .Some(base) {
+        datagram = base.unconfirmed != .Some(0)
+    }
+    if datagram { v.datagrams += 1 }
     if (try v.pending.index_of(name)) is .Ok(index) {
         let entries = v.pending.values_view_mut()
-        entries[index].priority = std.num.min(priority, entries[index].priority)
+        if entries[index].datagram { v.datagrams -= 1 }
+        if entries[index].flight != 0 {
+            // A late receipt for the replaced edit cannot clear this one.
+            entries[index].since = now()
+            entries[index].priority = priority
+            entries[index].immediate = immediate
+            entries[index].flight = 0
+        } else {
+            entries[index].priority = std.num.min(priority, entries[index].priority)
+            if immediate { entries[index].immediate = true }
+        }
+        entries[index].datagram = datagram
         entries[index].release = release
-        if immediate { entries[index].immediate = true }
     } else {
         v.wait += name.key.len() + 64
-        v.pending.insert(name.clone(), Dirty { priority, immediate, release, since: now() })
+        v.pending.insert(name.clone(), Dirty { priority, immediate, release, datagram, since: now() })
     }
     if (v.online && v.wait > v.pending_limit) ||
         (!v.online && v.paused_bytes + v.wait + v.bytes > v.history_limit) { v.invalidate() }
@@ -94,17 +121,17 @@ fn Replica.pause(mut v: Replica) {
     if v.paused_bytes + v.wait + v.bytes > v.history_limit { v.invalidate() }
 }
 
-fn Server.mark(mut s: Server, name: Name, audience: Audience, priority: u8, immediate: bool, interval: f64 = 0.0) {
+fn Server.mark(mut s: Server, name: Name, audience: Audience, priority: u8, immediate: bool, interval: f64 = 0.0, prefer: bool = false) {
     match audience {
         .All => {
             let views = s.views.values_view_mut()
-            for v in mut views { v.changed(name, priority, immediate, interval) }
+            for v in mut views { v.changed(name, priority, immediate, interval, prefer) }
         }
         .Only { peers } => {
             for peer in peers {
                 let i = s.views.index_of(peer) ?? continue
                 let views = s.views.values_view_mut()
-                views[i].changed(name, priority, immediate, interval)
+                views[i].changed(name, priority, immediate, interval, prefer)
             }
         }
     }
@@ -178,7 +205,13 @@ fn Replica.clear_groups(mut v: Replica) {
     v.finishing = false
     v.required = 0
     let pending = v.pending.values_view_mut()
-    for item in mut pending { item.group = 0; item.required = false }
+    v.datagrams = 0
+    for item in mut pending {
+        item.group = 0
+        item.required = false
+        item.datagram = false
+        item.flight = 0
+    }
 }
 
 /// Once the initial pass ends, finish the changes already waiting. New
@@ -296,6 +329,7 @@ fn Replica.remove_dirty(mut v: Replica, name: Name) {
     if v.pending.remove(name) is .Some(dirty) {
         v.wait -= name.key.len() + 64
         if dirty.required { v.required -= 1 }
+        if dirty.datagram { v.datagrams -= 1 }
     }
 }
 

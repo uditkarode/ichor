@@ -98,9 +98,9 @@ pub fn Server.send(mut s: Server, target: u64, data: std.json.Value) fails { Err
 
 /// Retain a public (target zero) or private value for late joins and reconnects.
 /// Public and private records with the same key are independent.
-pub fn Server.publish(mut s: Server, target: u64, key: str, data: std.json.Value) fails { Error } {
+pub fn Server.publish(mut s: Server, target: u64, key: str, data: std.json.Value, datagram: bool = false) fails { Error } {
     let t = now()
-    s.route(Event { kind: "state", target, key: key.clone(), data: data.clone(), sent: t, server: t })?
+    s.route(Event { kind: "state", datagram, target, key: key.clone(), data: data.clone(), sent: t, server: t })?
 }
 
 pub fn Server.remove(mut s: Server, target: u64, key: str) fails { Error } {
@@ -258,7 +258,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
             }
             let state = (e.kind == "state" || e.kind == "remove") && e.key.len() > 0
             let transfer = e.kind == "transfer" || e.kind == "cancel"
-            if !state && !transfer && e.kind != "message" {
+            if (e.datagram && !s.links[i].wire.path.state_enabled) || (!state && !transfer && e.kind != "message") {
                 s.links[i].finish("unexpected client event")
                 break
             }
@@ -291,8 +291,13 @@ pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
     let t = now()
     let sharing = false
     let staged: u64 = 0
-    for link in s.links {
+    for link in mut s.links {
         staged += link.wire.staged_state()
+        link.wire.path.state_due = false
+        if link.wire.path.state_enabled && link.wire.path.up && !link.wire.synchronizing &&
+            !link.wire.broken && s.views.get_view(link.peer) is .Some(view) {
+            link.wire.path.state_due = view.datagrams != 0
+        }
         if !sharing && s.udp.is_some() && link.wire.path.sending(t) { sharing = true }
     }
     // Let old requests accumulate enough space for a whole batch.
@@ -326,7 +331,10 @@ pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
         s.output.spend(s.links[i].wire.transport.written_bytes - before)
         if s.udp is .Some(socket) {
             let previous = s.links[i].wire.path.sent_bytes
-            s.links[i].wire.datagrams(socket, s.output.available())
+            if s.links[i].wire.path.state_due && (try s.views.index_of(s.links[i].peer)) is .Ok(index) {
+                let views = s.views.values_view_mut()
+                views[index].flush_packets(s.world, mut s.links[i].wire, socket, s.output.available())
+            } else { s.links[i].wire.datagrams(socket, s.output.available()) }
             s.output.packet(s.links[i].wire.path.sent_bytes - previous)
         }
     }

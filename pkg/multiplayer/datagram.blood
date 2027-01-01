@@ -15,6 +15,7 @@ const RESPONSE: u8 = 3
 const CONFIRMED: u8 = 4
 const UPDATES: u8 = 5
 const ACK: u8 = 6
+const STATE_PACKET: u8 = 7
 
 linear struct DatagramCipher { id: DatagramId }
 struct Update {
@@ -55,6 +56,10 @@ struct Path {
     pending: Vec<Update> = []
     queued: u64 = 0
     feedback: Feedback = Feedback {}
+    state_enabled: bool = false
+    state_due: bool = false
+    state_turn: bool = false
+    state_packet: Vec<u8> = []
 }
 
 fn Path.close(move d: Path) needs { Native } {
@@ -138,7 +143,7 @@ priv fn Path.drain(mut d: Path, fd: std.os.Fd, budget: u64, mut link: Vec<Simula
     ok
 }
 
-priv fn Path.send(mut d: Path, fd: std.os.Fd, data: [u8], mut link: Vec<Simulation>) -> bool needs { std.sys.Net, Native } {
+fn Path.send(mut d: Path, fd: std.os.Fd, data: [u8], mut link: Vec<Simulation>) -> bool needs { std.sys.Net, Native } {
     if !d.established || d.failed { return false }
     if !d.encrypted { return d.transmit(fd, data, mut link) }
     let .Some(c) = d.cipher else { return false }
@@ -147,7 +152,7 @@ priv fn Path.send(mut d: Path, fd: std.os.Fd, data: [u8], mut link: Vec<Simulati
 }
 
 fn Path.header(d: Path, opcode: u8, number: u64) -> std.bytes.Bytes {
-    let packet = std.bytes.Bytes.with_capacity(if opcode == UPDATES { PLAINTEXT } else { FEEDBACK })
+    let packet = std.bytes.Bytes.with_capacity(if opcode == UPDATES || opcode == STATE_PACKET { PLAINTEXT } else { FEEDBACK })
     packet.push_byte(opcode)
     packet.push_u64_le(number)
     packet.push_u64_le(d.feedback.received.latest)
@@ -355,7 +360,7 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64,
     let ack = std.bytes.load_u64_le(data, 9)
     let mask = std.bytes.load_u64_le(data, 17)
     let proof = std.bytes.load_u64_le(data, 25)
-    if opcode != UPDATES && (data.len != FEEDBACK || number != 0) { traffic.totals.invalid += 1; return }
+    if opcode != UPDATES && opcode != STATE_PACKET && (data.len != FEEDBACK || number != 0) { traffic.totals.invalid += 1; return }
     if d.server && opcode == PROBE {
         d.answer = CHALLENGE
         return
@@ -372,12 +377,25 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64,
         return
     }
     if !d.server && opcode == CONFIRMED { d.accepted(at); return }
-    if !d.up || (opcode != UPDATES && opcode != ACK) { traffic.totals.invalid += 1; return }
+    if !d.up || (opcode != UPDATES && opcode != ACK && opcode != STATE_PACKET) { traffic.totals.invalid += 1; return }
     d.feedback.feedback(ack, mask, at)
     d.heard = at
     if opcode == ACK { return }
+    if opcode == STATE_PACKET {
+        if d.server || data.len == FEEDBACK { traffic.totals.invalid += 1; return }
+        // Do not acknowledge records while the game boundary is full
+        // or a new ready barrier is being assembled.
+        if !d.state_enabled || allowance == 0 { traffic.totals.throttled += 1; return }
+    }
     if !d.feedback.received.accept(number) { traffic.totals.stale += 1; return }
     if d.feedback.ack_due == 0.0 { d.feedback.ack_due = at + 0.010 }
+    if opcode == STATE_PACKET {
+        traffic.processed += 1
+        traffic.totals.state_datagrams += 1
+        traffic.totals.state_bytes += data.len
+        d.state_packet = copy_bytes(data[FEEDBACK..data.len])
+        return
+    }
     // The packet window rejects every packet 64 places behind the newest.
     // Once a whole window has advanced, those stream entries cannot be
     // needed again. Retain at most two windows of distinct keys.
@@ -411,6 +429,7 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64,
         }
         d.history.insert(key, Seen { packet: number, sequence: e.sequence })
         e.received = at
+        e.datagram = true
         traffic.totals.received += 1
         traffic.received(e.stream, len, true)
         into.push(move e)
@@ -458,7 +477,7 @@ fn Client.open_udp(mut c: Client, mut w: Wire, binding: str) needs { std.sys.Net
 
 fn Path.sending(d: Path, t: f64) -> bool needs { Native } {
     if d.remote.is_none() || d.failed { return false }
-    !d.pending.is_empty() || !d.established || d.answer != 0 || (!d.server && t >= d.retry) ||
+    d.state_due || !d.pending.is_empty() || !d.established || d.answer != 0 || (!d.server && t >= d.retry) ||
         (d.feedback.ack_due != 0.0 && t >= d.feedback.ack_due) ||
         (d.cipher is .Some(c) && Native.dtls_size(c.id) != 0)
 }
@@ -470,10 +489,11 @@ fn Wire.datagrams(mut w: Wire, fd: std.os.Fd, budget: u64) needs { std.sys.Net, 
     w.output.packet(w.path.sent_bytes - before)
 }
 
-fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { std.sys.Net, Native } {
+fn Client.service_udp(mut c: Client, mut w: Wire, mut events: Vec<Event>, read_stream: bool) needs { std.sys.Net, Native } fails { Error } {
     // Set up and maintain the return path while the snapshot is in
     // progress. Only expose application traffic once the view is ready.
     if c.features & DATAGRAMS == 0 { return }
+    w.path.state_enabled = read_stream && c.ready && (c.features & DATAGRAM_STATE) != 0
     if c.udp is .Some(fd) {
         let packet = std.bytes.Bytes.with_capacity(PACKET + 1)
         for _ in 0..w.limits.events {
@@ -488,6 +508,7 @@ fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { st
             }
             let available = if c.ready { w.limits.events - w.traffic.processed } else { 0 }
             w.path.receive(info.addr, packet.view_of(), c.peer, mut w.traffic, mut events, available)
+            if !w.path.state_packet.is_empty() { c.cache.packet(mut w, c.peer, mut events)? }
         }
         if !w.transport.simulation.is_empty() {
             let t = now()
@@ -496,6 +517,7 @@ fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { st
                 let .Some(raw) = w.transport.simulation[0].down.packet(t) else { break }
                 let available = if c.ready { w.limits.events - w.traffic.processed } else { 0 }
                 w.path.receive(c.address, raw, c.peer, mut w.traffic, mut events, available)
+                if !w.path.state_packet.is_empty() { c.cache.packet(mut w, c.peer, mut events)? }
             }
         }
         w.datagrams(fd, w.limits.burst)
@@ -536,6 +558,13 @@ fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { 
         let peer = s.links[i].peer
         let available = std.num.min(remaining, max - before)
         s.links[i].wire.receive_packet(info.addr, packet.view_of(), peer, mut updates, available)
+        if !s.links[i].wire.path.feedback.confirmed.is_empty() {
+            let receipts = std.mem.replace(mut s.links[i].wire.path.feedback.confirmed, [])
+            if (try s.views.index_of(peer)) is .Ok(index) {
+                let views = s.views.values_view_mut()
+                views[index].confirm(receipts)
+            }
+        }
         remaining -= s.links[i].wire.traffic.processed - before
         for e in move updates {
             e.connection = s.links[i].id

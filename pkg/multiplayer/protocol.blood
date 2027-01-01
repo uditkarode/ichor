@@ -16,6 +16,9 @@ namespace ichor.multiplayer
     pub key: str = ""
     pub data: std.json.Value = .Null
     pub binary: bool = false
+    /// State requests may prefer datagrams for replication. On a client,
+    /// records whether this value actually arrived on a datagram.
+    pub datagram: bool = false
     pub bytes: Vec<u8> = []
     pub stream: u16 = 0
     pub priority: u8 = 1
@@ -108,6 +111,7 @@ fn Event.frame_with(e: Event, payload: [u8]) -> Vec<u8> {
     if e.sequence != 0 { flags |= 8 }
     if e.server != 0.0 { flags |= 16 }
     if e.key != "" { flags |= 32 }
+    if e.kind == "state" && e.datagram { flags |= 64 }
     b.push_byte(opcode(e.kind))
     b.push_byte(flags)
     b.push_byte(e.priority)
@@ -159,10 +163,10 @@ fn read_frame(data: [u8], raw: bool) -> Event fails { Error } {
     let .Some(priority) = r.u8() else { fail bad }
     let .Some(stream) = r.u16_le() else { fail bad }
     let .Some(sent) = r.u64_le() else { fail bad }
-    if flags >= 64 || priority > 2 { fail bad }
+    if flags >= 128 || (flags & 64 != 0 && (raw || KINDS[op.to_u64()] != "state")) || priority > 2 { fail bad }
     let e = Event {
         kind: KINDS[op.to_u64()].clone(), binary: (flags & 1) != 0,
-        stream, priority, sent: std.f64.from_bits(sent)
+        datagram: (flags & 64) != 0, stream, priority, sent: std.f64.from_bits(sent)
     }
     if (flags & 2) != 0 { let .Some(id) = r.u64_le() else { fail bad }; e.peer = id }
     if (flags & 4) != 0 { let .Some(id) = r.u64_le() else { fail bad }; e.target = id }
