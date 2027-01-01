@@ -105,7 +105,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
             continue
         }
         if e.kind != "join" && e.kind != "resume" && e.kind != "disconnect" && e.kind != "leave" &&
-            e.kind != "state" && e.kind != "remove" && e.kind != "message" && e.kind != "error" {
+            e.kind != "state" && e.kind != "remove" && e.kind != "transfer" && e.kind != "cancel" && e.kind != "message" && e.kind != "error" {
             fail Error { why: "unexpected server event" }
         }
         if e.target != 0 && e.target != c.peer { fail Error { why: "wrong recipient" } }

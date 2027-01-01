@@ -81,6 +81,8 @@ priv fn Server.deliver(mut s: Server, text: [u8], target: u64, except: u64) {
 /// A server can address a disconnected peer's state, but a one-time message
 /// needs a live recipient. Validate before modifying any retained data.
 fn Server.route(mut s: Server, e: Event) fails { Error } {
+    if e.kind == "transfer" { s.forward_transfer(e)?; return }
+    if e.kind == "cancel" { return }
     if e.target != 0 && !s.members.any(|m| m.peer == e.target && (e.kind != "message" || m.expires == 0.0)) {
         fail Error { why: "no such recipient" }
     }
@@ -135,6 +137,7 @@ pub fn Server.remove(mut s: Server, target: u64, key: str) fails { Error } {
 
 /// Optionally forward a request returned by poll. A peer owns only its own keys.
 pub fn Server.relay(mut s: Server, e: Event) fails { Error } {
+    if e.kind == "transfer" { s.forward_transfer(e)?; return }
     if e.kind == "update" { s.forward_update(e, 0.10, .All)?.check()?; return }
     if e.kind != "message" && e.kind != "state" && e.kind != "remove" { return }
     if !s.members.any(|m| m.peer == e.peer) { return }
@@ -195,7 +198,7 @@ priv fn Server.accept(mut s: Server) needs { std.sys.Net, Native } fails { Error
         let transport = try {
             if s.secure is .Some(server) { server.open()? } else { Transport {} }
         } catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
-        let wire = Wire { fd: move fd, transport: move transport, limits: s.limits.clone() }
+        let wire = Wire { fd: move fd, server: true, transport: move transport, limits: s.limits.clone() }
         s.links.push(Link { wire: move wire, id: s.connection })
         s.connection += 1
         pending += 1
@@ -233,6 +236,8 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
     s.accept()?
     s.input.refill(t, s.aggregate.read_rate, s.aggregate.burst)
     let remaining = s.aggregate.events
+    let reserved: u64 = 0
+    for link in s.links { reserved += link.wire.assembly.reserved }
     let count = s.links.len()
     if count > 0 { s.cursor = (s.cursor + 1) % count }
     for k in 0..count {
@@ -241,9 +246,12 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
             s.links[i].finish("join timed out")
             continue
         }
+        reserved -= s.links[i].wire.assembly.reserved
+        s.links[i].wire.receive_quota = s.aggregate.incoming_transfers - std.num.min(reserved, s.aggregate.incoming_transfers)
         let before = s.links[i].wire.transport.read_bytes
         let events = s.links[i].wire.read_up_to(s.input.available(), remaining)
         s.input.spend(s.links[i].wire.transport.read_bytes - before)
+        reserved += s.links[i].wire.assembly.reserved
         remaining -= events.len()
         for e in move events {
             let peer = s.links[i].peer
@@ -258,13 +266,14 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
                 break
             }
             let state = (e.kind == "state" || e.kind == "remove") && e.key.len() > 0
-            if !state && e.kind != "message" {
+            let transfer = e.kind == "transfer" || e.kind == "cancel"
+            if !state && !transfer && e.kind != "message" {
                 s.links[i].finish("unexpected client event")
                 break
             }
             e.peer = peer
             e.server = e.received
-            e.sequence = 0
+            if !transfer { e.sequence = 0 }
             if e.kind == "message" { e.key = "" }
             if forward {
                 try { s.route(e)? } catch {
@@ -334,7 +343,7 @@ pub fn Server.health(s: Server) -> Health {
     let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.records.len(), retained: s.bytes }
     for link in s.links {
         if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
-        h.queued += link.wire.queued()
+        h.queued += link.wire.queued() + link.wire.outgoing.large
         h.traffic.add(link.wire)
     }
     move h

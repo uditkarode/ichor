@@ -89,6 +89,7 @@ fn Traffic.sent(mut t: Traffic, stream: u16, bytes: u64, udp: bool) {
 /// No pending work means no reserved slot. The vector head advances in
 /// constant time. Occasional compaction bounds space for long-lived streams.
 struct Item {
+    transfer: Option<Outgoing> = .None
     bytes: Vec<u8>
     queued: f64
     priority: u8
@@ -103,6 +104,8 @@ struct Lane {
 
 struct Scheduler {
     lanes: Vec<Lane> = []
+    large: u64 = 0
+    transfers: u64 = 0
     bytes: u64 = 0
     count: u64 = 0
     floor_score: u64 = 0
@@ -124,7 +127,11 @@ fn Scheduler.push(mut q: Scheduler, move item: Item, stream: u16, max_streams: u
         if i >= max_streams { return false }
         q.lanes.push(Lane { stream, score: q.floor_score })
     }
-    q.bytes += item.bytes.len() + 4
+    if item.transfer.is_some() {
+        q.bytes += 64
+        q.large += item.bytes.len()
+        q.transfers += 1
+    } else { q.bytes += item.bytes.len() + 4 }
     q.count += 1
     q.lanes[i].work.push(move item)
     true
@@ -136,7 +143,7 @@ fn Scheduler.next(q: Scheduler) -> u64 {
     for i in 0..q.lanes.len() {
         let lane = q.lanes[i]
         let item = lane.work[lane.from_index]
-        let cost = (item.bytes.len() + 4) << (item.priority.to_u64() * 2)
+        let cost = item.size() << (item.priority.to_u64() * 2)
         if lane.score + cost < lowest { lowest = lane.score + cost; best = i }
     }
     best
@@ -148,16 +155,26 @@ fn Scheduler.stage(mut q: Scheduler, mut tx: std.bytes.Bytes, mut traffic: Traff
         let i = if q.prefix != 0 { q.prefix -= 1; 0 } else { q.next() }
         let at = q.lanes[i].from_index
         let item = std.mem.replace(mut q.lanes[i].work[at], Item { bytes: [], queued: 0.0, priority: NORMAL })
-        let size = item.bytes.len() + 4
-        q.bytes -= size
-        q.count -= 1
+        let transfer = item.transfer.is_some()
+        let frame = item.piece(q.lanes[i].stream)
+        let size = frame.len() + 4
         q.lanes[i].score += size << (item.priority.to_u64() * 2)
         q.floor_score = q.lanes[i].score
-        q.lanes[i].from_index += 1
-        tx.push_u32_le(item.bytes.len().to_u32())
-        tx.push_bytes(item.bytes)
+        tx.push_u32_le(frame.len().to_u32())
+        tx.push_bytes(frame)
         earliest = std.f64.min(earliest, item.queued)
         traffic.sent(q.lanes[i].stream, size, false)
+        if item.transfer.is_some() {
+            q.lanes[i].work[at] = move item
+            continue
+        }
+        if transfer {
+            q.bytes -= 64
+            q.large -= item.bytes.len()
+            q.transfers -= 1
+        } else { q.bytes -= size }
+        q.count -= 1
+        q.lanes[i].from_index += 1
         let start = q.lanes[i].from_index
         if q.lanes[i].work.len() == start {
             let _ = try q.lanes.swap_remove(i)

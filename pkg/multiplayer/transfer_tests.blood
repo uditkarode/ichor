@@ -1,0 +1,65 @@
+namespace ichor.multiplayer
+
+test "a transfer larger than the queue can be interrupted, cancelled and followed by an ordered send" {
+    provide { std.sys.Host, Native } {
+        let server = Server.listen(std.sys.SocketAddr.localhost(0), "transfer")?
+        defer server.close()
+        server.limits.message = 8192
+        server.limits.queue = 16384
+        server.limits.transfer = 1048576
+        let c = Client.connect(server.address, "transfer")?
+        defer c.close()
+        c.limits = server.limits.clone()
+        let end = now() + 3.0
+        while now() < end && !c.ready { let _ = server.poll()?; let _ = c.poll() }
+        assert c.ready
+        let bytes = Vec.filled<u8>(800000, 13)
+        bytes[788000] = 255
+        let id = server.transfer(c.peer, 4, bytes)?
+        server.flush()
+        let _ = c.poll()
+        if c.wire is .Some(w) { assert w.assembly.reserved == bytes.len() }
+        let too_large = server.transfer(c.peer, 5, bytes) ?? 0
+        assert too_large == 0
+        let _ = server.post(.All, Message { stream: 7, priority: URGENT, bytes: .Some([1]) })?
+        let _ = server.post(.All, Message { stream: 4, priority: URGENT, bytes: .Some([2]) })?
+        let urgent = false
+        while !urgent && now() < end {
+            let _ = server.poll()?
+            for e in move c.poll() {
+                assert e.kind == "message" && e.bytes == [1]
+                urgent = true
+            }
+        }
+        assert urgent && server.cancel(c.peer, id) && !server.cancel(c.peer, id)
+        let seen: Vec<Event> = []
+        while seen.len() < 2 && now() < end {
+            let _ = server.poll()?
+            seen.append_move(c.poll())
+        }
+        assert seen.len() == 2 && seen[0].kind == "cancel" && seen[0].sequence == id && seen[1].bytes == [2]
+        if c.wire is .Some(w) { assert w.assembly.reserved == 0 }
+        let uplink = c.transfer(0, 1, bytes)?
+        c.post(Message { stream: 1, priority: URGENT, bytes: .Some([9]) })?
+        let result: Vec<Event> = []
+        while result.len() < 2 && now() < end {
+            let _ = c.poll()
+            result.append_move(server.poll()?)
+        }
+        assert result.len() == 2 && result[0].kind == "transfer" && result[0].sequence == uplink
+        assert result[0].peer == c.peer && result[0].bytes == bytes && result[1].bytes == [9]
+        assert !c.cancel(uplink)
+    }
+}
+
+test "transfer declarations cannot allocate their claims or splice unrelated fragments" {
+    let assembler = Assembly {}
+    let first = Event { kind: "part", binary: true, sequence: 1, bytes: [0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 88] }
+    assert assembler.consume(first.clone(), Limits {})?.is_none()
+    assert assembler.active[0].data.cap() < 1024 && assembler.reserved == 524288
+    let invalid = try { let _ = assembler.consume(first.clone(), Limits {})?; false } catch { _ => true }
+    assert invalid && assembler.active[0].data == [88]
+    let huge = Event { kind: "part", binary: true, sequence: 2, bytes: Vec.filled<u8>(20, 255) }
+    let refused = try { let _ = assembler.consume(move huge, Limits {})?; false } catch { _ => true }
+    assert refused && assembler.reserved == 524288
+}

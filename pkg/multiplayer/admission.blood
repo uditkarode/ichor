@@ -13,12 +13,16 @@ pub const DATAGRAMS: u64 = 1
     required: u64
     secure: bool
     message: u64
+    transfer: u64 = 0
+    transfers: u64 = 0
 }
 
 @derive(std.Json) struct Welcome {
     ticket: str
     features: u64
     message: u64
+    transfer: u64 = 0
+    transfers: u64 = 0
     binding: str = ""
 }
 
@@ -27,6 +31,8 @@ struct Pending {
     generation: u64
     features: u64
     message: u64
+    transfer: u64 = 0
+    transfers: u64 = 0
 }
 
 fn control_bytes<T: std.Json>(value: T) -> Vec<u8> {
@@ -41,7 +47,7 @@ fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
     let opening = Hello {
         ticket: c.ticket.clone(), credentials: c.credentials.clone(),
         features: if c.datagrams { DATAGRAMS } else { 0 }, required: c.required,
-        secure: c.trust.is_some(), message: c.limits.message
+        secure: c.trust.is_some(), message: c.limits.message, transfer: c.limits.transfer, transfers: c.limits.transfers
     }
     let e = Event { kind: "hello", sequence: VERSION, key: c.protocol.clone(), binary: true, bytes: control_bytes(opening) }
     let frame = e.frame()
@@ -53,7 +59,7 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
     if e.kind != "welcome" || !e.binary || e.sequence != VERSION { fail Error { why: "incompatible Ichor wire version" } }
     let result = std.json.decode_bytes<Welcome>(e.bytes) ?? fail Error { why: "invalid welcome" }
     if e.peer == 0 || result.ticket.len() != 48 || result.message < 1024 ||
-        result.message > c.limits.message { fail Error { why: "invalid peer, ticket or message limit" } }
+        result.transfer > c.limits.transfer || result.transfers > c.limits.transfers || result.message > c.limits.message { fail Error { why: "invalid peer, ticket or message limit" } }
     if c.peer != 0 && c.peer != e.peer { fail Error { why: "session identity changed" } }
     if (result.features & c.required) != c.required || (result.features != 0 && !c.datagrams) {
         fail Error { why: "incompatible transport features" }
@@ -63,6 +69,9 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
     c.features = result.features
     if (c.features & DATAGRAMS) != 0 { c.open_udp(mut w, result.binding) }
     w.limits.message = result.message
+    w.limits.transfer = result.transfer
+    w.limits.transfers = result.transfers
+    w.local = c.peer
     w.live = true
     c.welcomed = true
 }
@@ -96,7 +105,10 @@ fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.s
         if peer == 0 { fail Error { why: "session expired" } }
     }
     let id = s.links[i].id
-    s.links[i].pending = .Some(Pending { peer, generation, features, message: std.num.min(hello.message, s.limits.message) })
+    s.links[i].pending = .Some(Pending {
+        peer, generation, features, message: std.num.min(hello.message, s.limits.message),
+        transfer: std.num.min(hello.transfer, s.limits.transfer), transfers: std.num.min(hello.transfers, s.limits.transfers)
+    })
     if s.approval {
         // Only the application-provided credential reaches the authenticator.
         // Invite secrets and reconnect tickets never enter a public event.
@@ -149,7 +161,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     let random = std.sys.Random.bytes(24) ?? fail Error { why: "could not start a session" }
     defer random.zeroize()
     let ticket = std.enc.hex_str(random)
-    let result = Welcome { ticket: ticket.clone(), features: p.features, message: p.message }
+    let result = Welcome { ticket: ticket.clone(), features: p.features, message: p.message, transfer: p.transfer, transfers: p.transfers }
     if (p.features & DATAGRAMS) != 0 {
         let tag = std.sys.Random.bytes(24) ?? fail Error { why: "could not initialize datagram session" }
         let route = std.bytes.load_u64_le(tag, 0)
@@ -161,6 +173,8 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
         s.routes.insert(route, i)
     }
     s.links[i].wire.limits.message = p.message
+    s.links[i].wire.limits.transfer = p.transfer
+    s.links[i].wire.limits.transfers = p.transfers
     let welcome = Event { kind: "welcome", sequence: VERSION, peer, bytes: control_bytes(result), binary: true }
     if !s.links[i].wire.push(0, URGENT, welcome.frame()) { fail Error { why: "welcome does not fit queue" } }
     if joining {

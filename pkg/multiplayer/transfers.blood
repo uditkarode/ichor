@@ -1,0 +1,180 @@
+/// A large send occupies one ordered-stream position. The scheduler
+/// materializes only its next piece, leaving other streams free to run.
+namespace ichor.multiplayer
+
+struct Outgoing {
+    source: u64
+    target: u64
+    id: u64
+    part: u64
+    offset: u64 = 0
+    server: f64
+}
+
+struct Incoming {
+    source: u64
+    target: u64
+    stream: u16
+    id: u64
+    total: u64
+    touched: f64
+    data: Vec<u8> = []
+}
+
+struct Assembly {
+    active: Vec<Incoming> = []
+    reserved: u64 = 0
+}
+
+fn Assembly.consume(mut a: Assembly, move e: Event, limit: Limits) -> Option<Event> fails { Error } {
+    if e.sequence == 0 || e.key != "" { fail Error { why: "invalid transfer identifier" } }
+    let i = a.active.len()
+    for j in 0..a.active.len() {
+        if a.active[j].source == e.peer && a.active[j].id == e.sequence { i = j; break }
+    }
+    if e.kind == "cancel" {
+        if i < a.active.len() {
+            a.reserved -= a.active[i].total
+            let _ = try a.active.swap_remove(i)
+            return .Some(move e)
+        }
+        return .None
+    }
+    if !e.binary || e.bytes.len() <= 16 { fail Error { why: "empty transfer part" } }
+    let total = std.bytes.load_u64_le(e.bytes, 0)
+    let offset = std.bytes.load_u64_le(e.bytes, 8)
+    let n = e.bytes.len() - 16
+    if total > limit.transfer || offset >= total || n > total - offset {
+        fail Error { why: "invalid transfer extent" }
+    }
+    if i == a.active.len() {
+        if offset != 0 || a.reserved >= limit.transfer || total > limit.transfer - a.reserved || a.active.len() >= limit.transfers {
+            fail Error { why: "incoming transfer limit exceeded" }
+        }
+        a.reserved += total
+        a.active.push(Incoming { source: e.peer, target: e.target, stream: e.stream, id: e.sequence, total, touched: e.received })
+    }
+    if a.active[i].stream != e.stream || a.active[i].total != total ||
+        a.active[i].target != e.target || a.active[i].data.len() != offset {
+        fail Error { why: "inconsistent transfer part" }
+    }
+    a.active[i].touched = e.received
+    // Grow only by received data. An untrusted declared length reserves
+    // quota but cannot directly cause an allocation of that length.
+    a.active[i].data.push_bytes(e.bytes.view_range(16, n + 16))
+    if offset + n < total { return .None }
+    let complete = a.active.swap_remove(i) ?? fail Error { why: "missing transfer" }
+    a.reserved -= total
+    e.bytes = move complete.data
+    e.kind = "transfer"
+    .Some(move e)
+}
+
+fn Wire.transfer(mut w: Wire, source: u64, target: u64, stream: u16, bytes: [u8]) -> u64 fails { Error } {
+    if !w.live || w.broken { fail Error { why: "not connected" } }
+    if target > MAX_ID || bytes.len == 0 || bytes.len > w.limits.transfer ||
+        w.outgoing.large > w.limits.transfer - bytes.len || w.outgoing.transfers >= w.limits.transfers {
+        fail Error { why: "outgoing transfer limit exceeded" }
+    }
+    if w.outgoing.count >= w.limits.queue_count || w.queued() + 64 > w.limits.queue || w.transfer_id > MAX_ID {
+        fail Error { why: "outgoing queue full" }
+    }
+    let id = w.transfer_id
+    let t = now()
+    let item = Item {
+        bytes: copy_bytes(bytes), priority: BACKGROUND, queued: t,
+        transfer: .Some(Outgoing {
+            id, source, target, part: std.num.min(8192, w.limits.message - 64),
+            server: if w.server { t } else { 0.0 }
+        })
+    }
+    if !w.outgoing.push(move item, stream, w.limits.streams) { fail Error { why: "too many streams" } }
+    w.transfer_id += 1
+    id
+}
+
+fn Item.size(item: Item) -> u64 {
+    if item.transfer is .Some(x) { return std.num.min(item.bytes.len() - x.offset, x.part) + 64 }
+    item.bytes.len() + 4
+}
+
+fn Item.piece(mut item: Item, stream: u16) -> Vec<u8> {
+    let .Some(x) = item.transfer.take() else { return std.mem.replace(mut item.bytes, []) }
+    let n = std.num.min(item.bytes.len() - x.offset, x.part)
+    let b = std.bytes.Bytes.with_capacity(n + 16)
+    b.push_u64_le(item.bytes.len())
+    b.push_u64_le(x.offset)
+    b.push_bytes(item.bytes.view_range(x.offset, x.offset + n))
+    let e = Event {
+        kind: "part", peer: x.source, target: x.target, sequence: x.id, stream, priority: item.priority,
+        binary: true, sent: item.queued, server: x.server
+    }
+    x.offset += n
+    if x.offset < item.bytes.len() { item.transfer = .Some(move x) }
+    e.frame_with(b.view_of())
+}
+
+/// Replace the unsent remainder in place. Already staged bytes retain
+/// their order and the receiver releases its partial buffer at this point.
+fn Scheduler.cancel(mut q: Scheduler, id: u64) -> bool {
+    for lane in mut q.lanes {
+        for i in lane.from_index..lane.work.len() {
+            if lane.work[i].transfer is .Some(x) && x.id == id {
+                let e = Event { kind: "cancel", stream: lane.stream, sequence: id, peer: x.source, target: x.target }
+                q.large -= lane.work[i].bytes.len()
+                q.transfers -= 1
+                lane.work[i] = Item { bytes: e.frame(), queued: now(), priority: URGENT }
+                q.bytes -= 64
+                q.bytes += lane.work[i].bytes.len() + 4
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// IDs belong to a sending connection. False means already staged, absent
+/// or disconnected. A reconnect discards incomplete transfers.
+pub fn Client.transfer(mut c: Client, target: u64, stream: u16, bytes: [u8]) -> u64 fails { Error } {
+    if !c.ready { fail Error { why: "not connected" } }
+    let .Some(w) = move c.wire else { c.wire = .None; fail Error { why: "not connected" } }
+    defer { c.wire = .Some(move w) }
+    w.transfer(0, target, stream, bytes)?
+}
+
+pub fn Client.cancel(mut c: Client, id: u64) -> bool {
+    let .Some(w) = move c.wire else { c.wire = .None; return false }
+    defer { c.wire = .Some(move w) }
+    w.outgoing.cancel(id)
+}
+
+/// Large transfers use an explicit recipient. Applications can cancel or
+/// pace each recipient independently.
+pub fn Server.transfer(mut s: Server, target: u64, stream: u16, bytes: [u8]) -> u64 fails { Error } {
+    if target == 0 { fail Error { why: "a transfer needs one recipient" } }
+    if s.health().queued + bytes.len > s.aggregate.queue { fail Error { why: "aggregate queue full" } }
+    for link in mut s.links {
+        if link.peer == target { return link.wire.transfer(0, target, stream, bytes)? }
+    }
+    fail Error { why: "no such recipient" }
+}
+
+pub fn Server.cancel(mut s: Server, target: u64, id: u64) -> bool {
+    for link in mut s.links { if link.peer == target && target != 0 { return link.wire.outgoing.cancel(id) } }
+    false
+}
+
+fn Server.forward_transfer(mut s: Server, e: Event) fails { Error } {
+    let queued = s.health().queued
+    let found = false
+    let failed = false
+    for link in mut s.links {
+        if link.peer == 0 || (e.target != 0 && link.peer != e.target) || (e.target == 0 && link.peer == e.peer) { continue }
+        found = true
+        if queued + e.bytes.len() > s.aggregate.queue { failed = true; continue }
+        let id = link.wire.transfer(e.peer, e.target, e.stream, e.bytes) ?? { failed = true; continue }
+        if id != 0 { queued += e.bytes.len() }
+    }
+    if !found && e.target != 0 { fail Error { why: "no such recipient" } }
+    if failed { fail Error { why: "transfer refused by one or more queues" } }
+}

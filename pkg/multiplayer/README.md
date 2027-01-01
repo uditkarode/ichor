@@ -123,3 +123,9 @@ Each datagram fits 1,200 bytes. Ichor batches small updates and uses packet ackn
 `--capacity N` sets membership capacity. `--health` writes a JSON status line to stdout every five seconds. The traffic counters include departed connections. Stderr carries startup and shutdown messages. On an interrupt or termination signal the standalone host drains until no connections remain or thirty seconds elapse. A second signal requests an immediate stop.
 
 For a cross-platform check, run the host with protocol `probe`, `--udp` and `--tls`. Build `blood build ichor.netbench.main --release -o build/netbench` on the client machine. Run `build/netbench probe IP:PORT NAME ROOT.pem` with the server's certificate name and a trusted CA file. Two clients verify a binary datagram and a reliable reply over real connections.
+
+## Large reliable transfers
+
+`client.transfer(target, stream, bytes)` and `server.transfer(peer, stream, bytes)` return a connection-local ID. Use `client.cancel(id)` or `server.cancel(peer, id)` to withdraw an unsent remainder. False means no matching work remains in the scheduler. Already committed bytes cannot be withdrawn. On completion a single `transfer` event carries the bytes in order on that stream. Cancellation of a partial receive emits `cancel`. Interrupted transfers do not resume.
+
+Use separate streams for interactive traffic and large sends. Transfers run at background priority in pieces of up to 8 KiB. Both endpoints negotiate the smaller limits. Each direction defaults to at most eight simultaneous transfers sharing 16 MiB per connection. `ServerLimits.incoming_transfers` caps aggregate reassembly reservations. A malformed or stalled transfer closes its connection. The forwarding host reassembles before forwarding, using fresh IDs on the outgoing connections.

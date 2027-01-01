@@ -17,6 +17,11 @@ struct Wire {
     traffic: Traffic = Traffic {}
     heard: f64 = now()
     live: bool = false
+    server: bool = false
+    local: u64 = 0
+    transfer_id: u64 = 1
+    assembly: Assembly = Assembly {}
+    receive_quota: u64 = std.u64.MAX
     broken: bool = false
     problem: str = "connection lost"
 }
@@ -44,7 +49,7 @@ fn Wire.stats(w: Wire) -> Stats {
     s.secure = w.transport.conn.is_some()
     s.rtt = w.clock.rtt
     s.jitter = w.clock.jitter
-    s.queued = w.queued()
+    s.queued = w.queued() + w.outgoing.large
     s.datagrams = w.path.up
     s.mtu = if w.path.up { DATAGRAM_BYTES } else { 0 }
     s.loss = w.path.feedback.loss()
@@ -95,7 +100,7 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     let budget = std.num.min(limit, w.output.available())
     if budget == 0 && !w.transport.pending && w.transport.outgoing.is_empty() { return }
     if w.tx.is_empty() && w.outgoing.count != 0 && budget != 0 {
-        w.staged = w.outgoing.stage(mut w.tx, mut w.traffic, std.num.min(budget, 32768), t)
+        w.staged = w.outgoing.stage(mut w.tx, mut w.traffic, std.num.min(budget, std.num.min(w.limits.queue / 2, 32768)), t)
     }
     if w.tx.is_empty() && w.transport.outgoing.is_empty() && !w.transport.pending { return }
     let end = w.offset + std.num.min(w.tx.len() - w.offset, budget)
@@ -130,6 +135,7 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
     }
     w.traffic.totals.last_poll = t
     if t - w.heard > w.limits.idle { w.stop("connection idle timeout") }
+    if w.assembly.active.any(|x| t - x.touched > w.limits.idle) { w.stop("transfer stalled") }
     if w.broken || events == 0 { return out }
     w.input.refill(t, w.limits.read_rate, w.limits.burst)
     let budget = std.num.min(65536, std.num.min(limit, w.input.available()))
@@ -162,6 +168,17 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
             continue
         }
         if w.live && e.kind == "pong" { w.clock.pong(e); continue }
+        if w.live && (e.kind == "part" || e.kind == "cancel") {
+            if w.server { e.peer = 0 }
+            else if e.target != 0 && e.target != w.local { w.stop("wrong transfer destination"); break }
+            let limits = w.limits.clone()
+            limits.transfer = std.num.min(limits.transfer, w.receive_quota)
+            let result = try { w.assembly.consume(move e, limits)? } catch {
+                Error { why } => { w.stop(why); break }
+            }
+            if move result is .Some(complete) { out.push(move complete) }
+            continue
+        }
         out.push(move e)
         if !w.live { break }
     }

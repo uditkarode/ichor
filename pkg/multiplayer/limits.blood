@@ -28,6 +28,7 @@ pub struct ServerLimits {
     pub read_rate: u64 = 134217728
     pub write_rate: u64 = 134217728
     pub queue: u64 = 134217728
+    pub incoming_transfers: u64 = 134217728
     pub burst: u64 = 2097152
     pub events: u64 = 4096
     pub datagrams: u64 = 2048
