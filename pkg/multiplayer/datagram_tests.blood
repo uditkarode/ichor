@@ -41,6 +41,7 @@ test "a TLS session binds real datagrams, batches streams and keeps only fresh u
             for e in move s.poll()? { if e.kind == "update" { seen.push(move e) } }
         }
         assert seen.len() == 2
+        assert s.connection_id(c.peer) == .Some(seen[0].connection)
         assert seen.any(|e| e.stream == 7 && e.bytes == [0, 255] && e.peer == c.peer)
         assert seen.any(|e| e.stream == 8 && e.data.as_str_view() == .Some("another"))
         let stats = c.stats()

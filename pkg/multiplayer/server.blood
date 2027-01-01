@@ -108,16 +108,16 @@ pub fn Server.remove(mut s: Server, target: u64, key: str) fails { Error } {
 
 /// Optionally forward a request returned by poll. A peer owns only its own keys.
 pub fn Server.relay(mut s: Server, e: Event) fails { Error } {
+    if e.kind != "transfer" && e.kind != "update" && e.kind != "message" && e.kind != "state" && e.kind != "remove" { return }
+    if s.connection_id(e.peer) != .Some(e.connection) { fail Error { why: "request from a retired connection" } }
     if e.kind == "transfer" { s.forward_transfer(e)?; return }
     if e.kind == "update" { s.forward_update(e, 0.10, .All)?.check()?; return }
-    if e.kind != "message" && e.kind != "state" && e.kind != "remove" { return }
-    if !s.members.any(|m| m.peer == e.peer) { return }
     s.route(e)?
 }
 
-fn Server.presence(mut s: Server, kind: str, peer: u64) {
+fn Server.presence(mut s: Server, kind: str, peer: u64, connection: u64) {
     let t = now()
-    let e = Event { kind: kind.clone(), peer, server: t, received: t }
+    let e = Event { kind: kind.clone(), peer, connection, server: t, received: t }
     let frame = e.frame()
     for link in mut s.links {
         if link.peer == 0 || link.peer == peer || link.wire.broken { continue }
@@ -129,9 +129,13 @@ fn Server.presence(mut s: Server, kind: str, peer: u64) {
 
 /// Forget a peer's private and owned records as well as its reconnect ticket.
 fn Server.forget(mut s: Server, peer: u64) {
-    s.members.retain(|m| m.peer != peer)
-    s.forget_records(peer)
-    s.presence("leave", peer)
+    for i in 0..s.members.len() {
+        if s.members[i].peer != peer { continue }
+        let member = s.members.swap_remove(i) ?? return
+        s.forget_records(peer)
+        s.presence("leave", peer, member.generation)
+        return
+    }
 }
 
 /// Service connections without waiting. A custom server sees every
@@ -172,7 +176,7 @@ priv fn Server.reap(mut s: Server) needs { std.sys.Net, Native } {
     while i < s.links.len() {
         if !s.links[i].wire.broken { i += 1; continue }
         let link = s.links.swap_remove(i) ?? break
-        let Link { wire, peer, .. } = move link
+        let Link { wire, peer, id, .. } = move link
         s.completed.add(wire)
         if wire.path.binding.len() == 16 {
             let _ = s.routes.remove(std.bytes.load_u64_le(wire.path.binding, 0))
@@ -186,7 +190,7 @@ priv fn Server.reap(mut s: Server) needs { std.sys.Net, Native } {
         if can_resume {
             if (try s.views.index_of(peer)) is .Ok(idx) { let views = s.views.values_view_mut(); views[idx].pause(s.limits.history) }
             for m in mut s.members { if m.peer == peer { m.expires = now() + s.grace } }
-            s.presence("disconnect", peer)
+            s.presence("disconnect", peer, id)
         } else { s.forget(peer) }
     }
 }
@@ -239,6 +243,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
                 break
             }
             e.peer = peer
+            e.connection = s.links[i].id
             e.server = e.received
             if !transfer { e.sequence = 0 }
             if e.kind == "message" { e.key = "" }
@@ -253,7 +258,10 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
     s.reap()
     s.flush()
     for link in mut s.links {
-        if link.peer != 0 && link.wire.path.notice(link.peer) is .Some(e) { s.notices.push(move e) }
+        if link.peer != 0 && link.wire.path.notice(link.peer) is .Some(e) {
+            e.connection = link.id
+            s.notices.push(move e)
+        }
     }
     std.mem.replace(mut s.notices, [])
 }
@@ -327,6 +335,24 @@ pub fn Server.health(s: Server) -> Health {
         h.traffic.add(link.wire)
     }
     move h
+}
+
+/// Use before committing work completed asynchronously. A reconnect
+/// preserves the peer's identity and creates a different connection ID.
+pub fn Server.connection_id(s: Server, peer: u64) -> Option<u64> {
+    for link in s.links {
+        if link.peer == peer && peer != 0 && !link.wire.broken { return .Some(link.id) }
+    }
+    .None
+}
+
+/// Estimate the remote monotonic clock. Clients control their own clocks,
+/// so an estimate can help interpret an input but cannot authenticate it.
+pub fn Server.peer_time(s: Server, peer: u64) -> Option<Estimate> {
+    for link in s.links {
+        if link.peer == peer && peer != 0 && !link.wire.broken { return link.wire.clock.estimate(now()) }
+    }
+    .None
 }
 
 pub fn Server.stats(s: Server, peer: u64) -> Option<Stats> {

@@ -8,6 +8,9 @@ namespace ichor.multiplayer
 /// an update within its stream, a revision, or a transfer, depending on kind.
 @derive(std.Json) pub struct Event {
     pub kind: str
+    /// Local to a server poll. This identifier is never taken from the
+    /// network or serialized in a forwarded frame. It changes on resume.
+    pub connection: u64 = 0
     pub peer: u64 = 0
     pub target: u64 = 0
     pub key: str = ""

@@ -69,6 +69,7 @@ test "a custom server controls requests and a reconnect gets current public and 
         let requests: Vec<Event> = []
         while requests.len() == 0 && now() < end { requests = s.poll()? }
         assert requests.len() == 1 && requests[0].peer == id && requests[0].key == "unapproved"
+        assert requests[0].connection != 0 && s.connection_id(id) == .Some(requests[0].connection)
         s.publish(0, "x", .Bool { value: true })?
         s.publish(id, "x", .Str { value: "before" })?
         a.disconnect()
@@ -81,6 +82,8 @@ test "a custom server controls requests and a reconnect gets current public and 
         a.reconnect()?
         let next = exchange(mut s, mut a, "ready")?
         assert a.ready && a.peer == id && next.len() == 4
+        assert s.connection_id(id) != .Some(requests[0].connection)
+        assert (try s.relay(requests[0])) is .Err(_) && s.health().records == 2
         assert next.any(|e| e.kind == "state" && e.target == id && e.data == .Str { value: "after" })
         assert next.any(|e| e.kind == "state" && e.target == 0 && e.data == .Bool { value: true })
         assert !b.poll().any(|e| e.target == id)
@@ -197,12 +200,13 @@ test "pending peers are isolated and an in-flight duplicate reconnect can claim 
         defer waiting.close()
         waiting.credentials = .Str { value: "for the authenticator" }
         let request = await_admission(mut s, mut waiting)?
-        assert request.peer == 0 && request.key == "build-1"
+        assert request.peer == 0 && request.key == "build-1" && request.connection == request.sequence
         assert request.data.as_str_view() == .Some("for the authenticator")
         let active = Client.connect(s.address, "build-2")?
         defer active.close()
         let join = await_admission(mut s, mut active)?
         let peer = s.approve(join.sequence)?
+        assert s.connection_id(peer) == .Some(join.connection)
         let _ = admitted(mut s, mut active)?
         assert active.ready && active.peer == peer
         s.publish(peer, "secret", .Bool { value: true })?
@@ -235,6 +239,7 @@ test "pending peers are isolated and an in-flight duplicate reconnect can claim 
         defer newcomer.close()
         assert admitted(mut s, mut newcomer)?[0].key == "server draining"
         s.revoke(peer, "access revoked")
+        assert s.connection_id(peer).is_none() && s.peer_time(peer).is_none()
         assert s.health().members == 0 && s.health().records == 1
         let end = now() + 1.0
         let reason = ""

@@ -169,7 +169,7 @@ priv fn Server.claim(mut s: Server, i: u64, e: Event) needs { std.sys.Random, st
     if s.approval {
         // Only application credentials and the protocol reach the game.
         s.notices.push(Event {
-            kind: "request", peer, sequence: s.links[i].id, key: move protocol,
+            kind: "request", peer, connection: s.links[i].id, sequence: s.links[i].id, key: move protocol,
             data: e.data.clone(), received: e.received
         })
     } else { let _ = s.admit(i)? }
@@ -253,7 +253,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     s.links[i].peer = peer
     s.links[i].wire.live = true
     s.links[i].wire.synchronizing = true
-    s.presence(if joining { "join" } else { "resume" }, peer)
+    s.presence(if joining { "join" } else { "resume" }, peer, generation)
     peer
 }
 

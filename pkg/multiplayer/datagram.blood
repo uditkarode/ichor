@@ -476,6 +476,7 @@ fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { 
         s.links[i].wire.receive_packet(info.addr, packet.view_of(), peer, mut updates, available)
         remaining -= s.links[i].wire.traffic.processed - before
         for e in move updates {
+            e.connection = s.links[i].id
             if forward { let _ = try s.forward_update(e, 0.10, .All) }
             else { s.notices.push(move e) }
         }
