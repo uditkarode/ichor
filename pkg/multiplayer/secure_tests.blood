@@ -1,0 +1,74 @@
+/// Exercise both record layers in memory. The test controls packet order
+/// and corruption without relying on kernel timing or network privileges.
+namespace ichor.multiplayer
+
+priv fn handshake_flight(from_id: ConnId, to: ConnId, mut ready: bool) needs { Native } {
+    let flight: [u8; 8192] = [0; 8192]
+    let buffer: [u8; 16] = [0; 16]
+    let n = Native.take(from_id, mut flight)
+    assert n >= 0
+    assert Native.read(to, flight[0..n.to_u64()], mut buffer, mut ready) == 0
+}
+
+priv fn dtls_flight(from_id: DatagramId, to: DatagramId, mut ready: u8) needs { Native } {
+    let packet: [u8; 1184] = [0; 1184]
+    let buffer: [u8; 1184] = [0; 1184]
+    for _ in 0..8 {
+        let n = Native.dtls_take(from_id, mut packet)
+        assert n >= 0
+        if n == 0 { break }
+        assert Native.dtls_read(to, packet[0..n.to_u64()], mut buffer, mut ready) == 0
+    }
+}
+
+test "the DTLS channel delivers reordered records once and rejects modified ciphertext" {
+    provide { Native } {
+        let der: [u8; 1024] = [0; 1024]
+        let length: u32 = 0
+        let .Some(host) = Native.invite(mut der, mut length) else { assert false; return }
+        defer Native.free_context(host)
+        let .Some(trust) = Native.client(std.bytes.of_str("host.ichor.invalid")) else { assert false; return }
+        defer Native.free_context(trust)
+        assert Native.root(trust, der[0..length.to_u64()], 2) == 1
+        let .Some(server) = Native.begin(host) else { assert false; return }
+        defer Native.free(server)
+        let .Some(client) = Native.begin(trust) else { assert false; return }
+        defer Native.free(client)
+        let local = false
+        let remote = false
+        for _ in 0..5 {
+            handshake_flight(server, client, mut local)
+            handshake_flight(client, server, mut remote)
+            if local && remote { break }
+        }
+        assert local && remote
+        let .Some(a) = Native.dtls(client, [7; 16]) else { assert false; return }
+        defer Native.dtls_free(a)
+        let .Some(b) = Native.dtls(server, [7; 16]) else { assert false; return }
+        defer Native.dtls_free(b)
+        let ar: u8 = 0
+        let br: u8 = 0
+        let out: [u8; 1184] = [0; 1184]
+        assert Native.dtls_read(a, [], mut out, mut ar) == 0
+        for _ in 0..5 {
+            dtls_flight(a, b, mut br)
+            dtls_flight(b, a, mut ar)
+            if ar == 1 && br == 1 { break }
+        }
+        assert ar == 1 && br == 1
+        let first: [u8; 1184] = [0; 1184]
+        let second: [u8; 1184] = [0; 1184]
+        assert Native.dtls_write(a, [1; 1152]) == 1152
+        let n = Native.dtls_take(a, mut first)
+        assert n > 1152 && n <= 1184
+        assert Native.dtls_write(a, [2, 3]) == 2
+        let m = Native.dtls_take(a, mut second)
+        assert m > 2
+        assert Native.dtls_read(b, second[0..m.to_u64()], mut out, mut br) == 2 && out[0] == 2
+        first[24] ^= 1
+        assert Native.dtls_read(b, first[0..n.to_u64()], mut out, mut br) == 0
+        first[24] ^= 1
+        assert Native.dtls_read(b, first[0..n.to_u64()], mut out, mut br) == 1152 && out[0] == 1
+        assert Native.dtls_read(b, second[0..m.to_u64()], mut out, mut br) == 0
+    }
+}
