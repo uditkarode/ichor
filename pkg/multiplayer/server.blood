@@ -289,12 +289,38 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
 /// Flush queued replies now or let the next poll do it.
 pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
     let t = now()
-    let sharing = s.udp.is_some() && s.links.any(|link| link.wire.path.sending(t))
+    let sharing = false
+    let staged: u64 = 0
+    for link in s.links {
+        staged += link.wire.staged_state()
+        if !sharing && s.udp.is_some() && link.wire.path.sending(t) { sharing = true }
+    }
+    // Let old requests accumulate enough space for a whole batch.
+    // Single frames and ordinary messages need no staging reservation.
+    let first: u64 = 0
+    let oldest = std.f64.MAX
+    let reserve: u64 = 0
+    for v in s.views.values_view() {
+        if v.staging_since != 0.0 && v.staging_since < oldest {
+            oldest = v.staging_since
+            first = v.peer
+            reserve = v.staging_needed
+        }
+    }
+    if reserve != 0 && !s.links.any(|link| link.peer == first && link.wire.can_replicate()) {
+        reserve = 0
+    }
     s.output.refill(t, s.aggregate.write_rate, s.aggregate.burst, sharing)
     if !s.links.is_empty() { s.write_cursor = (s.write_cursor + 1) % s.links.len() }
     for k in 0..s.links.len() {
         let i = (s.write_cursor + k) % s.links.len()
-        if s.output.stream() > 0 { s.replicate(i, t) }
+        if s.output.stream() > 0 {
+            let space = std.u64.saturating_sub(s.aggregate.staged_state, staged)
+            let available = if s.links[i].peer == first { space } else { std.u64.saturating_sub(space, reserve) }
+            staged -= s.links[i].wire.staged_state()
+            s.replicate(i, t, available)
+            staged += s.links[i].wire.staged_state()
+        }
         let before = s.links[i].wire.transport.written_bytes
         s.links[i].wire.write_up_to(std.num.min(65536, s.output.stream()))
         s.output.spend(s.links[i].wire.transport.written_bytes - before)
@@ -342,6 +368,8 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
     pub subscriptions: u64
     pub state_waiting: u64 = 0
     pub state_in_flight: u64 = 0
+    pub staged_state: u64 = 0
+    pub waiting_for_staging: u64 = 0
     pub synchronizing: u64 = 0
     pub incoming_transfers: u64 = 0
     pub datagram_buffer: u64 = 0
@@ -358,13 +386,17 @@ fn Server.queued_bytes(s: Server) -> u64 {
 pub fn Server.health(s: Server) -> Health {
     let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.world.values.len(), retained: s.world.bytes, subscriptions: s.subscriptions() }
     h.datagram_buffer = s.datagram_buffer
-    for view_info in s.views.values_view() { h.state_waiting += view_info.pending.len() + view_info.initial.len() }
+    for v in s.views.values_view() {
+        h.state_waiting += v.pending.len() + v.initial.len()
+        if v.staging_since != 0.0 { h.waiting_for_staging += 1 }
+    }
     for link in s.links {
         if !link.wire.broken {
             if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
             if link.wire.synchronizing { h.synchronizing += 1 }
         }
         h.state_in_flight += link.wire.in_flight.len()
+        h.staged_state += link.wire.staged_state()
         h.incoming_transfers += link.wire.assembly.reserved
         h.queued += link.wire.backlog()
         h.traffic.add(link.wire)

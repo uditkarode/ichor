@@ -252,7 +252,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     }
     let limits = s.links[i].wire.limits.clone()
     p.message = std.num.min(p.message, limits.message)
-    p.state_batch = std.num.min(p.state_batch, limits.state_batch)
+    p.state_batch = std.num.min(p.state_batch, std.num.min(limits.state_batch, s.aggregate.staged_state))
     p.transfer = std.num.min(p.transfer, limits.transfer)
     p.transfers = std.num.min(p.transfers, limits.transfers)
     let ticket = p.ticket.clone()

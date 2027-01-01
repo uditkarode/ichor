@@ -483,3 +483,57 @@ test "overlapping commits beyond one receiver's batch budget resynchronize only 
         }
     }
 }
+
+test "one staged batch at a time preserves waiting commits and leaves room for single frame traffic" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "staging")?
+        defer s.close()
+        s.limits.message = 1024
+        s.aggregate.staged_state = 5500
+        let clients: Vec<Client> = []
+        defer Vec.drain_with(move clients) { move c => c.close() }
+        for _ in 0..3 { clients.push(Client.connect(s.address, "staging")?) }
+        for c in mut clients { until_ready(mut s, mut c)? }
+        let recipients = Audience.Only { peers: [clients[0].peer, clients[1].peer] }
+        s.commit([
+            Change { key: "left", bytes: .Some(Vec.filled<u8>(2400, 3)), audience: recipients.clone() },
+            Change { key: "right", bytes: .Some(Vec.filled<u8>(2400, 4)), audience: recipients.clone() }
+        ])?
+        s.flush()
+        let first = s.health()
+        assert first.staged_state >= 4800 && first.staged_state <= 5500 && first.waiting_for_staging == 1
+        assert first.state_in_flight == 2 && first.state_waiting == 2
+        let report = s.post(.All, Message { priority: URGENT, bytes: .Some([62]) })?
+        assert report.queued == 3
+        s.publish_bytes(clients[2].peer, "small", [8])?
+        let early: Set<u64> = Set.new()
+        let complete: Set<u64> = Set.new()
+        let end = now() + 3.0
+        while now() < end && complete.len() < 3 {
+            let _ = s.poll()?
+            let health = s.health()
+            assert health.staged_state <= 5500
+            for i in 0..clients.len() {
+                for e in move clients[i].poll() {
+                    assert e.kind != "disconnected"
+                    if e.kind == "message" {
+                        assert e.bytes == [62] && health.staged_state != 0
+                        let _ = early.insert(i)
+                    }
+                    if e.kind == "state" {
+                        if i == 2 {
+                            assert e.key == "small" && e.bytes == [8] && health.staged_state != 0
+                        } else {
+                            assert early.contains(i)
+                            assert clients[i].value(0, 0, "left") is .Some(l) && l.bytes.len() == 2400 && l.bytes[0] == 3
+                            assert clients[i].value(0, 0, "right") is .Some(r) && r.bytes.len() == 2400 && r.bytes[0] == 4
+                        }
+                        let _ = complete.insert(i)
+                    }
+                }
+            }
+        }
+        assert complete.len() == 3 && early.len() == 3
+        assert s.health().staged_state == 0 && s.health().waiting_for_staging == 0
+    }
+}

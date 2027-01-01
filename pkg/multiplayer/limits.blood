@@ -43,6 +43,8 @@ pub struct ServerLimits {
     pub write_rate: u64 = 134217728
     pub queue: u64 = 134217728
     pub incoming_transfers: u64 = 134217728
+    /// Encoded batches kept between frames across all recipients.
+    pub staged_state: u64 = 67108864
     pub subscriptions: u64 = 1048576
     pub burst: u64 = 2097152
     pub events: u64 = 4096
@@ -102,6 +104,7 @@ fn Limits.valid(l: Limits, datagrams: bool = false) fails { Error } {
 }
 
 fn ServerLimits.valid(l: ServerLimits, datagrams: bool) fails { Error } {
+    if l.staged_state < 1024 { fail Error { why: "state staging requires at least 1024 bytes" } }
     if l.burst == 0 || l.read_rate == 0 || l.write_rate == 0 || l.events == 0 {
         fail Error { why: "aggregate traffic rates, burst and events must be positive" }
     }
