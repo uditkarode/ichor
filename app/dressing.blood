@@ -73,16 +73,25 @@ priv fn Closet.fasten(mut c: Closet, mut world: ichor.render.World) needs { icho
     for k in 0..c.wearers.len() {
         // Whoever is being dressed gets their clothes as the rules want them by then.
         if c.wearers[k].puts_on is .Some(_) { continue }
-        for o in c.wearers[k].has.clone() {
-            let i = o.garment.to_u64()
-            if c.wearers[k].things[i] is .Some(_) { continue }
+        for j in 0..c.wearers[k].has.len() {
+            let i = c.wearers[k].has[j].garment.to_u64()
+            if c.wearers[k].things[i] is .Some(_) || c.wearers[k].racks[i].rows.len() == 0 { continue }
             let wants = c.shall_close(k, i, [])
+            let sheet = c.wearers[k].racks[i].sheet
+            // Closing any number of fastenings needs one readback. Opening needs none.
+            let points: Option<Vec<math.Vec3>> = .None
+            for n in 0..wants.len() {
+                if wants[n] > c.wearers[k].racks[i].closed[n] {
+                    points = world.sheets[0].points(sheet)
+                    break
+                }
+            }
             for n in 0..wants.len() {
                 let had = c.wearers[k].racks[i].closed[n]
                 if wants[n] == had { continue }
-                let share = if wants[n] < had { wants[n] } else if world.sheets[0].points(c.wearers[k].racks[i].sheet) is .Some(now) { std.f32.max(c.wearers[k].racks[i].rows[n].reaches(now, wants[n]), had) } else { had }
+                let share = if wants[n] < had { wants[n] } else if points is .Some(now) { std.f32.max(c.wearers[k].racks[i].rows[n].reaches(now, wants[n]), had) } else { had }
                 if share == had { continue }
-                world.sheets[0].fasten(c.wearers[k].racks[i].sheet, n.to_u32(), share)
+                world.sheets[0].fasten(sheet, n.to_u32(), share)
                 c.wearers[k].racks[i].closed[n] = share
             }
         }

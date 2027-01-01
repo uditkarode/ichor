@@ -301,7 +301,11 @@ pub fn Cloth.held_near(c: Cloth, to: math.Vec3) -> Vec<u32> {
 }
 
 /// How much of a fastening closes now, as far as its halves are together, of what the pose wants closed.
-pub fn Cloth.reaches(c: Cloth, k: u64) -> f32 { c.rows[k].reaches(if c.now.len() > 0 { c.now.clone() } else { c.begins() }, c.closed[k]) }
+pub fn Cloth.reaches(c: Cloth, k: u64) -> f32 {
+    if c.closed[k] == 0.0 { return 0.0 }
+    if c.now.len() > 0 { return c.rows[k].reaches(c.now, c.closed[k]) }
+    c.rows[k].reaches(c.begins(), c.closed[k])
+}
 
 /// Meters from a place to the nearest of some points.
 pub fn Cloth.gap(c: Cloth, points: [u32], to: math.Vec3) -> f32 {

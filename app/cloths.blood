@@ -194,6 +194,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
 /// Opens what the pose of a cloth wants open, and closes what it wants closed as far as the two halves are together. What sprang open closes in the same way.
 priv fn Session.fasten_cloth(mut s: Session, i: u64) {
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    if c.rows.len() == 0 { return }
     let sheet = c.sheet
     let shut = [c.reaches(k) for k in 0..c.rows.len()]
     for k in 0..shut.len() {
