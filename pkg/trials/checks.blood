@@ -152,6 +152,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("ball") { c.ball()? }
     if c.wants("steady") { c.steady()? }
     if c.wants("fitted") { c.fitted()? }
+    if c.wants("squeeze") { c.squeeze()? }
     if c.wants("outfit") { c.outfit()? }
     if c.wants("stride") { c.stride()? }
     if c.wants("knee") { c.knee()? }
@@ -1077,6 +1078,67 @@ priv fn Checks.walks(mut c: Checks, path: str) needs { ichor.gpu.Gpu, std.sys.Fs
 
 /// How many sides of the first mesh that bends go through the mesh itself.
 priv fn Shot.closes(s: Shot, body: [[u32; 3]]) -> u32 { cuts(s.bent[0], body, s.bent[0], body, true) }
+
+priv fn facing_copy(mut side: ichor.cloth.Sheet) {
+    let count = side.points.len()
+    for i in 0..count {
+        let p = side.points[i]
+        side.points.push(at(p.x, 0.080 - p.y, p.z))
+    }
+    for i in 0..side.triangles.len() {
+        let t = side.triangles[i]
+        let j = count.to_u32()
+        side.triangles.push(ichor.cloth.Triangle { points: [t.points[0] + j, t.points[2] + j, t.points[1] + j], bolt: [t.bolt[0], t.bolt[2], t.bolt[1]] })
+    }
+}
+
+/// Two sides of one garment meet inside a closing joint. The fitted
+/// surfaces start 18 mm above their respective patches of skin.
+priv fn Checks.squeeze(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let skin = ichor.cloth.grid(0.20, 0.20, 0.025, 0)
+    let panel = ichor.cloth.grid(0.12, 0.12, 0.020, 0)
+    for p in mut panel.points { p.y = 0.018 }
+    facing_copy(mut skin)
+    facing_copy(mut panel)
+    panel.fold_edges()
+    let count = panel.points.len() / 2
+    panel.bindings = [ichor.cloth.Binding { at: p, joints: if p.y > 0.04 { 1 } else { 0 }, weights: 255 } for p in panel.points]
+    let cloth = ichor.cloth.Cloth { sheets: [move panel], fabrics: [ichor.cloth.Fabric {}] }
+    cloth.meshes.push(ichor.cloth.SolidMesh { points: skin.points.clone(), triangles: [t.points for t in skin.triangles], bends: true, clearance: 0.004 })
+    cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
+    let rig = ichor.scene.Skeleton { inverse_bind: [math.Transform.IDENTITY, math.Transform.IDENTITY] }
+    let words: Vec<u32> = []
+    for step in 0..=14u32 { rig.matrices([math.Transform.IDENTITY, put(0.0, -0.004 * step.to_f32(), 0.0)], mut words) }
+    let bones = ichor.gpu.Gpu.new_buffer(c.dev, words.len() * 4, .Shared)?
+    defer ichor.gpu.Gpu.free_buffer(c.dev, bones)
+    ichor.gpu.Gpu.write(bones, 0, words)
+    let sheets = ichor.render.Sheets.load(c.dev, c.shaders, cloth, ichor.render.SheetOut { bones }, 1, ichor.render.SheetPace.play())?
+    let r = Room { dev: c.dev, sheets: move sheets, cloth: move cloth, gravity: math.Vec3.ZERO }
+    defer r.close()
+    r.sheets.watch(true)
+    r.sheets.wear(0, 0, true)
+    let last = skin.points.clone()
+    let before = 0u32
+    let (apart, clear) = (1.0f32, 1.0f32)
+    for i in 0..=32u32 {
+        let step = std.num.min(std.num.min(i, 32u32 - i), 14u32)
+        let height = 0.08 - 0.004 * step.to_f32()
+        let now = [at(p.x, if p.y > 0.04 { height } else { 0.0 }, p.z) for p in skin.points]
+        r.sheets.move_solid(0, r.bend(0, now, last)?)
+        r.sheets.pose_solid(0, step * 2, before)
+        r.frame()?
+        let points = r.points(0)
+        for k in 0..count {
+            apart = std.f32.min(apart, points[count + k].y - points[k].y)
+            clear = std.f32.min(clear, std.f32.min(points[k].y, height - points[count + k].y))
+        }
+        before = step * 2
+        last = move now
+    }
+    c.within("squeeze: millimeters between the two sides", apart * 1000.0, 0.5, 16.0)?
+    c.within("squeeze: millimeters above the skin", clear * 1000.0, 3.8, 12.0)?
+    c.within("squeeze: resets", r.sheets.recoveries.to_f32(), 0.0, 0.0)?
+}
 
 /// A panel follows two joints while the skin follows one. Flexing the
 /// other joint should neither pinch the gap nor catch an unrelated limb.

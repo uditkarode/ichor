@@ -1046,7 +1046,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
         s.part(mut g, cmd, dev, "find")
         s.go(g, "sheet_plan", [0, 0, 0, 0], 1)
         ichor.gpu.Gpu.barrier(g.pass)
-        s.find(mut g, cmd, dev, 0.0, 0)
+        s.find(mut g, cmd, dev, 0.0, 0, SHEET_FITTED)
         s.go(g, "sheet_fasten", [s.side, 1, 0, 0], s.buttons.to_u32())
         if s.buttons > 0 { ichor.gpu.Gpu.shader_barrier(g.pass) }
         s.go_if(g, "sheet_touch", [s.side, 0, 0, 0], STEP_GROUPS)
@@ -1067,7 +1067,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
             s.part(mut g, cmd, dev, if s.timed == .Shaders { "plan" } else { "find" })
             s.go(g, "sheet_plan", [share.to_bits(), turn, 0, 0], 1)
             ichor.gpu.Gpu.barrier(g.pass)
-            s.find(mut g, cmd, dev, share, turn)
+            s.find(mut g, cmd, dev, share, turn, SHEET_GRIPPED)
         }
         s.part(mut g, cmd, dev, "touch")
         let half = s.turns & 1
@@ -1352,11 +1352,13 @@ priv fn Sheets.begin(mut s: Sheets, g: Going, asks: u32) needs { ichor.gpu.Gpu }
 }
 
 /// Finds anew what may touch, and what goes through other cloth, if `sheet_plan` wants it.
-priv fn Sheets.find(mut s: Sheets, mut g: Going, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, share: f32, turn: u32) needs { ichor.gpu.Gpu } {
+/// Among worn sheets the position solver checks folds on fitted meshes.
+/// In the force solver a grip can pull any worn garment into a fold.
+priv fn Sheets.find(mut s: Sheets, mut g: Going, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, share: f32, turn: u32, self_contact: u32) needs { ichor.gpu.Gpu } {
     let quick = if s.pace.live { 1u32 } else { 0 }
     // The groups of threads of each are at these words of `SheetPlan`. Some decide how many the next one takes.
     for (name, push, word) in [
-        ("sheet_sort", [s.side, share.to_bits(), turn, 0], 24u64), ("sheet_bundle", [quick, 0, 0, 0], 27), ("sheet_bale", [0, 0, 0, 0], 30), ("sheet_meet_bales", [0, 0, 0, 0], 33), ("sheet_meet_bundles", [quick, 0, 0, 0], 36)
+        ("sheet_sort", [s.side, share.to_bits(), turn, 0], 24u64), ("sheet_bundle", [quick, self_contact, 0, 0], 27), ("sheet_bale", [0, 0, 0, 0], 30), ("sheet_meet_bales", [0, 0, 0, 0], 33), ("sheet_meet_bundles", [quick, self_contact, 0, 0], 36)
         ("sheet_meet_points", [quick, 0, 0, 0], 39), ("sheet_sift", [quick, 0, 0, 0], 42), ("sheet_cross", [0, 0, 0, 0], 45), ("sheet_corners", [quick, 0, 0, 0], 48), ("sheet_edges", [0, 0, 0, 0], 51), ("sheet_sides", [0, 0, 0, 0], 54)
         ("sheet_pick", [s.side, 0, 0, 0], EACH_GROUPS), ("sheet_near", [s.side, share.to_bits(), 0, 0], EACH_GROUPS)
     ] {

@@ -419,6 +419,7 @@ float3 skirt_at(float3 a, float3 b, float3 c, float3 d, SheetCling k, float clea
 #include "core/skinning.h"
 
 // Travel in meters allowed while a panel still follows the same skin.
+#define FIT_CLEARANCE 0.004f
 #define FIT_TIGHT 0.035f
 #define FIT_LOOSE 0.075f
 
@@ -481,7 +482,7 @@ KERNEL_LINE(sheet_follow) {
         s.v = packed_float3(n / max(length(n), 1e-12f));
         // The closed body can extend into an authored garment where the
         // underlying skin was omitted. Preserve the fitted surface there.
-        s.shared = (sheet.state & SHEET_FITTED) != 0u ? max(k.high, 0.004f) : k.high;
+        s.shared = (sheet.state & SHEET_FITTED) != 0u ? max(k.high, FIT_CLEARANCE) : k.high;
         // Keep the opening free to catch without letting the entire hem fly out.
         float mobility = k.hips > 0.0f ? 0.49f : max(open_ring(F, i) ? 1.0f : 0.0f, smoothstep(0.004f, 0.026f, k.high));
         s.light = (push.b & 2u) != 0u ? 0.0f : mobility * (1.0f - F.coverage[i].x);
@@ -900,7 +901,7 @@ KERNEL_LINE(sheet_bundle) {
     SheetNode mid = { 0u, 0u, 0u, 0.0f, packed_float3(float3(0.0f)), 0u, 0u };
     if (first != NO_POINT) mid = F.nodes[first];
     bool round_ = push.a != 0u && first < F.cloth_points;
-    if (round_) round_ = (F.sheets[F.points[first].owner].state & (SHEET_WORN | SHEET_GRIPPED)) != SHEET_WORN;
+    if (round_) round_ = (F.sheets[F.points[first].owner].state & (SHEET_WORN | push.b)) != SHEET_WORN;
     for (uint part = 0u; part < BUNDLE && first != NO_POINT; part += 8u) {
         uint of[8];
         SheetNode n[8];
@@ -1021,7 +1022,7 @@ KERNEL_LINE(sheet_meet_bundles) {
                 if ((two[k].what & BOX_SOLID) != 0u) {
                     if (other == (sheet.state >> 8) && (sheet.state & SHEET_GRIPPED) == 0u) continue;
                 } else if ((F.sheets[other].state & SHEET_WORN) != 0u && (F.sheets[other].state >> 8) == (sheet.state >> 8)
-                           && (other != owner || (sheet.state & SHEET_GRIPPED) == 0u)) continue;
+                           && (other != owner || (sheet.state & push.b) == 0u)) continue;
             }
             uint rush = boxes_rush(one, two[k]);
             if (rush > WAKE_RUSH || (either & BOX_MOVES) != 0u) {
@@ -2922,7 +2923,6 @@ KERNEL_LINE(sheet_wear) {
     float3 support = float3(0.0f);
     float depth = 0.0f, influence = 0.0f, limit = 0.0f;
     if (push.b == 0u) {
-        F.hear_counts[i] = 0u;
         F.leans[2u * i].solid = F.leans[2u * i + 1u].solid = 0u;
         // Carry the fabric through the whole step. Only damp and extrapolate
         // motion relative to the wearer, so a steady walk cannot inflate a panel.
@@ -3024,7 +3024,7 @@ KERNEL_LINE(sheet_wear) {
     }
     float3 home = way_to(before, skin), away = way_to(skin, s) + shift, n = skin.v;
     away += support * (0.8f * influence * clamp(depth - dot(shift, support), 0.0f, limit));
-    if (fit) away += n * max(0.0f, min(skin.shared, 0.004f) - skin.shared - dot(away, n));
+    if (fit) away += n * max(0.0f, min(skin.shared, FIT_CLEARANCE) - skin.shared - dot(away, n));
     if (project) {
         // A snag can use the slack in a panel. It cannot pull a taut seam
         // farther from the wearer when a limb passes through an obstacle.
@@ -3039,8 +3039,32 @@ KERNEL_LINE(sheet_wear) {
         }
         away *= min(1.0f, room / max(length(away), 1e-8f));
     }
+    // A bent joint can put two fitted panels through one another.
+    // Compress the air over each patch of skin, keeping the actual
+    // fabric thickness along the direction between the opposing planes.
+    if ((sheet.state & SHEET_FITTED) != 0u && push.b + 3u >= push.c) {
+        uint own = F.meet_counts[i] & 255u, all_ = own + min(F.hear_counts[i] & HEAR_COUNT, HEARS_MOST);
+        float into = 0.0f;
+        for (uint k = 0u; k < all_; k++) {
+            uint at = k < own ? i * PAIRS_MOST + k : F.hears[i * HEARS_MOST + k - own] >> 2;
+            SheetMeet m = F.meets[at];
+            if ((m.what & PAIR_ROUND) == 0u) continue;
+            uint other = k < own ? m.a : m.i;
+            SheetState there = F.states[3u * F.cloth_points + other];
+            float3 n2 = there.v;
+            float facing = -dot(n, n2);
+            if (facing <= 0.0f) continue;
+            float3 out_ = normalize(n - n2);
+            float space = dot(out_, way_to(skin, there)) + dot(n, out_) * (skin.shared + there.shared);
+            if (space <= 0.0f) continue;
+            float gap = dot(out_, way_to(s, F.states[from_ + other]));
+            into = max(into, facing * (max(F.least_gap, p.thick) - gap));
+        }
+        away -= n * min(0.5f * into, max(skin.shared + dot(away, n) - FIT_CLEARANCE, 0.0f));
+    }
     shift = home + away;
     if (push.b + 1u == push.c) {
+        F.hear_counts[i] = 0u;
         float3 v = shift / dt;
         s.v = packed_float3(v * min(1.0f, 12.0f / max(length(v), 1e-8f)));
         s.light = p.light;
