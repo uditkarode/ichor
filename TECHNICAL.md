@@ -18,7 +18,7 @@ For a standalone multiplayer server, see the [Blood server guide](pkg/multiplaye
 
 You need:
 
-- Blood 0.0.28
+- Blood 0.0.30. On Apple silicon, use Apple Clang 17 or newer. Linux arm64 requires Clang 18 or newer.
 - [uv](https://docs.astral.sh/uv/)
 - a Mac with Apple silicon, or Linux with [`slangc`](https://github.com/shader-slang/slang) and a Vulkan GPU. The default modes need ray queries, as on an NVIDIA RTX card. See [rasterization](#rasterization) for GPUs without ray queries.
 

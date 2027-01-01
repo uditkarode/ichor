@@ -25,7 +25,7 @@ fn seed() -> [u8; 32] needs { std.sys.Random } fails { Error } {
 fn Trust.open(t: Trust) -> Transport needs { tls.Tls, std.sys.Random, std.sys.Clock } fails { Error } {
     let random = seed()?
     defer std.mem.volatile_zero(mut random)
-    let conn = try { tls.Tls.open_client(t.name, t.roots, [], [], random, std.sys.Clock.wall())? } catch {
+    let conn = try { tls.Tls.open_client(t.name, t.roots, [], [], [], random, std.sys.Clock.wall())? } catch {
         e => fail Error { why: "could not start TLS: $e" }
     }
     Transport.client(move conn)?

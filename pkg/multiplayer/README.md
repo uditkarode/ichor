@@ -29,7 +29,7 @@ Clients use `multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.o
 
 **Player host.** Call `multiplayer.hostTLS(address, protocol)`. After `ready`, share the host's reachable address and `multiplayer.invite` over a private, trusted channel. Clients call `multiplayer.joinTLS(address, { invite }, protocol)`. The invite holds a fresh public trust anchor and a random admission secret. The client sends the secret only after authenticating the host. Anyone with the invite can join. Each host generates a new identity in memory, valid for seven days. Restarting the host invalidates existing invites. The engine keeps the private keys and reconnect tickets out of scripts and the invite out of replay input.
 
-The engine and host use Blood's [`tls.awslc`](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) provider for TLS 1.3. Blood downloads the pinned static AWS-LC libraries at build time. Blood labels this binding early and its TLS package unaudited. Neither endpoint automatically falls back to plaintext.
+The engine and host use Blood's [`tls.awslc`](https://github.com/anomalyco/blood/tree/v0.0.30/pkg/tls/awslc) provider for TLS 1.3. Blood downloads the pinned static AWS-LC libraries at build time. Blood labels this binding early and its TLS package unaudited. Neither endpoint automatically falls back to plaintext.
 
 ## Built-in session behavior
 
