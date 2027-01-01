@@ -52,6 +52,27 @@ test "a grip reaches a nearby moving target without twisting the hand or lengthe
     }
 }
 
+test "a hand following cloth stays extended at the edge of its reach" {
+    let s = someone()
+    let c = Cast.new(s.still_movements(1.2))
+    c.add("person", s, Outline {})?
+    let k = c.kinds[0]
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: std.f32.PI }
+    let hand = k.body.grip_bone(0)
+    let rest = frames(s, s.rest).at[hand]
+    // A patch starts inside the reach and moves just outside it, then away.
+    for distance in [0.078f32, 0.085, 0.079, 0.083, 0.25] {
+        let at = a.origin().add(a.turn().mul_vec3(rest.add(math.Vec3.Y.scale(distance))))
+        a.now.reaches[0] = .Reach { at, reach: 0.08, shift: math.Vec3.ZERO }
+        let poses = [p for p in s.rest]
+        a.reach_for(k, mut poses, 1.0)
+        let moved = frames(s, poses).at[hand].sub(rest)
+        assert moved.length() < 0.0801
+        if distance < 0.1 { assert moved.y > 0.077 } else { assert moved.length() < 0.001 }
+    }
+}
+
 test "an extended arm can turn the wrist to meet a grip at the fingertips" {
     let s = someone()
     let c = Cast.new(s.still_movements(1.2))

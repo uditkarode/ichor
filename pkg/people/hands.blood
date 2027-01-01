@@ -391,7 +391,13 @@ fn Actor.reach_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: 
             .Hold => a.offsets[hand]
             .Reach { at, reach, shift } => {
                 let off = back.mul_vec3(at.sub(a.origin())).sub(shift).sub(contact)
-                if off.length() <= reach { off } else { math.Vec3.ZERO }
+                // A moving patch may drift past the limit once the hand
+                // starts reaching. Follow it up to that limit while it is
+                // still near the fingers, instead of retracting and trying again.
+                let far = off.length()
+                if far <= reach { off } else if off.distance(a.offsets[hand]) <= reach {
+                    off.scale(reach / far)
+                } else { math.Vec3.ZERO }
             }
         }
         let offset = a.offsets[hand].lerp(want, part(16.0, dt))
