@@ -457,14 +457,14 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What fits a few words, for `ichor make`. */
   engine_find(text: string) { return find(JSON.parse(text) as Asked, ownAssets()) },
 
-  /** Who made the models, materials and scenes in the game's assets/, for `ichor pack`. `files` is where those lie that came as files. */
-  engine_own_files() {
+  /** Optional credits for the game's models, materials and scenes. */
+  engine_credits() {
     const { files } = game()
-    return [
-      ...[...files.models].filter(([, m]) => !m.placeholder).map(([name, m]) => ({ name, files: m.file ?? "", credit: m.credit })),
-      ...[...files.materials].map(([name, m]) => ({ name, files: m.pictures ?? "", credit: m.credit })),
-      ...[...files.bases].map(([name, b]) => ({ name, files: b.file ?? "", credit: b.credit })),
-    ].filter(x => x.files || x.credit)
+    const lines: string[] = []
+    for (const [name, m] of files.models) if (!m.placeholder && m.credit) lines.push(`${name}: ${m.credit}`)
+    for (const [name, m] of files.materials) if (m.credit) lines.push(`${name}: ${m.credit}`)
+    for (const [name, b] of files.bases) if (b.credit) lines.push(`${name}: ${b.credit}`)
+    return lines.join("\n")
   },
 
   /** The game on one screen. */

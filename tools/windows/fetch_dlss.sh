@@ -29,14 +29,14 @@ for f in nvsdk_ngx.h nvsdk_ngx_defs.h nvsdk_ngx_defs_dlssd.h nvsdk_ngx_defs_dlss
     nvsdk_ngx_helpers_dlssg_vk.h nvsdk_ngx_params.h nvsdk_ngx_params_dlssd.h nvsdk_ngx_params_dlssg.h nvsdk_ngx_vk.h; do curl -fsSL -o $SDK/dlss/include/$f $FROM/include/$f; done
 curl -fsSL -o $SDK/dlss/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib $FROM/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib
 for f in dlss dlssd dlssg; do curl -fsSL -o $TO/dlss/nvngx_$f.dll $FROM/lib/Windows_x86_64/rel/nvngx_$f.dll; done
-curl -fsSL -o $TO/dlss/LICENSE.txt $FROM/LICENSE.txt
+curl -fsSL -o $TO/dlss/LICENSE.txt $FROM/LICENSE.txt || true
 
 get https://github.com/RenderKit/oidn/releases/download/v$OIDN/oidn-$OIDN.x64.windows.zip f11f91bc072a5e3a564515724cb72ab8fcfbc445c84a84c197ff9b16cc01396f "$NEW/oidn.zip"
 python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$NEW/oidn.zip" "$NEW"
 rm -rf $SDK/oidn
 mv "$NEW/oidn-$OIDN.x64.windows" $SDK/oidn
 for f in OpenImageDenoise OpenImageDenoise_core OpenImageDenoise_device_cuda; do cp $SDK/oidn/bin/$f.dll $TO/oidn/; done
-cp $SDK/oidn/doc/LICENSE.txt $SDK/oidn/doc/third-party-programs.txt $TO/oidn/
+for f in LICENSE.txt third-party-programs.txt; do if [ -f "$SDK/oidn/doc/$f" ]; then cp "$SDK/oidn/doc/$f" "$TO/oidn/"; fi; done
 
 mkdir -p $SDK/vulkan
 curl -fsSL -o "$NEW/vulkan.tar.gz" https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-$VULKAN.tar.gz

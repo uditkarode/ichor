@@ -29,7 +29,6 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-import licenses
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "tools/labels/people"
@@ -70,8 +69,8 @@ PERSON = {
     "hair": "the style of tools/hair.py for hair that is grown, and what differs from it",
     "figures": "for each figure that the tools make out of a scan, its `about` as below, and its `hair` as above if some is grown",
     "about": "a line about how they look, for whoever chooses a figure, like \"woman, brown hair, glasses, dark red blazer\"",
-    "source": "where the model comes from",
-    "license": "the license of the model, by its word in licenses/sources.json",
+    "source": "optional credit for the model",
+    "license": "optional license text",
 }
 WHO = ("woman", "man", "child")
 # The bones of VRM 1.0, `root` for what carries them all, and the joints of a face, which VRM has no names for. Then those that every person
@@ -247,7 +246,7 @@ def directions(path):
 class Person:
     """What a folder of tools/labels/people says about someone."""
 
-    def __init__(self, name, folder=FOLDER, needs=("person", "bones", "materials", "source", "license")):
+    def __init__(self, name, folder=FOLDER, needs=("person", "bones", "materials")):
         self.name, self.folder = name, folder / name
         self.path = self.folder / f"{name}.body.json"
         if not self.path.exists():
@@ -260,8 +259,6 @@ class Person:
             raise Refused("\n".join(f"{short(self.path)} needs `{k}`: {PERSON[k]}" for k in missing))
         if self.said["person"] not in WHO:
             raise Refused(f"{short(self.path)}: `person` is {self.said['person']!r}, which is not one of {listed(WHO)}")
-        if "license" in self.said and self.said["license"] not in licenses.known():
-            raise Refused(f"{short(self.path)}: `license` is {self.said['license']!r}, which licenses/sources.json does not have. It has {listed(licenses.known())}")
         bones, self.bones_in = self.said["bones"], self.path
         if isinstance(bones, str):
             self.bones_in = folder / bones
@@ -297,7 +294,7 @@ class Scanned(Person):
     """What a folder of tools/labels/people says about someone who was scanned. The scan is one mesh, whose material is called "scan" there."""
 
     def __init__(self, name, folder=FOLDER):
-        super().__init__(name, folder, ("person", "bones", "materials", "figures", "source", "license"))
+        super().__init__(name, folder, ("person", "bones", "materials", "figures"))
         look = self.material("scan")
         if missing := [k for k in ("labels", "bones") if k not in look]:
             raise Refused(f"{short(self.path)}: the material scan needs {listed(missing)}, the names of its label pictures")
@@ -342,7 +339,7 @@ OF_LAYER = {"body": (("gloss",), ("fabrics", "fabric")), "head": (("gloss",), ("
 
 def lacking(g):
     """All that the glTF file of a finished figure does not say, a line for each."""
-    out = [f"asset.extras has no `{k}`" for k in ("about", "source", "license") if not g["asset"].get("extras", {}).get(k)]
+    out = [] if g["asset"].get("extras", {}).get("about") else ["asset.extras has no `about`"]
     out += [f"skins[0].extras has no `{k}`" for x in g.get("skins", [])[:1] for k in OF_SKIN if k not in x.get("extras", {})]
     for m in g["materials"]:
         x = m.get("extras", {})

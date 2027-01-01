@@ -20,6 +20,7 @@ import io
 import json
 import pathlib
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -35,11 +36,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "script/fonts"
 SOURCE = "https://raw.githubusercontent.com/google/fonts/dbfdcd6cf817c18d0ea706577a40d9c490f2d821/ofl/"
 
-# The name in a style, the folder, the font, its axes beside the weight, and the checksums of the font and its license.
+# The name in a style, the folder, the font, its axes beside the weight, and the font checksum.
 FAMILIES = [
-    ("sans", "inter", "Inter[opsz,wght].ttf", {"opsz": 20}, "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031", "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"),
-    ("serif", "sourceserif4", "SourceSerif4[opsz,wght].ttf", {"opsz": 20}, "97b2d4da6e3cb494b5a1e66ae176914d852ccabef49e0c02c0df25f3e39aca0b", "5f94c3fd3a23131a417ab5a0c8452de57e70c3cfb9f604d88241f7065ebf9fd9"),
-    ("mono", "jetbrainsmono", "JetBrainsMono[wght].ttf", {}, "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda", "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"),
+    ("sans", "inter", "Inter[opsz,wght].ttf", {"opsz": 20}, "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"),
+    ("serif", "sourceserif4", "SourceSerif4[opsz,wght].ttf", {"opsz": 20}, "97b2d4da6e3cb494b5a1e66ae176914d852ccabef49e0c02c0df25f3e39aca0b"),
+    ("mono", "jetbrainsmono", "JetBrainsMono[wght].ttf", {}, "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"),
 ]
 WEIGHTS = [("normal", 400), ("bold", 700)]
 
@@ -69,6 +70,16 @@ def fetch(folder, name, digest):
     if hashlib.sha256(data).hexdigest() != digest:
         raise SystemExit(f"{name} is not the file that is expected")
     return data
+
+
+def copy_notice(folder, path):
+    """Save the optional font notice when the download includes one."""
+    try:
+        data = urllib.request.urlopen(SOURCE + folder + "/OFL.txt").read()
+    except urllib.error.URLError:
+        return {}
+    path.write_bytes(data)
+    return {"license": path.name}
 
 
 def saved(font):
@@ -142,9 +153,9 @@ def numbers(table):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     families = []
-    for number, (family, folder, name, axes, digest, license_digest) in enumerate(FAMILIES):
+    for number, (family, folder, name, axes, digest) in enumerate(FAMILIES):
         source = fetch(folder, name, digest)
-        (OUT / f"{family}.license.txt").write_bytes(fetch(folder, "OFL.txt", license_digest))
+        copy_notice(folder, OUT / f"{family}.license.txt")
         weights = []
         for k, (weight, value) in enumerate(WEIGHTS):
             whole = instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {**axes, "wght": value}, inplace=True)
@@ -190,7 +201,7 @@ def sizes_of(font, file, kern=None):
 
 def write_list(out, fonts, replaces):
     """Writes fonts.json, the list of the fonts of a game: `name` in styles, or the language with `language`, `font` with the title,
-    `license` with the file that has its text, and the sizes of the letters. Those that `replaces` is true for are left out of what is there."""
+    optional `license` with the file that has its text, and the sizes of the letters. Those that `replaces` is true for are left out of what is there."""
     path = out / "fonts.json"
     old = json.loads(path.read_text()) if path.exists() else []
     path.write_text(json.dumps([*(x for x in old if not replaces(x)), *fonts], separators=(",", ":")))
@@ -207,8 +218,7 @@ def own_font(game, name, source, normal=400, bold=None):
     out.mkdir(parents=True, exist_ok=True)
     folder, file = source.split("/")
     data = urllib.request.urlopen(SOURCE + folder + "/" + urllib.parse.quote(file)).read()
-    (out / f"{name}.license.txt").write_bytes(urllib.request.urlopen(SOURCE + folder + "/OFL.txt").read())
-    about = {"name": name, "font": title_of(TTFont(io.BytesIO(data))), "license": f"{name}.license.txt"}
+    about = {"name": name, "font": title_of(TTFont(io.BytesIO(data))), **copy_notice(folder, out / f"{name}.license.txt")}
     for weight, value in (("normal", normal), ("bold", bold)):
         if value is None:
             continue
@@ -243,8 +253,7 @@ def for_game(game):
             letters |= {*range(0x3041, 0x3097), *range(0x30A1, 0x30FD)}
         source = fetch(folder, name, digest)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "license.txt").write_bytes(urllib.request.urlopen(SOURCE + folder + "/OFL.txt").read())
-        about = {"name": language, "language": True, "font": title_of(TTFont(io.BytesIO(source))), "license": "license.txt"}
+        about = {"name": language, "language": True, "font": title_of(TTFont(io.BytesIO(source))), **copy_notice(folder, out / "license.txt")}
         for weight, value in WEIGHTS:
             font = small(instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {"wght": value}, inplace=True), letters)
             path = out / (f"{language}.ttf" if weight == "normal" else f"{language}_bold.ttf")

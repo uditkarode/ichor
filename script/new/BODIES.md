@@ -176,7 +176,7 @@ These fields are optional.
 - `hems` lists garments whose opening spans both legs. Give the `garment` name and the `hip` and `knee` contact points on the positive X side in the fitting pose. The other side mirrors them. `front` gives the last three control values of a cubic curve for extra room down the front, starting at zero at the hips and ending at the knee. These distances are in meters at full stride. They scale with how far the leading knee advances from the fitting pose, as a fraction of the hip-to-knee length.
 - `offsets` displaces vertices of a `material` by a vector `by`. `patches` fills gaps left by hidden clothing using a named `material` on the contact surface. Its `inset` moves the patch inward, with extra depth `border` at the edges. Each of `u` and `v` gives three coefficients to multiply by x, y, z and a fourth to add to the sum.
 - Both use `planes` to select a region. For each plane, the dot product of the position and `normal` must be at most `limit`. An optional `fade` softens the boundary on the inside.
-- Include `source` and `license` when distributing a figure.
+- `source` and `license` are optional credits in the FBX profile.
 
 ## glTF and VRM figures
 
@@ -274,14 +274,12 @@ It writes `body.body.json` beside the model, with an empty field for all that th
 
     {
       "person": "woman",
-      "about": "a woman with short gray hair",
-      "source": "made by us",
-      "license": "own work"
+      "about": "a woman with short gray hair"
     }
 
 - `person` is `woman`, `man` or `child`: whose movements the body gets. A child gets those of a woman, in its own size.
 - `about` is a line for `ichor help figures`. It can be left out.
-- `license` is one of the words in `licenses/sources.json`, such as `CC0` or `CC BY 4.0`. What you made yourself is your `own work`. What allows less than to pass it on in a game is `not to pass on`: it works at home, and `ichor pack` refuses it.
+- `source` and `license` are optional credits. You can supply any text.
 
 A model whose bones, shapes or materials have other names says here which is which, with `bones`, `face` and `materials`. `ichor help bodies` has an example. Fill in the fields and run the command again.
 

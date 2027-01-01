@@ -170,17 +170,15 @@ class People(Case):
             Person("Nobody", self.folder)
 
     def test_fields(self):
-        for field in ("person", "bones", "materials", "source", "license"):
+        for field in ("person", "bones", "materials"):
             with self.subTest(field), self.refused("Some_One.body.json needs", f"`{field}`"):
                 self.person(**{field: None})
-        with self.refused("needs `person`", "needs `license`"):
-            self.person(person=None, license=None)
+        self.person(source=None, license=None)
         with self.refused("has woman, which nobody reads", "person, bones"):
             self.person(woman=True)
         with self.refused("`person` is 'lady'", "woman, man, child"):
             self.person(person="lady")
-        with self.refused("`license` is 'free'", "licenses/sources.json", "MIT, CC0"):
-            self.person(license="free")
+        self.assertEqual(self.person(license="free").said["license"], "free")
 
     def test_bones(self):
         whole = {b: f"Bone {b}" for b in NEEDED}
@@ -300,8 +298,8 @@ class Finished(unittest.TestCase):
         self.assertIn("the `layer` of the material clothes is 'coat', which is not one of body, head", lacks(layer="coat")[0])
         g = self.figure(threads=None)
         del g["skins"][0]["extras"]["ball"], g["asset"]["extras"]["license"]
-        self.assertEqual(len(people_labels.lacking(g)), 3)
-        with self.assertRaisesRegex(Refused, "(?s)Someone is not finished.*license.*ball.*threads"):
+        self.assertEqual(len(people_labels.lacking(g)), 2)
+        with self.assertRaisesRegex(Refused, "(?s)Someone is not finished.*ball.*threads"):
             people_labels.finished(g, "Someone")
 
 

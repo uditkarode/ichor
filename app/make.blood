@@ -316,7 +316,7 @@ priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundTh
     let shown = ""
     if found.want == "model" && !own {
         shown = models_of_library(folders, library, c.id)?
-        let (triangles, credit) = (triangles_in(folders, shown)?, credit_of(folders.engine, c.id)?)
+        let (triangles, credit) = (triangles_in(folders, shown)?, credit_of(folders.engine, c.id))
         j.key("triangles")
         j.u64(triangles)
         if credit != "" { j.field_str("license", credit) }
@@ -354,8 +354,8 @@ priv fn triangles_in(folders: ichor.game.Folders, models: str) -> u64 needs { ic
 }
 
 /// Who made a model from a file in the library, and its license.
-priv fn credit_of(engine: str, name: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    let all = sources_of(engine)?
+priv fn credit_of(engine: str, name: str) -> str needs { std.sys.Fs } {
+    let all = sources_of(engine)
     let .Some(works) = all.of_file("assets/props/$name") else { return "" }
     std.text.join([all.sources[k].line() for k in works], " ")
 }

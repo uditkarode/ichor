@@ -211,9 +211,10 @@ def main():
         "about": "Reader with a retargeted head, hair and boots",
         "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0028-Body-010, Digital Reality Lab, 2025",
         "license": "CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
-        "rig": rig["asset"]["extras"]["source"] + " (MIT, see LICENSE.md)",
+        "rig": (rig["asset"].get("extras", {}).get("source") or RIG) + " (MIT, see LICENSE.md)",
     }
-    put(OUT / "LICENSE.md", (PEOPLE / "LICENSE.md").read_bytes())
+    if (PEOPLE / "LICENSE.md").is_file():
+        put(OUT / "LICENSE.md", (PEOPLE / "LICENSE.md").read_bytes())
     g.update({k: rig[k] for k in ("nodes", "skins", "scenes", "scene")})
     g.update(extensionsUsed=["MSFT_lod"], materials=[], images=[], textures=[])
     g["meshes"] = [{"primitives": []} for _ in range(len(rig["meshes"]) + 1)]

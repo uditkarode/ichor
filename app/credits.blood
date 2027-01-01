@@ -17,7 +17,8 @@ priv fn add_part(mut out: str, heading: str, lines: [str]) {
 /// Who made it and its license, in one line.
 fn Work.line(x: Work) -> str {
     let out = if x.what == "" { "" } else { "${x.what}: " }
-    out.push("${x.title}${if x.by == "" { "" } else { " by ${x.by}" }}, ${x.url}. License: ${x.license}.")
+    out.push("${x.title}${if x.by == "" { "" } else { " by ${x.by}" }}, ${x.url}.")
+    if x.license != "" { out.push(" License: ${x.license}.") }
     if x.note != "" { out.push(" ${x.note}.") }
     out
 }
@@ -31,7 +32,9 @@ fn credits_of(title: str, all: Sources, used: [u64], said: [Credited], own: str,
     let others: Vec<str> = []
     for c in said {
         if all.named(c.source) is .Some(k) { inside.push(k) } else {
-            let line = "${c.what}: ${c.source}. License: ${c.license}."
+            let line = "${c.what}: "
+            if c.source != "" { line.push("${c.source}.") }
+            if c.license != "" { line.push("${if c.source == "" { "" } else { " " }}License: ${c.license}.") }
             if !others.contains(line) { others.push(line) }
         }
     }
@@ -54,20 +57,9 @@ fn credits_of(title: str, all: Sources, used: [u64], said: [Credited], own: str,
     out
 }
 
-/// What `credits.txt` of a game says about each file: lines such as `radio, bell: made for this game`, with the names before the colon.
-fn named_in(credits: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for l in credits.split("\n") {
-        let parts = l.splitn(":", 2)
-        if parts.len() < 2 || parts[1].trim() == "" { continue }
-        for n in parts[0].split(",") { if n.trim() != "" { out.push(n.trim().clone()) } }
-    }
-    out
-}
-
 test "credits name what is inside and leave out the rest" {
     let all = Sources {
-        licenses: [License { name: "MIT", url: "https://m.t", passes_on: true }, License { name: "CC0", url: "https://c.0", passes_on: true }, License { name: "own work", passes_on: true }]
+        licenses: [License { name: "MIT", url: "https://m.t" }, License { name: "CC0", url: "https://c.0" }, License { name: "own work" }]
         parts: [CreditPart { name: "Things", note: "The tools make them smaller." }, CreditPart { name: "The engine" }], own: []
         sources: [
             Work { part_: "Things", what: "knife, fork", title: "Cutlery", url: "https://x.y/z", by: "A", license: "CC0", files: ["assets/props/knife"] }
@@ -90,13 +82,9 @@ test "credits name what is inside and leave out the rest" {
 }
 
 test "licenses are found in a text by their whole names" {
-    let all = Sources { licenses: [License { name: n.clone(), passes_on: true } for n in ["MIT", "CC0", "CC BY 3.0", "CC BY 4.0", "MIT or public domain"]], parts: [], own: [], sources: [] }
+    let all = Sources { licenses: [License { name: n.clone() } for n in ["MIT", "CC0", "CC BY 3.0", "CC BY 4.0", "MIT or public domain"]], parts: [], own: [], sources: [] }
     assert all.licenses_in("chair: \"Chair\" by Bob, CC BY 4.0, https://a.b\nbell: CC0.") == ["CC BY 4.0", "CC0"]
     assert all.licenses_in("MIT or public domain") == ["MIT or public domain"]
     assert all.licenses_in("SUMMIT by MITRE, MIT-0") == [] && all.licenses_in("") == []
     assert all.licenses_in("(MIT)") == ["MIT"]
-}
-
-test "a line of credits.txt is about the names before its colon" {
-    assert named_in("radio, old bell: made for this game\n\n  lamp : \"Lamp\" by Someone, https://a.b\nnobody:\njust words\n") == ["radio", "old bell", "lamp"]
 }

@@ -192,7 +192,7 @@ def whole(t):
     assert 0 < clips["walk"]["lead"] < 1
     # A trot is made with a lower body than a walk.
     assert abs(facts["hips_height"] - 0.5) < 0.001 and all(abs(clips[c]["eyes"] - 0.72) < 0.001 for c in ("idle", "walk")) and 0.68 < clips["trot"]["eyes"] < 0.715
-    assert g["asset"]["extras"] == {"about": "animal of boxes", "source": "made for a test", "license": "CC0"}
+    assert g["asset"]["extras"] == {"about": "animal of boxes", "source": "made for a test", "license": TOLD["license"]}
     layers = {m["extras"]["layer"]: m["pbrMetallicRoughness"] for m in g["materials"]}
     assert layers["hide"]["metallicFactor"] == 0 and layers["thing"]["metallicFactor"] == 1
     assert "feet_slip" not in a or "walk" in a["feet_slip"][0]
@@ -200,6 +200,8 @@ def whole(t):
 
 def one_missing(t):
     """Each field that is empty or gone gives its own message, and only that."""
+    assert t.says({k: v for k, v in TOLD.items() if k not in ("source", "license")})["ok"]
+    assert t.says(TOLD | {"license": "custom"})["license"] == "custom"
     for f in creature_file.FIELDS:
         gone = {k: v for k, v in TOLD.items() if k != f}
         t.refuses(gone, f, creature_file.FIELDS[f][:20])
@@ -241,7 +243,6 @@ def wrong(t):
     t.refuses(but("clips", "Take 001", "loops", to=False), "a walk goes on again and again")
     t.refuses(but("clips", "Take 002", "end", to=3), "goes from 0.0 to 3 s")
     t.refuses(TOLD | {"stands": {"clip": "Take 9", "at": 0}}, "stands names the clip")
-    t.refuses(TOLD | {"license": "free"}, "license is", "which is not in the list of licenses", "own work")
     t.refuses(TOLD | {"gaits": ["gallop"]}, "gaits can't be", "trot")
     t.refuses(TOLD | {"borrow": {"sit": "unicorn"}}, "borrow names the unicorn", "there is no such animal")
     a = t.says(TOLD | {"about": "", "head": "", "front": "up"})

@@ -38,7 +38,6 @@ import figure_read
 import figure_told
 import figure_solid
 import clip_says
-import licenses
 import moves
 from figure_bones import MORE, REQUIRED
 from figure_fit import unit
@@ -227,7 +226,7 @@ class Bodies(Case):
         self.assertIn("neck", " ".join(out["lacks"]))
 
     def test_each_missing_field_has_its_own_message(self):
-        for way, words in (("person",), "person is not said"), (("source",), "source is not said"), (("license",), "license is not said"), (("materials", "shirt"), 'materials["shirt"].is is not said'), (("materials", "shirt", "fabric"), 'materials["shirt"].fabric is not said'), (("materials", "shirt", "threads"), 'materials["shirt"].threads is not said'), (("face", "aa"), "face.aa is not said"):
+        for way, words in (("person",), "person is not said"), (("materials", "shirt"), 'materials["shirt"].is is not said'), (("materials", "shirt", "fabric"), 'materials["shirt"].fabric is not said'), (("materials", "shirt", "threads"), 'materials["shirt"].threads is not said'), (("face", "aa"), "face.aa is not said"):
             self.refused(lambda way=way: self.check(said=without(SAID, *way)), words)
 
     def test_wrong_words_are_refused(self):
@@ -268,23 +267,24 @@ class Bodies(Case):
 
     def test_a_new_file_gets_all_that_is_missing(self):
         path = Body().write(self.folder / "man.glb")
-        answer = self.refused(lambda: self.add(path), "bones.hips is not said", count=15 + 3 + 5 + 5)
+        answer = self.refused(lambda: self.add(path), "bones.hips is not said", count=15 + 1 + 5 + 5)
         beside = self.folder / "man.body.json"
         self.assertEqual(answer["file"], str(beside))
         made = json.loads(beside.read_text())
         self.assertEqual(set(made["bones"]), set(REQUIRED))
         self.assertEqual(made["materials"], {m: {"is": ""} for m in SAID["materials"]})
-        self.assertEqual((made["person"], made["source"], made["license"]), ("", "", ""))
+        self.assertEqual(made["person"], "")
+        self.assertFalse({"source", "license"} & made.keys())
         # An empty field is one that is missing, and a file that is there stays as it is.
         beside.write_text(json.dumps(made | {"person": "man"}))
-        self.refused(lambda: self.add(path), "bones.hips is not said", count=14 + 3 + 5 + 5)
+        self.refused(lambda: self.add(path), "bones.hips is not said", count=14 + 1 + 5 + 5)
         self.assertEqual(json.loads(beside.read_text()), made | {"person": "man"})
-        made |= {"bones": {b: f"Bone.{b}" for b in REQUIRED}, "materials": SAID["materials"], "face": dict.fromkeys(made["face"]), "person": "man", "source": "here", "license": "CC0"}
+        made |= {"bones": {b: f"Bone.{b}" for b in REQUIRED}, "materials": SAID["materials"], "face": dict.fromkeys(made["face"]), "person": "man"}
         beside.write_text(json.dumps(made))
         self.assertTrue(self.add(path)["ok"])
 
     def test_the_checker_writes_nothing(self):
-        self.refused(lambda: self.check(said=None), count=28)
+        self.refused(lambda: self.check(said=None), count=26)
         self.assertEqual([p.name for p in self.folder.iterdir() if p.is_file()], ["man.glb"])
 
     def test_exact_names_in_the_model_say_it(self):
@@ -479,11 +479,11 @@ class Bodies(Case):
         node = lambda body, b: body.order.index(b)
         body = Body()
         body.g["extensions"] = {"VRMC_vrm": {
-            "humanoid": {"humanBones": {b: {"node": node(body, b)} for b in JOINTS}}, "meta": {"name": "Box", "authors": ["Ann", "Bob"], "licenseUrl": "https://vrm.dev/licenses/1.0/", "allowRedistribution": True, "modification": "allowModificationRedistribution", "commercialUsage": "corporation"},
+            "humanoid": {"humanBones": {b: {"node": node(body, b)} for b in JOINTS}}, "meta": {"name": "Box", "authors": ["Ann", "Bob"], "licenseUrl": "https://vrm.dev/licenses/1.0/", "allowRedistribution": False},
             "expressions": {"preset": {"blink": {"morphTargetBinds": [{"node": len(body.order), "index": 0, "weight": 1.0}]}}},
         }}  # fmt: skip
         out = self.add(body.write(self.folder / "one.vrm", said), "one")
-        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann, Bob", "VRM 1.0", ["eyes", "lids"]))
+        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann, Bob", "https://vrm.dev/licenses/1.0/", ["eyes", "lids"]))
         # VRM 0 has other names for the thumbs, and looks the other way.
         old = {"Metacarpal": "Proximal", "Proximal": "Intermediate", "Distal": "Distal"}
         body = Body()
@@ -493,7 +493,7 @@ class Bodies(Case):
             "meta": {"title": "Box", "author": "Ann", "licenseName": "CC_BY"}, "blendShapeMaster": {"blendShapeGroups": [{"presetName": "blink", "binds": [{"mesh": 0, "index": 0, "weight": 100}]}]},
         }}  # fmt: skip
         out = self.add(body.write(self.folder / "old.vrm", said), "old")
-        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann", "CC BY 4.0", ["eyes", "lids"]))
+        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann", "CC_BY", ["eyes", "lids"]))
         for name in ("one", "old"):
             at = self.figure(name)[1]
             for b in own:
@@ -613,9 +613,9 @@ class FromBlender(Case):
     def test_the_plain_body_needs_only_what_the_guide_says(self):
         path = self.folder / "plain.glb"
         subprocess.run(["blender", "-b", "--python", str(add_character.ROOT / "tools/blender_body.py"), "--", str(path)], check=True, capture_output=True)
-        out = self.refused(lambda: check_body.check(path), "person is not said", count=3)
-        self.assertEqual([x["why"].split()[0] for x in out["failed"]], ["person", "source", "license"])
-        path.with_name("plain.body.json").write_text(json.dumps({k: SAID[k] for k in ("person", "about", "source", "license")}))
+        out = self.refused(lambda: check_body.check(path), "person is not said", count=1)
+        self.assertEqual([x["why"].split()[0] for x in out["failed"]], ["person"])
+        path.with_name("plain.body.json").write_text(json.dumps({k: SAID[k] for k in ("person", "about")}))
         out = check_body.check(path)
         self.assertEqual((out["height"], out["lacks"], out["materials"]["shirt"]), (1.78, [], "cloth of jersey"))
         out = add_character.add(argparse.Namespace(source=str(path), game=str(self.game), name="plain", height=None, moves=""))
@@ -951,20 +951,11 @@ class Library(Case):
 STILL = np.zeros((2, 3))
 
 
-class Licenses(Case):
-    def test_a_license_is_told_by_its_word_or_its_address(self):
-        for text, word in (("CC0", "CC0"), ("own work", "own work"), ("CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)", "CC BY 4.0"), ("CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)", ""), ("free", "")):
-            self.assertEqual(licenses.named(text), word, text)
-        path = Body().write(self.folder / "man.glb", SAID | {"license": "free"})
-        out = self.refused(lambda: check_body.check(path), 'license is "free", which is not in the list')
-        self.assertIn("CC BY 4.0", out["failed"][0]["valid"])
-
-    def test_a_vrm_that_allows_less_is_not_to_pass_on(self):
-        whole = {"licenseUrl": "https://vrm.dev/licenses/1.0/", "allowRedistribution": True, "modification": "allowModificationRedistribution", "commercialUsage": "corporation"}
-        self.assertEqual(licenses.of_vrm(whole, "1"), "VRM 1.0")
-        for less in ({"allowRedistribution": False}, {"modification": "prohibited"}, {"commercialUsage": "personalNonProfit"}, {"otherLicenseUrl": "https://example.com"}):
-            self.assertEqual(licenses.of_vrm(whole | less, "1"), licenses.LESS, less)
-        self.assertEqual([licenses.of_vrm({"licenseName": n}, "0") for n in ("CC0", "CC_BY", "CC_BY_NC", "Redistribution_Prohibited", "")], ["CC0", "CC BY 4.0", licenses.LESS, licenses.LESS, ""])
+class Credits(Case):
+    def test_credits_are_optional_and_preserved_as_supplied(self):
+        said = {k: v for k, v in SAID.items() if k not in ("source", "license")}
+        self.assertTrue(self.check(said=said)["ok"])
+        self.assertEqual(self.check(said=said | {"license": "custom"})["license"], "custom")
 
 
 class Says(unittest.TestCase):

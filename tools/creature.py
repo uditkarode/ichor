@@ -334,6 +334,6 @@ class Finished:
         self.hips, self.chest, self.head, self.jaw = (facts[k] for k in ("hips", "chest", "head", "jaw"))
         self.spine, self.neck, self.tail = facts["spine"], facts["neck"], facts["tail"]
         self.legs = [Leg(leg["front"], k % 2 == 0, leg["bones"], leg["bend"] or None, leg["ahead"], np.array(leg["sole"])) for k, leg in enumerate(facts["legs"])]
-        self.shoulder, self.source = facts["shoulder"], json.loads((folder / "recipe.json").read_text())["source"]
+        self.shoulder, self.source = facts["shoulder"], self.model.source
         raw = {c.name: c for c in creature_clips.clips_of(self.model)}
         self.clips = [Movement(self, c["name"], c["does"], c["name"], c["seconds"], rigid(raw[c["name"]].between(0.0, raw[c["name"]].seconds)[:, :bones]), c["loops"], c["speed"]) for c in facts["clips"]]

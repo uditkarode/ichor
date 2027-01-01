@@ -508,7 +508,7 @@ def look_of(g, name, files, more=()):
 
 def about(who, figure):
     """What the file of a figure says about where it is from."""
-    return {"about": who.said["figures"][figure]["about"], "source": who.said["source"], "license": who.said["license"]}
+    return {"about": who.said["figures"][figure]["about"], **{k: who.said[k] for k in ("source", "license") if k in who.said}}
 
 
 def make(name):

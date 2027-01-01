@@ -1045,8 +1045,8 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
     let format = r.text(v, "", "ichor", "\"$FORMAT\"")
     if format != "" && format != FORMAT { r.wrong("ichor", "it is \"$format\"", "\"$FORMAT\", the only format that this version reads") }
     g.title = r.text(v, "", "title", "what people call the garment")
-    g.source = r.text(v, "", "source", "who made the pattern, or where it is from")
-    g.license = r.text(v, "", "license", "how others may use the pattern, such as CC0 or MIT")
+    if v.get_view("source") is .Some(x) { g.source = x.as_str() ?? "" }
+    if v.get_view("license") is .Some(x) { g.license = x.as_str() ?? "" }
     g.order = r.count(v, "", "order", 0, MOST_ORDER, .None)
     g.tucked = r.flag(v, "", "tucked", false)
     g.takes_in = r.flag(v, "", "takes_in", false)

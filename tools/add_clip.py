@@ -383,7 +383,7 @@ def add(args):
     bones = [b for b, n in STANDARD.items() if n in source.rig.of]
     notes = moves.left_out + [f"{path.name}: left out {', '.join(more)} in the extras of the clip {c!r}. It can say {', '.join(SAYS)} there" for c in clips if (more := [k for k in moves.extras[c] if k not in SAYS])]
     notes += source.notes + [f"the file lacks {x}" for x in figure_told.shoulders(bones) + figure_told.hands(bones)]
-    answer = {"ok": True, "clips": out, "source": moves.source, "license": moves.license, "next": "Put a line for each file into credits.txt of the game: where it is from, and its license"}
+    answer = {"ok": True, "clips": out, "source": moves.source, "license": moves.license}
     return answer | ({"notes": notes} if notes else {})
 
 

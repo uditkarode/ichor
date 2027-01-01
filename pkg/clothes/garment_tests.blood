@@ -43,8 +43,14 @@ test "a fault tells what would be right" {
     assert f[0].why == "it is \"behind\"" && f[0].right.contains("back left") && f[0].at == "pattern.panels.back.side"
 }
 
+test "garment credits are optional" {
+    let text = tube("").replace("\"source\": \"the tests\", \"license\": \"CC0\", ", "")
+    let read = read_garment(text)
+    assert read.faults == [] && read.garment.source == "" && read.garment.license == ""
+}
+
 test "what a file needs is refused when it is missing" {
-    for key in ["title", "source", "license", "order", "fabric", "dye", "made_for", "ease", "pattern", "sits", "ichor"] {
+    for key in ["title", "order", "fabric", "dye", "made_for", "ease", "pattern", "sits", "ichor"] {
         let at = faults_of(tube("").replace("\"$key\":", "\"parameters\":"))
         if !at.contains(key) { std.test.fail_msg("$key may be missing") }
     }
@@ -115,7 +121,7 @@ test "patterns of GarmentCode are read as they are" {
             let read = read_garment(sample(x.0)?)
             assert read.garment.panels.len() == x.1 && read.garment.seams.len() == x.2
             // Only what GarmentCode does not know is missing.
-            for f in read.faults { if !["ichor", "title", "source", "license", "order", "fabric", "dye", "made_for", "ease", "sits"].any(|k| k == f.at) && !f.at.ends_with(".around") && !f.at.ends_with(".side") { std.test.fail_msg("${x.0}: $f") } }
+            for f in read.faults { if !["ichor", "title", "order", "fabric", "dye", "made_for", "ease", "sits"].any(|k| k == f.at) && !f.at.ends_with(".around") && !f.at.ends_with(".side") { std.test.fail_msg("${x.0}: $f") } }
         }
         let shirt = read_garment(sample("shirt_mean")?).garment
         let front = shirt.panel_named("left_ftorso")

@@ -29,7 +29,7 @@ class Fabrics(unittest.TestCase):
             tools, scene = pathlib.Path(folder) / "tools", pathlib.Path(folder) / "pkg/scene"
             tools.mkdir()
             scene.mkdir(parents=True)
-            for f in ("cloth_measure.py", "cloth_reference.py", "people_labels.py", "licenses.py"):
+            for f in ("cloth_measure.py", "cloth_reference.py", "people_labels.py"):
                 shutil.copy(TOOLS / f, tools)
             (scene / "fabrics.blood").write_text(names)
             (scene / "measured.blood").write_text(MEASURED)

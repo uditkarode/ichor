@@ -14,5 +14,6 @@ curl -fL --progress-bar -o "$NEW/all.tar.gz" https://github.com/RenderKit/oidn/r
 echo "$SUM  $NEW/all.tar.gz" | sha256sum -c --quiet
 tar xzf "$NEW/all.tar.gz" -C "$NEW" --strip-components=1
 for f in libOpenImageDenoise.so.2 libOpenImageDenoise_core.so.$VERSION libOpenImageDenoise_device_cuda.so.$VERSION; do cp -L "$NEW/lib/$f" $TO/; done
-cp -r "$NEW/include" "$NEW/doc/LICENSE.txt" "$NEW/doc/third-party-programs.txt" $TO/
+cp -r "$NEW/include" $TO/
+for f in LICENSE.txt third-party-programs.txt; do if [ -f "$NEW/doc/$f" ]; then cp "$NEW/doc/$f" "$TO/"; fi; done
 sh tools/oidn/build.sh

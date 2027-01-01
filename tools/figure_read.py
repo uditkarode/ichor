@@ -12,7 +12,6 @@ import urllib.parse
 import numpy as np
 from PIL import Image, ImageOps
 
-import licenses
 from figure_bones import THUMBS_OF_VRM_0
 
 Image.MAX_IMAGE_PIXELS = 1 << 28
@@ -527,7 +526,6 @@ def says(out, g):
     asset = g.get("asset", {})
     more = asset.get("extras") if isinstance(asset.get("extras"), dict) else {}
     out.title, out.author, out.source, out.license = (str(more.get(k, "")) for k in ("title", "author", "source", "license"))
-    out.copyright = str(asset.get("copyright", ""))
     e = g.get("extensions", {})
     if "VRMC_vrm_animation" in e:
         out.humanoid = {k: int(v["node"]) for k, v in e["VRMC_vrm_animation"].get("humanoid", {}).get("humanBones", {}).items()}
@@ -536,7 +534,7 @@ def says(out, g):
         out.vrm, out.humanoid = "1", {k: int(v["node"]) for k, v in x.get("humanoid", {}).get("humanBones", {}).items()}
         meta = x.get("meta", {})
         out.title, out.author = str(meta.get("name", "")), ", ".join(map(str, meta.get("authors", [])))
-        out.license = licenses.of_vrm(meta, "1")
+        out.license = meta.get("otherLicenseUrl") or meta.get("licenseUrl") or out.license
         out.expressions = {k: [(int(b["node"]), int(b["index"]), float(b.get("weight", 1.0))) for b in v.get("morphTargetBinds", [])] for k, v in x.get("expressions", {}).get("preset", {}).items()}
         look = x.get("lookAt", {})
         out.gaze = gaze_of(look.get("type", "bone") == "bone", look.get("rangeMapHorizontalOuter", {}), "inputMaxValue", "outputScale")
@@ -549,7 +547,7 @@ def says(out, g):
         out.expressions = {OLD_EXPRESSIONS[b["presetName"]]: [(holder.get(y["mesh"], -1), int(y["index"]), float(y.get("weight", 100)) / 100) for y in b.get("binds", [])] for b in groups if b.get("presetName") in OLD_EXPRESSIONS}
         meta = x.get("meta", {})
         out.title, out.author = str(meta.get("title", "")), str(meta.get("author", ""))
-        out.license = licenses.of_vrm(meta, "0")
+        out.license = meta.get("otherLicenseUrl") or meta.get("licenseName") or out.license
         look = x.get("firstPerson", {})
         out.gaze = gaze_of(look.get("lookAtTypeName", "Bone") == "Bone", look.get("lookAtHorizontalOuter", {}), "xRange", "yRange")
     if out.vrm and out.title:

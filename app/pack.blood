@@ -10,18 +10,15 @@ priv const PACK_EXAMPLE: str = "ichor pack game=games/cafe_night for=windows"
 /// A program that takes this long has stopped.
 priv const PACK_NS: u64 = 1_800_000_000_000
 
-/// A file for the package: where it is, where it goes below `data`, what it counts as in the answer, and whether it says itself who made it.
-struct Load { from_: str, to: str, of: str, told: bool }
-/// What the files beside a model count as, and whether it says itself who made it.
-priv struct Home { of: str, told: bool }
+/// A file for the package, its path below `data` and its category in the size report.
+struct Load { from_: str, to: str, of: str }
 
 struct Cargo {
     folders: ichor.game.Folders
     files: Map<str, Load> = Map.new()
-    /// The folders of the models in it.
-    homes: Map<str, Home> = Map.new()
-    /// The models of the game itself out of files, by their names, and what says itself who made it.
-    own: Set<str> = Set.new()
+    /// Pictures beside a model count towards the same category as the model.
+    homes: Map<str, str> = Map.new()
+    /// Optional credits for CREDITS.txt.
     said: Vec<Credited> = []
     sources: Sources
     /// What the pictures of its places are without.
@@ -36,53 +33,47 @@ struct Cargo {
 priv fn Cargo.whole(c: Cargo, path: str) -> str { std.path.normalize_in(std.path.host_flavor(), std.path.join(c.folders.engine, path)) }
 
 /// Adds a file of the engine or of the game.
-fn Cargo.add(mut c: Cargo, path: str, of: str) { c.add_told(path, of, false) }
-priv fn Cargo.add_told(mut c: Cargo, path: str, of: str, told: bool) {
+fn Cargo.add(mut c: Cargo, path: str, of: str) {
     let path = c.whole(path)
     if c.files.contains(path) { return }
     let to = if path.starts_with("${c.folders.game}/") { "game/${path[c.folders.game.len() + 1..]}" } else if path.starts_with("${c.folders.engine}/") { path[c.folders.engine.len() + 1..].clone() } else { path.clone() }
-    c.files.insert(path.clone(), Load { from_: path.clone(), to, of: of.clone(), told })
+    c.files.insert(path.clone(), Load { from_: path.clone(), to, of: of.clone() })
 }
 
 /// Adds the file itself and its credit. An FBX figure needs only this much of the figure whose skeleton it uses.
-priv fn Cargo.add_model_file(mut c: Cargo, path: str, of: str) -> bool needs { std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
-    if c.files.lookup(c.whole(path)) is .Some(l) { return l.told }
+priv fn Cargo.add_model_file(mut c: Cargo, path: str, of: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if c.files.contains(c.whole(path)) { return }
+    c.add(path, of)
     let said = if of == "figures" { figure_credit(path)? } else { said_in(path)? }
-    let told = said is .Some(_)
     if said is .Some(x) {
         let what = without_ending(std.path.file_name(path) ?? path)
-        c.sources.check(what, x.license)?
         c.said.push(Credited { what, source: x.source.clone(), license: x.license.clone() })
     }
-    c.add_told(path, of, told)
-    told
 }
 
 /// Adds a model file with its buffers. Its pictures come with those of the scene.
-priv fn Cargo.add_model(mut c: Cargo, path: str, of: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
+priv fn Cargo.add_model(mut c: Cargo, path: str, of: str) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let folder = std.path.parent(c.whole(path)) ?? ""
     // A skeleton alone has no home yet. The game may also use that figure in full.
     if c.files.contains(c.whole(path)) && c.homes.contains(folder) { return }
-    let told = c.add_model_file(path, of)?
-    c.homes.insert(folder, Home { of: of.clone(), told })
-    for b in ichor.scene.buffers_of(path)? { c.add_told(b, of, told) }
+    c.add_model_file(path, of)?
+    c.homes.insert(folder, of.clone())
+    for b in ichor.scene.buffers_of(path)? { c.add(b, of) }
 }
 
 /// Adds a figure and the files that it needs to dress and move.
-fn Cargo.add_figure(mut c: Cargo, name: str, path: str, library: str) -> ichor.scene.FigureWords needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
-    check_figure(c.sources, name, path)?
+fn Cargo.add_figure(mut c: Cargo, path: str, library: str) -> ichor.scene.FigureWords needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     c.add_model(path, "figures")?
     if !ichor.scene.is_fbx(path) { return ichor.scene.figure_words(path)? }
     let words = ichor.people.fbx_words(path)?
-    c.add_told(ichor.people.fbx_profile_path(path), "figures", true)
+    c.add(ichor.people.fbx_profile_path(path), "figures")
     let bones = ichor.people.fbx_standard(library, words.moves)
-    check_figure(c.sources, without_ending(std.path.file_name(bones) ?? bones), bones)?
-    let _ = c.add_model_file(bones, "figures")?
+    c.add_model_file(bones, "figures")?
     words
 }
 
 /// The model that a picture lies beside, in its folder or one in it.
-priv fn Cargo.home_of(c: Cargo, path: str) -> Option<Home> {
+priv fn Cargo.home_of(c: Cargo, path: str) -> Option<str> {
     let folder = path.clone()
     loop {
         folder = std.path.parent(folder) ?? return .None
@@ -91,15 +82,16 @@ priv fn Cargo.home_of(c: Cargo, path: str) -> Option<Home> {
     }
 }
 
-/// Adds the folder of a garment, whose file says who made it.
-fn Cargo.add_garment(mut c: Cargo, name: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
+/// Adds the folder of a garment and any credit on its label.
+fn Cargo.add_garment(mut c: Cargo, name: str) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let .Some(file) = garment_file(c.folders, name)? else { return }
     if c.files.contains(c.whole(file)) { return }
     let label = ichor.clothes.load_label(file)?
-    c.sources.check("the garment $name", label.license)?
-    c.said.push(Credited { what: label.title, source: label.source, license: label.license })
+    if label.source != "" || label.license != "" {
+        c.said.push(Credited { what: label.title, source: label.source, license: label.license })
+    }
     let folder = std.path.parent(file) ?? "."
-    for e in std.sys.Fs.list(folder)? { if !(std.sys.Fs.stat(std.path.join(folder, e.name))?.kind is .Dir) { c.add_told(std.path.join(folder, e.name), "clothes", true) } }
+    for e in std.sys.Fs.list(folder)? { if !(std.sys.Fs.stat(std.path.join(folder, e.name))?.kind is .Dir) { c.add(std.path.join(folder, e.name), "clothes") } }
 }
 
 /// Takes what a link points to in place of the link. That has to lie in the game or in `assets`, whose folders can be links themselves, so
@@ -161,7 +153,6 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { ichor.scene.Fbx, std.s
         if m.file is .Some(file) {
             let path = std.path.join(c.folders.game, "assets/$file")
             c.add_model(path, "models")?
-            if said_in(path)? is .None { c.own.insert(m.name.clone()) }
         } else {
             let path = std.path.join(c.folders.engine, "assets/props/${m.name}/${m.name}.gltf")
             if !std.sys.Fs.exists(path)? { continue }
@@ -184,7 +175,7 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { ichor.scene.Fbx, std.s
         for i in 0..figures.len() {
             let name = figures[i]
             let .Some(path) = figure_file(from_, name)? else { continue }
-            let w = c.add_figure(name, path, from_[0])?
+            let w = c.add_figure(path, from_[0])?
             if i < actors && w.person != "" { whose.push(w.moves) }
         }
         // The clips of scenes are for the people whom these place. A game has its own characters there.
@@ -201,7 +192,7 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { ichor.scene.Fbx, std.s
     for g in made.closet.loose { pictures.append_move(g.dummy.pictures.clone()) }
     for file in pictures {
         let path = c.whole(file)
-        if c.home_of(path) is .Some(h) { c.add_told(path, h.of, h.told) } else { c.add(path, if path.starts_with("${c.whole(ichor.scene.MATERIALS)}/") || path.starts_with("${c.folders.game}/") { "materials" } else { "scene" }) }
+        if c.home_of(path) is .Some(of) { c.add(path, of) } else { c.add(path, if path.starts_with("${c.whole(ichor.scene.MATERIALS)}/") || path.starts_with("${c.folders.game}/") { "materials" } else { "scene" }) }
     }
 }
 
@@ -332,54 +323,15 @@ fn order_of(args: [str]) -> Order needs { ichor.scene.Fbx, std.os.Libc, ichor.sc
     Order { system, folders, anyway, dlss, limit: limit.to_u32(), tried }
 }
 
-/// A glTF figure carries its credit in the file. An FBX figure has it beside the file.
-priv fn figure_credit(path: str) -> Option<SaysItself> needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    if !ichor.scene.is_fbx(path) { return said_in(path)? }
-    let file = ichor.people.fbx_profile_path(path)
-    if !std.sys.Fs.exists(file)? { return .None }
-    try { .Some(std.json.decode_bytes<SaysItself>(std.sys.Fs.read(file)?)?) } catch {
-        std.json.Bad { .. } => fail ichor.scene.BadFile { path: file, why: "its source and license can't be read" }
-        _ => ?
-    }
-}
-
-/// Refuses a figure that nobody may pass on. The file of each says where it is from.
-fn check_figure(sources: Sources, name: str, path: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
-    let x = figure_credit(path)? ?? SaysItself {}
-    if x.source == "" || x.license == "" {
-        let needed = if ichor.scene.is_fbx(path) { "${ichor.people.fbx_profile_path(path)} needs source and license" } else { "asset.extras of $path needs source and license. Add license to its recipe and finish it again" }
-        fail Refused { why: "the figure $name does not say where it is from: $needed", valid: [l.name.clone() for l in sources.licenses if l.passes_on] }
-    }
-    sources.check("the figure $name", x.license)?
-}
-
-/// What a file in assets/ says about who made the files that go with it: a model, the pictures of a material, or a scene.
-@derive(std.Json) priv struct OwnFile { name: str, files: str, credit: Option<str> }
-
-/// The works that the files of the engine in a package are made of, and the files that nobody says anything about.
-fn Cargo.works(c: Cargo, more: [str]) -> (Vec<u64>, Vec<str>) {
+/// The works to credit for files that come with the engine.
+fn Cargo.works(c: Cargo, more: [str]) -> Vec<u64> {
     let used: Vec<u64> = []
-    let unknown: Vec<str> = []
     let paths = [x.clone() for x in more]
-    for f in c.files.keys_view() { if c.files.lookup(f) is .Some(l) { if !l.told && !l.to.starts_with("game/") { paths.push(l.to.clone()) } } }
-    paths.sort()
+    for l in c.files.values_view() { if !l.to.starts_with("game/") { paths.push(l.to.clone()) } }
     for p in paths {
-        if c.sources.of_file(p) is .Some(all) { for k in all { if !used.contains(k) { used.push(k) } } } else { unknown.push(p.clone()) }
+        if c.sources.of_file(p) is .Some(all) { for k in all { if !used.contains(k) { used.push(k) } } }
     }
-    (used, unknown)
-}
-
-/// The files of the game itself in the package that neither say who made them nor are named in `credits`.
-fn Cargo.without_maker(c: Cargo, own: [OwnFile], credits: str) -> Vec<str> {
-    let told = named_in(credits)
-    let assets = "game/assets/"
-    let out: Vec<str> = []
-    let ask: Vec<str> = [n.clone() for n in c.own.items_view()]
-    for x in own { if x.credit is .Some(_) { told.push(x.name.clone()) } else if !c.own.contains(x.name) && c.files.values_view().any(|l| !l.told && (l.to == "$assets${x.files}" || l.to.starts_with("$assets${x.files}/"))) { ask.push(x.name.clone()) } }
-    for l in c.files.values_view() { if !l.told && l.to.starts_with(assets) && (l.of == "sounds" || l.of == "pictures" || (l.of == "movements" && l.to.ends_with(".gltf"))) { ask.push(without_ending(std.path.file_name(l.to) ?? "")) } }
-    ask.sort()
-    for n in ask { if !told.contains(n) && !out.contains(n) { out.push(n.clone()) } }
-    out
+    used
 }
 
 priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
@@ -396,20 +348,19 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     let (networks, missing) = networks_for(system, built, dlss)?
 
     let library = library_of(engine, folders.game)?
-    let cargo = Cargo { folders: folders.clone(), sources: sources_of(engine)? }
+    let cargo = Cargo { folders: folders.clone(), sources: sources_of(engine) }
     let g = ichor.game.Game.open(folders, library, .None)?
     for place in g.places()? {
         let made = make_place(mut g, folders, library, place)?
         cargo.add_place(made)?
         cargo.add_drapes(mut made.closet)?
     }
-    let own = try { std.json.decode<Vec<OwnFile>>(g.tell("engine_own_files", "", library)?)? } catch { std.json.Bad { .. } => fail Refused { why: "the engine's scripts told files that can't be read" }, _ => ? }
+    let script_credits = std.json.decode<str>(g.tell("engine_credits", "", library)?) ?? ""
     g.close()
 
-    // The own files of the game, and what it says about them.
-    let own_words = ""
     let words_at = std.path.join(folders.game, "credits.txt")
-    if std.sys.Fs.exists(words_at)? { own_words = "${std.sys.Fs.read_text(words_at)?.trim()}\n" }
+    let own_words = std.sys.Fs.read_text(words_at) ?? ""
+    if script_credits != "" { own_words.push("\n$script_credits") }
     let tuned = std.path.join(folders.game, TUNED_FILE)
     if std.sys.Fs.exists(tuned)? { cargo.add(tuned, "scene") }
     let assets = std.path.join(folders.game, "assets")
@@ -421,9 +372,6 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     for f in ichor.game.fonts_of(folders)? { cargo.add(f, "fonts") }
     if fonts.len() > 0 { cargo.add(std.path.join(folders.game, "${ichor.game.FONTS}/fonts.json"), "fonts") }
     cargo.follow_links()?
-    let nameless = cargo.without_maker(own, own_words)
-    if nameless.len() > 0 && !anyway { fail Refused { why: "nobody says who made ${std.text.join(nameless.clone(), ", ")} and whether that may be passed on. Write a line about each into $words_at, which begins with its name, or pack it all the same with anyway=1", example: "old_chair: \"Old chair\" by Someone, CC BY 4.0, https://example.com/old_chair" } }
-    for x in own { if x.credit is .Some(text) { own_words.push("\n${x.name}: $text\n") } }
 
     // What the engine brings along, by the names of `licenses/sources.json`.
     let from_engine: Vec<str> = [PROGRAM.clone(), "shaders", "build/script"]
@@ -431,8 +379,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     for e in std.sys.Fs.list(std.path.join(engine, "script/fonts"))? { if e.name.ends_with(".ttf") { from_engine.push("script/fonts/${e.name}") } }
     for n in networks { from_engine.push("build/$n") }
     if system == "linux" && networks.contains("dlss5") { from_engine.push("build/dlss5/proton") }
-    let (used, unknown) = cargo.works(from_engine)
-    if unknown.len() > 0 && !anyway { fail Refused { why: "nobody says who made ${unknown[0]}${if unknown.len() > 1 { " and ${unknown.len() - 1} more files of the engine" } else { "" }}. $SOURCES has to name it in `files` of a source, or in `own`. Or pack it all the same with anyway=1" } }
+    let used = cargo.works(from_engine)
 
     let title = ""
     let out = std.path.resolve(option(args, "out") ?? folders.out("pack"))?
@@ -475,7 +422,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
         let _ = provide { ichor.gpu.NoCard } { shader_sources(p.rendering, "metal")? }
     }
     add_networks(system, built, data, networks)?
-    let credits = credits_of(title, cargo.sources, used, cargo.said, own_words, cargo.license_texts(used, built, fonts)?)
+    let credits = credits_of(title, cargo.sources, used, cargo.said, own_words, cargo.license_texts(used, built, fonts))
     room.insert("engine", weight(data)? + std.sys.Fs.stat(program)?.len - [x.0 for x in largest].fold(0u64, |a, b| a + b))
 
     let icons = icon_of(folders.game, title)?
@@ -517,8 +464,6 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     j.end_object()
     let notes: Vec<str> = []
     if is_refusal(tried) { notes.push("ichor try finds mistakes in this game") }
-    nameless.append_move(unknown)
-    if nameless.len() > 0 { notes.push("nobody says who made ${std.text.join(nameless, ", ")}, so do not pass this package on") }
     if networks.contains("dlss") { notes.push(NVIDIA_ASKS.clone()) }
     if networks.contains("dlss5") { notes.push(NO_SDK.clone()) }
     if missing.len() > 0 { notes.push("RTX cards get a better picture with ${names_of(missing)}, which the package is without. ${fetches(system, built)}") }
@@ -538,8 +483,8 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
 priv const NVIDIA_ASKS: str = "NVIDIA's license lets DLSS be passed on inside of a game, and not by itself. The screen that shows while the game loads and CREDITS.txt name NVIDIA, as it asks. It also asks to send NVIDIA a sample of that first, and a notice before a commercial release: https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt. dlss=0 leaves DLSS out"
 priv const NO_SDK: str = "DLSS 5 is inside too. NVIDIA has no public SDK with it yet, and this file is out of NVIDIA's RTX Remix. So ask NVIDIA before you release a game with it"
 
-/// The texts of the licenses that have to come along, each once, with a heading. Those of the networks lie beside them in `built`.
-priv fn Cargo.license_texts(c: Cargo, used: [u64], built: str, fonts: [ichor.game.GameFont]) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+/// Available license texts, each once, with a heading. Those of the networks lie beside them in `built`.
+fn Cargo.license_texts(c: Cargo, used: [u64], built: str, fonts: [ichor.game.GameFont]) -> Vec<(str, str)> needs { std.sys.Fs } {
     let which = [k for k in used]
     for x in c.said { if c.sources.named(x.source) is .Some(k) { if !which.contains(k) { which.push(k) } } }
     which.sort()
@@ -547,15 +492,20 @@ priv fn Cargo.license_texts(c: Cargo, used: [u64], built: str, fonts: [ichor.gam
     let done: Set<str> = Set.new()
     for k in which {
         for t in c.sources.sources[k].texts {
-            if done.contains(t) { continue }
-            done.insert(t.clone())
-            out.push(("License of ${c.sources.sources[k].title}", std.sys.Fs.read_text(std.path.join(if t.starts_with("build/") { built } else { c.folders.engine }, t))?))
+            let path = std.path.join(if t.starts_with("build/") { built } else { c.folders.engine }, t)
+            if done.contains(path) { continue }
+            done.insert(path.clone())
+            let text = std.sys.Fs.read_text(path) ?? continue
+            out.push(("License of ${c.sources.sources[k].title}", text))
         }
     }
     for x in fonts {
-        if done.contains(x.license) { continue }
-        done.insert(x.license.clone())
-        out.push(("License of the font ${x.font}", std.sys.Fs.read_text(std.path.join(c.folders.game, "${ichor.game.FONTS}/${x.license}"))?))
+        if x.license == "" { continue }
+        let path = std.path.join(c.folders.game, "${ichor.game.FONTS}/${x.license}")
+        if done.contains(path) { continue }
+        done.insert(path.clone())
+        let text = std.sys.Fs.read_text(path) ?? continue
+        out.push(("License of the font ${x.font}", text))
     }
     out
 }
@@ -601,8 +551,8 @@ fn shader_sources(rendering: str = "", language: str = "slang") -> Vec<str> need
 
 /// NVIDIA's and Intel's networks for RTX cards: the folder below `build`, the name, and the files that it takes on Windows and on Linux.
 priv const NETWORKS: [(str, str, str, str); 3] = [
-    ("dlss", "DLSS", "LICENSE.txt ichor_dlss.dll nvngx_dlss.dll nvngx_dlssd.dll nvngx_dlssg.dll", "LICENSE.txt libichor_dlss.so")
-    ("oidn", "Open Image Denoise", "LICENSE.txt ichor_oidn.dll OpenImageDenoise.dll", "LICENSE.txt libichor_oidn.so")
+    ("dlss", "DLSS", "ichor_dlss.dll nvngx_dlss.dll nvngx_dlssd.dll nvngx_dlssg.dll", "libichor_dlss.so")
+    ("oidn", "Open Image Denoise", "ichor_oidn.dll OpenImageDenoise.dll", "libichor_oidn.so")
     ("dlss5", "DLSS 5", "nvngx_dlssnr.dll", "nvngx_dlssnr.dll ichor_dlss5.exe libichor_dlss5.so proton/proton")
 ]
 

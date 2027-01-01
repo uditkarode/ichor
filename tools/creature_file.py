@@ -7,7 +7,6 @@ import json
 
 import numpy as np
 
-import licenses
 from figure_read import Refused, no_glass
 
 FRONTS = {"+x": (1.0, 0.0, 0.0), "-x": (-1.0, 0.0, 0.0), "+z": (0.0, 0.0, 1.0), "-z": (0.0, 0.0, -1.0)}
@@ -47,8 +46,6 @@ FIELDS = {
     "borrow": 'the clips that it gets from another figure, as {"sit": "wolf"}, or null',
     "gaits": "the gaits that are made for its size out of its walk or out of how it stands, or null",
     "speeds": "how many meters a second it goes when a game does not say",
-    "source": "where the model comes from, such as the address of its page",
-    "license": f'the license that it is under. "own work" is for what you made yourself, and "{licenses.LESS}" for all that allows less than to pass it on in a game',
 }
 LEG = {
     "end": "whether it is a front or a hind leg. An animal with two legs has hind ones",
@@ -130,7 +127,7 @@ class Told:
         self.raw = {c.name: c for c in clips}
         self.wrong, self.slow = [], []
         for f in data:
-            if f not in FIELDS:
+            if f not in FIELDS and f not in ("source", "license"):
                 self.no(f, "is no field of this file", alike(f, FIELDS))
         self.front = np.array(FRONTS.get(self.word("front", FRONTS), FRONTS["+z"]))
         self.stands = self.pose()
@@ -146,8 +143,9 @@ class Told:
         self.borrow = self.all_borrowed()
         self.gaits = self.made_gaits()
         self.speeds = self.all_speeds()
-        self.about, self.source = (self.text(f, data.get(f, ""), FIELDS[f]) for f in ("about", "source"))
-        self.license = self.listed()
+        self.about = self.text("about", data.get("about", ""), FIELDS["about"])
+        self.source = data.get("source") or model.source
+        self.license = data.get("license") or model.license
         if self.wrong:
             raise self.refused(self.wrong + self.slow)
 
@@ -169,16 +167,6 @@ class Told:
         if not isinstance(value, str):
             self.no(field, f"needs a text. It is {what}")
         return value
-
-    def listed(self):
-        """The word of the license, which can be told by its address too."""
-        value, words = self.data.get("license", ""), list(licenses.known())
-        if self.lacks("license", value, FIELDS["license"], words):
-            return ""
-        word = licenses.named(value) if isinstance(value, str) else ""
-        if not word:
-            self.no("license", f"is {json.dumps(value, ensure_ascii=False)}, which is not in the list of licenses", words)
-        return word
 
     def word(self, field, words, value=None, what=None):
         value = self.data.get(field, "") if value is None else value

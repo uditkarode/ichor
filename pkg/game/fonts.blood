@@ -6,7 +6,7 @@ namespace ichor.game
 pub const FONTS: str = "assets/fonts"
 
 @derive(std.Json) pub struct FontFile { pub file: str = "" }
-/// `name` is what styles call it, or the language whose letters it has when `language` says so. `font` is its title, and `license` the
+/// `name` is what styles call it, or the language whose letters it has when `language` says so. `font` is its title, and `license` the optional
 /// file with the text of its license.
 @derive(std.Json) pub struct GameFont { pub name: str = "", pub language: bool = false, pub font: str = "", pub license: str = "", pub normal: Option<FontFile> = .None, pub bold: Option<FontFile> = .None }
 
@@ -26,7 +26,7 @@ pub fn game_fonts(f: Folders) -> Vec<GameFont> needs { std.sys.Fs } fails { Brok
 }
 
 priv fn GameFont.lacks(x: GameFont) -> Option<str> {
-    for (field, says) in [("the name", x.name.clone()), ("font, the title,", x.font.clone()), ("license, the file with its text,", x.license.clone()), ("normal.file", if x.normal is .Some(n) { n.file.clone() } else { "" }), ("bold.file", if x.bold is .Some(b) { b.file.clone() } else { "none" })] { if says == "" { return .Some(field.clone()) } }
+    for (field, says) in [("the name", x.name.clone()), ("font, the title,", x.font.clone()), ("normal.file", if x.normal is .Some(n) { n.file.clone() } else { "" }), ("bold.file", if x.bold is .Some(b) { b.file.clone() } else { "none" })] { if says == "" { return .Some(field.clone()) } }
     .None
 }
 

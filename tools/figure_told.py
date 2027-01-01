@@ -1,6 +1,6 @@
-"""What is said about a body: its bones, who it is, what its materials are, how its face moves, and where it is from.
+"""What is said about a body: its bones, who it is, what its materials are, how its face moves, and optional credits.
 
-A VRM file says its bones, its face and its license itself. All else, and all of it for other glTF files, is in NAME.body.json beside
+A VRM file says its bones and its face itself. All else, and all of it for other glTF files, is in NAME.body.json beside
 the model, as `ichor help bodies` tells. Exact names say it as well: a bone that is called `leftUpperArm`, a blend shape that is called
 `eyeBlinkLeft`, or a material with `"is": "skin"` in its extras. What nobody says is refused, with one message for each field."""
 import difflib
@@ -10,7 +10,6 @@ import re
 
 import numpy as np
 
-import licenses
 from figure_bones import MORE, REQUIRED, STANDARD, Rig
 from figure_fit import MADE_HIGHER, MADE_SHOULDER
 from figure_read import Refused, inside, no_glass, opened
@@ -226,16 +225,8 @@ class Reader:
             told.about = about
         else:
             self.refuse("about has to be a text, such as: a man with a gray beard in overalls")
-        for name, own, what in (("source", model.source, "where the body is from: a link, or who made it"), ("license", model.license, f"the license that it is under. \"own work\" is for what you made yourself, and \"{licenses.LESS}\" for all that allows less than to pass it on in a game")):
-            x, words = said.get(name) or own, list(licenses.known()) if name == "license" else ()
-            if not x:
-                self.lack(name, what, name, valid=words)
-            elif not isinstance(x, str):
-                self.refuse(f"{name} has to be a text", words)
-            elif name == "license" and not licenses.named(x):
-                self.refuse(f"license is {json.dumps(x, ensure_ascii=False)}, which is not in the list of licenses", words)
-            else:
-                setattr(told, name, licenses.named(x) if name == "license" else x)
+        told.source = said.get("source") or model.source
+        told.license = said.get("license") or model.license
 
     # --- Materials
 
@@ -522,8 +513,6 @@ class Reader:
             has["words"] = WORDS
         if "shapes" in self.offers:
             has["shapes"] = list(dict.fromkeys(n for _, n in self.shapes()))
-        if model.copyright and not (self.told.source and self.told.license):
-            has["copyright"] = model.copyright
         return Refused(self.wrong[0].why, all=self.wrong, file=self.path if self.lacks or self.path.exists() else "", has=has | {"more": HELP})
 
 

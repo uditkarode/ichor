@@ -9,10 +9,12 @@ It downloads what it needs to assets/cache/rocketbox. Clips land in assets/peopl
 clothes are and what those are made of is in tools/labels/people, which tools/people_labels.py reads.
 """
 import concurrent.futures as futures
+import contextlib
 import functools
 import json
 import pathlib
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -88,7 +90,9 @@ def download(people):
             put(listing, r.read())
     paths = [x["path"] for x in json.loads(listing.read_text())["tree"] if x["type"] == "blob"]
     want = [p for p in paths if p.startswith("Assets/Avatars/") and p.split("/")[3] in people and p.endswith((".fbx", ".tga"))]
-    want += ["LICENSE.md"]
+    if "LICENSE.md" in paths:
+        with contextlib.suppress(urllib.error.URLError):
+            fetch("LICENSE.md")
     clips = [(source_of(name, x, paths), x.get("in", "")) for name, x in people_labels.clips().items()]
     with futures.ThreadPoolExecutor(8) as pool:
         # Several clips can be cut out of one file.
@@ -293,7 +297,7 @@ def picture_of(file, material, prop, pictures):
 
 
 def person(name, files):
-    who = people_labels.Person(name, needs=("person", "bones", "materials", "about", "source", "license"))
+    who = people_labels.Person(name, needs=("person", "bones", "materials", "about"))
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     source = next(f for f in files if f.name == f"{name}.fbx")
@@ -422,7 +426,7 @@ def person(name, files):
         "ball": round(stands(who.said["person"], who.bones["leftToes"]), 5), "bones": {k: short(v) for k, v in who.bones.items()},
     }  # fmt: skip
     g.g["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": g.floats(inverse.reshape(-1, 16), "MAT4"), "extras": said}]
-    g.g["asset"]["extras"] = {k: who.said[k] for k in ("about", "source", "license")}
+    g.g["asset"]["extras"] = {k: who.said[k] for k in ("about", "source", "license") if k in who.said}
     first = len(nodes)
     g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0, "extensions": {"MSFT_lod": {"ids": [first + d for d in range(1, len(DETAILS))]}}})
     g.g["nodes"] += [{"name": f"{name}_{d}", "mesh": d, "skin": 0} for d in range(1, len(DETAILS))]
@@ -504,7 +508,8 @@ def main():
         people_labels.Person(name)
     files = download(people)
     (OUT / "clips").mkdir(parents=True, exist_ok=True)
-    (OUT / "LICENSE.md").write_bytes((CACHE / "LICENSE.md").read_bytes())
+    if (CACHE / "LICENSE.md").is_file():
+        (OUT / "LICENSE.md").write_bytes((CACHE / "LICENSE.md").read_bytes())
     with futures.ProcessPoolExecutor(6) as pool:
         jobs = [pool.submit(person, n, f) for n, f in files.items()]
         jobs += [pool.submit(clip, n, x) for n, x in moves.items() if not (sys.argv[1:] and (OUT / "clips" / f"{n}.gltf").exists())]

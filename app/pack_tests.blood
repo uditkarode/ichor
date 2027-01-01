@@ -1,4 +1,4 @@
-/// Tries what `ichor pack` refuses.
+/// Tests of `ichor pack`.
 namespace ichor
 
 priv fn refusal_of(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
@@ -37,7 +37,7 @@ priv fn figure_with(folder: str, extras: str) -> str needs { std.sys.Fs } fails 
 }
 
 test "a game takes along the garments that someone in it can come to wear, its own ones first" {
-    let sources = provide { std.sys.Host } { sources_of(".")? }
+    let sources = provide { std.sys.Host } { sources_of(".") }
     provide { std.sys.MemFs } {
         let label: fn(str, str) -> str = { title, license => "{\"ichor\":\"${ichor.clothes.FORMAT}\",\"title\":\"$title\",\"source\":\"by Ann\",\"license\":\"$license\",\"order\":20,\"fabric\":\"jersey\",\"dye\":\"#aa3333\"}" }
         for (folder, name, title) in [("/e", "tee", "T-shirt"), ("/g", "tee", "Our shirt"), ("/e", "jeans", "Jeans"), ("/e", "coat", "Coat")] {
@@ -53,25 +53,29 @@ test "a game takes along the garments that someone in it can come to wear, its o
         to.sort()
         assert to == ["assets/clothes/jeans/jeans.garment.json", "assets/clothes/jeans/print.dds", "game/assets/clothes/tee/print.dds", "game/assets/clothes/tee/tee.garment.json"]
         assert [(x.what.clone(), x.source.clone(), x.license.clone()) for x in c.said] == [("Jeans", "by Ann", "CC0"), ("Our shirt", "by Ann", "CC0")]
-        // One that nobody may pass on, or whose license nobody knows, does not go inside.
-        let why = try { c.add_garment("coat")?; "" } catch { Refused { why, .. } => why, _ => "another failure" }
-        assert why.contains("the garment coat has the license \"free\"")
+        c.add_garment("coat")?
+        assert c.said[2].license == "free"
     }
 }
 
-test "a figure goes inside only when it says who made it and that it may be passed on" {
-    provide { std.sys.Host } {
-        let folder = std.path.resolve("out/figures-${std.perf.now_ns()}")?
-        std.sys.Fs.make_dir_all(folder)?
-        let sources = sources_of(".")?
-        for (extras, told) in [
-            ("", "does not say where it is from"), (",\"extras\":{\"source\":\"Scans\"}", "does not say where it is from"), (",\"extras\":{\"source\":\"Epic\",\"license\":\"MetaHuman\"}", "can't go into a package, since it is made of MetaHuman files")
-            (",\"extras\":{\"source\":\"Scans\",\"license\":\"CC-BY\"}", "has the license \"CC-BY\", which licenses/sources.json does not have"), (",\"extras\":{\"source\":\"Scans\",\"license\":\"CC BY 4.0\"}", "")
+test "figures are packed regardless of their credits" {
+    let sources = provide { std.sys.Host } { sources_of(".") }
+    provide { std.sys.MemFs, ichor.scene.Fbx } {
+        std.sys.Fs.make_dir_all("/g")?
+        for (extras, expected) in [
+            ("", ""), (",\"extras\":{\"source\":\"Scans\"}", "thief: Scans.")
+            (",\"extras\":{\"license\":\"not to pass on\"}", "thief: License: not to pass on.")
+            (",\"extras\":{\"source\":\"Epic\",\"license\":\"MetaHuman\"}", "thief: Epic. License: MetaHuman.")
+            (",\"extras\":{\"source\":\"Scans\",\"license\":\"CC-BY\"}", "thief: Scans. License: CC-BY.")
         ] {
-            let why = try { check_figure(sources, "thief", figure_with(folder, extras)?)?; "" } catch { Refused { why, .. } => why, _ => "another failure" }
-            assert if told == "" { why == "" } else { why.contains(told) && why.contains("the figure thief") }
+            let path = figure_with("/g", extras)?
+            let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources: sources.clone() }
+            let _ = c.add_figure(path, "/e/assets/people")?
+            assert c.files.contains(path)
+            let text = credits_of("Game", c.sources, [], c.said, "", [])
+            assert if expected == "" { !text.contains("FIGURES") } else { text.contains(expected) }
+            assert !text.contains("License: .")
         }
-        std.sys.Fs.remove_tree(folder)?
     }
 }
 
@@ -103,8 +107,8 @@ priv fn skinned_triangle() -> Vec<u8> {
         """)
 }
 
-test "FBX figures have a body, a credit and just the skeleton of a library figure in a package" {
-    let sources = provide { std.sys.Host } { sources_of(".")? }
+test "an uncredited FBX figure takes just the skeleton of its library figure" {
+    let sources = provide { std.sys.Host } { sources_of(".") }
     provide { std.sys.MemFs, ichor.scene.Fbx, ichor.sound.Decoder } {
         let folder = "/g/assets/figures"
         let file = "$folder/visitor/visitor.FBX"
@@ -112,11 +116,9 @@ test "FBX figures have a body, a credit and just the skeleton of a library figur
         std.sys.Fs.make_dir_all("$folder/visitor")?
         std.sys.Fs.write(file, skinned_triangle())?
         assert figure_file(["/e/assets/people", folder], "visitor")? == .Some(file.clone())
-        let why = try { check_figure(sources, "visitor", file)?; "" } catch { Refused { why, .. } => why, _ => ? }
-        assert why.contains("figure.json needs source and license")
         let links = std.text.join(["{\"role\":\"$r\",\"node\":\"$r\"}" for r in ichor.scene.ROLES], ",")
         let data = """
-            {"person":"man","source":"test","license":"CC0","origin":[0,0,0],
+            {"person":"man","origin":[0,0,0],
              "height":1.8,"eyes":1.68,"ball":0.02,"bones":[$links],"step":0.015,
              "solid":[{"role":"hips","start":[0,0.9,0,0.13],"end":[0,1.05,0,0.11]}]}
             """
@@ -129,12 +131,12 @@ test "FBX figures have a body, a credit and just the skeleton of a library figur
         std.sys.Fs.make_dir_all(at)?
         std.sys.Fs.write(bones, std.bytes.of_str("{\"asset\":{\"extras\":{\"source\":\"reference\",\"license\":\"CC0\"}},\"buffers\":[{\"uri\":\"model.bin\"}]}"))?
         let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources }
-        assert c.add_figure("visitor", file, "/e/assets/people")?.moves == .Man
+        assert c.add_figure(file, "/e/assets/people")?.moves == .Man
         assert c.files.len() == 3 && c.files.contains(file) && c.files.contains(profile) && c.files.contains(bones)
-        assert c.said.len() == 2 && c.said[0].source == "test" && c.said[1].source == "reference"
+        assert c.said.len() == 1 && c.said[0].source == "reference"
         // Another place uses the same library figure in full.
-        let _ = c.add_figure("reference", bones, "/e/assets/people")?
-        assert c.files.len() == 4 && c.files.contains("$at/model.bin") && c.said.len() == 2
+        let _ = c.add_figure(bones, "/e/assets/people")?
+        assert c.files.len() == 4 && c.files.contains("$at/model.bin") && c.said.len() == 1
     }
 }
 
@@ -152,16 +154,30 @@ test "a damaged FBX figure is named and a glTF figure beside it takes precedence
     }
 }
 
-test "what a game brings itself is asked about, and what the engine brings is in the list" {
+test "unlisted files go into the package alongside credited files" {
     provide { std.sys.Host } {
-        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources: sources_of(".")? }
+        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources: sources_of(".") }
         for x in [("/g/assets/chair.glb", "models"), ("/g/assets/vase.glb", "models"), ("/g/assets/wall/color.png", "materials"), ("/g/assets/radio.ogg", "sounds"), ("/g/assets/bell.wav", "sounds"), ("/e/assets/props/fork/fork.gltf", "models"), ("/e/assets/props/unheard/unheard.gltf", "models")] { c.add(x.0, x.1) }
-        let own = [OwnFile { name: "chair", files: "chair.glb", credit: .None }, OwnFile { name: "vase", files: "vase.glb", credit: .Some("Vase by Ann, CC0") }, OwnFile { name: "old_wall", files: "wall", credit: .None }, OwnFile { name: "unused", files: "unused.glb", credit: .None }]
-        assert c.without_maker(own, "") == ["bell", "chair", "old_wall", "radio"]
-        assert c.without_maker(own, "bell, radio: made for this game\nchair: \"Chair\" by Bob, CC0\nold_wall: a photo of mine") == []
-        let (used, unknown) = c.works([PROGRAM.clone()])
-        assert unknown == ["assets/props/unheard/unheard.gltf"]
+        let used = c.works([PROGRAM.clone()])
+        assert c.files.len() == 7
         assert used.any(|k| c.sources.sources[k].title == "Cutlery") && used.any(|k| c.sources.sources[k].title == "bbox3d") && !used.any(|k| c.sources.sources[k].title == "Croissant")
+    }
+}
+
+test "pack includes available license texts and skips missing ones" {
+    provide { std.sys.MemFs } {
+        let folders = ichor.game.Folders { engine: "/e", game: "/g" }
+        let fonts = "/g/assets/fonts"
+        std.sys.Fs.make_dir_all(fonts)?
+        std.sys.Fs.write("$fonts/fonts.json", std.bytes.of_str("""
+            [{"name":"a","font":"A","normal":{"file":"a.ttf"}},
+             {"name":"b","font":"B","normal":{"file":"b.ttf"},"license":"missing.txt"},
+             {"name":"c","font":"C","normal":{"file":"c.ttf"},"license":"available.txt"}]
+            """))?
+        std.sys.Fs.write("$fonts/available.txt", std.bytes.of_str("Included"))?
+        let work = Work { part_: "Engine", title: "Library", url: "", files: [PROGRAM.clone()], texts: ["missing.txt"] }
+        let c = Cargo { folders: folders.clone(), sources: Sources { sources: [work] } }
+        assert c.license_texts([0], "/e", ichor.game.game_fonts(folders)?) == [("License of the font C", "Included")]
     }
 }
 
@@ -176,7 +192,7 @@ test "a link goes into a package as what it points to, when that is in the game 
         for (to, from_) in [("store/people", "engine/assets/people"), ("engine/assets/props/cup/cup.gltf", "game/assets/cup.gltf"), ("game/assets/bell.ogg", "game/assets/gong.ogg"), ("secret/letter.png", "game/assets/letter.png"), ("secret", "game/assets/more")] {
             std.sys.Fs.symlink(std.path.join(at, to), std.path.join(at, from_))?
         }
-        let sources = sources_of(".")?
+        let sources = sources_of(".")
         let c = Cargo { folders: ichor.game.Folders { engine: engine.clone(), game: game.clone() }, sources: sources.clone() }
         for f in ["$engine/assets/props/cup/cup.gltf", "$engine/assets/people/ann.gltf", "$game/assets/cup.gltf", "$game/assets/bell.ogg", "$game/assets/gong.ogg"] { c.add(f, "x") }
         c.follow_links()?
@@ -206,9 +222,9 @@ priv fn put_files(built: str, names: str) needs { std.sys.Fs } fails { std.sys.I
 test "networks for RTX cards go inside when they are whole, and DLSS has to be one of them" {
     provide { std.sys.Host } {
         let built = std.path.resolve("out/networks-${std.perf.now_ns()}")?
-        put_files(built, "dlss5/nvngx_dlssnr.dll oidn/LICENSE.txt oidn/ichor_oidn.dll")?
+        put_files(built, "dlss5/nvngx_dlssnr.dll oidn/ichor_oidn.dll")?
         assert networks_for("windows", built, .None)? == ([], ["dlss", "oidn", "dlss5"])
-        put_files(built, "dlss/LICENSE.txt dlss/ichor_dlss.dll dlss/nvngx_dlss.dll dlss/nvngx_dlssd.dll dlss/nvngx_dlssg.dll")?
+        put_files(built, "dlss/ichor_dlss.dll dlss/nvngx_dlss.dll dlss/nvngx_dlssd.dll dlss/nvngx_dlssg.dll")?
         assert networks_for("windows", built, .None)? == (["dlss", "dlss5"], ["oidn"])
         assert networks_for("windows", built, .Some(false))? == ([], [])
         assert (try networks_for("windows", built, .Some(true))).ok() is .None
@@ -253,7 +269,7 @@ test "the shaders of a package are found without a graphics card" {
 
 test "a package has ready how all outfits lie that the game states, and no others" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    let sources = provide { std.sys.Host } { sources_of(".")? }
+    let sources = provide { std.sys.Host } { sources_of(".") }
     provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.scene.Fbx } {
         write_two(garments)?
         let s = ichor.scene.Scene.new()
