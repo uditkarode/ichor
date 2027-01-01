@@ -1,7 +1,7 @@
 /** A connection belongs to the running client. It can outlive a place. */
 import type {
   Data, Multiplayer, MultiplayerClock, MultiplayerEvent, MultiplayerOptions, MultiplayerPayload,
-  MultiplayerProgress, MultiplayerStats, MultiplayerStream, SendOptions,
+  MultiplayerProgress, MultiplayerQueue, MultiplayerStats, MultiplayerStream, SendOptions,
 } from "ichor"
 import { host } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -9,6 +9,7 @@ import { Refusal } from "./refusal.js"
 export type NetworkInput = Omit<MultiplayerEvent, "kind" | "bytes"> & { kind: MultiplayerEvent["kind"] | "quality" }
 type Quality = {
   stats: MultiplayerStats
+  queue: MultiplayerQueue
   streams: readonly MultiplayerStream[]
   estimate: MultiplayerClock | null
   progress: MultiplayerProgress
@@ -41,9 +42,12 @@ export function useMultiplayer(live: boolean, game: string): void {
 
 function open(kind: "join" | "host", where: string, protocol = title, secure = false, options?: MultiplayerOptions,
               serverName = "", invite = ""): boolean {
-  if (!available || !host.multiplayer({
+  if (!available) return false
+  const age = options?.maxUpdateAge ?? 0
+  if (!Number.isFinite(age) || age < 0) throw new Refusal("maxUpdateAge must be nonnegative seconds")
+  if (!host.multiplayer({
     kind, address: where, protocol, secure, server_name: serverName, invite,
-    datagrams: !!options?.datagrams, required: options?.datagrams === "required", credentials: options?.credentials ?? null,
+    datagrams: !!options?.datagrams, required: options?.datagrams === "required", max_age: age, credentials: options?.credentials ?? null,
   })) return false
   reset()
   status = "connecting"
@@ -101,6 +105,7 @@ export const multiplayer: Multiplayer = {
     return { local: now, remote: e.remote + age * (1 + e.drift), uncertainty: e.uncertainty + age * 0.001, drift: e.drift }
   },
   get stats() { return quality?.stats ?? null },
+  get gameQueue() { return quality?.queue ?? null },
   get streams() { return quality?.streams ?? [] },
   get supportsDatagrams() { return !!((quality?.features ?? 0) & 1) },
   get maxDatagramBytes() { return status === "connected" ? mtu : 0 },

@@ -2,7 +2,7 @@
 namespace ichor
 
 test "live multiplayer callbacks can host with TLS, read independent controls, reconnect and leave" {
-    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx, ichor.multiplayer.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ichor.script.Js, ichor.scene.Fbx, ichor.multiplayer.Native } {
         let tmp = std.r#test.TempDir.with_prefix("ichor-network")?
         defer tmp.close_quiet()
         let files = ichor.game.Folders { engine: std.path.resolve(".")?, game: tmp.path().clone(), user: tmp.path().clone() }
@@ -43,40 +43,46 @@ test "live multiplayer callbacks can host with TLS, read independent controls, r
         let set = g.set("empty", library)?
         set.stage.keeps = files.clone()
         let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?
-        let n = Network {}
-        defer n.close()
-        let h = Hands {}
-        let events: Vec<ichor.multiplayer.Event> = []
-        let end = ichor.multiplayer.now() + 3.0
-        let ready: u32 = 0
-        while ready < 2 && ichor.multiplayer.now() < end {
-            let commands = g.take_outbound()
-            n.step(commands, mut events, mut g.invite)
-            if events.len() == 0 { continue }
-            assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
-            if events.any(|e| e.kind == "ready") {
-                ready += 1
-                // sync and quality samples may precede the first playable tick.
-                if ready == 1 {
-                    h.take([ichor.gpu.Pad { id: 3, buttons: 1 }, ichor.gpu.Pad { id: 9 }])
-                    h.take([ichor.gpu.Pad { id: 9, buttons: 2 }, ichor.gpu.Pad { id: 3 }])
+        let pipe = NetworkPipe {}
+        defer pipe.close()
+        scope {
+            let task = fork { pipe.run() }
+            defer { pipe.wake.close(); task.join_ok() }
+            let _ = pipe.started.recv()?
+            let h = Hands {}
+            let events: Vec<ichor.multiplayer.Event> = []
+            let end = ichor.multiplayer.now() + 3.0
+            let ready: u32 = 0
+            while ready < 2 && ichor.multiplayer.now() < end {
+                let _ = pipe.exchange(mut g, mut events, false, true, true)
+                if events.len() == 0 { std.sys.Clock.sleep(std.time.millis(1)); continue }
+                assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
+                if events.any(|e| e.kind == "ready") {
+                    ready += 1
+                    // sync and quality samples may precede the first playable tick.
+                    if ready == 1 {
+                        h.take([ichor.gpu.Pad { id: 3, buttons: 1 }, ichor.gpu.Pad { id: 9 }])
+                        h.take([ichor.gpu.Pad { id: 9, buttons: 2 }, ichor.gpu.Pad { id: 3 }])
+                    }
                 }
+                let j = std.json.Writer.new()
+                j.begin_object()
+                network_input(mut j, mut g, mut events)
+                h.put_pads(mut j)
+                j.end_object()
+                let extra = j.finish()
+                assert g.invite != "" && !extra.contains(g.invite)
+                let step = "{\"dt\":0.016,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[\"f\"],\"mouse\":[0,0],\"size\":[640,480],${extra[1..]}"
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", step)?
+                events.clear()
             }
-            let j = std.json.Writer.new()
-            j.begin_object()
-            network_input(mut j, mut g, mut events)
-            h.put_pads(mut j)
-            j.end_object()
-            let extra = j.finish()
-            assert g.invite != "" && !extra.contains(g.invite)
-            let step = "{\"dt\":0.016,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[\"f\"],\"mouse\":[0,0],\"size\":[640,480],${extra[1..]}"
-            let _ = g.call(mut set.stage, mut set.motion, "engine_tick", step)?
-            events.clear()
+            assert ready == 2 && g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"result\":true")
+            while pipe.exchange(mut g, mut events, false, true, true) && ichor.multiplayer.now() < end {
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            let offline = pipe.state.with { mut q => !q.active && q.invite == "" }
+            assert offline && g.invite == ""
         }
-        assert ready == 2 && g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"result\":true")
-        let last = g.take_outbound()
-        n.step(last, mut events, mut g.invite)
-        assert n.host is .None && n.client is .None && g.invite == ""
         // Replaying the same start callback cannot open a listener.
         set.stage.keeps = ichor.game.Folders { engine: "", game: "" }
         let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?
@@ -215,4 +221,107 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
         assert g.take_outbound().is_empty()
         assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"mask\":31")
     }
+}
+
+test "a player host continues serving through a game stall and drains reliable work in order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ichor.multiplayer.Native } {
+        let pipe = NetworkPipe {}
+        defer pipe.close()
+        scope {
+            let task = fork { pipe.run() }
+            defer { pipe.wake.close(); task.join_ok() }
+            let _ = pipe.started.recv()?
+            let open = Request { kind: "host", address: "127.0.0.1:0", protocol: "stall", secure: true, datagrams: true }
+            pipe.state.with { mut q =>
+                q.commands.push(ichor.game.NetworkCommand { text: std.json.encode(open), at: ichor.multiplayer.now(), switching: true })
+            }
+            let _ = pipe.wake.try_send(true)
+            let deadline = ichor.multiplayer.now() + 8.0
+            let address = ""
+            let id: u64 = 0
+            let invite = ""
+            while address == "" && ichor.multiplayer.now() < deadline {
+                std.sys.Clock.sleep(std.time.millis(1))
+                pipe.state.with { mut q =>
+                    invite = q.invite.clone()
+                    for e in move q.take() { if e.kind == "ready" { address = e.key.clone(); id = e.peer } }
+                }
+            }
+            assert address != "" && id != 0 && invite != ""
+            // No game drain during this client's connection, the reliable
+            // high-water crossing, or a round trip back to the remote.
+            let c = ichor.multiplayer.Client.connect_invite(std.sys.SocketAddr.parse(address)?, "stall", invite)?
+            defer c.close()
+            c.datagrams = true
+            let sent: u64 = 0
+            let updates: u64 = 0
+            let replied = false
+            let high = false
+            let total = GAME_QUEUE_EVENTS + 200
+            while ichor.multiplayer.now() < deadline {
+                for e in move c.poll() {
+                    assert e.kind != "error" && e.kind != "disconnected"
+                    if e.kind == "message" && e.bytes == [42] { replied = true }
+                }
+                if c.ready && c.stats().datagrams {
+                    if sent < total {
+                        for _ in 0..std.num.min(total - sent, 128) {
+                            c.send_bytes(id, [(sent >> 8).to_u8(), (sent % 256).to_u8()])?
+                            sent += 1
+                        }
+                    } else {
+                        let seen = pipe.state.with { mut q =>
+                            high = q.stats.paused_polls > 0
+                            q.stats.replaced + q.updates.len()
+                        }
+                        if high && seen == updates && updates < 4 {
+                            c.update(ichor.multiplayer.Message { target: id, stream: 39, bytes: .Some([updates.to_u8()]) }, 0.5)?
+                            updates += 1
+                            if updates == 4 { c.send_bytes(c.peer, [42])? }
+                        }
+                        if seen == 4 && replied { break }
+                    }
+                }
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            assert high && replied && updates == 4
+            let count: u64 = 0
+            let latest: u64 = 0
+            while ichor.multiplayer.now() < deadline && count < total {
+                let next = pipe.state.with { mut q => q.take() }
+                assert next.len() <= GAME_TICK_EVENTS + 1
+                for e in move next {
+                    if e.kind == "message" {
+                        assert e.peer == c.peer && e.bytes == [(count >> 8).to_u8(), (count % 256).to_u8()]
+                        count += 1
+                    }
+                    if e.kind == "update" { latest += 1; assert e.stream == 39 && e.bytes == [3] }
+                }
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            assert count == total && latest == 1
+            let queue = pipe.state.with { mut q => q.stats.clone() }
+            assert queue.replaced == 3 && queue.queued == 0 && queue.max_wait > 0.0
+        }
+    }
+}
+
+test "a session switch rejects late replies and queued updates expire without splitting commits" {
+    let q = NetworkQueue { ready: true }
+    let stale_work = q.work()
+    q.begin(true)
+    q.publish(stale_work.generation, prepare_events([ichor.multiplayer.Event { kind: "ready", peer: 55 }]), true, "old invite", 0.0)
+    assert q.invite == "" && q.take().is_empty() && q.work().reset
+    let events: Vec<ichor.multiplayer.Event> = [ichor.multiplayer.Event { kind: "ready", peer: 1 }]
+    for _ in 0..(GAME_TICK_EVENTS - 2) { events.push(ichor.multiplayer.Event { kind: "message" }) }
+    events.push(ichor.multiplayer.Event { kind: "state", batch: 1, key: "first" })
+    events.push(ichor.multiplayer.Event { kind: "remove", batch: 1, key: "second" })
+    events.push(ichor.multiplayer.Event { kind: "message", key: "defer" })
+    events.push(ichor.multiplayer.Event { kind: "update", received: ichor.multiplayer.now() - 2.0 })
+    q.publish(q.generation, prepare_events(move events), true, "", 0.1)
+    let first = q.take()
+    assert first.len() == GAME_TICK_EVENTS + 1 && first[GAME_TICK_EVENTS].key == "second"
+    assert q.stats.expired == 1
+    let next = q.take()
+    assert next.len() == 1 && next[0].key == "defer" && q.stats.queued == 0
 }

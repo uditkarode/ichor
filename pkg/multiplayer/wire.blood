@@ -160,8 +160,8 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
     w.traffic.totals.last_poll = t
     if t - w.heard > w.limits.idle { w.stop("connection idle timeout") }
     if w.assembly.active.any(|x| t - x.touched > w.limits.idle) { w.stop("transfer stalled") }
-    if w.broken || events == 0 { return out }
     w.input.refill(t, w.limits.read_rate, w.limits.burst)
+    if w.broken || events == 0 { return out }
     let budget = std.num.min(65536, std.num.min(limit, w.input.available()))
     if w.rx.len() < 4 || std.bytes.load_u32_le(w.rx.view_of(), 0).to_u64() + 4 > w.rx.len() {
         if budget == 0 { w.traffic.totals.read_limited += 1; return out }

@@ -96,12 +96,13 @@ fn connected(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } fails { 
     true
 }
 
-priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { std.sys.Net, std.sys.Poll, Native } fails { Error } {
+priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_stream: bool) needs { std.sys.Net, std.sys.Poll, Native } fails { Error } {
     if !c.welcomed && now() - c.started > c.limits.handshake { fail Error { why: "connection timed out" } }
     if !c.started_hello { c.hello(mut w)? }
     w.flush()
     let acknowledge = false
-    for e in move w.read() {
+    let frames = if read_stream { w.read() } else { w.read_up_to(0, 0) }
+    for e in move frames {
         if e.kind == "reject" || e.kind == "close" { fail Error { why: e.key.clone() } }
         if !c.welcomed {
             c.accept(mut w, e)?
@@ -139,6 +140,13 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
 /// A new snapshot ends with ready. Disconnected
 /// means this connection has ended. The client can still reconnect.
 pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, Native } {
+    c.poll_with_reads(true)
+}
+
+/// Let TCP apply backpressure while the application drains reliable work.
+/// Output, connection deadlines and the datagram path continue to run.
+/// Resume stream reads before the idle timeout.
+pub fn Client.poll_with_reads(mut c: Client, read_stream: bool) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, Native } {
     if c.dialing.is_some() {
         try { c.advance()? } catch {
             Error { why } => {
@@ -149,7 +157,7 @@ pub fn Client.poll(mut c: Client) -> Vec<Event> needs { std.sys.Net, std.sys.Pol
     }
     let .Some(w) = c.wire.take() else { return [] }
     let out: Vec<Event> = []
-    try { c.receive(mut w, mut out)? } catch {
+    try { c.receive(mut w, mut out, read_stream)? } catch {
         Error { why } => {
             w.close()
             c.disconnect()
@@ -193,6 +201,9 @@ pub fn Client.stats(c: Client) -> Stats {
     if c.wire is .Some(w) { return w.stats() }
     Stats {}
 }
+
+/// True while resolving, connecting, synchronizing or connected.
+pub fn Client.active(c: Client) -> bool { c.dialing.is_some() || c.wire.is_some() }
 
 pub fn Client.streams(c: Client) -> Vec<StreamStats> {
     if c.wire is .Some(w) { return [item.clone() for item in w.traffic.streams.values_view()] }

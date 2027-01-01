@@ -176,14 +176,25 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
 pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let network = NetworkPipe {}
+    defer network.close()
+    scope {
+        let task = fork { network.run() }
+        defer { network.wake.close(); task.join_ok() }
+        // Let a pool worker enter its receive loop before rendering can
+        // start parallel jobs on the caller's thread.
+        let _ = network.started.recv() ?? return
+        serve_loop(mut s, path, claimed, parent, window, mut speakers, network)?
+    }
+}
+
+priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, network: NetworkPipe) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)
     if listener is .Some(l) { std.sys.Poll.register_fd(mut poller, l.borrow(), CALLER, std.sys.Interest.of(.Readable))? }
     if parent { std.sys.Poll.register(mut poller, 0, PARENT, std.sys.Interest.of(.Readable))? }
     let listens = true
-    let network = Network {}
-    defer network.close()
     let last = std.perf.now_ns()
     // Seconds from one drawn frame to the next, averaged.
     let rhythm: f64 = 0.0
@@ -195,7 +206,7 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
     while !s.quit {
         if s.plays.len() > 0 {
             s.follow_files()?
-            s.plays[0].network(mut network)
+            s.plays[0].network(network, false)
             if std.mem.replace(mut s.plays[0].marking, .None) is .Some(key) { s.keep_mark(key)? }
             for line in std.mem.replace(mut s.plays[0].tells, []) { std.sys.Stdio.write_out("$line\n")? }
         }
@@ -215,7 +226,7 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
         let shortest = if s.playing && shown { FRAME_NS / 4 } else { FRAME_NS }
         let events: Vec<std.sys.PollEvent> = []
         let wait: Option<u64> = .None
-        if s.playing || window is .Some(_) || network.client is .Some(_) {
+        if s.playing || window is .Some(_) || (s.plays.len() > 0 && s.plays[0].network_clock) {
             let gone = std.perf.now_ns() - last
             wait = .Some(if gone >= shortest { 0 } else { shortest - gone })
         }
@@ -229,6 +240,9 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
         let gone = (now - last).to_f64() / 1.0e9
         last = now
         let seconds = std.f32.min(gone.to_f32(), 0.1)
+        // The newest update is selected after any GPU wait, immediately
+        // before simulation. A paused game leaves its queue on the worker.
+        if s.playing && s.plays.len() > 0 { s.plays[0].network(network, true) }
         match window {
             .Some(w) => {
                 if !shown {

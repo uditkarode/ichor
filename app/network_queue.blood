@@ -1,0 +1,147 @@
+/// The network task owns the sockets. These queues are the only state
+/// shared with the game loop. A generation change discards an old poll
+/// even if its socket operation finished after the switch.
+namespace ichor
+
+const GAME_QUEUE_BYTES: u64 = 4194304
+const GAME_QUEUE_EVENTS: u64 = 4096
+const GAME_TICK_BYTES: u64 = 262144
+const GAME_TICK_EVENTS: u64 = 256
+
+@derive(std.Json) struct GameQueueStats {
+    queued: u64 = 0
+    events: u64 = 0
+    replaced: u64 = 0
+    expired: u64 = 0
+    paused_polls: u64 = 0
+    max_wait: f64 = 0.0
+    command_delay: f64 = 0.0
+}
+
+/// Account for parsed JSON too. A list of tiny values can have very
+/// different memory costs from a string of the same encoded length.
+priv fn footprint(value: std.json.Value) -> u64 {
+    let size: u64 = 64
+    match value {
+        .Str { value: s } => size += s.len()
+        .Number { value: n } => size += n.text.len()
+        .List { items } => for i in 0..items.len() { size += footprint(items[i]) }
+        .Object { keys, values } => for i in 0..keys.len() {
+            size += keys[i].len() + 32 + footprint(values[i])
+        }
+        _ => {}
+    }
+    size
+}
+
+struct ForGame {
+    event: ichor.multiplayer.Event
+    size: u64
+    at: f64
+}
+
+fn prepare_events(move events: Vec<ichor.multiplayer.Event>) -> Vec<ForGame> {
+    let prepared: Vec<ForGame> = []
+    let at = ichor.multiplayer.now()
+    for e in move events {
+        let size = 160 + e.bytes.len() + e.key.len() + footprint(e.data)
+        prepared.push(ForGame { event: move e, size, at })
+    }
+    move prepared
+}
+
+struct ToNetwork {
+    generation: u64
+    commands: Vec<ichor.game.NetworkCommand>
+    reset: bool
+    read_stream: bool
+    stats: GameQueueStats
+}
+
+struct NetworkQueue {
+    generation: u64 = 0
+    active: bool = false
+    reset: bool = false
+    commands: Vec<ichor.game.NetworkCommand> = []
+    invite: str = ""
+    ready: bool = false
+    reliable: std.VecDeque<ForGame> = std.VecDeque.new()
+    updates: Map<(u64, u16), ForGame> = Map.new()
+    quality: Option<ichor.multiplayer.Event> = .None
+    max_age: f64 = 0.0
+    stats: GameQueueStats = GameQueueStats {}
+}
+
+fn NetworkQueue.begin(mut q: NetworkQueue, reset: bool) {
+    q = NetworkQueue { generation: q.generation + 1, reset: reset || q.reset }
+}
+
+fn NetworkQueue.work(mut q: NetworkQueue) -> ToNetwork {
+    // The high water mark can be crossed by one bounded poll. While above
+    // it leave stream input in TCP and commands on the game side.
+    let read = q.stats.queued < GAME_QUEUE_BYTES && q.reliable.len() < GAME_QUEUE_EVENTS
+    if !read { q.stats.paused_polls += 1 }
+    let commands = if read { std.mem.replace(mut q.commands, []) } else { [] }
+    if !commands.is_empty() { q.stats.command_delay = ichor.multiplayer.now() - commands[0].at }
+    q.stats.events = q.reliable.len() + q.updates.len()
+    ToNetwork {
+        generation: q.generation, reset: std.mem.replace(mut q.reset, false),
+        commands: move commands, read_stream: read, stats: q.stats.clone()
+    }
+}
+
+fn NetworkQueue.publish(mut q: NetworkQueue, generation: u64, move packets: Vec<ForGame>,
+    active: bool, invite: str, max_age: f64) {
+    if generation != q.generation { return }
+    q.active = active
+    q.max_age = max_age
+    if q.invite != invite { q.invite = invite.clone() }
+    for item in move packets {
+        if item.event.kind == "quality" { q.quality = .Some(move item.event); continue }
+        if item.event.kind == "update" {
+            let key = (item.event.peer, item.event.stream)
+            if q.updates.remove(key).is_some() { q.stats.replaced += 1 }
+            q.updates.insert(key, move item)
+            continue
+        }
+        if item.event.kind == "disconnected" {
+            q.stats.expired += q.updates.len()
+            q.updates.clear()
+        }
+        q.stats.queued += item.size
+        q.reliable.push_back(move item)
+    }
+}
+
+/// Never split an atomic state batch across script callbacks. A single
+/// large transfer or commit can exceed the usual per-tick quantum.
+fn NetworkQueue.take(mut q: NetworkQueue) -> Vec<ichor.multiplayer.Event> {
+    let result: Vec<ichor.multiplayer.Event> = []
+    let t = ichor.multiplayer.now()
+    if q.quality.take() is .Some(sample) { result.push(move sample) }
+    let size: u64 = 0
+    let batch: u64 = 0
+    while q.reliable.front() is .Some(head) {
+        if (size >= GAME_TICK_BYTES || result.len() >= GAME_TICK_EVENTS) &&
+            (batch == 0 || head.event.batch != batch) { break }
+        let .Some(item) = q.reliable.pop_front() else { break }
+        if item.event.kind == "ready" { q.ready = true }
+        if item.event.kind == "disconnected" { q.ready = false }
+        batch = item.event.batch
+        q.stats.queued -= item.size
+        q.stats.max_wait = std.f64.max(q.stats.max_wait, t - item.at)
+        size += item.size
+        result.push(move item.event)
+    }
+    // The wire already caps the number of distinct sequenced inputs.
+    // Never queue multiple values for one sender and stream during a stall.
+    while q.ready && !q.updates.is_empty() {
+        let key = q.updates.keys_view()[q.updates.len() - 1]
+        let .Some(item) = q.updates.remove(key) else { break }
+        let age = t - item.event.received
+        if q.max_age > 0.0 && age > q.max_age { q.stats.expired += 1; continue }
+        q.stats.max_wait = std.f64.max(q.stats.max_wait, age)
+        result.push(move item.event)
+    }
+    move result
+}

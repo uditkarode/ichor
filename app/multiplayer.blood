@@ -6,6 +6,8 @@ struct Network {
     host: Option<ichor.multiplayer.Server> = .None
     address: str = ""
     report_at: f64 = 0.0
+    max_age: f64 = 0.0
+    queue: GameQueueStats = GameQueueStats {}
 }
 
 @derive(std.Json) struct Request {
@@ -27,6 +29,7 @@ struct Network {
     stream: u16 = 0
     priority: u8 = 1
     lifetime: f64 = 0.0
+    max_age: f64 = 0.0
     id: u64 = 0
 }
 
@@ -42,6 +45,7 @@ priv fn Network.open(mut n: Network, r: Request)
     needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
     fails { ichor.multiplayer.Error } {
     let address = r.address.clone()
+    n.max_age = r.max_age
     let invite = r.invite.clone()
     if r.kind == "host" {
         let bind = std.sys.SocketAddr.parse(address) ?? fail ichor.multiplayer.Error { why: "a host needs an IP address and port" }
@@ -120,11 +124,12 @@ fn problem(why: str, lost: bool) -> ichor.multiplayer.Event {
     estimate: Option<ichor.multiplayer.Estimate>
     progress: ichor.multiplayer.Progress
     features: u64
+    queue: GameQueueStats
 }
 
-priv fn link_quality(c: ichor.multiplayer.Client) -> ichor.multiplayer.Event {
+priv fn link_quality(c: ichor.multiplayer.Client, queue: GameQueueStats) -> ichor.multiplayer.Event {
     let q = LinkQuality { stats: c.stats(), streams: c.streams(), estimate: c.server_time(),
-        progress: c.progress.clone(), features: c.features }
+        progress: c.progress.clone(), features: c.features, queue: queue.clone() }
     ichor.multiplayer.Event {
         kind: "quality", peer: c.peer, received: ichor.multiplayer.now(),
         data: std.json.decode<std.json.Value>(std.json.encode(q)) ?? .Null
@@ -134,16 +139,20 @@ priv fn link_quality(c: ichor.multiplayer.Client) -> ichor.multiplayer.Event {
 /// Switching sessions invalidates any unsent notices from the previous one.
 fn Network.step(mut n: Network, commands: [ichor.game.NetworkCommand], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str)
     needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+    n.service(commands, mut inbox, mut invite, true)
+}
+
+fn Network.service(mut n: Network, commands: [ichor.game.NetworkCommand], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str, read_stream: bool)
+    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
     defer {
         if n.host is .Some(s) {
             if invite != s.invite { invite = s.invite.clone() }
         } else { invite = "" }
     }
-    let waiting = !inbox.is_empty()
     for command in commands {
         let r = std.json.decode<Request>(command.text) ?? { inbox.push(problem("invalid multiplayer request", false)); continue }
         let opening = r.kind == "host" || r.kind == "join" || r.kind == "reconnect"
-        if opening || r.kind == "leave" { inbox.clear(); waiting = false; n.report_at = 0.0 }
+        if opening || r.kind == "leave" { inbox.clear(); n.report_at = 0.0 }
         try { n.request(r, command)? } catch {
             ichor.multiplayer.Error { why } => {
                 let e = problem(why, opening)
@@ -167,13 +176,12 @@ fn Network.step(mut n: Network, commands: [ichor.game.NetworkCommand], mut inbox
         }
         n.host = .Some(move s)
     } else { n.host = .None }
-    if waiting { return }
     if move n.client is .Some(c) {
         let failed = false
-        let events = c.poll()
+        let events = c.poll_with_reads(read_stream)
         let t = ichor.multiplayer.now()
-        if t >= n.report_at || events.any(|e| e.kind == "ready" || e.kind == "sync" || e.kind == "transport") {
-            inbox.push(link_quality(c))
+        if c.active() && (t >= n.report_at || events.any(|e| e.kind == "ready" || e.kind == "sync" || e.kind == "transport")) {
+            inbox.push(link_quality(c, n.queue))
             n.report_at = t + 0.25
         }
         for e in move events {

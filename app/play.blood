@@ -353,16 +353,11 @@ fn Play.put_pointer(mut p: Play, at: math.Vec2) {
 }
 
 /// Only live play may open sockets. A new script has its own client session.
-fn Play.network(mut p: Play, mut n: Network) needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Poll } {
-    let commands = p.game.take_outbound()
+fn Play.network(mut p: Play, pipe: NetworkPipe, receive: bool) {
     let live = p.source is .Player && p.stage.keeps.user != ""
-    if std.mem.replace(mut p.replaced, false) || !live {
-        n.reset()
-        p.inbound.clear()
-        p.game.invite = ""
-    }
-    if live { n.step(commands, mut p.inbound, mut p.game.invite) }
-    p.network_clock = live && n.client.is_some()
+    let reset = std.mem.replace(mut p.replaced, false) || (!live && p.network_clock)
+    if !reset && (!live || (!p.game.has_outbound() && (!receive || !p.network_clock))) { return }
+    p.network_clock = pipe.exchange(mut p.game, mut p.inbound, reset, live, receive)
 }
 
 /// What someone does at the keys, for the rules.

@@ -260,9 +260,10 @@ export const host = {
 
   /** Live device configuration. The caller decides what to persist. */
   devices(all: object): void { ask("devices", JSON.stringify(all)) },
-  multiplayer(command: Data, bytes?: Uint8Array, large = false): boolean {
+  multiplayer(command: Data & { kind: string }, bytes?: Uint8Array, large = false): boolean {
     const text = encodeData(command, "multiplayer")
-    const problem = bytes === undefined ? engine("multiplayer", text) :
+    const switching = ["join", "host", "leave", "reconnect"].includes(command.kind)
+    const problem = bytes === undefined ? engine(switching ? "multiplayer_session" : "multiplayer", text) :
       engine(large ? "multiplayer_transfer" : "multiplayer", text,
         bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer as ArrayBuffer : bytes.slice().buffer)
     if (problem === "full") return false

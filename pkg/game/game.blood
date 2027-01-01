@@ -326,7 +326,7 @@ priv fn Game.drive(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, move 
                 e = match what {
                     "multiplayer_invite" => g.script.answer_text(if st.keeps.user == "" { "" } else { g.invite })
                     "multiplayer_bytes" => g.network_bytes()
-                    "multiplayer" | "multiplayer_transfer" => g.network_send(what, text, st.keeps.user != "")
+                    "multiplayer" | "multiplayer_transfer" | "multiplayer_session" => g.network_send(what, text, st.keeps.user != "")
                     "land" | "land_at" => g.answer_land(what, text, numbers)
                     "kernel" | "keep_call" | "kept_call" => g.answer_kernel(what, text)
                     "deform" => {

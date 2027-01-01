@@ -7,7 +7,12 @@ pub struct NetworkCommand {
     pub text: str
     pub bytes: Vec<u8> = []
     pub at: f64
+    pub switching: bool = false
 }
+
+pub fn Game.has_outbound(g: Game) -> bool { !g.outbound.is_empty() }
+
+pub fn Game.switching(g: Game) -> bool { !g.outbound.is_empty() && g.outbound[0].switching }
 
 pub fn Game.take_outbound(mut g: Game) -> Vec<NetworkCommand> {
     g.queued = 0
@@ -19,17 +24,19 @@ fn Game.network_send(mut g: Game, what: str, text: str, live: bool) -> ichor.scr
     if !live { return g.script.answer_text("network unavailable during tests and replay") }
     let size = g.script.asked_size()
     let large = what == "multiplayer_transfer"
+    let switching = what == "multiplayer_session"
     let ordinary = text.len() + if large { 0 } else { size }
     if ordinary > 262144 || size > 16777216 {
         return g.script.answer_text("multiplayer request too large")
     }
+    if switching { let _ = g.take_outbound() }
     if g.outbound.len() >= 4096 || g.queued + ordinary > 4194304 || (large && g.transfer_bytes + size > 16777216) {
         return g.script.answer_text("full")
     }
     g.queued += ordinary
     if large { g.transfer_bytes += size }
     g.outbound.push(NetworkCommand {
-        text: text.clone(), bytes: g.script.asked_bytes(), at: std.perf.now_ns().to_f64() / 1.0e9
+        text: text.clone(), bytes: g.script.asked_bytes(), at: std.perf.now_ns().to_f64() / 1.0e9, switching
     })
     g.script.answer_text("")
 }

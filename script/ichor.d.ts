@@ -203,6 +203,8 @@ declare module "ichor" {
   export interface MultiplayerOptions {
     /** Opt into sequenced UDP updates, encrypted with DTLS in secure sessions. "required" rejects an incompatible server. */
     readonly datagrams?: boolean | "required"
+    /** Optional maximum seconds to hold an incoming update for a stalled game. Only the newest per sender and stream waits. */
+    readonly maxUpdateAge?: number
     /** Application-defined join data, also reused on reconnect unless replaced. Use TLS for secrets. */
     readonly credentials?: Data
   }
@@ -244,6 +246,19 @@ declare module "ichor" {
     readonly expired: number
     readonly stale: number
     readonly refused: number
+  }
+  /** Backlog between the network and game. Counts reset on a session change. */
+  export interface MultiplayerQueue {
+    /** Estimated memory in the reliable queue, including decoded JSON. */
+    readonly queued: number
+    readonly events: number
+    readonly replaced: number
+    readonly expired: number
+    /** Polls that withheld stream reads to let the game catch up. */
+    readonly paused_polls: number
+    /** Longest wait for game pickup and most recent outbound command delay, in seconds. */
+    readonly max_wait: number
+    readonly command_delay: number
   }
   /** Sampled connection statistics. Times are seconds, sizes in bytes, packet loss a fraction from 0 to 1. */
   export interface MultiplayerStats {
@@ -324,6 +339,7 @@ declare module "ichor" {
     /** Estimated server time, uncertainty and drift at this tick. Null before synchronization or after disconnect. */
     readonly clock: MultiplayerClock | null
     readonly stats: MultiplayerStats | null
+    readonly gameQueue: MultiplayerQueue | null
     readonly streams: readonly MultiplayerStream[]
     /** True when the session negotiated datagrams, even if the network blocks them. */
     readonly supportsDatagrams: boolean

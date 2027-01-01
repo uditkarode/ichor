@@ -1,0 +1,71 @@
+/// A single worker owns the optional local host and client. It never
+/// calls QuickJS and never holds a queue lock across socket operations,
+/// name resolution, TLS setup or serialization.
+namespace ichor
+
+struct NetworkPipe {
+    state: std.sync.Mutex<NetworkQueue> = std.sync.Mutex.new(NetworkQueue {})
+    wake: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
+    started: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
+}
+
+fn NetworkPipe.close(move p: NetworkPipe) {
+    let NetworkPipe { state, wake, started } = move p
+    let _ = state.into_inner()
+    wake.release()
+    started.release()
+}
+
+fn NetworkPipe.run(p: NetworkPipe)
+    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+    let net = Network {}
+    defer net.close()
+    let invite = ""
+    let active = false
+    let _ = p.started.try_send(true)
+    loop {
+        if active {
+            if p.wake.recv_timeout(1000000) is .Err(.Closed) { break }
+        } else {
+            // Offline games make no network calls and need no poll timer.
+            let _ = p.wake.recv() ?? break
+        }
+        if p.wake.is_closed() { break }
+        let work = p.state.with { mut q => q.work() }
+        if work.reset { net.reset() }
+        net.queue = work.stats.clone()
+        let events: Vec<ichor.multiplayer.Event> = []
+        net.service(work.commands, mut events, mut invite, work.read_stream)
+        active = net.host.is_some() || (net.client is .Some(c) && c.active())
+        let prepared = prepare_events(move events)
+        p.state.with { mut q =>
+            q.publish(work.generation, std.mem.replace(mut prepared, []), active, invite, net.max_age)
+        }
+    }
+}
+
+/// Move a frame of commands only once the preceding one has been picked
+/// up. Otherwise the bounded game queue remains full and reports pressure
+/// directly to senders. Session switches preempt stale work in both queues.
+fn NetworkPipe.exchange(p: NetworkPipe, mut game: ichor.game.Game, mut inbox: Vec<ichor.multiplayer.Event>,
+    reset: bool, live: bool, receive: bool) -> bool {
+    let switching = game.switching()
+    if reset || switching { inbox.clear(); game.invite = "" }
+    if !live { let _ = game.take_outbound() }
+    let (active, signal) = p.state.with { mut q =>
+        if reset || switching { q.begin(reset) }
+        let submit = live && game.has_outbound() && q.commands.is_empty()
+        if submit {
+            q.commands = game.take_outbound()
+            q.active = true
+        }
+        if live {
+            if game.invite != q.invite { game.invite = q.invite.clone() }
+            if receive && inbox.is_empty() { inbox = q.take() }
+        }
+        let pending = !q.reliable.is_empty() || !q.updates.is_empty() || q.quality.is_some()
+        (q.active || pending || !q.commands.is_empty(), reset || submit || (!q.active && !q.commands.is_empty()))
+    }
+    if signal { let _ = p.wake.try_send(true) }
+    active
+}

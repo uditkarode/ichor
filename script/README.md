@@ -132,6 +132,10 @@ On `disconnected`, call `multiplayer.reconnect()` during the grace period to rec
 
 ### Timing and recording
 
+The live client and any local host run on a background task. Only the game loop calls scripts. The command queue accepts up to 4,096 requests, 4 MiB of ordinary data and 16 MiB of transfers per handoff. Session switches discard obsolete commands and events. The task sleeps without opening sockets during offline play.
+
+Reliable input pauses after 4,096 queued events or an estimated 4 MiB, allowing one bounded poll to cross the threshold. The host and UDP path keep running. Each game tick normally takes up to 256 reliable events or 256 KiB, finishing the current commit or transfer. Long stalls can still reach a connection timeout. Only the latest unreliable update per sender and stream waits. An optional positive `maxUpdateAge` in connection options expires it after that many seconds in the game queue. Inspect `multiplayer.gameQueue` for estimated backlog, delayed reads, replacements, expiry and waits.
+
 `multiplayer.now` and `event.received` use the local monotonic clock. Their difference includes time waiting for the game callback. `multiplayer.clock` estimates server time with drift and uncertainty and becomes null on disconnect or stale samples. `event.server` uses the server's clock. Treat `event.sent` as a claim by the sender. Read `multiplayer.stats` and `multiplayer.streams` for sampled queue, byte and loss counters.
 
 `multiplayer.available` is false for tests, bots and replay. Development marks store incoming event metadata, timing and raw bytes. Outgoing commands, invites and native reconnect tickets are excluded. Received application data may include private values, so protect the marks. Recording stops for the place after 64 MiB of network input. Packed games skip recording. Replay reads the original inputs without opening connections or sending requests.
