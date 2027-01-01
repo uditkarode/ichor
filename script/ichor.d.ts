@@ -863,6 +863,8 @@ declare module "ichor" {
    * To adjust a worn garment, grip it and release it. A later `take_off` keeps any active grips.
    * A hand stops trying when the gesture ends or is replaced. Set `until` in seconds from the start
    * of the gesture for a shorter reach. Once caught, the grip lasts until released or pulled loose.
+   * With `if_held: ["left", "right"]`, skip this cue unless the person already holds this cloth
+   * by both named grips. Allow time for contact after the grip cues. Later cues still run.
    * Use `fastened` to change a button or the closed fraction of a zip. It changes only the named
    * fastenings and lasts beyond the gesture. A pose can still drive the fastenings it sets explicitly.
    *
@@ -871,7 +873,7 @@ declare module "ichor" {
    *       { time: 2, thing: "scarf", release: "corner" }
    *     ] })
    */
-  export type ClothCue = { readonly time: number; readonly thing: ThingName } & (
+  export type ClothCue = { readonly time: number; readonly thing: ThingName; readonly if_held?: readonly string[] } & (
     | { readonly fastened: Fastened; readonly put_on?: never; readonly take_off?: never; readonly grip?: never; readonly release?: never }
     | { readonly put_on: true; readonly take_off?: never; readonly grip?: never; readonly release?: never; readonly fastened?: never }
     | { readonly take_off: true; readonly put_on?: never; readonly grip?: never; readonly release?: never; readonly fastened?: never }
