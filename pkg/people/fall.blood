@@ -24,7 +24,7 @@ pub fn Actor.bones(a: Actor, c: Cast) -> (Vec<ichor.scene.Place>, Vec<ichor.scen
 }
 
 /// Where a part of their body is that can hold something, by the names in script/runtime/cloth.ts, or nothing for animals and before they were shown.
-/// Hands hold between their fingers.
+/// Hands use the figure's grip point or hold between their fingers.
 pub fn Actor.part(a: Actor, c: Cast, name: str) -> Option<ichor.scene.Place> {
     let k = c.kinds[a.kind]
     if !a.has_pose() || k.creature is .Some(_) { return .None }
@@ -32,8 +32,9 @@ pub fn Actor.part(a: Actor, c: Cast, name: str) -> Option<ichor.scene.Place> {
     let i = match name { "head" => b.head, "chest" => b.spine2, "hips" => b.pelvis, "right_foot" => b.legs[1][2], "left_foot" => b.legs[0][2], _ => b.arms[if name == "left_hand" { 0 } else { 1 }][2] }
     let all = a.worn.bones(k.skeleton)
     if name.ends_with("_hand") {
-        let grip = b.grip_bone(if name == "left_hand" { 0 } else { 1 })
-        return .Some(ichor.scene.Place { at: all[grip].at, turn: all[i].turn })
+        let hand: u64 = if name == "left_hand" { 0 } else { 1 }
+        let at = k.grip_at(hand, all[i], all[b.grip_bone(hand)].at)
+        return .Some(ichor.scene.Place { at, turn: all[i].turn })
     }
     .Some(all[i])
 }

@@ -34,6 +34,8 @@ pub struct Skeleton {
     pub fit: Option<Fit> = .None
     /// What the figure of a person says about its body.
     pub person: Option<Person> = .None
+    /// Cloth contact points in left and right hand coordinates, when authored.
+    pub hand_grips: [Option<math.Vec3>; 2] = [.None, .None]
     /// Named garments with a hem around both legs and its support points in the fitting pose.
     pub hems: Option<Vec<Hem>> = .None
 }

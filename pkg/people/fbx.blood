@@ -5,6 +5,7 @@ namespace ichor.people
     role: str
     node: str
     pivot: Option<Vec<f64>> = .None
+    grip: Option<Vec<f64>> = .None
     aim: str = ""
     turn: Vec<f64> = [0.0, 0.0, 0.0, 1.0]
 }
@@ -69,6 +70,10 @@ priv fn bone_roles(bones: [BoneLink], file: str) -> (Set<str>, Set<str>) fails {
         let q = b.turn
         if !numbers(q, 4) { fail ichor.scene.BadFile { path: file.clone(), why: "turn for ${b.role} needs four numbers" } }
         if b.pivot is .Some(p) { if !numbers(p, 3) { fail ichor.scene.BadFile { path: file.clone(), why: "pivot for ${b.role} needs three numbers" } } }
+        if b.grip is .Some(p) {
+            if b.role != "leftHand" && b.role != "rightHand" { fail ichor.scene.BadFile { path: file.clone(), why: "grip belongs on a hand, got ${b.role}" } }
+            if !numbers(p, 3) { fail ichor.scene.BadFile { path: file.clone(), why: "grip for ${b.role} needs three numbers" } }
+        }
         let norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]
         if !(norm > 0.99 && norm < 1.01) { fail ichor.scene.BadFile { path: file.clone(), why: "turn for ${b.role} must be a unit quaternion" } }
     }
@@ -313,6 +318,12 @@ priv fn bind_profile(c: Casting, mut s: ichor.scene.Skeleton, person: ichor.scen
             if parent < i { s.rest[i].at = s.inverse_bind[parent].transform_point3(bind[i].at) }
         } else if parent < i {
             s.inverse_bind[i] = math.Transform.from_rotation_translation(reference[i].turn, reference[i].at).inverse().mul(s.inverse_bind[parent])
+        }
+    }
+    for b in c.bones {
+        if b.grip is .Some(point) {
+            let hand: u64 = if b.role == "leftHand" { 0 } else { 1 }
+            s.hand_grips[hand] = .Some(s.inverse_bind[person.joint(b.role)].transform_point3(xyz(point)))
         }
     }
     let (l, r) = (person.joint("leftToes"), person.joint("rightToes"))

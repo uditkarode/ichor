@@ -179,6 +179,64 @@ test "an FBX can start in its bind pose and switch to normal animation on the fi
     }
 }
 
+test "an FBX palm grip follows the hand through a reach without finger tracks" {
+    let s = someone()
+    let .Some(person) = s.person.clone() else { assert false }
+    let profile = test_profile()
+    profile.bones.retain(|b| !b.role.contains("Index"))
+    let joints: Map<str, math.Vec3> = Map.new()
+    let rest = s.bones(s.rest)
+    let wrist = person.joint("leftHand")
+    let contact = rest[wrist].at.add(math.Vec3.new(0.014, -0.07, 0.035))
+    for b in mut profile.bones {
+        joints.insert(b.node.clone(), rest[person.joint(b.role)].at)
+        if b.role == "leftHand" {
+            b.grip = .Some([contact.x.to_f64(), contact.y.to_f64(), contact.z.to_f64()])
+        }
+    }
+    bind_profile(profile, mut s, person, joints, "arm.fbx")?
+    assert s.hand_grips[1] is .None
+    let cast = Cast.new(s.still_movements(1.2))
+    cast.add("person", s, Outline {})?
+    let actor = Actor.new(cast, 0, 1)
+    actor.now = State { at: math.Vec3.new(1.0, 0.0, 2.0), heading: 0.84 }
+    let poses = s.rest.clone()
+    actor.worn = Worn { poses: poses.clone(), turn: actor.turn(), at: actor.origin() }
+    let .Some(at) = actor.part(cast, "left_hand") else { assert false }
+    let start = actor.origin().add(actor.turn().mul_vec3(contact))
+    assert at.at.distance(start) < 1.0e-4
+    let goal = start.add(math.Vec3.Y.scale(0.05))
+    actor.now.reaches[0] = .Reach { at: goal, reach: 0.1, shift: math.Vec3.ZERO }
+    actor.reach_for(cast.kinds[0], mut poses, 1.0)
+    actor.worn.poses = move poses
+    let .Some(moved) = actor.part(cast, "left_hand") else { assert false }
+    assert moved.at.distance(goal) < 0.001
+
+    let roll = math.Quat.from_rotation_x(1.1)
+    actor.worn.poses[wrist].turn = actor.worn.poses[wrist].turn.mul(roll)
+    let .Some(turned) = actor.part(cast, "left_hand") else { assert false }
+    let pivot = actor.worn.bones(s)[wrist].at
+    let offset = moved.turn.conjugate().mul_vec3(moved.at.sub(pivot))
+    assert turned.at.distance(pivot.add(moved.turn.mul(roll).mul_vec3(offset))) < 1.0e-4
+    assert moved.at.distance(turned.at) > 0.02
+}
+
+test "an FBX grip belongs on a hand and needs a point in the bind pose" { provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/a")?
+    let c = test_profile()
+    for b in mut c.bones {
+        if b.role == "leftHand" { b.grip = .Some([0.1, 0.2]) }
+    }
+    write_profile(c)?
+    assert profile_problem().contains("grip for leftHand")
+    for b in mut c.bones {
+        if b.role == "leftHand" { b.grip = .None }
+        if b.role == "hips" { b.grip = .Some([0.1, 0.2, 0.3]) }
+    }
+    write_profile(c)?
+    assert profile_problem().contains("grip belongs on a hand")
+} }
+
 test "an explicit elbow and wrist direction aligns a T pose for the figure and its animations" {
     let s = someone()
     let .Some(person) = s.person.clone() else { assert false }

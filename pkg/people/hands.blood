@@ -375,6 +375,12 @@ fn Body.grip_bone(b: Body, hand: u64) -> u64 {
     if finger == 0 { b.arms[hand][2] } else { finger }
 }
 
+/// A hand without animated fingers can still grip at an authored spot
+/// on its palm. Reaching and holding must use the same moving point.
+fn Kind.grip_at(k: Kind, hand: u64, wrist: ichor.scene.Place, finger: math.Vec3) -> math.Vec3 {
+    if k.skeleton.hand_grips[hand] is .Some(p) { wrist.at.add(wrist.turn.mul_vec3(p)) } else { finger }
+}
+
 fn Actor.reaching(a: Actor) -> bool {
     a.now.reaches[0] is .Reach || a.now.reaches[1] is .Reach || a.offsets[0] != math.Vec3.ZERO || a.offsets[1] != math.Vec3.ZERO
 }
@@ -385,7 +391,8 @@ fn Actor.reach_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: 
     let f = frames(k.skeleton, poses)
     let back = a.turn().conjugate()
     for hand in 0..2u64 {
-        let contact = f.at[k.body.grip_bone(hand)]
+        let end = k.body.arms[hand][2]
+        let contact = k.grip_at(hand, ichor.scene.Place { at: f.at[end], turn: f.turns[end] }, f.at[k.body.grip_bone(hand)])
         let want = match a.now.reaches[hand] {
             .Free => math.Vec3.ZERO
             .Hold => a.offsets[hand]
