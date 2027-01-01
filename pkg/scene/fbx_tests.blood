@@ -234,11 +234,14 @@ test "an FBX clip moves the model in meters at the times in the file" { provide 
     ], ["C: 'OO',21,0", "C: 'OO',32,31", "C: 'OO',33,32", "C: 'OP',33,11,'Lcl Translation'", "C: 'OP',34,33,'d|X'"])?
     assert look_into(WALL_FILE)?.clips == [("slide", 1.0f32)]
     let source = fbx_motion(WALL_FILE)?
+    let bind = fbx_rest(WALL_FILE)?
+    assert bind.names == source.rig.names
     let .Some(panel) = source.rig.names.find_index(|n| n == "Wall") else { assert false }
     let end = source.rig.places(source.clips[0].at(source.rig, source.tracks[0], 1.0))
     assert end[panel].translation.distance(math.Vec3.X.scale(2.0)) < 0.001
     let .Some(joint) = source.rig.names.find_index(|n| n == "Joint") else { assert false }
     assert source.rig.places(source.rig.rest)[joint].translation.distance(math.Vec3.X.scale(0.25)) < 0.001
+    assert bind.places(bind.rest)[joint].translation.distance(math.Vec3.X.scale(0.25)) < 0.001
     assert end[joint].translation.distance(math.Vec3.X.scale(0.75)) < 0.001
     let s = Scene.new()
     let m = s.add_model_file("wall", FileModel { file: WALL_FILE, clips: ["slide"] })?
@@ -295,6 +298,13 @@ test "an external FBX picture must stay in the model folder" { provide { std.sys
         let (file, why) = wall_error()?
         assert file == WALL_FILE && why.contains("outside the model folder") && why.contains("relative path")
     }
+} }
+
+test "reading FBX motion does not resolve pictures from the model" { provide { std.sys.MemFs, Fbx } {
+    write_wall("/art/wall.tga", false)?
+    let motion = fbx_motion(WALL_FILE)?
+    assert motion.rig.names.contains("Wall")
+    assert motion.clips.len() == 0
 } }
 
 test "a damaged or truncated FBX file gives its name and a reason" { provide { std.sys.MemFs, Fbx } {

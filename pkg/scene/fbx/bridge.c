@@ -369,7 +369,7 @@ static void add_nodes(File *f, const ufbx_scene *s) {
             }
             say(f, t, "]");
         }
-        if (n->mesh && n->mesh->num_triangles > 0 && is_shown(n)) {
+        if (!s->metadata.geometry_ignored && n->mesh && n->mesh->num_triangles > 0 && is_shown(n)) {
             const ufbx_skin_deformer *skin = n->mesh->skin_deformers.count ? n->mesh->skin_deformers.data[0] : NULL;
             if (skin && (skin->clusters.count == 0 || skin->clusters.count >= UINT16_MAX)) skin = NULL;
             int64_t mesh = mesh_of(f, n, skin);
@@ -545,11 +545,15 @@ static void write_file(File *f, const ufbx_scene *s, const uint8_t *file, size_t
     Text *t = &f->whole;
     say(f, t, "{\"asset\":{\"version\":\"2.0\"},");
     add_nodes(f, s);
-    for (size_t i = 0; i < s->anim_stacks.count; i++) add_clip(f, s, s->anim_stacks.data[i]);
-    say(f, t, ",\"fbx\":{");
-    add_materials(f, s);
-    add_pictures(f, s, file, length);
-    say(f, t, "}");
+    if (!s->metadata.animation_ignored) {
+        for (size_t i = 0; i < s->anim_stacks.count; i++) add_clip(f, s, s->anim_stacks.data[i]);
+    }
+    if (!s->metadata.geometry_ignored) {
+        say(f, t, ",\"fbx\":{");
+        add_materials(f, s);
+        add_pictures(f, s, file, length);
+        say(f, t, "}");
+    }
     struct { const char *name; const Text *text; } lists[] = { { "meshes", &f->meshes }, { "skins", &f->skins }, { "animations", &f->clips }, { "accessors", &f->accessors }, { "bufferViews", &f->views } };
     for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) {
         say(f, t, ",\"");
@@ -573,8 +577,11 @@ static void say_why(const ufbx_error *e, char *why, size_t room) {
 }
 
 /* Reads a file. Returns 0 and writes why into `why` when it can't be read. */
-uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_t room, int32_t bind) {
+uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_t room, int32_t bind, int32_t meshes, int32_t clips) {
     ufbx_load_opts o = { 0 };
+    o.ignore_geometry = !meshes;
+    o.ignore_embedded = !meshes;
+    o.ignore_animation = !clips;
     o.temp_allocator.memory_limit = MOST_MEMORY;
     o.result_allocator.memory_limit = MOST_MEMORY;
     o.node_depth_limit = DEEPEST;
@@ -599,11 +606,13 @@ uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_
     }
     File *f = calloc(1, sizeof *f);
     if (f) {
-        f->first_node = calloc(s->meshes.count + 1, sizeof *f->first_node);
-        f->number = calloc(s->meshes.count + 1, sizeof *f->number);
+        if (meshes) {
+            f->first_node = calloc(s->meshes.count + 1, sizeof *f->first_node);
+            f->number = calloc(s->meshes.count + 1, sizeof *f->number);
+            if (!f->first_node || !f->number) f->full = 1;
+        }
         if (bind) bind_nodes(f, s);
-        if (!f->full && f->first_node && f->number) write_file(f, s, bytes, length);
-        else f->full = 1;
+        if (!f->full) write_file(f, s, bytes, length);
         free(f->rest);
         free(f->first_node);
         free(f->number);

@@ -165,9 +165,9 @@ pub fn fbx_take(motion: ichor.scene.FbxMotion, file: str, figure: str, library: 
         let frame = world_of(motion.rig, motion.rig.rest)
         rest = [frame[i] for i in indices]
     } else {
-        let body = ichor.scene.fbx_motion(figure)?
-        let frame = world_of(body.rig, body.rig.rest)
-        for b in c.bones { rest.push(frame[node_number(body.rig, b.node, figure)?]) }
+        let rig = ichor.scene.fbx_rest(figure)?
+        let frame = world_of(rig, rig.rest)
+        for b in c.bones { rest.push(frame[node_number(rig, b.node, figure)?]) }
     }
     // A rotation-only gesture can map just the arms. Only travel needs
     // a measurement of leg length on the source armature.
