@@ -91,9 +91,11 @@ test "a static FBX uses the figure's materials and keeps the original meshes" { 
     let profile = "{'hide':['Wall'],'materials':{'Wall':{'roughness':0.25,'alpha':'MASK'}}}"
     std.sys.Fs.write("a/figure.json", std.bytes.of_str(profile.replace("'", "\"")))?
     let o = read_model(WALL_FILE)?
-    assert o.g.nodes.any(|n| n.name == "Wall" && n.mesh is .Some(_))
+    assert o.g.nodes.any(|n| n.name == "Wall" && n.mesh is .Some(_) && !is_hidden(n))
     assert o.g.materials[0].alpha_mode == "MASK"
     assert o.g.materials[0].metal_rough is .Some(p) && p.roughness == 0.25 && p.base_texture is .Some(_)
+    std.sys.Fs.write("a/figure.json", std.bytes.of_str("{\"solid_mesh\":\"Wall\"}"))?
+    assert read_model(WALL_FILE)?.g.nodes.any(|n| n.name == "Wall" && is_hidden(n))
 } }
 
 test "an FBX with every mesh hidden stays hidden" { provide { std.sys.MemFs, Fbx } {

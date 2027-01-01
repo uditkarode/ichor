@@ -31,6 +31,7 @@ priv fn list_meshes(path: str) -> str needs { ichor.scene.Fbx, std.sys.Fs } fail
         let number = counts.lookup(mesh.material) ?? 0
         counts.insert(mesh.material.clone(), number + 1)
         j.begin_object()
+        j.field_str("node", rig.name)
         j.field_str("material", mesh.material)
         j.field_u64("piece", number)
         j.field_u64("triangles", mesh.shape.triangles.len())

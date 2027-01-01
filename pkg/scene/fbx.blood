@@ -76,13 +76,15 @@ pub fn fbx_motion(path: str) -> FbxMotion needs { Fbx, std.sys.Fs } fails { std.
 /// Only the model readers need the native parser. Engine-authored glTF scenes and motion libraries still use open_file.
 fn read_model(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     if !is_fbx(path) { return read_file(path)? }
-    // A static model uses the same texture bindings as the figure, with every part visible.
+    // Keep the original outfit visible in a static model. The contact mesh is never drawn.
     let file = std.path.join(std.path.parent(path) ?? ".", "figure.json")
     if !std.sys.Fs.exists(file)? { return read_fbx(path)? }
     let .Some(profile) = (try std.json.decode_bytes<FigureLook>(std.sys.Fs.read(file)?)).ok() else {
         fail BadFile { path: file, why: "invalid FBX materials" }
     }
-    with_materials(path, profile.materials)?
+    let o = with_materials(path, profile.materials)?
+    if profile.solid_mesh != "" { o.leave_out(path, [profile.solid_mesh])? }
+    o
 }
 
 fn open_model(path: str, said: [Said]) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
@@ -179,7 +181,7 @@ pub fn figure_skeleton(path: str) -> Skeleton needs { std.sys.Fs } fails { std.s
     s
 }
 
-@derive(std.Json) priv struct FigureLook { materials: Map<str, FigureMaterial> = Map.new() }
+@derive(std.Json) priv struct FigureLook { materials: Map<str, FigureMaterial> = Map.new(), solid_mesh: str = "" }
 
 priv fn with_materials(path: str, materials: Map<str, FigureMaterial>, bind: bool = false) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let rgba = [name.clone() for (name, m) in materials.entries() if m.color_from_opacity]

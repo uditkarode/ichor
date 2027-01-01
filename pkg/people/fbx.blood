@@ -34,8 +34,9 @@ namespace ichor.people
     materials: Map<str, ichor.scene.FigureMaterial> = Map.new()
     bones: Vec<BoneLink>
     weights: Map<str, str> = Map.new()
-    solid: Vec<Segment>
-    step: f64
+    solid: Vec<Segment> = []
+    step: f64 = 0.0
+    solid_mesh: str = ""
     patches: Vec<Patch> = []
     offsets: Vec<Offset> = []
     hems: Vec<ichor.scene.Hem> = []
@@ -60,11 +61,16 @@ priv fn casting_of(path: str) -> Casting needs { std.sys.Fs } fails { ichor.scen
     let file = fbx_profile_path(path)
     if !std.sys.Fs.exists(file)? { fail ichor.scene.BadFile { path: file, why: "an FBX character needs figure.json beside the model. See script/new/BODIES.md" } }
     let .Some(c) = (try std.json.decode_bytes<Casting>(std.sys.Fs.read(file)?)).ok() else {
-        fail ichor.scene.BadFile { path: file, why: "expected a character profile with person, height, eyes, ball, origin, bones, solid and step" }
+        fail ichor.scene.BadFile { path: file, why: "expected a character profile with person, height, eyes, ball, origin, bones and either solid_mesh or solid and step" }
     }
     if c.person != "man" && c.person != "woman" { fail ichor.scene.BadFile { path: file, why: "person must be man or woman" } }
     if !numbers([c.height, c.eyes, c.ball], 3) || !(c.height > c.eyes && c.eyes > c.ball && c.ball >= 0.0) { fail ichor.scene.BadFile { path: file, why: "expected height > eyes > ball >= 0, in meters" } }
-    if c.solid.len() == 0 || !std.f32.is_finite(c.step.to_f32()) || c.step.to_f32() <= 0.0 { fail ichor.scene.BadFile { path: file, why: "solid needs segments and step must be positive" } }
+    if c.solid_mesh != "" {
+        if c.solid.len() > 0 || c.step != 0.0 { fail ichor.scene.BadFile { path: file, why: "use either solid_mesh or solid and step for cloth contact" } }
+        if c.hide.contains(c.solid_mesh) { fail ichor.scene.BadFile { path: file, why: "leave solid_mesh out of hide. It is already invisible" } }
+    } else if c.solid.len() == 0 || !std.f32.is_finite(c.step.to_f32()) || c.step.to_f32() <= 0.0 {
+        fail ichor.scene.BadFile { path: file, why: "give a skinned solid_mesh or solid segments with a positive step" }
+    }
     if !numbers(c.origin, 3) { fail ichor.scene.BadFile { path: file, why: "origin needs three coordinates" } }
     let garments: Set<str> = Set.new()
     for h in c.hems {
@@ -177,9 +183,12 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
     let names = c.weights.clone()
     for b in c.bones { names.insert(b.node.clone(), b.role.clone()) }
     let joints: Map<str, math.Vec3> = Map.new()
+    let surface: Vec<ichor.scene.RigPart> = []
     let visible: Vec<ichor.scene.RigPart> = []
     let clothing: Vec<ichor.scene.GarmentMesh> = []
     for r in parts {
+        let for_cloth = c.solid_mesh != "" && r.name == c.solid_mesh
+        if for_cloth && surface.len() > 0 { fail ichor.scene.BadFile { path: path.clone(), why: "more than one skinned object named ${c.solid_mesh} for solid_mesh" } }
         let world = r.skeleton.places(r.skeleton.rest)
         let slot: Vec<u32> = []
         for i in 0..world.len() {
@@ -209,7 +218,10 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
             }
             let part = ichor.scene.RigPart { mesh: p.mesh, detail: 0, joints: move mapped, weights: p.weights.clone() }
             let name = s.material_names[s.meshes[p.mesh.to_u64()].material.to_u64()]
-            if c.materials.get_view(name) is .Some(m) && m.layer == "garment" {
+            if for_cloth {
+                c.place(mut s, p.mesh)
+                surface.push(move part)
+            } else if c.materials.get_view(name) is .Some(m) && m.layer == "garment" {
                 // Number surfaces in source coordinates, just as check clothes does.
                 let pieces = s.garment_meshes(part)
                 for piece in mut pieces {
@@ -222,14 +234,18 @@ pub fn add_fbx_person(mut s: ichor.scene.Scene, path: str, library: str) needs {
             }
         }
     }
+    if c.solid_mesh != "" && surface.len() == 0 { fail ichor.scene.BadFile { path: path.clone(), why: "no skinned object named ${c.solid_mesh} for solid_mesh" } }
     for (node, _) in c.weights.entries() {
         if joints.lookup(node) is .None { fail ichor.scene.BadFile { path: path.clone(), why: "weights names a missing FBX joint $node" } }
     }
     bind_profile(c, mut bones, person, joints, path)?
     bones.hems = .Some(c.hems.clone())
     let limbs = [PlainLimb { bone: x.role.clone(), a: xyz(x.start), b: xyz(x.end), from_: x.start[3].to_f32(), to: x.end[3].to_f32() } for x in c.solid]
-    let solid = collision_skin(limbs, person, c.step.to_f32(), path)?
-    for patch in c.patches { patch.draw(mut s, mut visible, limbs, solid, path)? }
+    let solid = if c.solid_mesh != "" { s.contact_mesh(surface, path, c.solid_mesh)? } else { collision_skin(limbs, person, c.step.to_f32(), path)? }
+    if c.patches.len() > 0 {
+        let normals = if c.solid_mesh != "" { solid.normals() } else { [] }
+        for patch in c.patches { patch.draw(mut s, mut visible, limbs, solid, normals, path)? }
+    }
     let contact = [name.clone() for (name, m) in c.materials.entries() if m.contact]
     solid.fit_skin(s, visible, contact)
     bones.person = .Some(person)
@@ -318,7 +334,7 @@ priv fn collision_skin(limbs: [PlainLimb], person: ichor.scene.Person, step: f32
     r
 }
 
-priv fn Patch.draw(x: Patch, mut s: ichor.scene.Scene, mut parts: Vec<ichor.scene.RigPart>, limbs: [PlainLimb], solid: ichor.scene.RigSolid, path: str) fails { ichor.scene.BadFile } {
+priv fn Patch.draw(x: Patch, mut s: ichor.scene.Scene, mut parts: Vec<ichor.scene.RigPart>, limbs: [PlainLimb], solid: ichor.scene.RigSolid, normals: [math.Vec3], path: str) fails { ichor.scene.BadFile } {
     let material = std.u32.MAX
     for p in parts {
         let m = s.meshes[p.mesh.to_u64()].material
@@ -336,7 +352,7 @@ priv fn Patch.draw(x: Patch, mut s: ichor.scene.Scene, mut parts: Vec<ichor.scen
             let i = v.to_u64()
             if index[i] == std.u32.MAX {
                 let p = solid.points[i]
-                let n = outward(limbs, p)
+                let n = if normals.len() > 0 { normals[i] } else { outward(limbs, p) }
                 let weight = 1.0f32
                 for plane in x.planes { weight *= plane.inside(p) }
                 let depth = x.inset.to_f32() + x.border.to_f32() * (1.0 - weight)

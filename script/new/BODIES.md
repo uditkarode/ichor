@@ -6,7 +6,7 @@ Use `ichor check body FILE` to check a person before adding them to a game.
 
 The engine reads FBX directly, including embedded pictures. Keep external pictures under the model's folder at their original relative paths. A prop only needs the model and its pictures. To use the human animation library and wear clothes, put a `figure.json` beside the skinned model. Keep one figure per folder.
 
-For a playable figure, Ichor fits clothes and skin in the FBX bind pose. Use that same pose when placing contact segments, grips and fastenings. You can save the scene with the armature posed. When you load the FBX as a static model, Ichor uses the saved pose and reads only `materials` from the adjacent `figure.json`, so the entire original outfit stays visible.
+For a playable figure, Ichor fits clothes and skin in the FBX bind pose. Use that same pose for contact geometry, grips and fastenings. You can save the scene with the armature posed. When you load the FBX as a static model, Ichor uses the saved pose and the material settings from `figure.json`. The entire original outfit stays visible. A dedicated `solid_mesh` stays hidden.
 
     ichor check body visitor.fbx
     ichor add character visitor.fbx game=games/example name=visitor
@@ -15,7 +15,7 @@ The second command copies the FBX, the profile and the pictures it uses into `as
 
 ### Wearing clothes from the FBX
 
-Run `ichor check clothes visitor.fbx` to list the connected surfaces of each skinned material. Each material's piece numbers start at zero. The bounds are in meters. The command reads the FBX without changing it or requiring a profile.
+Run `ichor check clothes visitor.fbx` to list the skinned object names and the connected surfaces of each material. Each material's piece numbers start at zero. The bounds are in meters. The command reads the FBX without changing it or requiring a profile.
 
 Set the clothing material's `layer` to `"garment"` in `figure.json` and leave it out of `hide`. This reserves its geometry for the wardrobe. Static models still show all the original clothes. Use a separate material for skin. A shirt painted on skin has no independent surface to simulate.
 
@@ -108,11 +108,12 @@ For example, at the end of a pull, play the next clip only if the other cuff is 
       ] })
     }
 
-To put a held garment on, move it into place with the hands and use a `put_on` cue when it fits. For example, a clip that lifts a cap and sets it back on the head can use
+To put a held garment on, move it into place with the hands and use a `put_on` cue when it fits. For a cap, name two places on its rim in `mesh.grips`. Reach for them before the lift so both hands have time to settle while the cap is still worn.
 
     self.act("lift_cap", { cloth: [
-      { time: 1.93, thing: "cap", take_off: true, grip: "right", bone: "right_hand" },
-      { time: 1.93, thing: "cap", grip: "left", bone: "left_hand" },
+      { time: 1.78, thing: "cap", grip: "right", at: "right_rim", reach: 0.10, bone: "right_hand" },
+      { time: 1.78, thing: "cap", grip: "left", at: "left_rim", reach: 0.10, bone: "left_hand" },
+      { time: 2.05, thing: "cap", take_off: true },
       { time: 4.38, thing: "cap", put_on: true }
     ] })
 
@@ -126,7 +127,11 @@ See the [alley figure](../../games/wardrobe_alley/assets/figures/visitor/figure.
 - `bones` binds each animation `role` to an FBX joint by `node`. Include root, hips, spine, chest, upperChest, neck, head and the shoulder, upper arm, lower arm, hand, upper leg, lower leg, foot and toes on each side. Use names such as `leftUpperArm`. A link can set a `pivot` relative to the origin and a unit quaternion `turn` in x, y, z, w order to rotate the library's bind axes.
 - When the bind pose differs from the library pose, a link can name another mapped role as its `aim`. For instance, `{ "node": "UpperArm.L", "role": "leftUpperArm", "aim": "leftLowerArm" }` aligns the upper arm with the direction from the shoulder to the elbow. Set the lower arm's aim to `leftHand` to align the forearm too. The importer uses both pivots in the bind pose and applies any explicit `turn` before aligning the direction. Import the figure's actions with the same profile.
 - `weights` maps extra weighted nodes to bound roles. Every joint with a nonzero weight on a visible part needs a link or a weight mapping.
-- `solid` describes skin for clothing contact. Each segment follows a `role`. Its `start` and `end` give x, y, z and radius in meters in the bind pose relative to the origin. `step` is the spacing in meters at which the engine samples the joined surface.
+- Give the clothes a surface to touch with either `solid_mesh` or the pair `solid` and `step`.
+
+For `solid_mesh`, make a separate, closed mesh in Blender that follows the body under its clothes. Keep it simple, with enough loops around the joints to bend smoothly. Bind it to the armature, transfer the body's weights, check the outward normals, and export it with the figure. Use its object name in `figure.json`, for example `"solid_mesh": "Contact"`. Leave this object out of `hide`. It participates in contact and stays invisible. The importer joins coincident corners across materials and UV seams. Those corners must have matching weights.
+
+For `solid`, list tapered segments. Each segment follows a `role`. Its `start` and `end` give x, y, z and radius in meters in the bind pose relative to the origin. `step` is the spacing in meters at which the engine samples the joined surface.
 
 These fields are optional.
 

@@ -39,7 +39,7 @@ const USAGE: str = """
         with a label. picture= saves how it looks from all sides. Several names with commas between show models side by side.
         ichor help models and ichor help materials list what is there without that.
     ichor check clothes FILE
-        Checks NAME.garment.json. For a skinned FBX, lists the material, piece number, triangle count and bounds of each surface.
+        Checks NAME.garment.json. For a skinned FBX, lists the object, material, piece number, triangle count and bounds of each surface.
     ichor bots game=FOLDER [place=NAME] [runs=N] [seconds=60] [seed=1]
         Lets players play a game by themselves, each with a seed of its own, and tells what they ran into: rules that fail,
         spots that nobody gets out of, falls out of the world, moments after which the goal can't be reached any more, and
@@ -52,7 +52,7 @@ const USAGE: str = """
         fetched, and NVIDIA has rules for that, which the answer tells. dlss=0 leaves them out.
     ichor add character FILE name=NAME [game=.] [height=METERS] [moves=animal]
         A skinned FBX person goes into assets/figures/NAME with its textures. It needs figure.json beside the FBX with
-        measurements, joint bindings and contact geometry for clothes. See script/new/BODIES.md.
+        measurements, joint bindings and either a skinned solid_mesh or solid segments for clothes. See script/new/BODIES.md.
         Makes a figure for a game out of a model of a person in a glTF, GLB or VRM file, which all clips of the library then
         fit. What the file does not say itself, such as which node is the left hand and which material is skin, is in
         MODEL.body.json beside it. When that is missing, this writes it with empty fields and tells what goes into each. The

@@ -27,6 +27,10 @@ test "an FBX figure needs explicit roles and contact geometry" { provide { std.s
     assert words.moves == .Man && words.eyes == 1.665
     write_profile(Casting { solid: [], ..c.clone() })?
     assert profile_problem().contains("solid")
+    write_profile(Casting { solid_mesh: "Shell", ..c.clone() })?
+    assert profile_problem().contains("either")
+    write_profile(Casting { solid_mesh: "Shell", step: 0.0, solid: [], ..c.clone() })?
+    assert profile_problem() == ""
     write_profile(Casting { bones: [], ..c.clone() })?
     assert profile_problem().contains("missing role")
     c.bones[0].aim = "missing"
