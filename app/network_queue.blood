@@ -128,7 +128,7 @@ fn NetworkQueue.publish(mut q: NetworkQueue, generation: u64, move packets: Vec<
     for item in move packets {
         if item.event.kind == "quality" { q.quality = .Some(move item.event); continue }
         if item.event.kind == "update" { q.update(move item); continue }
-        if item.event.kind == "disconnected" {
+        if item.event.kind == "disconnected" || item.event.kind == "sync" {
             q.stats.stale += q.updates.len()
             q.stats.update_bytes = 0
             q.updates.clear()
@@ -155,7 +155,7 @@ fn NetworkQueue.take(mut q: NetworkQueue) -> Vec<ichor.multiplayer.Event> {
             "ready" => { q.ready = true; q.joined.insert(item.event.peer, item.event.server) }
             "join" | "resume" => q.joined.insert(item.event.peer, item.event.server)
             "disconnect" | "leave" => { let _ = q.joined.remove(item.event.peer) }
-            "disconnected" => { q.ready = false; q.joined.clear() }
+            "sync" | "disconnected" => { q.ready = false; q.joined.clear() }
             _ => {}
         }
         batch = item.event.batch

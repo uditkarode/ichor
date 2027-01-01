@@ -205,6 +205,8 @@ Poll `client.progress` for the initial total, records installed, snapshot bytes 
 
 At the end of the initial pass, the server marks the outstanding changes to finish before `ready`. Later independent writes can follow it so a busy world can keep changing during a join. A new commit touching an outstanding record travels with it. The server also completes pending removals of previously sent records before announcing readiness. The view may already be changing again by the time the client receives that announcement.
 
+Overlapping unsent commits can combine into a larger batch. If the result exceeds one recipient's batch budget, that client receives another `sync` with key `resume` on the same connection. It keeps its checkpoint, finishes the pending records and gets a new roster and `ready`. Treat the view as loading again until then. This can happen even with `incremental` off. An individual record exceeding the recipient's limit instead closes that connection. Choose the limit to accommodate the largest record, including its header.
+
 A reconnect presents a per-session ticket and the last complete delivery position. The server discards unconfirmed delivery bookkeeping and rechecks queued names against current data. When history has expired the server takes a fresh snapshot. Pending record references are bounded per peer. The aggregate `subscriptions` limit counts one entry per visible record per member, including disconnected members retained for reconnection.
 
 ## Reading the counters

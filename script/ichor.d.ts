@@ -359,7 +359,8 @@ declare module "ichor" {
     /** Current usable payload bytes for update, or zero while unavailable. Watch transport events for changes. */
     readonly maxDatagramBytes: number
   }
-  /** sync starts catch-up. ready exposes the full view. Later changes from one batch are applied together. */
+  /** sync starts catch-up, including when overlapping commits outgrow the batch budget on a live connection.
+   * Wait for ready to access the complete view. Later changes from one batch are applied together. */
   export interface MultiplayerEvent {
     readonly kind: "sync" | "ready" | "join" | "disconnect" | "resume" | "leave" | "message" | "update" | "state" | "remove" | "transfer" | "cancel" | "transport" | "disconnected" | "error"
     readonly peer: number

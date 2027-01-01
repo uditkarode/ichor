@@ -124,6 +124,8 @@ Define `network({ world, player, event })` in `game.ts`. It runs before the simu
 
 The server finishes the changes pending at the end of the initial pass before sending `ready`. Gameplay can continue throughout catch-up. Newer changes may arrive immediately after `ready`.
 
+Overlapping commits that grow beyond the client's 1 MiB batch budget can trigger another `sync` on the same connection. Wait for the next `ready` to read the complete view or send commands again.
+
 - `send(data, target?, options?)` queues a reliable one-time message. The built-in server forwards to the target or, by default, all other peers. `options` can set a `stream` from 0 to 65535, `priority` of `"urgent"`, `"normal"` or `"background"`, and a numeric `tag` to identify local errors. Ordering holds within each stream. Priority applies before handoff to TCP. Already-written bytes and retransmission of missing TCP data can delay every stream.
 - `update(data, target?, options?)` sends a replaceable, sequenced datagram. A newer unsent update supersedes the previous one on its stream. Use distinct stream IDs for independent updates. Set `lifetime` in seconds to control expiry in local queues. The default is 0.1. Over-budget payloads are refused. Applications decide how to respond to gaps.
 - `publish(key, data, target?)` and `remove(key, target?)` request changes to retained state. The forwarding host associates a record with its sender, key and target. Public changes also reach the sender. Only the target receives a private change. A custom server chooses what to accept and who sees it. `multiplayer.get(key, owner, target)` defaults to public server data. Use `multiplayer.peer` as target for private server data. A missing or unavailable value returns `undefined`.

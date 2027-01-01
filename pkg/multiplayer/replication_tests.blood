@@ -368,3 +368,53 @@ test "small deltas cannot expand past the negotiated atomic budget or change a p
     let rejected = try { cache.apply(e, 1, limits, true, mut out)?; false } catch { _ => true }
     assert rejected && cache.token == 7 && out.is_empty() && cache.records.values_view()[0].revision == 7
 }
+
+test "overlapping commits beyond one receiver's batch budget resynchronize only that view on the same link" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "regroup")?
+        defer s.close()
+        let a = Client.connect(s.address, "regroup")?
+        defer a.close()
+        a.limits.state_batch = 2048
+        let b = Client.connect(s.address, "regroup")?
+        defer b.close()
+        until_ready(mut s, mut a)?
+        until_ready(mut s, mut b)?
+        let original = s.connection_id(a.peer)
+        let data = Vec.filled<u8>(810, 4)
+        s.commit([Change { key: "a", bytes: .Some(data.clone()) }, Change { key: "b", bytes: .Some([1]) }])?
+        s.commit([Change { key: "b", bytes: .Some(data.clone()) }, Change { key: "c", bytes: .Some(data.clone()) }])?
+        let stop = now() + 3.0
+        let repairing = false
+        let restored = false
+        let healthy = false
+        let delivered = false
+        while now() < stop && !delivered {
+            for e in move s.poll()? { assert e.kind != "disconnect" && e.kind != "resume" }
+            for e in move b.poll() {
+                assert e.kind != "sync" && e.kind != "disconnected"
+                if e.kind == "state" && e.key == "c" { healthy = true }
+            }
+            for e in move a.poll() {
+                if e.kind == "sync" {
+                    assert !repairing && !a.ready && e.key == "resume" && e.sequence == 3
+                    repairing = true
+                    s.send_bytes(a.peer, [20])?
+                    // A new overlapping edit during repair must not restart it.
+                    s.commit([Change { key: "c", bytes: .Some(data.clone()) }, Change { key: "d", bytes: .Some(data.clone()) }])?
+                    s.visibility("b", .Only { peers: [b.peer] })?
+                }
+                if e.kind == "state" { assert a.ready && e.key != "b" }
+                if e.kind == "ready" { assert repairing && healthy; restored = true }
+                if e.kind == "message" { assert restored && e.bytes == [20]; delivered = true }
+                if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+            }
+        }
+        assert delivered && a.ready && b.ready && s.connection_id(a.peer) == original
+        assert a.cache.records.len() == 3 && a.value(0, 0, "b").is_none()
+        for key in ["a", "c", "d"] {
+            let .Some(got) = a.value(0, 0, key) else { assert false; return }
+            assert got.bytes == data
+        }
+    }
+}

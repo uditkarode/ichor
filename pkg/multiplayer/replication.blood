@@ -52,6 +52,7 @@ priv fn Replica.encode(v: Replica, world: World, name: Name) -> Option<Encoded> 
 
 struct Chunk {
     since: f64
+    regroup: bool = false
     data: std.bytes.Bytes = std.bytes.Bytes.new()
     names: Vec<Name> = []
     revisions: Vec<u64> = []
@@ -121,15 +122,21 @@ fn Replica.batch(mut v: Replica, world: World, limits: Limits, t: f64) -> Chunk 
             let end = chunk.data.len() + 4 + encoded.frame.len()
             let expanded = end + chunk.saved + encoded.saved
             if !atomic && !chunk.names.is_empty() && (end > limits.state_part() || expanded > limits.state_limit()) { break }
-            if expanded > limits.state_limit() { fail Error { why: "state commit exceeds the negotiated batch limit" } }
+            if expanded > limits.state_limit() {
+                if atomic && limits.state_batch != 0 && encoded.frame.len() + 4 + encoded.saved <= limits.state_limit() {
+                    return Chunk { since: t, regroup: true }
+                }
+                fail Error { why: "state record exceeds the negotiated batch limit" }
+            }
             if !initial && v.pending.get_view(name) is .Some(dirty) {
                 chunk.since = std.f64.min(chunk.since, v.eligible(world, name, dirty))
             }
             chunk.add(name, move encoded)
         }
         if initial { let _ = try v.initial.pop() }
-        v.remove_dirty(name)
+        if !atomic { v.remove_dirty(name) }
     }
+    if atomic { for name in candidates { v.remove_dirty(name) } }
     move chunk
 }
 
@@ -176,6 +183,22 @@ fn Server.replicate(mut s: Server, i: u64, t: f64) needs { std.sys.Net, Native }
     if views[index].idle() { return }
     let chunk = try { views[index].batch(s.world, limits, t)? } catch {
         Error { why } => { views[index].invalidate(); s.links[i].finish(why); return }
+    }
+    if chunk.regroup {
+        // A succession of individually valid overlapping writes can
+        // outgrow one batch. Reuse the existing cache and stage just the
+        // outstanding records behind a new ready barrier on this link.
+        let notify = !views[index].syncing
+        views[index].clear_groups()
+        views[index].syncing = true
+        views[index].repairing = true
+        views[index].mark_outstanding()
+        if notify {
+            let total = s.visible_count(peer)
+            s.links[i].wire.synchronizing = true
+            s.links[i].wire.control(Event { kind: "sync", peer, key: "resume", sequence: total })
+        }
+        return
     }
     views[index].mark_outstanding()
     if chunk.names.is_empty() { return }

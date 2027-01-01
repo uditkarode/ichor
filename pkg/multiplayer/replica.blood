@@ -30,6 +30,7 @@ struct Replica {
     online: bool = true
     syncing: bool = true
     finishing: bool = false
+    repairing: bool = false
     required: u64 = 0
     started: f64 = now()
     reset: bool = false
@@ -121,12 +122,32 @@ fn Replica.group(mut v: Replica, changes: [Name], id: u64) {
         let _ = keys.insert(name.clone())
     }
     if keys.len() < 2 { return }
+    // During a repair the ready barrier already protects all required
+    // records. Extend it to include any newly related edits. Rebuilding
+    // an oversized group here would prevent the repair from completing.
+    let required = false
+    if v.repairing {
+        for name in keys.items_view() {
+            if v.pending.get_view(name) is .Some(d) && d.required { required = true; break }
+        }
+    }
     for name in keys.items_view() {
         let i = v.pending.index_of(name) ?? continue
         let entries = v.pending.values_view_mut()
-        entries[i].group = id
+        if required {
+            if !entries[i].required { entries[i].required = true; v.required += 1 }
+            entries[i].group = 0
+        } else { entries[i].group = id }
     }
-    v.groups.insert(id, keys.items())
+    if !required { v.groups.insert(id, keys.items()) }
+}
+
+fn Replica.clear_groups(mut v: Replica) {
+    v.groups.clear()
+    v.finishing = false
+    v.required = 0
+    let pending = v.pending.values_view_mut()
+    for item in mut pending { item.group = 0; item.required = false }
 }
 
 /// Once the initial pass ends, finish the changes already waiting. New
@@ -157,6 +178,7 @@ fn Replica.finish_sync(mut v: Replica, world: World) -> bool {
     }
     if v.required != 0 { return false }
     v.finishing = false
+    v.repairing = false
     v.syncing = false
     true
 }
@@ -192,12 +214,9 @@ fn Replica.resume(mut v: Replica, epoch: u64, token: u64) -> bool {
     v.online = true
     v.paused_bytes = 0
     v.syncing = true
-    v.finishing = false
-    v.required = 0
-    let pending = v.pending.values_view_mut()
-    for item in mut pending { item.group = 0; item.required = false }
+    v.repairing = false
+    v.clear_groups()
     v.started = now()
-    v.groups.clear()
     while v.token > token {
         let .Some(receipt) = v.history.pop_back() else { return false }
         for edit in move receipt.changes {
@@ -212,6 +231,11 @@ fn Replica.resume(mut v: Replica, epoch: u64, token: u64) -> bool {
     v.ack(token)
 }
 
+fn Server.visible_count(s: Server, peer: u64) -> u64 {
+    let selected = if s.world.specific.entries.get_view(peer) is .Some(keys) { keys.len() } else { 0 }
+    s.world.public_names.len() + selected
+}
+
 fn Server.begin_view(mut s: Server, peer: u64, generation: u64, epoch: u64, token: u64, limits: Limits) -> Progress {
     let v = s.views.remove(peer) ?? Replica { peer, epoch: 0, reset: true }
     v.pending_limit = limits.pending_state
@@ -219,8 +243,7 @@ fn Server.begin_view(mut s: Server, peer: u64, generation: u64, epoch: u64, toke
     if !resumed { v = Replica.start(s.world, peer, generation) }
     v.pending_limit = limits.pending_state
     v.history_limit = limits.history
-    let selected = if s.world.specific.entries.get_view(peer) is .Some(keys) { keys.len() } else { 0 }
-    let progress = Progress { total: s.world.public_names.len() + selected, resumed }
+    let progress = Progress { total: s.visible_count(peer), resumed }
     s.views.insert(peer, move v)
     progress
 }

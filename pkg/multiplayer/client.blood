@@ -118,6 +118,18 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             }
             continue
         }
+        if e.kind == "sync" {
+            if !c.ready || e.peer != c.peer || e.key != "resume" || e.binary || !(e.data is .Null) ||
+               !w.state_rx.is_empty() || w.limits.state_batch == 0 {
+                fail Error { why: "invalid state resynchronization" }
+            }
+            c.progress = Progress { resumed: true, total: e.sequence, applied: c.cache.records.len() }
+            c.ready = false
+            w.path.present.clear()
+            e.batch = c.cache.token
+            out.push(move e)
+            continue
+        }
         if e.kind == "ready" {
             if !w.state_rx.is_empty() { fail Error { why: "incomplete initial state" } }
             c.complete(e, mut w.path, mut out)?
