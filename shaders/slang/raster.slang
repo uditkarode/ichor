@@ -29,7 +29,7 @@
 
 // Pick a short list once a frame, including moving lamps and flashlights.
 // LampSpot.way holds the lamp index in this renderer.
-#define RASTER_LIGHTS 12
+#define RASTER_LIGHTS 32
 KERNEL_LINE(raster_lamps) {
     float scores[RASTER_LIGHTS];
     uint ids[RASTER_LIGHTS];
@@ -65,17 +65,59 @@ KERNEL_LINE(raster_lamps) {
     }
 }
 
+// Clustered forward lighting. Bound each tile in view space, from one
+// depth slice to the next. The final slice extends to infinity. Keep the
+// strongest twelve overlapping lights, so distant lamps do not fill the
+// budget of a nearby surface. Glass uses the same lists as opaque surfaces.
+#define TILE_COLUMNS 32u
+#define TILE_ROWS 16u
+#define TILE_SLICES 12u
+#define LIGHT_REACH 30.0f
+KERNEL(cluster_lamps) {
+    uint slice = px.y / TILE_ROWS;
+    float2 tile = float2(px.x, px.y % TILE_ROWS);
+    float2 scale = float2(length(F.camera_right),length(F.camera_up));
+    float2 low = (tile * 2.0f / float2(TILE_COLUMNS,TILE_ROWS) - 1.0f) * scale;
+    float2 high = ((tile+1.0f) * 2.0f / float2(TILE_COLUMNS,TILE_ROWS) - 1.0f) * scale;
+    float nearZ = slice == 0u ? 0.0f : exp2(float(slice)-2.0f);
+    float farZ = slice == TILE_SLICES-1u ? 1e9f : exp2(float(slice)-1.0f);
+    float3 minimum = float3(min(low*nearZ,low*farZ), nearZ);
+    float3 maximum = float3(max(high*nearZ,high*farZ), farZ);
+    uint mask = 0u, count = 0u;
+    for (uint k = 0u; k < min(F.lamps_near, uint(RASTER_LIGHTS)); ++k) {
+        LampSpot spot = F.lamp_spots[k];
+        Lamp lamp = F.lamps[spot.way];
+        if (spot.strength <= 0.0f || !any(lamp_power(F,lamp.flags) > 0.0f)) continue;
+        float3 d = spot.at - F.camera_position;
+        float3 point = float3(dot(d,F.camera_right)/scale.x,-dot(d,F.camera_up)/scale.y,dot(d,F.camera_forward));
+        float3 gap = point - clamp(point,minimum,maximum);
+        if (dot(gap,gap) > sq(LIGHT_REACH + 0.001f)) continue;
+        mask |= 1u << k;
+        if (++count == 12u) break;
+    }
+    F.light_tiles[px.x + px.y * TILE_COLUMNS] = mask;
+}
+
+uint cluster_mask(FRAME, float2 pixel, float z) {
+    if (F.lamps_near == 0u) return 0u;
+    uint slice = uint(clamp(floor(log2(max(z,0.25f))) + 2.0f,0.0f,float(TILE_SLICES-1u)));
+    uint2 tile = min(uint2(pixel / F.size * float2(TILE_COLUMNS,TILE_ROWS)), uint2(TILE_COLUMNS-1u,TILE_ROWS-1u));
+    return F.light_tiles[tile.x + (tile.y + slice * TILE_ROWS) * TILE_COLUMNS];
+}
+
 // An orthographic light camera, snapped to texels to keep shadows steady.
-float3 shadow_position(FRAME, float3 p) {
+float3 shadow_position(FRAME, float3 p, bool fixed) {
     float3 light = F.sun_direction;
     float3 x = normalize(cross(light, abs(light.y) < 0.99f ? float3(0,1,0) : float3(1,0,0)));
     float3 y = cross(light, x);
-    float3 center = F.camera_position + 9.0f * F.camera_forward;
     float side = tex_size(F.cloud_shadow).x;
-    float2 origin = round(float2(dot(center,x), dot(center,y)) * (side / 40.0f));
+    float2 origin = F.shadow_origin.xy;
+    if (!fixed) origin += F.shadow_crop - 0.25f * side;
     float2 xy = float2(dot(p,x), dot(p,y)) / 20.0f - origin * (2.0f / side);
-    return float3(xy, 0.5f - dot(p - center, light) / 160.0f);
+    return float3(fixed ? xy * (2.0f/3.0f) : xy, 0.5f - (dot(p, light) - F.shadow_origin.z) / 160.0f);
 }
+
+#include "slang/visibility.h"
 
 // The two sets of indexed draw commands are followed by two lists of
 // instance offsets. All meshes of a model share the same surviving copies.
@@ -94,19 +136,39 @@ bool visible_copy(FRAME, uint* head, float3 p, float radius, uint index, uint co
     bool camera = z + radius > F.near
         && abs(dot(d, right)) <= z * x + radius * sqrt(x * (1.0f + x))
         && abs(dot(d, up)) <= z * y + radius * sqrt(y * (1.0f + y));
-    float3 q = shadow_position(F, p);
+    float3 q = shadow_position(F, p, false);
     bool shadow = max(abs(q.x), abs(q.y)) <= 1.0f + radius / 20.0f && abs(q.z - 0.5f) <= 0.5f + radius / 160.0f;
     uint parts = head[1], command = head[9], list = command + 10u * parts;
-    if (camera) list_copy(F, command, list, parts, index);
+    if (F.occlusion != 0u) F.copy_words[list + 2u * count + index] = camera ? asuint(radius) : 0u;
+    else if (camera) list_copy(F, command, list, parts, index);
     if (shadow) list_copy(F, command + 5u * parts, list + count, parts, index);
     return camera || shadow;
 }
 
 #include "passes/copies.h"
 
-uint draw_instance(uint copy) {
+KERNEL_LINE(test_copies) {
+    uint* head = F.copy_words + push.a;
+    uint parts = head[1], command = head[9], list = command + 10u * parts;
+    float r = asfloat(F.copy_words[list + 2u * constants.width + px.x]);
+    if (r == 0.0f) return;
+    uint* own = head + FLOCK_WORDS + px.x * COPY_WORDS;
+    Bounds b;
+    b.center = asfloat(uint3(own[0],own[1],own[2]));
+    b.extent = float3(r);
+    if (!occluded(F,b)) list_copy(F,command,list,parts,px.x);
+}
+
+uint draw_instance(uint copy, uint draw) {
+    if (constants.b == 0xffffffffu) return the_frame.draws[constants.a + draw * DRAW_WORDS + 5u];
     if (constants.b == 0u) return constants.a;
     return constants.a + the_frame.copy_words[constants.b + copy];
+}
+
+bool fixed_caster(FRAME, uint id) {
+    // Copies use a list, and always render into the moving shadow map.
+    if (constants.b != 0xffffffffu) return false;
+    return (draw_flags(F,id) & 8u) != 0u;
 }
 
 struct Varying {
@@ -129,7 +191,7 @@ Varying project_vertex(FRAME, uint vertex, uint instance, bool shadow) {
     Vertex v = F.vertices[at];
     o.normal = instance_normal(i, unpack_direction(v.normal));
     o.tangent = float4(instance_vector(i, unpack_direction(v.tangent & 0xfffeffffu)), (v.tangent & 0x10000u) != 0u ? -1.0f : 1.0f);
-    if (shadow) o.clip = float4(shadow_position(F, p), 1.0f);
+    if (shadow) o.clip = float4(shadow_position(F, p, fixed_caster(F,instance)), 1.0f);
     else {
         float3 d = p - F.camera_position;
         float z = dot(d, F.camera_forward);
@@ -142,13 +204,21 @@ Varying project_vertex(FRAME, uint vertex, uint instance, bool shadow) {
 }
 
 [shader("vertex")]
-Varying shadow_vertex(uint vertex : SV_VertexID, uint copy : SV_InstanceID) {
-    return project_vertex(the_frame, vertex, draw_instance(copy), true);
+float4 depth_vertex(uint vertex : SV_VulkanVertexID, uint copy : SV_InstanceID, uint draw : SV_DrawIndex) : SV_Position {
+    uint id = draw_instance(copy,draw);
+    Instance i = the_frame.instances[id];
+    float3 p = instance_point(i,the_frame.positions[i.first_vertex + vertex]);
+    return float4(shadow_position(the_frame,p,fixed_caster(the_frame,id)),1.0f);
 }
 
 [shader("vertex")]
-Varying raster_vertex(uint vertex : SV_VertexID, uint copy : SV_InstanceID) {
-    return project_vertex(the_frame, vertex, draw_instance(copy), false);
+Varying shadow_vertex(uint vertex : SV_VulkanVertexID, uint copy : SV_InstanceID, uint draw : SV_DrawIndex) {
+    return project_vertex(the_frame, vertex, draw_instance(copy,draw), true);
+}
+
+[shader("vertex")]
+Varying raster_vertex(uint vertex : SV_VulkanVertexID, uint copy : SV_InstanceID, uint draw : SV_DrawIndex) {
+    return project_vertex(the_frame, vertex, draw_instance(copy,draw), false);
 }
 
 float4 raster_base(FRAME, Material m, float2 uv) {
@@ -163,7 +233,7 @@ void shadow_fragment(Varying o) {
 }
 
 float sunlit(FRAME, float3 p, float3 n) {
-    float3 q = shadow_position(F, p + n * 0.018f);
+    float3 q = shadow_position(F, p + n * 0.018f, false);
     float edge = max(abs(q.x), abs(q.y));
     if (edge > 0.995f || q.z <= 0.0f || q.z >= 1.0f) return 1.0f;
     float2 xy = (q.xy * 0.5f + 0.5f) * tex_size(F.cloud_shadow) - 0.5f;
@@ -194,12 +264,12 @@ float3 highlight(float3 n, float3 v, float3 l, float rough, float3 spec) {
 
 struct Shaded { float4 color : SV_Target0; float4 id : SV_Target1; };
 
-Shaded forward_shade(FRAME, Varying o) {
-    if (dot(o.p, F.section) > F.section_from) discard;
-    if (o.instance < F.first_mover && o.p.y > F.slope_least && dot(o.p, F.slope) > F.slope_from) discard;
+Shaded forward_shade(FRAME, Varying o, bool masked) {
+    if (masked && dot(o.p, F.section) > F.section_from) discard;
+    if (masked && o.instance < F.first_mover && o.p.y > F.slope_least && dot(o.p, F.slope) > F.slope_from) discard;
     Material m = F.materials[F.instances[o.instance].material];
     float4 tex = raster_base(F, m, o.uv);
-    if ((m.flags & MATERIAL_CUTOUT) != 0u && tex.a <= m.cutoff) discard;
+    if (masked && (m.flags & MATERIAL_CUTOUT) != 0u && tex.a <= m.cutoff) discard;
     float opacity = (m.flags & MATERIAL_BLEND) != 0u ? saturate(m.cutoff * tex.a) : 1.0f;
     float3 to_eye = F.camera_position - o.p;
     float distance_ = length(to_eye);
@@ -254,11 +324,14 @@ Shaded forward_shade(FRAME, Varying o) {
                       float3(1.25f,1.12f,0.93f) * (F.day_illuminance.r / 120.0f), day);
     c += key * (1.0f - 0.75f * F.clouds) * sunlit(F, o.p, n) * saturate(dot(n,sun)) * (base + highlight(n,v,sun,rough,spec));
     c += spec * sky_color(F, reflect(-v,n)) * (0.45f - 0.33f * rough);
-    for (uint k = 0u; k < min(F.lamps_near, uint(RASTER_LIGHTS)); k++) {
+    uint lights = cluster_mask(F,o.clip.xy,dot(-to_eye,F.camera_forward));
+    while (lights != 0u) {
+        uint k = firstbitlow(lights);
+        lights &= lights - 1u;
         LampSpot spot = F.lamp_spots[k];
         float3 d = spot.at - o.p;
         float r2 = dot(d,d);
-        if (r2 > 900.0f) continue;
+        if (r2 > sq(LIGHT_REACH)) continue;
         Lamp lamp = F.lamps[spot.way];
         Light a = F.lights[lamp.light];
         float3 l = d * rsqrt(max(r2,1e-8f));
@@ -284,7 +357,12 @@ Shaded forward_shade(FRAME, Varying o) {
 }
 
 [shader("fragment")]
-Shaded raster_fragment(Varying o) { return forward_shade(the_frame, o); }
+Shaded raster_fragment(Varying o) { return forward_shade(the_frame, o, true); }
+
+// Only unclipped, opaque solids can unconditionally write early depth.
+[shader("fragment")]
+[earlydepthstencil]
+Shaded solid_fragment(Varying o) { return forward_shade(the_frame, o, false); }
 
 float3 display_color(FRAME, float2 uv, float3 sky) {
     float4 surface = tex_clamp(F.color, uv);

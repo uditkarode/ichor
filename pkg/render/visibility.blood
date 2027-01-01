@@ -1,0 +1,391 @@
+/// Opaque geometry is grouped by index width and pipeline at load time.
+/// The GPU decides each frame which ranges draw into each attachment.
+namespace ichor.render
+
+priv const CLUSTER_TRIANGLES: u32 = 512
+priv const CLUSTER_WORDS: u32 = 10
+priv const DETAIL_WORDS: u64 = 10
+/// VkDrawIndexedIndirectCommand, followed by the original instance for DrawIndex.
+priv const DRAW_WORDS: u32 = 6
+
+struct Visibility {
+    clusters: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    commands: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    shown: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    count: u32 = 0
+    bending: u32 = 0
+    measure: bool = false
+    flags: Vec<u32> = []
+    batches: Vec<ichor.gpu.Draw> = []
+    fixed: Vec<ichor.gpu.Draw> = []
+    moving: Vec<ichor.gpu.Draw> = []
+    wind: Vec<ichor.gpu.Draw> = []
+    shadow: ShadowView = ShadowView {}
+    glass: Vec<u64> = []
+}
+
+/// Split without renumbering any vertex or triangle. Take actual extrema
+/// even when the source file has no bounds. Rigid copies share this work.
+priv fn cluster_boxes(s: ichor.scene.Scene, mesh: ichor.scene.Mesh) -> Vec<math.Aabb> {
+    let out: Vec<math.Aabb> = []
+    let i = mesh.first_index.to_u64()
+    let end = i + mesh.triangles.to_u64() * 3
+    while i < end {
+        let limit = std.num.min(i + CLUSTER_TRIANGLES.to_u64() * 3, end)
+        let low = math.Vec3.splat(1.0e30)
+        let high = math.Vec3.splat(-1.0e30)
+        while i < limit {
+            let p = s.position((mesh.first_vertex + s.indices[i]).to_u64())
+            low = low.min(p)
+            high = high.max(p)
+            i += 1
+        }
+        out.push(math.Aabb.new(low, high))
+    }
+    out
+}
+
+/// A level occupies the same instance as its finer version. Only the index
+/// range and vertex base change. The alternate may use a different index width.
+@derive(Copy) priv struct RasterRange {
+    instance: u64, mesh: u64, short: bool, level: u32
+}
+
+priv fn raster_ranges(s: ichor.scene.Scene, order: [u64], draws: [ichor.gpu.Draw], indices: Indices, mut details: Vec<u32>) -> Vec<RasterRange> {
+    let out: Vec<RasterRange> = []
+    for i in 0..order.len() {
+        let draw = draws[i]
+        if draw.blend || draw.count == 0 { continue }
+        let m = s.instances[order[i]].mesh.to_u64()
+        let mesh = s.meshes[m]
+        let b = mesh.bounds
+        if mesh.details == 0 || mesh.first_vertex >= s.first_bent || b.min == b.max {
+            out.push(RasterRange { instance: i, mesh: m, short: draw.short, level: 0 })
+            continue
+        }
+        let levels = s.rigid_details[mesh.details.to_u64() - 1]
+        let threshold = 160.0f32
+        for k in 0..levels.len() {
+            let id = levels[k].to_u64()
+            let part = s.meshes[id]
+            let index = indices.first[id]
+            let short = index < indices.short_words
+            out.push(RasterRange { instance: i, mesh: id, short, level: (details.len() / DETAIL_WORDS + 1).to_u32() })
+            // Diameter in pixels. All ranges of an instance use the same
+            // sphere, so adjacent ranges never choose inconsistent levels.
+            push_vec3(mut details, b.center())
+            push_vec3(mut details, b.max.sub(b.min))
+            details.push((if k + 1 == levels.len() { 0.0f32 } else { threshold }).to_bits())
+            details.push((if k == 0 { 0.0f32 } else { threshold * 2.0 }).to_bits())
+            details.push(if short { index * 2 } else { index })
+            details.push(part.first_vertex.wrapping_sub(mesh.first_vertex))
+            threshold *= 0.5
+        }
+    }
+    out
+}
+
+fn Visibility.load(dev: ichor.gpu.Device, s: ichor.scene.Scene, order: [u64], draws: [ichor.gpu.Draw], first_mover: u64, movers: [Mover], indices: Indices) -> Visibility needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let v = Visibility {}
+    if !dev.raster { return v }
+    let words: Vec<u32> = []
+    let bending: Vec<u32> = []
+    let boxes: Vec<Vec<math.Aabb>> = [[] for _ in s.meshes]
+    for i in 0..order.len() {
+        if draws[i].blend && draws[i].count > 0 { v.glass.push(i) }
+    }
+    let details: Vec<u32> = []
+    let ranges = raster_ranges(s, order, draws, indices, mut details)
+    for short in [true, false] {
+        // One-sided solids, two-sided solids, then cutouts.
+        // Separate wind-driven ranges so their shadows can stay when the air is still.
+        for group in 0..6 {
+            let wind = group >= 3
+            let kind = group % 3
+            let first = v.count
+            let fixed = first
+            for entry in ranges {
+                let i = entry.instance
+                let d = draws[i]
+                if entry.short != short || (if d.cutout { 2u64 } else if d.cull { 0u64 } else { 1u64 }) != kind { continue }
+                if wind != (i >= first_mover && movers[i - first_mover].wind_only) { continue }
+                let m = entry.mesh
+                let level = entry.level
+                let mesh = s.meshes[m]
+                let bends = mesh.first_vertex >= s.first_bent
+                if !bends && boxes[m].len() == 0 { boxes[m] = cluster_boxes(s, mesh) }
+                let part = 0u32
+                while part < mesh.triangles {
+                    let count = std.num.min(CLUSTER_TRIANGLES, mesh.triangles - part)
+                    words.push(i.to_u32())
+                    words.push(part)
+                    words.push(count)
+                    words.push((level << 1) | (if d.cutout { 1u32 } else { 0u32 }))
+                    if bends {
+                        bending.push(v.count)
+                        for _ in 0..6 { words.push(0) }
+                    } else {
+                        let b = boxes[m][(part / CLUSTER_TRIANGLES).to_u64()]
+                        push_vec3(mut words, b.min)
+                        push_vec3(mut words, b.max)
+                    }
+                    part += count
+                    v.count += 1
+                    if i < first_mover { fixed += 1 }
+                }
+            }
+            if v.count > first {
+                let draw = ichor.gpu.Draw { first: 0, count: 0, instance: 0, short, cull: kind == 0, cutout: kind == 2, command: first * DRAW_WORDS, batch: v.count - first }
+                v.batches.push(draw)
+                if wind { v.wind.push(draw); continue }
+                if fixed > first { v.fixed.push(ichor.gpu.Draw { batch: fixed - first, ..draw }) }
+                if v.count > fixed { v.moving.push(ichor.gpu.Draw { command: fixed * DRAW_WORDS, batch: v.count - fixed, ..draw }) }
+            }
+        }
+    }
+    if v.count == 0 { return v }
+    assert words.len() == v.count.to_u64() * CLUSTER_WORDS.to_u64()
+    v.bending = bending.len().to_u32()
+    words.append_move(bending)
+    words.append_move(details)
+    v.clusters = upload(dev, words)?
+    errdefer ichor.gpu.Gpu.free_buffer(dev, v.clusters)
+    // Independent shadow, occluder and remaining camera commands.
+    v.commands = ichor.gpu.Gpu.new_buffer(dev, v.count.to_u64() * DRAW_WORDS.to_u64() * 3 * 4, .Scratch)?
+    errdefer ichor.gpu.Gpu.free_buffer(dev, v.commands)
+    v.flags = std.Vec.filled(order.len() - first_mover, 0u32)
+    v.shown = ichor.gpu.Gpu.new_buffer(dev, std.num.max(1, order.len() - first_mover) * 4 * RING, .Shared)?
+    v
+}
+
+fn Visibility.write(v: Visibility, mut b: Block, frame: u32) {
+    b.buffer("uint", "clusters", v.clusters)
+    b.buffer("uint", "draws", v.commands)
+    b.buffer_from("uint", "draw_flags", v.shown, frame.to_u64() % RING * (v.shown.size / RING))
+    b.uint("cluster_count", v.count)
+    b.uint("cluster_details", v.count * CLUSTER_WORDS + v.bending)
+    b.float3("shadow_origin", v.shadow.origin)
+    b.float2("shadow_crop", v.shadow.crop.x, v.shadow.crop.y)
+}
+
+fn Visibility.draws(v: Visibility, pass: u32) -> Vec<ichor.gpu.Draw> {
+    let out: Vec<ichor.gpu.Draw> = []
+    let list = if pass == 0 { v.moving } else { v.batches }
+    for d in list {
+        if pass == 1 && d.cutout { continue }
+        out.push(ichor.gpu.Draw { args: v.commands, command: d.command + pass * v.count * DRAW_WORDS, ..d })
+    }
+    if pass == 0 && !v.shadow.calm { for d in v.wind { out.push(ichor.gpu.Draw { args: v.commands, ..d }) } }
+    out
+}
+
+fn Visibility.has_fixed(v: Visibility) -> bool { v.fixed.len() > 0 || (v.shadow.calm && v.wind.len() > 0) }
+
+/// Each level stores the farthest depth of a 4x4 tile. Round up so the
+/// final row and column are present even at odd render sizes.
+priv fn depth_words(width: u32, height: u32) -> u64 {
+    let (x, y) = (width, height)
+    let n = 0u64
+    loop {
+        x = (x + 3) / 4
+        y = (y + 3) / 4
+        n += x.to_u64() * y.to_u64()
+        if x == 1 && y == 1 { return n }
+    }
+}
+
+fn Renderer.reduce_depth(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let (x, y) = (r.input_width, r.input_height)
+    let groups: Vec<Vec<Task>> = []
+    let (from_, to) = (0u32, 0u32)
+    loop {
+        let (nx, ny) = ((x + 3) / 4, (y + 3) / 4)
+        groups.push([Task { name: "reduce_depth", push: [from_, to, x, y], over: .Threads { width: nx, height: ny } }])
+        from_ = to
+        to += nx * ny
+        x = nx
+        y = ny
+        if x == 1 && y == 1 { break }
+    }
+    let tests: Vec<Task> = [task("test_depth", r.world.visibility.count, 1)]
+    for f in r.world.copies.flocks {
+        if f.count == 0 || r.world.copies.molds[f.mold].parts == 0 { continue }
+        let head = f.words[9] - f.words.len().to_u32()
+        tests.push(task_with("test_copies", head, f.count, 1))
+    }
+    groups.push(tests)
+    r.run(w, "occlusion", groups)
+}
+
+/// For very small scenes even drawing everything costs less than the depth reduction.
+fn World.use_depth(w: World) -> bool {
+    w.visibility.count >= 64 || (w.visibility.count > 0 && w.copy_count() >= 256)
+}
+
+/// Imported single-sided meshes can still be open walls. Only remove backs
+/// when every welded edge has an opposite and the shell faces outwards.
+/// Skip expensive topology checks for very large or deforming meshes.
+fn closed_solid(s: ichor.scene.Scene, m: ichor.scene.Mesh) -> bool {
+    if m.triangles < 4 || m.triangles % 2 != 0 || m.triangles > 65536 || m.vertices > 65536 { return false }
+    let points: Map<(u32, u32, u32), u32> = Map.new()
+    let ids: Vec<u32> = Vec.with_capacity(m.vertices.to_u64())
+    for i in 0..m.vertices {
+        let p = s.position((m.first_vertex + i).to_u64())
+        let key = (p.x.to_bits(), p.y.to_bits(), p.z.to_bits())
+        let id = points.lookup(key) ?? i
+        if id == i { points.insert(key, i) }
+        ids.push(id)
+    }
+    let edges: Set<u64> = Set.new()
+    let volume = 0.0f32
+    let center = m.bounds.center()
+    for t in 0..m.triangles {
+        let start = m.first_index.to_u64() + t.to_u64() * 3
+        let a = ids[s.indices[start].to_u64()]
+        let b = ids[s.indices[start+1].to_u64()]
+        let c = ids[s.indices[start+2].to_u64()]
+        if a == b || b == c || a == c { return false }
+        for (x,y) in [(a,b), (b,c), (c,a)] {
+            let edge = (x.to_u64() << 32) | y.to_u64()
+            if edges.contains(edge) { return false }
+            edges.insert(edge)
+        }
+        let p = s.position((m.first_vertex+a).to_u64()).sub(center)
+        let q = s.position((m.first_vertex+b).to_u64()).sub(center)
+        let r = s.position((m.first_vertex+c).to_u64()).sub(center)
+        volume += p.cross(q).dot(r)
+    }
+    for edge in edges.items_view() {
+        if !edges.contains((edge >> 32) | (edge << 32)) { return false }
+    }
+    volume > 0.0
+}
+
+/// A transform change can use the old local bounds. Only vertices that
+/// actually moved (or just became visible) require a new measurement.
+fn World.raster_flags(mut w: World, turn: u64) needs { ichor.gpu.Gpu } {
+    if w.visibility.count == 0 || w.movers.len() == 0 { return }
+    let dirty = false
+    for i in 0..w.movers.len() {
+        let m = w.movers[i]
+        let flags = if !m.shown || m.bare { 0u32 } else if m.own { 1u32 } else { 3u32 }
+        let was = w.visibility.flags[i] & 3
+        let changed = flags != 0 && (m.bent || was == 0)
+        if m.wind_only && w.calm {
+            if changed || flags != was || m.now != m.was { w.visibility.shadow.refresh = true }
+            if flags != 0 { flags |= 8 }
+        }
+        w.visibility.flags[i] = flags | (if changed { 4u32 } else { 0u32 })
+        dirty = dirty || changed
+    }
+    w.visibility.measure = dirty
+    let shown = w.visibility.shown
+    ichor.gpu.Gpu.write(shown, turn * (shown.size / RING), w.visibility.flags)
+}
+
+/// Last-frame triangle counts for opaque and alpha-tested mesh clusters.
+/// Excludes transparent draws and flocks, which have separate command lists.
+/// Reused shadows are a subset of the shadow map coverage.
+pub struct RasterCounts {
+    pub clusters: u64
+    pub camera: u64 = 0
+    pub occluded: u64 = 0
+    pub shadow: u64 = 0
+    pub reused: u64 = 0
+}
+
+priv fn shadow_triangles(words: [u32], draws: [ichor.gpu.Draw]) -> u64 {
+    let total = 0u64
+    for d in draws {
+        for i in 0..d.batch {
+            let at = (d.command + i * DRAW_WORDS).to_u64()
+            if words[at+1] > 0 { total += words[at].to_u64() / 3 }
+        }
+    }
+    total
+}
+
+/// Inspect only after the last timed frame. Normal gameplay never has to
+/// copy commands to the host or wait for visibility results.
+pub fn Renderer.raster_counts(r: Renderer) -> RasterCounts needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let v: view Visibility = r.world.visibility
+    let n = v.count.to_u64()
+    let counts = RasterCounts { clusters: n }
+    if n == 0 { return counts }
+    let args = v.commands
+    let host = ichor.gpu.Gpu.new_buffer(r.dev, args.size, .Host)?
+    defer ichor.gpu.Gpu.free_buffer(r.dev, host)
+    copy_now(r.dev, args, host)?
+    let words = std.Vec.filled(args.size / 4, 0u32)
+    ichor.gpu.Gpu.read(host, 0, mut words)
+    let depth = r.world.use_depth()
+    for i in 0..n {
+        let a = i * DRAW_WORDS.to_u64()
+        let b = a + n * DRAW_WORDS.to_u64()
+        let c = b + n * DRAW_WORDS.to_u64()
+        if words[a+1] > 0 { counts.shadow += words[a].to_u64() / 3 }
+        if words[c+1] > 0 || (depth && words[b+1] > 0) { counts.camera += words[c].to_u64() / 3 }
+        if words[c] == 0 { counts.occluded += words[a].to_u64() / 3 }
+    }
+    if !v.shadow.refresh {
+        counts.reused = shadow_triangles(words, v.fixed)
+        if v.shadow.calm { counts.reused += shadow_triangles(words, v.wind) }
+    }
+    counts
+}
+
+/// The cached 60 m square and the 40 m shadow map have the same texel
+/// spacing and depth origin. The latter can slide by 10 m in any direction
+/// before static geometry needs another draw. Moving casters always redraw.
+struct ShadowView {
+    light: math.Vec3 = math.Vec3.ZERO
+    origin: math.Vec3 = math.Vec3.ZERO
+    crop: math.Vec3 = math.Vec3.ZERO
+    refresh: bool = true
+    calm: bool = false
+}
+
+fn Renderer.shadow_view(mut r: Renderer) {
+    let light = if r.look.sun_height > DUSK { towards(r.look.sun_height, r.look.sun_heading) } else { towards(r.look.moon_height, r.look.moon_heading) }
+    let x = light.cross(if light.y.abs() < 0.99 { math.Vec3.Y } else { math.Vec3.X }).normalize_or_zero()
+    let y = light.cross(x)
+    let center = r.camera.eye.add(r.camera.forward.normalize_or_zero().scale(9.0))
+    let scale = r.store.cloud_shadow.width.to_f32() / 40.0
+    let at = math.Vec3.new(std.f32.round(center.dot(x) * scale), std.f32.round(center.dot(y) * scale), center.dot(light))
+    let was = r.world.visibility.shadow
+    let shift = at.sub(was.origin)
+    let margin = r.store.cloud_shadow.width.to_f32() * 0.25
+    let refresh = r.reset || was.calm != r.world.calm || was.light != light || shift.x.abs() > margin || shift.y.abs() > margin || shift.z.abs() > 10.0
+    let origin = if refresh { at } else { was.origin }
+    let crop = math.Vec3.new(margin + (at.x - origin.x), margin + (at.y - origin.y), 0.0)
+    r.world.visibility.shadow = ShadowView { light, origin, crop, refresh, calm: r.world.calm }
+}
+
+test "back-face culling accepts a welded box and keeps open and inverted surfaces two sided" {
+    let s = ichor.scene.Scene.new()
+    let i = s.add_box(math.Vec3.ONE, 0)
+    let m = s.meshes[i.to_u64()]
+    assert closed_solid(s, m)
+    assert !closed_solid(s, ichor.scene.Mesh { triangles: m.triangles - 2, ..m })
+    for t in 0..m.triangles {
+        let a = t.to_u64() * 3
+        let v = s.indices[a]
+        s.indices[a] = s.indices[a+1]
+        s.indices[a+1] = v
+    }
+    assert !closed_solid(s, m)
+}
+
+test "cluster bounds come from referenced positions even without accessor bounds" {
+    let s = ichor.scene.Scene.new()
+    let i = s.add_box(math.Vec3.ONE, 0)
+    let mesh = s.meshes[i.to_u64()]
+    let boxes = cluster_boxes(s, ichor.scene.Mesh { bounds: math.Aabb.new(math.Vec3.ZERO, math.Vec3.ZERO), ..mesh })
+    assert boxes.len() == 1 && boxes[0].min == math.Vec3.splat(-1.0) && boxes[0].max == math.Vec3.ONE
+}
+
+test "depth pyramid keeps the ragged edges until the final texel" {
+    assert depth_words(1,1) == 1
+    assert depth_words(4,4) == 1
+    assert depth_words(17,5) == 5 * 2 + 2 + 1
+}

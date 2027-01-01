@@ -10,7 +10,8 @@ fn raster_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str, told: f
     let k = Kernels { library, raster: ichor.gpu.Gpu.new_raster(dev, library)? }
     told(0.5)
     let names = ["build_lights", "move_lights", "bend_figures", "bend_solids", "hold_still", "breathe",
-        "sway_leaves", "sway_cloth", "place_copies", "raster_lamps", "raster_picture", "seek",
+        "sway_leaves", "sway_cloth", "place_copies", "raster_lamps", "cluster_lamps", "raster_picture",
+        "measure_clusters", "cull_clusters", "reduce_depth", "test_depth", "test_copies", "seek",
         "lay_interface", "copy_picture", "take_small"]
     let made = ichor.gpu.Gpu.new_pipelines(dev, library, names)?
     for i in 0..made.len() { k.made.insert(names[i].clone(), made[i]) }
@@ -34,7 +35,10 @@ fn raster_targets(dev: ichor.gpu.Device, width: u32, height: u32) -> (ichor.gpu.
 }
 
 fn Renderer.resize_raster(mut r: Renderer, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let pyramid = ichor.gpu.Gpu.new_buffer(r.dev, depth_words(width, height) * 4, .Scratch)?
+    errdefer ichor.gpu.Gpu.free_buffer(r.dev, pyramid)
     let (color, depth, ids) = raster_targets(r.dev, width, height)?
+    ichor.gpu.Gpu.free_buffer(r.dev, std.mem.replace(mut r.store.pyramid, pyramid))
     for t in [r.store.color, r.store.depth, r.store.normal] { ichor.gpu.Gpu.free_texture(r.dev, t) }
     r.store.color = color
     r.store.depth = depth
@@ -53,8 +57,12 @@ fn raster_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -
     let side = if set.low { 1024u32 } else { 2048u32 }
     let display = storage(dev, set.width, set.height, .BGRA8)?
     Store {
+        // A 32-bit light mask for each screen tile and logarithmic depth slice.
+        light_tiles: ichor.gpu.Gpu.new_buffer(dev, 32 * 16 * 12 * 4, .Scratch)?
+        pyramid: ichor.gpu.Gpu.new_buffer(dev, depth_words(width, height) * 4, .Scratch)?
         color, depth, normal: ids, display: [display, display]
         cloud_shadow: attachment(dev, side, side, .R32F)?
+        fixed_shadow: attachment(dev, side * 3 / 2, side * 3 / 2, .R32F)?
         screens: new_screens(dev)?
         small: Small { words: ichor.gpu.Gpu.new_buffer(dev, SMALL_WIDTH.to_u64() * SMALL_HEIGHT.to_u64() * 4, .Shared)? }
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
@@ -89,38 +97,23 @@ priv fn in_view(box: math.Aabb, eye: math.Vec3, planes: [math.Vec3], margin: f32
     true
 }
 
-priv fn World.raster_draws(w: World, camera: Camera, look: Look, aspect: f32) -> (Vec<ichor.gpu.Draw>, Vec<ichor.gpu.Draw>) {
+priv fn World.raster_draws(w: World, camera: Camera, aspect: f32) -> (Vec<ichor.gpu.Draw>, Vec<ichor.gpu.Draw>) {
     let (forward, right, up) = axes(camera, aspect)
     let x = forward.scale(right.dot(right))
     let y = forward.scale(up.dot(up))
     let planes = [x.add(right), x.sub(right), y.add(up), y.sub(up)]
-    // Same 40 m square as shadow_position, with room for snapping to texels.
-    // Objects behind the camera can still cast a shadow in front of it.
-    let sun = if look.sun_height > DUSK { towards(look.sun_height, look.sun_heading) } else { towards(look.moon_height, look.moon_heading) }
-    let h = sun.cross(if sun.y.abs() < 0.99 { math.Vec3.Y } else { math.Vec3.X }).normalize_or_zero()
-    let v = sun.cross(h)
-    let light_planes = [h, h.scale(-1.0), v, v.scale(-1.0)]
-    let origin = camera.eye.add(forward.scale(9.0))
-    let shadows: Vec<ichor.gpu.Draw> = Vec.with_capacity(w.draws.len())
-    let visible: Vec<ichor.gpu.Draw> = Vec.with_capacity(w.draws.len())
+    let shadows = w.visibility.draws(0)
+    let visible = w.visibility.draws(2)
+    // Preserve back-to-front blending. Opaque draws never need CPU sorting.
     let glass: Vec<(f32, ichor.gpu.Draw)> = []
-    for i in 0..w.instance_count.to_u64() {
-        let draw = w.draws[i]
-        if draw.count == 0 { continue }
-        let fixed = i < w.first_mover.to_u64()
+    for i in w.visibility.glass {
         let center = w.names.bounds[i].center()
-        if !fixed {
+        if i >= w.first_mover.to_u64() {
             let m = w.movers[i - w.first_mover.to_u64()]
-            if !m.shown || m.bare { continue }
-            if !draw.blend { shadows.push(draw) }
-            if m.own { continue }
+            if !m.shown || m.bare || m.own { continue }
             center = m.now.translation
-        } else {
-            if !draw.blend && in_view(w.names.bounds[i], origin, light_planes, 20.05) { shadows.push(draw) }
-            if !in_view(w.names.bounds[i], camera.eye, planes, 0.0) { continue }
-        }
-        if draw.blend { glass.push((center.sub(camera.eye).dot(forward), draw)) }
-        else { visible.push(draw) }
+        } else if !in_view(w.names.bounds[i], camera.eye, planes, 0.0) { continue }
+        glass.push((center.sub(camera.eye).dot(forward), w.draws[i]))
     }
     // Copies are interleaved by part. Draw all instances of a part at once.
     for f in w.copies.flocks {
@@ -146,17 +139,61 @@ priv fn World.raster_draws(w: World, camera: Camera, look: Look, aspect: f32) ->
     (shadows, visible)
 }
 
+priv enum RasterPass { Fixed, Shadows, Early, Main }
+
+priv fn Renderer.raster_pass(mut r: Renderer, w: Work, name: str, draws: [ichor.gpu.Draw], kind: RasterPass) needs { ichor.gpu.Gpu } {
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
+    let empty = ichor.gpu.Texture {}
+    let shadow = kind is .Fixed || kind is .Shadows
+    let crop = r.world.visibility.shadow.crop
+    let pipelines = ichor.gpu.Raster {
+        clipped: r.camera.section.from_ < 1.0e9 || r.camera.section.least < 1.0e9
+        resume: kind is .Main && r.world.use_depth()
+        seed: if kind is .Shadows && r.world.visibility.has_fixed() { r.store.fixed_shadow } else { empty }
+        left: crop.x.to_u32(), top: crop.y.to_u32(), ..r.kernels.raster
+    }
+    ichor.gpu.Gpu.draw_triangles(pass, r.dev, pipelines, r.blocks, w.block, r.world.indices, draws,
+        if shadow { empty } else { r.store.color }, if kind is .Fixed { r.store.fixed_shadow } else if shadow { r.store.cloud_shadow } else { r.store.depth }, if shadow { empty } else { r.store.normal })
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push(name.clone())
+}
+
 fn Renderer.draw_raster(mut r: Renderer, w: Work, aspect: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let (shadows, visible) = r.world.raster_draws(r.camera, r.look, aspect)
-    if r.world.lamps_near > 0 { r.step(w, "raster_lamps", 1, 1) }
-    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "shadow_map", r.steps.len())
-    ichor.gpu.Gpu.draw_triangles(pass, r.dev, r.kernels.raster, r.blocks, w.block, r.world.indices, shadows, ichor.gpu.Texture {}, r.store.cloud_shadow, ichor.gpu.Texture {})
-    ichor.gpu.Gpu.end_pass(pass, r.dev)
-    r.steps.push("shadow_map")
-    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "raster", r.steps.len())
-    ichor.gpu.Gpu.draw_triangles(pass, r.dev, r.kernels.raster, r.blocks, w.block, r.world.indices, visible, r.store.color, r.store.depth, r.store.normal)
-    ichor.gpu.Gpu.end_pass(pass, r.dev)
-    r.steps.push("raster")
+    let (shadows, visible) = r.world.raster_draws(r.camera, aspect)
+    if r.world.lamps_near > 0 {
+        r.run(w, "raster_lamps", [[task("raster_lamps", 1, 1)], [task("cluster_lamps", 32, 16 * 12)]])
+    }
+    let n = r.world.visibility.count
+    if n > 0 {
+        // A workgroup measures each deforming range after skinning, wind and cloth.
+        let bend = r.world.visibility.bending
+        if bend > 0 && r.world.visibility.measure {
+            let tasks: Vec<Task> = []
+            let first = 0u32
+            while first < bend {
+                let count = std.num.min(65535u32, bend - first)
+                tasks.push(task_with("measure_clusters", first, count * 64, 1))
+                first += count
+            }
+            r.run(w, "measure_clusters", [tasks])
+        }
+        r.step(w, "cull_clusters", n, 1)
+    }
+    if r.world.visibility.shadow.refresh && r.world.visibility.has_fixed() {
+        let fixed = [ichor.gpu.Draw { args: r.world.visibility.commands, ..d } for d in r.world.visibility.fixed]
+        if r.world.visibility.shadow.calm {
+            for d in r.world.visibility.wind { fixed.push(ichor.gpu.Draw { args: r.world.visibility.commands, ..d }) }
+        }
+        r.raster_pass(w, "fixed_shadows", fixed, .Fixed)
+    }
+    r.raster_pass(w, "shadow_map", shadows, .Shadows)
+    let depth = r.world.use_depth()
+    if depth {
+        let early = r.world.visibility.draws(1)
+        r.raster_pass(w, "occluders", early, .Early)
+        r.reduce_depth(w)
+    }
+    r.raster_pass(w, "raster", visible, .Main)
     r.step(w, "raster_picture", r.settings.width, r.settings.height)
     r.shrink(w)
     r.lay_interface(w)?
@@ -184,16 +221,17 @@ test "raster mode draws indexed instances and resizes without any tracing struct
         let world = World.load(dev, move s, 64, "shaders")?
         let r = Renderer.new(dev, move world, view_, Settings { width: 256, height: 144, upscale: 1.0, low: true }, "shaders")?
         r.camera = Camera { eye: math.Vec3.new(0.0, 0.0, 4.0), forward: math.Vec3.new(0.0, 0.0, -1.0), fov_y: 1.0 }
-        let (shadows, visible) = r.world.raster_draws(r.camera, r.look, 1.0)
-        assert shadows.len() == 1 && visible.len() == 1 && visible[0].count == 36 && visible[0].short
+        let (shadows, visible) = r.world.raster_draws(r.camera, 1.0)
+        assert r.world.visibility.fixed.len() == 1 && shadows.len() == 0 && visible.len() == 1 && visible[0].batch == 1 && visible[0].short && visible[0].cull && r.world.draws[0].count == 36
         r.camera.forward = math.Vec3.Z
-        let (behind, hidden) = r.world.raster_draws(r.camera, r.look, 1.0)
-        assert behind.len() == 1 && hidden.len() == 0
+        // The same batches serve every view. The GPU sets the counts.
+        let (behind, hidden) = r.world.raster_draws(r.camera, 1.0)
+        assert behind.len() == 0 && hidden.len() == 1 && hidden[0].command != r.world.visibility.fixed[0].command
         r.world.show_copies(1, "pair", [0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 1.0, 1.0])
         let _ = r.draw(0.016)?
-        let (_, copies) = r.world.raster_draws(r.camera, r.look, 1.0)
-        assert copies.len() == 2 && copies[0].args.raw != 0 && copies[0].list == copies[1].list && copies[1].command == copies[0].command + COMMAND_WORDS && copies[1].instance == copies[0].instance + 1
-        assert copies[0].list + 4 <= (r.world.copies.words.size / 4).to_u32()
+        let (_, copies) = r.world.raster_draws(r.camera, 1.0)
+        assert copies.len() == 3 && copies[1].args.raw != 0 && copies[1].list == copies[2].list && copies[2].command == copies[1].command + COMMAND_WORDS && copies[2].instance == copies[1].instance + 1
+        assert copies[1].list + 6 <= (r.world.copies.words.size / 4).to_u32()
         assert r.world.accel.raw == 0 && r.world.structures.len() == 0 && r.store.paths[0].raw == 0
         assert r.steps.contains("raster") && r.steps.contains("shadow_map") && !r.steps.contains("trace")
         assert r.resize(2.0)? is .None

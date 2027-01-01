@@ -1374,6 +1374,17 @@ priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     all.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
     let total: f64 = 0.0
     for x in all { total += x }
+    if s.r.dev.raster {
+        let counts = s.r.raster_counts()?
+        j.key("visibility")
+        j.begin_object()
+        j.field_u64("clusters", counts.clusters)
+        j.field_u64("camera_triangles", counts.camera)
+        j.field_u64("occluded_triangles", counts.occluded)
+        j.field_u64("shadow_triangles", counts.shadow)
+        j.field_u64("reused_shadow_triangles", counts.reused)
+        j.end_object()
+    }
     j.field_f64("mean_ms", round_to(total / n.to_f64(), 100.0))
     j.field_f64("median_ms", round_to(all[n / 2], 100.0))
     j.field_f64("worst_ms", round_to(all[n - 1], 100.0))

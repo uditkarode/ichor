@@ -68,20 +68,27 @@ priv fn State.graphics_stage(s: State, mut d: Desk, lib: u64, name: str, stage: 
     StageInfo { stage, module: load(out), name: d.text(name) }
 }
 
-priv fn State.graphics_pipeline(s: State, lib: u64, shadow: bool, blend: bool) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv enum PipelineKind { Shadow, MaskedShadow, Masked, Solid, Front, Blend }
+
+priv fn State.graphics_pipeline(s: State, lib: u64, kind: PipelineKind) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let d = s.desk()
-    let vertex = s.graphics_stage(mut d, lib, if shadow { "shadow_vertex" } else { "raster_vertex" }, 1)?
+    let shadow = kind is .Shadow || kind is .MaskedShadow
+    let blend = kind is .Blend
+    let cull = kind is .Front
+    let masked = kind is .Masked || kind is .MaskedShadow
+    let vertex = s.graphics_stage(mut d, lib, if shadow && !masked { "depth_vertex" } else if shadow { "shadow_vertex" } else { "raster_vertex" }, 1)?
     defer { let _ = Call.c3(s.calls.free_module, s.device, vertex.module, 0) }
-    let fragment = s.graphics_stage(mut d, lib, if shadow { "shadow_fragment" } else { "raster_fragment" }, 16)?
+    let fragment = if shadow && !masked { StageInfo { stage: 16, module: 0, name: 0 } } else { s.graphics_stage(mut d, lib, if shadow { "shadow_fragment" } else if blend || masked { "raster_fragment" } else { "solid_fragment" }, 16)? }
     defer { let _ = Call.c3(s.calls.free_module, s.device, fragment.module, 0) }
     let count = if shadow { 0u32 } else { 2u32 }
     let colors = d.put([image_format(.RGBA16F, false), image_format(.RGBA8, false)])
     // Translucent surfaces preserve the instance and depth of what is behind them.
     let attachment = d.put([BlendAttachment { enabled: if blend { 1 } else { 0 } }, BlendAttachment { enabled: 0, channels: if blend { 0 } else { 15 } }])
     let states = d.put([0u32, 1]) // viewport and scissor
-    let rasterization = if shadow { Rasterization { bias: 1, constant: 1.0, slope: 1.5 } } else { Rasterization {} }
+    let rasterization = if shadow { Rasterization { bias: 1, constant: 1.0, slope: 1.5 } } else { Rasterization { cull: if cull { 2 } else { 0 } } }
     let info = GraphicsInfo {
         next: d.put(RenderingFormats { count, colors })
+        count: if fragment.module == 0 { 1 } else { 2 }
         stages: d.put([vertex, fragment])
         input: d.put(VertexInput {})
         assembly: d.put(Assembly {})
@@ -101,9 +108,12 @@ priv fn State.graphics_pipeline(s: State, lib: u64, shadow: bool, blend: bool) -
 
 fn State.new_raster(s: State, shaders: ichor.gpu.Shaders) -> ichor.gpu.Raster needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     ichor.gpu.Raster {
-        shadow: s.graphics_pipeline(shaders.raw, true, false)?
-        solid: s.graphics_pipeline(shaders.raw, false, false)?
-        blend: s.graphics_pipeline(shaders.raw, false, true)?
+        shadow: s.graphics_pipeline(shaders.raw, .Shadow)?
+        masked_shadow: s.graphics_pipeline(shaders.raw, .MaskedShadow)?
+        masked: s.graphics_pipeline(shaders.raw, .Masked)?
+        solid: s.graphics_pipeline(shaders.raw, .Solid)?
+        front: s.graphics_pipeline(shaders.raw, .Front)?
+        blend: s.graphics_pipeline(shaders.raw, .Blend)?
     }
 }
 
@@ -113,11 +123,18 @@ fn State.triangles(s: State, at: u64, pipelines: ichor.gpu.Raster, frame: ichor.
     let cmd = o.commands
     let shadow = color.raw == 0
     let (width, height) = (depth.width, depth.height)
-    let colors = if shadow { 0 } else { d.put([AttachmentInfo { view_: load<Picture>(color.raw).view_ }, AttachmentInfo { view_: load<Picture>(ids.raw).view_ }]) }
-    let z = d.put(AttachmentInfo { view_: load<Picture>(depth.raw).view_, value: [1.0, 0.0, 0.0, 0.0] })
+    let clear = if pipelines.resume || pipelines.seed.raw != 0 { 0u32 } else { 1u32 }
+    let colors = if shadow { 0 } else { d.put([AttachmentInfo { clear, view_: load<Picture>(color.raw).view_ }, AttachmentInfo { clear, view_: load<Picture>(ids.raw).view_ }]) }
+    let z = d.put(AttachmentInfo { clear, view_: load<Picture>(depth.raw).view_, value: [1.0, 0.0, 0.0, 0.0] })
     let info = d.put(RenderingInfo { width, height, count: if shadow { 0 } else { 2 }, colors, depth: z })
     // Wait for transforms, deformed vertices and the previous depth writes.
     s.barrier(mut d, cmd)
+    if pipelines.seed.raw != 0 {
+        let layers = Layers { mip: 0, aspect: 2 }
+        let part = ImageCopy { from_: layers, ax: pipelines.left.to_i32(), ay: pipelines.top.to_i32(), to: layers, bx: 0, by: 0, width, height }
+        let _ = Call.c7(s.calls.copy_image, cmd, load<Picture>(pipelines.seed.raw).image, LAYOUT_GENERAL, load<Picture>(depth.raw).image, LAYOUT_GENERAL, 1, d.put(part))
+        s.barrier(mut d, cmd)
+    }
     let _ = Call.c2(s.calls.begin_rendering, cmd, info)
     let _ = Call.c4(s.calls.viewport, cmd, 0, 1, d.put([0.0f32, 0.0, width.to_f32(), height.to_f32(), 0.0, 1.0]))
     let _ = Call.c4(s.calls.scissor, cmd, 0, 1, d.put([0u32, 0, width, height]))
@@ -131,7 +148,9 @@ fn State.triangles(s: State, at: u64, pipelines: ichor.gpu.Raster, frame: ichor.
     let bound = 0u64
     let push = d.room(8, 4)
     for draw in draws {
-        let pipeline = if shadow { pipelines.shadow } else if draw.blend { pipelines.blend } else { pipelines.solid }
+        let pipeline = if shadow {
+            if draw.cutout { pipelines.masked_shadow } else { pipelines.shadow }
+        } else if draw.blend { pipelines.blend } else if draw.cutout || pipelines.clipped { pipelines.masked } else if draw.cull { pipelines.front } else { pipelines.solid }
         if bound != pipeline {
             let _ = Call.c3(s.calls.bind_pipeline, cmd, 0, pipeline)
             bound = pipeline
@@ -140,6 +159,21 @@ fn State.triangles(s: State, at: u64, pipelines: ichor.gpu.Raster, frame: ichor.
         if index_type != kind {
             let _ = Call.c4(s.calls.bind_index, cmd, buffer.buffer, buffer.offset, kind)
             index_type = kind
+        }
+        if draw.batch > 0 {
+            // DrawIndex starts over at zero for each call, including the
+            // one-command fallback. The shader uses this same word offset.
+            let args: Held = load(draw.args.raw)
+            let done = 0u32
+            while done < draw.batch {
+                let many = std.num.min(draw.batch - done, s.max_draws)
+                let first = draw.command + done * 6
+                store(push, [first, 0xffff_ffffu32])
+                let _ = Call.c6(s.calls.push, cmd, layout, 1, 0, 8, push)
+                let _ = Call.c5(s.calls.draw_indirect, cmd, args.buffer, args.offset + first.to_u64() * 4, many.to_u64(), 24)
+                done += many
+            }
+            continue
         }
         store(push, [draw.instance, draw.list])
         let _ = Call.c6(s.calls.push, cmd, layout, 1, 0, 8, push)

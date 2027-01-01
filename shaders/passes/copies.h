@@ -48,7 +48,10 @@ KERNEL_LINE(place_copies) {
     }
 
 #ifdef RASTER
-    if (!shown) return;
+    if (!shown) {
+        if (F.occlusion != 0u) F.copy_words[head[9] + 10u * head[1] + 2u * constants.width + px.x] = 0u;
+        return;
+    }
     // Bound the rotated model, including shear from wind.
     float radius = asfloat(head[10]) * length(float3(length(t.x), length(t.y), length(t.z)));
     if (!visible_copy(F, head, t.at, radius, px.x, constants.width)) return;

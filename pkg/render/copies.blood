@@ -56,7 +56,7 @@ struct Copies {
 }
 
 priv const FLOCK_WORDS: u64 = 36
-/// One VkDrawIndexedIndirectCommand per mesh per pass, then a visible list for each pass.
+/// One VkDrawIndexedIndirectCommand per mesh per pass, then two visible lists and candidate radii for occlusion.
 priv const COMMAND_WORDS: u32 = 5
 priv const COPY_WORDS: u64 = 8
 /// Copies that a flock has room for at first.
@@ -152,7 +152,7 @@ fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } 
         instances += room * parts
         structures += room * w.copies.molds[mold].structures.len().to_u32()
         words += FLOCK_WORDS + room.to_u64() * COPY_WORDS
-        if dev.raster { words += 2 * ((parts * COMMAND_WORDS).to_u64() + room.to_u64()) }
+        if dev.raster { words += 2 * (parts * COMMAND_WORDS).to_u64() + 3 * room.to_u64() }
     }
     // Leave the original buffers and offsets together if an allocation fails.
     let made: Vec<ichor.gpu.Buffer> = []
@@ -231,7 +231,7 @@ fn World.settle_copies(mut w: World, turn: u64, raster: bool) -> Vec<(u32, u32)>
             ichor.gpu.Gpu.write(w.copies.words, at * 4, w.copies.flocks[i].words)
             out.push((at.to_u32(), count))
             at += w.copies.flocks[i].words.len()
-            if raster { at += 2 * ((m.parts * COMMAND_WORDS).to_u64() + count.to_u64()) }
+            if raster { at += 2 * (m.parts * COMMAND_WORDS).to_u64() + 3 * count.to_u64() }
         }
         w.copies.move_now = w.copies.move_now || due
         w.copies.flocks[i].moved = w.copies.flocks[i].fresh

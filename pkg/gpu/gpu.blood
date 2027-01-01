@@ -142,10 +142,21 @@ pub struct Info {
     pub instance: u32
     pub args: Buffer = Buffer {}, pub command: u32 = 0, pub list: u32 = 0
     pub blend: bool = false
+    pub cutout: bool = false
+    pub cull: bool = false
+    /// A batch of indexed commands with an extra instance ID after each.
+    pub batch: u32 = 0
 }
 
 @derive(Copy) pub struct Raster {
-    pub shadow: u64 = 0, pub solid: u64 = 0, pub blend: u64 = 0
+    pub shadow: u64 = 0, pub masked_shadow: u64 = 0
+    pub solid: u64 = 0, pub front: u64 = 0, pub blend: u64 = 0, pub masked: u64 = 0
+    pub clipped: bool = false
+    /// The second camera pass continues the color, depth and ID attachments.
+    pub resume: bool = false
+    /// Copy this rectangle of cached static depth before drawing moving shadows.
+    pub seed: Texture = Texture {}
+    pub left: u32 = 0, pub top: u32 = 0
 }
 
 /// Triangles that share a material, out of the scene's position and index buffers.

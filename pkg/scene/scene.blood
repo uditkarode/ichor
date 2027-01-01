@@ -176,6 +176,8 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     pub bounds: math.Aabb
     /// Whether it is made of solid pieces that stand for a mesh with holes.
     pub proxy: bool = false
+    /// One-based index in Scene.rigid_details for a model with authored levels.
+    pub details: u32 = 0
     /// What holds its vertices in the wind, as a place in `Scene.held` counted from 1, or 0 for a mesh that does not bend.
     pub held: u32 = 0
 }
@@ -284,6 +286,7 @@ pub struct Scene {
     /// Relative to the mesh's first vertex.
     pub indices: Vec<u32> = []
     pub meshes: Vec<Mesh> = []
+    pub rigid_details: Vec<Vec<u32>> = []
     pub materials: Vec<Material> = []
     /// What one hears outside in it, as one of `OUTSIDES`, or an empty text where nobody says it.
     pub outside: str = ""

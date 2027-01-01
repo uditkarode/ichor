@@ -11,6 +11,7 @@ pub struct World {
     pub short_words: u32
     /// One per instance and per mesh of each copyable model in raster mode.
     draws: Vec<ichor.gpu.Draw> = []
+    visibility: Visibility = Visibility {}
     pub instances: ichor.gpu.Buffer
     pub materials: ichor.gpu.Buffer
     /// What is in that buffer, in the order of `Names.materials`.
@@ -301,7 +302,7 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 
 /// `was` is where it was in the last frame.
 /// `own` is for what the camera's own rays miss, and `crown` for parts of a head.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, crown: bool = false, glows: bool = false, bare: bool = false, bent: bool = false }
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, crown: bool = false, glows: bool = false, bare: bool = false, bent: bool = false, wind_only: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
 priv const INSTANCE_WORDS: u64 = 16
@@ -1406,14 +1407,16 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                         let mesh = s.meshes[instance.mesh.to_u64()]
                         if instance.to_world != rest || kind_of(s, mesh) != k || (mesh.first_vertex >= windy.first_vertex) != soft { continue }
                         order.push(i.to_u64())
+                        let wind_only = false
                         // find_windy appends a mesh per flexible part, in order.
                         if soft {
                             let part = windy.blown[(instance.mesh - windy.blown[0].mesh).to_u64()]
                             assert part.mesh == instance.mesh
+                            wind_only = part.kind == .Leaves || part.kind == .Hem
                             blown.push(part.shift)
                             if part.kind == .Sheet { sheet_movers.push((part.sheet, movers.len())) }
                         } else { blown.push(0) }
-                        movers.push(Mover { now: rest, was: rest, mask: k.mask(), shown: true })
+                        movers.push(Mover { now: rest, was: rest, mask: k.mask(), shown: true, wind_only })
                         meshes.push(instance.mesh)
                     }
                     if meshes.len() == 0 { continue }
@@ -1555,7 +1558,15 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         if dev.raster {
             for p in m.pieces {
                 let b = s.bounds(ichor.scene.Instance { mesh: p.0, object: 0, to_world: p.1 })
-                radius = std.f32.max(radius, b.center().length() + b.max.sub(b.center()).length())
+                if b.min == b.max {
+                    // Imported meshes can omit bounds. Measure the model once
+                    // so a zero radius never hides its copies.
+                    let mesh = s.meshes[p.0.to_u64()]
+                    for k in 0..mesh.vertices {
+                        let v = s.position((mesh.first_vertex + k).to_u64())
+                        radius = std.f32.max(radius, p.1.transform_point3(v).length())
+                    }
+                } else { radius = std.f32.max(radius, b.center().length() + b.max.sub(b.center()).length()) }
             }
         }
         molds.push(Mold { name: m.name.clone(), radius, first: (order.len() + first).to_u32(), parts: (mold_parts.len() - first).to_u32(), structures })
@@ -1601,16 +1612,28 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     for p in mold_parts { with_facets.push(p.0) }
     let draws: Vec<ichor.gpu.Draw> = []
     if dev.raster {
+        let closed: Map<u32, bool> = Map.new()
         for m in with_facets {
             let mesh = s.meshes[m.to_u64()]
             let first = indices.first[m.to_u64()]
             let short = first < indices.short_words
             let flags = s.materials[mesh.material.to_u64()].flags
+            let i = draws.len()
+            let blend = flags & (ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_WATER | ichor.scene.MATERIAL_BLEND) != 0
+            let thin = flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_TWO_SIDED | ichor.scene.MATERIAL_HAIR | ichor.scene.MATERIAL_FOLIAGE | ichor.scene.MATERIAL_CLOTH) != 0
+            // Deformation and mirrored transforms can reverse winding.
+            let t = if i < order.len() { s.instances[order[i]].to_world } else { mold_parts[i - order.len()].1 }
+            let cull = false
+            if !blend && !thin && mesh.details == 0 && (i < first_mover || i >= order.len()) && t.x_axis.cross(t.y_axis).dot(t.z_axis) > 0.0 {
+                if closed.lookup(m) is .Some(value) { cull = value }
+                else { cull = closed_solid(s, mesh); closed.insert(m, cull) }
+            }
             draws.push(ichor.gpu.Draw {
                 first: if short { first * 2 } else { first }, short
                 count: if mesh.proxy { 0 } else { mesh.triangles * 3 }
                 instance: draws.len().to_u32()
-                blend: flags & (ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_WATER | ichor.scene.MATERIAL_BLEND) != 0
+                blend, cutout: flags & ichor.scene.MATERIAL_CUTOUT != 0
+                cull
             })
             facet_counts.push(0)
         }
@@ -1752,7 +1775,9 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let (cloth_words, _): (Vec<u32>, u32) = if dev.raster { ([], 0u32) } else { thin_parts(s, order, first_mover) }
     let cloth_part_count = (cloth_words.len() / 3).to_u32()
     let (piece_words, placed_cloth, loose_cloth) = thin_pieces(cloth_words, groups, first_mover.to_u32())
+    let visibility = Visibility.load(dev, s, order, draws, first_mover, movers, indices)?
     let w = World {
+        visibility
         positions
         first_swing: first_swing.to_u32()
         coordinates

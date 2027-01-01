@@ -46,6 +46,7 @@ priv const CACHED: u32 = 8
     nanoseconds: f64
     desk: u64
     layout: u64, graphics_layout: u64, heap: u64, sets: u64
+    max_draws: u32 = 1
     /// `ORDERS + 1` of `Order`. The last one takes uploads.
     orders: u64
     /// The first UploadBlock. Its successors last until the next frame.
@@ -367,6 +368,8 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         life
         has, dlss, dlss5, oidn
         get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, driver: sum_of(identity, 292), desk, layout, graphics_layout, heap, sets
+        // multiDrawIndirect is optional. A single indirect draw still works without it.
+        max_draws: if raster && load<u32>(wanted + 52) != 0 { load<u32>(about + 576) } else { 1 }
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues, life)?
         staging: 0

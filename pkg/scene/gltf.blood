@@ -205,6 +205,32 @@ priv fn local(n: GNode) -> math.Transform {
     math.Transform.from_scale_rotation_translation(vec3_or(n.scale, math.Vec3.ONE), q, vec3_or(n.translation, math.Vec3.ZERO))
 }
 
+/// The render mesh and each simpler version must describe the same parts
+/// in the same local space. Keep material and object IDs stable for picking,
+/// lighting and scripts. Shared mesh data may have different LODs per node.
+priv fn Scene.rigid_levels(mut s: Scene, node: GNode, g: GFile, ranges: [(u64, u64)], first: u64, end: u64, at: u64) -> u32 {
+    let .Some(e) = node.extensions else { return at.to_u32() }
+    let .Some(lod) = e.lod else { return at.to_u32() }
+    let levels: Vec<u32> = [at.to_u32()]
+    for id in lod.ids {
+        if id >= g.nodes.len() { continue }
+        let next = g.nodes[id]
+        let .Some(m) = next.mesh else { continue }
+        if m >= ranges.len() { continue }
+        let (from_, to) = ranges[m]
+        if next.skin is .Some(_) || next.children.len() > 0 || to - from_ != end - first || local(node) != local(next) { continue }
+        let i = from_ + at - first
+        let part = s.meshes[i]
+        if part.material != s.meshes[at].material || part.triangles == 0 || part.triangles >= s.meshes[levels[levels.len()-1].to_u64()].triangles { continue }
+        levels.push(i.to_u32())
+    }
+    if levels.len() == 1 { return at.to_u32() }
+    let mesh = Mesh { details: s.rigid_details.len().to_u32() + 1, ..s.meshes[at] }
+    s.rigid_details.push(levels)
+    s.meshes.push(mesh)
+    (s.meshes.len() - 1).to_u32()
+}
+
 priv fn use_texture(mut s: Scene, g: GFile, pictures: [TextureFile], r: Option<GTextureRef>, srgb: bool) -> u32 {
     let .Some(t) = r else { return NO_TEXTURE }
     let texture = g.textures.get_view(t.index) ?? { return NO_TEXTURE }
@@ -859,7 +885,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
             if is_vessel(node) || is_vessel(g.nodes[owner]) { s.objects[object.to_u64()].vessel = true }
             let (from_, to) = ranges[m]
             for k in from_..to {
-                let mesh = k.to_u32()
+                let mesh = s.rigid_levels(node, g, ranges, from_, to, k)
                 if below.lit > 0 && s.materials[s.meshes[k].material.to_u64()].flags & MATERIAL_CURTAIN != 0 {
                     mesh = lit.lookup((k, below.lit)) ?? s.add_lit(mesh, below.lit)
                     lit.insert((k, below.lit), mesh)
