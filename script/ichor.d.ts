@@ -2725,6 +2725,14 @@ declare module "ichor" {
   export interface Screen { readonly screen: true }
   export interface ScreenDef {
     show?: (e: Event) => boolean
+    /**
+     * Reuse the previous view and its handlers while these values stay equal.
+     * Include every game value used to build them. Return null for a live view.
+     * Animations, pointer input and focus continue independently.
+     * @example
+     * viewKey: ({ world }) => [world.state.score, world.state.message]
+     */
+    viewKey?: (e: Event) => readonly (string | number | boolean | null)[] | null
     view: (e: Event) => JSX.Element
     /** Only visible through world.openScreen(name). It pauses play and hides other game screens. */
     modal?: boolean

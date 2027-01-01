@@ -43,6 +43,8 @@ The same scripts run with and without a picture. A test has no renderer, and the
 
 A game can share a `Theme` across all its screens, including the pause menu. Define it in a helper such as `shared/theme.tsx`, import it from `game.ts` and pass it to `game({ title, first, theme })`. A function such as `theme: ({ world }) => world.state.contrast ? highContrast : regular` can choose between themes. Keep rendering functions pure. The engine can call them several times for different sizes or reuse a layout.
 
+For an expensive screen that often stays the same, set `viewKey: ({ world }) => [world.state.score, world.state.message]`. Include every value that changes what the view builds or captures in its handlers. Use strings, finite numbers, booleans or nulls. Ichor keeps the last visible tree while the values match. Animations, cursor and focus still advance. Return `null` to refresh on every update. Hiding the screen, changing size, changing UI language or restoring a world invalidates the saved view. Reuse theme objects to avoid invalidating layout each tick.
+
 ```tsx
 import type { Theme } from "ichor"
 

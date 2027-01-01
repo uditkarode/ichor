@@ -84,6 +84,8 @@ function target(w: World, over: string | readonly [number, number, number]): Tar
   return person ? [2, person.slot + 2, 0, 0] : [0, ...w.point(over)]
 }
 
+type Retained = { state: World["s"]; key: readonly unknown[]; root: JSX.Element }
+
 export class Screens {
   private readonly files: Files
   private means: Means
@@ -98,6 +100,8 @@ export class Screens {
   private readonly own = gameFonts(host.letters())
   private language = ""
   private views: View[] = []
+  /** Only the last visible view of each screen can be reused. */
+  private retained: Map<string, Retained> | undefined
   private backScreen: string | null = null
   /** What each view made last, and what the engine's own layers above the game did. */
   private readonly past = new Map<string, Past>()
@@ -156,16 +160,41 @@ export class Screens {
       if (modal !== null) this.means = { ...this.means, pictures: this.pictures() }
     }
     const film = w.s.cutscene !== null
+    const { scale: size, subtitles, language } = ui
+    const resized = this.means.size !== size || this.means.subtitles !== subtitles || this.language !== language
+    const invalid = resized || this.stale
+    let next: Map<string, Retained> | undefined
     for (const [name, def] of this.files.screens) {
       if (modal === null ? def.modal : name !== modal) continue
       // In a cutscene there are only the screens that say so, and these two are for what they are named after.
       if (!def.modal && (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes)) continue
       if (!def.modal && def.show && w.view(name, () => w.call(`${name}.show`, def.show, event)) !== true) continue
-      const root = this.view(name, () => w.view(name, () => w.call(`${name}.view`, def.view, event))) as View["root"] | undefined
+      const key = def.viewKey && w.view(name, () => w.call(`${name}.viewKey`, def.viewKey, event))
+      if (key != null && (!Array.isArray(key) || key.some(v => v !== null && typeof v !== "string" && typeof v !== "boolean" && !Number.isFinite(v)))) {
+        w.fail(name, new Refusal("viewKey needs an array of strings, finite numbers, booleans or nulls, or null for a live view"))
+        continue
+      }
+      const saved = this.retained?.get(name)
+      let root: View["root"] | undefined
+      if (saved && key && !invalid && saved.state === w.s &&
+          key.length === saved.key.length && key.every((value, i) => Object.is(value, saved.key[i]))) {
+        root = saved.root
+        next ??= new Map()
+        next.set(name, saved)
+      } else {
+        root = this.view(name, () => w.view(name, () => w.call(`${name}.view`, def.view, event))) as View["root"] | undefined
+        // Even identical-looking buttons can close over different game state.
+        if (saved || key) this.stale = true
+        if (root && key) {
+          next ??= new Map()
+          next.set(name, { state: w.s, key: key.slice(), root })
+        }
+      }
       if (!root) continue
       views.push({ name, layer: def.layer ?? (def.modal ? 900 : 0), root })
       if (def.pauses) paused = true
     }
+    this.retained = next
     if (modal === null) views.push(...again(this.over, () => overlays(w)))
     if (this.left > 0) {
       if (--this.left === 0) this.stale = true
@@ -188,8 +217,7 @@ export class Screens {
     // A screen that went may still fade.
     for (const v of views) this.layers.set(v.name, v.layer)
     for (const name of this.moves.screens()) if (!views.some(v => v.name === name)) views.push({ name, layer: this.layers.get(name) ?? 0, root: NOTHING })
-    const { scale: size, subtitles, language } = ui
-    if (this.means.size !== size || this.means.subtitles !== subtitles || this.language !== language) {
+    if (resized) {
       this.language = language
       const { large: all, own } = this.own, large = all[language] ?? Object.values(all)[0]
       this.means = { ...this.means, size, subtitles, fonts: { ...fonts, own, ...(large ? { large } : {}) } }

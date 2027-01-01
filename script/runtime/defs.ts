@@ -112,7 +112,7 @@ export type FileMaterials = Readonly<Record<string, { readonly is?: string; read
 export interface ModelDef extends ThingFacts { size: V3; file?: string; origin?: "middle" | "file"; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; vessel?: boolean; body?: "thin"; drives?: Drives; climb?: "ladder" | "rope"; hinge?: "middle" | "left" | "right"; top?: number; credit?: string; placeholder?: boolean }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; thin?: boolean; glow?: number; beam?: number; grain?: boolean; grip?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
-export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; back?: Rule; modal?: boolean; open?: Rule; close?: Rule; page?: Rule; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
+export interface ScreenDef { show?: (event: any) => boolean; viewKey?: (event: any) => readonly (string | number | boolean | null)[] | null; view: (event: any) => any; back?: Rule; modal?: boolean; open?: Rule; close?: Rule; page?: Rule; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
 /** What the engine shows of a game by itself. */
 export type EngineLine = "prompt" | "message" | "lines"
 /** What a file in texts/ has. `main` is the one that says which texts there are. */

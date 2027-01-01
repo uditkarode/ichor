@@ -110,6 +110,35 @@ test "a bot presses the button of a screen, and a screen that can't be read is t
     }
 }
 
+test "a changed screen key refreshes an action even when the button looks identical" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let page = """
+            import { screen } from "ichor"
+            export default screen({
+              viewKey: ({ world }) => [world.thing("box").open],
+              view({ world }) {
+                const box = world.thing("box")
+                const open = !box.open
+                return <button press={() => { box.open = open }}><text>Toggle</text></button>
+              },
+            })
+            """
+        let test_ = """
+            import { test } from "ichor"
+            export default test({ place: "yard", play({ bot, world, expect }) {
+              bot.wait(0.1)
+              bot.click("Toggle")
+              expect(world.thing("box").open, "opens")
+              bot.click("Toggle")
+              expect(!world.thing("box").open, "closes")
+            } })
+            """
+        let yard = YARD.replace("goal: ({ world }) => world.thing(\"box\").open,", "")
+        let answer = tried([("kinds/box.ts", BOX), ("places/yard.ts", yard), ("ui/page.tsx", page), ("tests/toggle.ts", test_)])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
 test "a text that fades in is read when it is there, and one that stays faint is told" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let view_ = "import { screen } from \"ichor\"\nexport default screen({\n  view: ({ world }) => <box style={{ width: 400, padding: 20, backgroundColor: \"#101418\" }}><text style={{ fontSize: 24, color: \"#ffffff\", opacity: OPACITY }}>Night falls</text></box>,\n})\n"
