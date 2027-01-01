@@ -541,12 +541,18 @@ static void add_pictures(File *f, const ufbx_scene *s, const uint8_t *file, size
 
 static void free_text(Text *t) { free(t->at); memset(t, 0, sizeof *t); }
 
-static void write_file(File *f, const ufbx_scene *s, const uint8_t *file, size_t length) {
+static void write_file(File *f, const ufbx_scene *s, const uint8_t *file, size_t length, const ufbx_anim_stack *take) {
     Text *t = &f->whole;
     say(f, t, "{\"asset\":{\"version\":\"2.0\"},");
     add_nodes(f, s);
     if (!s->metadata.animation_ignored) {
-        for (size_t i = 0; i < s->anim_stacks.count; i++) add_clip(f, s, s->anim_stacks.data[i]);
+        for (size_t i = 0; i < s->anim_stacks.count; i++) {
+            const ufbx_anim_stack *stack = s->anim_stacks.data[i];
+            /* Keep duplicate names so the importer can report ambiguous takes. */
+            if (take && (stack->name.length != take->name.length ||
+                         memcmp(stack->name.data, take->name.data, take->name.length))) continue;
+            add_clip(f, s, stack);
+        }
     }
     if (!s->metadata.geometry_ignored) {
         say(f, t, ",\"fbx\":{");
@@ -577,7 +583,8 @@ static void say_why(const ufbx_error *e, char *why, size_t room) {
 }
 
 /* Reads a file. Returns 0 and writes why into `why` when it can't be read. */
-uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_t room, int32_t bind, int32_t meshes, int32_t clips) {
+uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_t room, int32_t bind, int32_t meshes, int32_t clips,
+                        const uint8_t *name, size_t name_size) {
     ufbx_load_opts o = { 0 };
     o.ignore_geometry = !meshes;
     o.ignore_embedded = !meshes;
@@ -612,7 +619,8 @@ uint64_t ichor_fbx_open(const uint8_t *bytes, size_t length, uint8_t *why, size_
             if (!f->first_node || !f->number) f->full = 1;
         }
         if (bind) bind_nodes(f, s);
-        if (!f->full) write_file(f, s, bytes, length);
+        const ufbx_anim_stack *take = name_size ? ufbx_find_anim_stack_len(s, (const char *)name, name_size) : NULL;
+        if (!f->full) write_file(f, s, bytes, length, take);
         free(f->rest);
         free(f->first_node);
         free(f->number);

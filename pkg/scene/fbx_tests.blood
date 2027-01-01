@@ -223,6 +223,9 @@ test "an FBX clip moves the model in meters at the times in the file" { provide 
         "AnimationStack: 31, 'AnimStack::slide', '' { Properties70: {"
         "P: 'LocalStart', 'KTime', 'Time', '',0"
         "P: 'LocalStop', 'KTime', 'Time', '',46186158000 } }"
+        "AnimationStack: 35, 'AnimStack::short', '' { Properties70: {"
+        "P: 'LocalStart', 'KTime', 'Time', '',0"
+        "P: 'LocalStop', 'KTime', 'Time', '',23093079000 } }"
         "AnimationLayer: 32, 'AnimLayer::Layer', '' {}"
         "AnimationCurveNode: 33, 'AnimCurveNode::T', '' { Properties70: { P: 'd|X', 'Number', '', 'A',0 } }"
         "AnimationCurve: 34, 'AnimCurve::', '' {"
@@ -231,9 +234,13 @@ test "an FBX clip moves the model in meters at the times in the file" { provide 
         "KeyAttrFlags: *1 { a: 4 }"
         "KeyAttrDataFloat: *4 { a: 0,0,0,0 }"
         "KeyAttrRefCount: *1 { a: 2 } }"
-    ], ["C: 'OO',21,0", "C: 'OO',32,31", "C: 'OO',33,32", "C: 'OP',33,11,'Lcl Translation'", "C: 'OP',34,33,'d|X'"])?
-    assert look_into(WALL_FILE)?.clips == [("slide", 1.0f32)]
-    let source = fbx_motion(WALL_FILE)?
+    ], ["C: 'OO',21,0", "C: 'OO',32,31", "C: 'OO',32,35", "C: 'OO',33,32", "C: 'OP',33,11,'Lcl Translation'", "C: 'OP',34,33,'d|X'"])?
+    assert look_into(WALL_FILE)?.clips == [("slide", 1.0f32), ("short", 0.5f32)]
+    assert fbx_motion(WALL_FILE, "unknown")?.clips.len() == 2
+    let short = fbx_motion(WALL_FILE, "short")?
+    assert short.clips.len() == 1 && short.clips[0].seconds == 0.5
+    let source = fbx_motion(WALL_FILE, "slide")?
+    assert source.clips.len() == 1
     let bind = fbx_rest(WALL_FILE)?
     assert bind.names == source.rig.names
     let .Some(panel) = source.rig.names.find_index(|n| n == "Wall") else { assert false }

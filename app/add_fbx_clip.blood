@@ -42,8 +42,7 @@ priv fn clip_taken(engine: str, library: str, name: str) -> bool needs { std.sys
 }
 
 fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
-    let source = ichor.scene.fbx_motion(file)?
-    let .Some(name) = option(args, "--name") else { return list_takes(file, source) }
+    let .Some(name) = option(args, "--name") else { return list_takes(file, ichor.scene.fbx_motion(file)?) }
     if name.len() > 40 || name.lower() != name || name.contains("-") || !figure_name(name) {
         fail Refused { why: "name= needs a lowercase letter followed by lowercase letters, digits or _, with at most 40 characters" }
     }
@@ -64,10 +63,12 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
         if !ichor.scene.is_fbx(path) { fail Refused { why: "$n is no FBX figure" } }
         figure = path.clone()
     }
+    let selected = option(args, "--clip")
+    let source = ichor.scene.fbx_motion(file, selected ?? "")?
     let names = [c.name.clone() for c in source.clips]
     if names.len() == 0 { fail Refused { why: "$file has no animation" } }
     let clip = 0u64
-    if option(args, "--clip") is .Some(which) {
+    if selected is .Some(which) {
         let found = [i for i in 0..names.len() if names[i] == which]
         if found.len() != 1 { fail Refused { why: "expected one take named $which in $file, found ${found.len()}", valid: names } }
         clip = found[0]
