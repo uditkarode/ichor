@@ -183,6 +183,8 @@ The receiver accepts packets within a 64-packet window and retires old stream hi
 
 Each datagram fits 1,200 bytes. Ichor batches small updates and uses packet acknowledgements to estimate loss and pace a bounded number of outstanding packets. Acknowledgements never trigger retransmission of application updates. Network loss is inferred, so delayed or lost acknowledgements can inflate the estimate. Expired, replaced, stale and refused updates have separate counters.
 
+Before the first measurement, allow [one second for feedback](https://www.rfc-editor.org/rfc/rfc8085.html#section-3.1.1). Subsequent loss deadlines account for smoothed round-trip time and [variation](https://www.rfc-editor.org/rfc/rfc9002.html#section-5.3), with a 100 ms floor. After a timeout without recent feedback, Ichor measures the path again. An unsent update blocked by the local socket keeps its original expiry and can still be replaced.
+
 **Security.** A TLS connection uses [TLS 1.3 exporter keying material](https://www.rfc-editor.org/rfc/rfc8446#section-7.5) with a fresh session binding as the pre-shared key for AWS-LC's DTLS 1.2 handshake. The only enabled DTLS cipher is ECDHE-PSK with ChaCha20-Poly1305. AWS-LC provides record authentication and replay protection. Ichor checks the return path and stream sequences. Plain UDP uses a random connection tag and a return-path challenge. These provide no protection against an observer or active attacker. Use plain mode only on trusted links.
 
 ## Service operation

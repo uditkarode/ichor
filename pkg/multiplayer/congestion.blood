@@ -35,9 +35,31 @@ struct Feedback {
     cutoff: u64 = 65536
     reduced: f64 = 0.0
     rtt: f64 = 0.05
+    deviation: f64 = 0.0
+    last_sample: f64 = 0.0
     sampled: bool = false
     delivered: u64 = 0
     lost: u64 = 0
+}
+
+/// The pacing estimate before the first reply is not a loss deadline.
+/// Leave a full second for an unmeasured route, then account for jitter.
+fn Feedback.timeout(f: Feedback) -> f64 {
+    if !f.sampled { return 1.0 }
+    std.f64.max(0.10, f.rtt + std.f64.max(0.01, 4.0 * f.deviation))
+}
+
+priv fn Feedback.sample(mut f: Feedback, t: f64, sent: f64) {
+    let sample = std.f64.max(t - sent, 0.001)
+    if f.sampled {
+        f.deviation += (std.f64.abs(f.rtt - sample) - f.deviation) * 0.25
+        f.rtt += (sample - f.rtt) * 0.125
+    } else {
+        f.rtt = sample
+        f.deviation = sample * 0.5
+        f.sampled = true
+    }
+    f.last_sample = t
 }
 
 fn Feedback.sent(mut f: Feedback, bytes: u64, t: f64) {
@@ -50,7 +72,7 @@ fn Feedback.sent(mut f: Feedback, bytes: u64, t: f64) {
 
 fn Feedback.feedback(mut f: Feedback, newest: u64, mask: u64, t: f64) {
     if newest >= f.next || f.outstanding.is_empty() { return }
-    let timeout = std.f64.max(0.10, f.rtt * 3.0)
+    let timeout = f.timeout()
     let misses = false
     let good: u64 = 0
     let keep: u64 = 0
@@ -61,11 +83,7 @@ fn Feedback.feedback(mut f: Feedback, newest: u64, mask: u64, t: f64) {
         if acked {
             good += p.bytes
             f.delivered += 1
-            if newest == p.number {
-                let sample = std.f64.max(t - p.at, 0.001)
-                f.rtt = if f.sampled { f.rtt * 0.875 + sample * 0.125 } else { sample }
-                f.sampled = true
-            }
+            if newest == p.number { f.sample(t, p.at) }
         } else if distance >= 64 || t - p.at >= timeout {
             f.lost += 1
             misses = true
@@ -77,6 +95,12 @@ fn Feedback.feedback(mut f: Feedback, newest: u64, mask: u64, t: f64) {
         f.in_flight -= p.bytes
     }
     f.outstanding.truncate(keep)
+    // With a sudden rise in delay every reply can arrive after its
+    // packet expired. Let the next flight measure the new path.
+    if misses && good == 0 && t - f.last_sample >= timeout {
+        f.sampled = false
+        f.rtt = std.f64.max(f.rtt, 0.05)
+    }
     if misses && t - f.reduced >= f.rtt {
         f.reduced = t
         f.window = std.num.max(2400, f.window / 2)
@@ -98,4 +122,25 @@ fn Feedback.allowance(mut f: Feedback, t: f64, rate: u64) -> u64 {
 fn Feedback.loss(f: Feedback) -> f64 {
     if f.lost == 0 { return 0.0 }
     f.lost.to_f64() / (f.delivered + f.lost).to_f64()
+}
+
+test "feedback learns long routes and recovers when latency jumps after a low-latency sample" {
+    let f = Feedback {}
+    f.sent(1000, 1.0)
+    let _ = f.allowance(1.27, 100000)
+    f.feedback(1, 1, 1.28)
+    assert f.delivered == 1 && f.lost == 0 && f.rtt > 0.27 && f.timeout() > 0.7
+    for i in 0..48 {
+        let t = 2.0 + i.to_f64() * 0.05
+        f.sent(1000, t)
+        f.feedback(i + 2, 1, t + 0.01)
+    }
+    assert f.timeout() == 0.10
+    f.sent(1000, 5.0)
+    f.sent(1000, 5.04)
+    let _ = f.allowance(5.11, 100000)
+    assert f.lost == 1 && f.in_flight == 1000 && !f.sampled
+    let _ = f.allowance(5.4, 100000)
+    f.feedback(51, 1, 5.44)
+    assert f.sampled && f.rtt > 0.39 && f.lost == 1 && f.in_flight == 0
 }

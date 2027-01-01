@@ -308,11 +308,15 @@ test "a waiting stream keeps its turn when replaced and can accumulate credit fo
     d.enqueue(small, [7, 8], 1.0, 4096, 2, mut traffic)?
     d.enqueue(large, Vec.filled<u8>(DATAGRAM_BYTES, 3), 1.0, 4096, 2, mut traffic)?
     let t = d.pending[0].since + 0.001
-    let (_, partial) = d.batch(mut traffic, 250, t)
+    let (_, partial) = d.batch(250)
     assert partial == 0 && d.pending.len() == 2
-    let (_, full) = d.batch(mut traffic, PLAINTEXT, t)
-    assert full == 1 && d.pending.len() == 1 && d.pending[0].stream == 2
-    assert traffic.totals.replaced == 1 && traffic.lifetime.maximum < 0.002
+    let (first, full) = d.batch(PLAINTEXT)
+    assert full == 1 && d.pending.len() == 2 && traffic.lifetime.samples == 0
+    let (second, retry) = d.batch(PLAINTEXT)
+    assert retry == 1 && first.view_of() == second.view_of()
+    d.dispatched(retry, t, mut traffic)
+    assert d.pending.len() == 1 && d.pending[0].stream == 2 && d.queued == d.pending[0].frame.len()
+    assert traffic.totals.replaced == 1 && traffic.totals.sent == 1 && traffic.lifetime.maximum < 0.002
 }
 
 test "queue timing separates startup without losing the lifetime high tail" {

@@ -175,7 +175,9 @@ priv fn Path.probe(mut d: Path, fd: std.os.Fd, t: f64, budget: u64) -> bool need
         if d.sent_bytes - before + FEEDBACK + overhead > budget { return false }
         let data = d.header(opcode, 0)
         if d.send(fd, data.view_of()) {
-            d.feedback.ack_due = 0.0
+            // Path validation packets are handled before the receiver
+            // consumes feedback. They cannot discharge an ACK.
+            if opcode == ACK { d.feedback.ack_due = 0.0 }
             if !d.server { d.retry = t + if d.up { 1.0 } else { 0.25 } }
         }
         d.answer = 0
@@ -236,13 +238,13 @@ fn Wire.retire_updates(mut w: Wire, peer: u64) {
 
 /// Pack several small messages into the available space. Age waiting
 /// streams to prevent an urgent producer from monopolizing the budget.
-fn Path.batch(mut d: Path, mut traffic: Traffic, max: u64, t: f64) -> (std.bytes.Bytes, u64) {
+fn Path.batch(mut d: Path, max: u64) -> (std.bytes.Bytes, u64) {
     let out = d.header(UPDATES, d.feedback.next)
     let count: u64 = 0
     loop {
         let index = d.pending.len()
         let score = std.f64.MAX
-        for i in 0..d.pending.len() {
+        for i in 0..d.pending.len() - count {
             let u = d.pending[i]
             if count != 0 && out.len() + 2 + u.frame.len() > max { continue }
             let due = u.waiting + u.priority.to_f64() * 0.015
@@ -252,15 +254,25 @@ fn Path.batch(mut d: Path, mut traffic: Traffic, max: u64, t: f64) -> (std.bytes
         // Save credit for a large frame that has earned the next turn.
         // Smaller messages can still fill spare space once it fits.
         if out.len() + 2 + d.pending[index].frame.len() > max { break }
-        let u = d.pending.swap_remove(index) ?? break
-        d.queued -= u.frame.len()
-        out.push_u16_le(u.frame.len().to_u16())
-        out.push_bytes(u.frame)
-        traffic.waited(t - u.since)
-        traffic.sent(u.stream, u.frame.len(), true)
+        out.push_u16_le(d.pending[index].frame.len().to_u16())
+        out.push_bytes(d.pending[index].frame)
         count += 1
+        d.pending.swap(index, d.pending.len() - count)
     }
     (move out, count)
+}
+
+/// Keep selected updates at the tail until the socket accepts the
+/// whole packet. An unsuccessful write leaves them subject to their
+/// original expiry, replacement and queue limits.
+fn Path.dispatched(mut d: Path, count: u64, t: f64, mut traffic: Traffic) {
+    for _ in 0..count {
+        let u = d.pending.pop() ?? break
+        d.queued -= u.frame.len()
+        traffic.waited(t - u.since)
+        traffic.sent(u.stream, u.frame.len(), true)
+        traffic.totals.sent += 1
+    }
 }
 
 fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffic: Traffic) needs { std.sys.Net, Native } {
@@ -290,7 +302,7 @@ fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffi
     let overhead: u64 = if d.encrypted { 48 } else { 16 }
     while !d.pending.is_empty() && available > d.sent_bytes - before + FEEDBACK + overhead {
         let max = std.num.min(PLAINTEXT, available - (d.sent_bytes - before) - overhead)
-        let (packet, count) = d.batch(mut traffic, max, t)
+        let (packet, count) = d.batch(max)
         if count == 0 { break }
         let base = d.sent_bytes
         if !d.send(fd, packet.view_of()) {
@@ -298,7 +310,7 @@ fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffi
             break
         }
         d.feedback.sent(d.sent_bytes - base, t)
-        traffic.totals.sent += count
+        d.dispatched(count, t, mut traffic)
         if d.feedback.outstanding.len() >= 64 { break }
     }
 }
