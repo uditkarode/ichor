@@ -168,25 +168,89 @@ priv fn along(least: f32, most: f32, count: u32) -> (u32, u32) {
     (first, std.num.min((std.f32.ceil(std.f32.clamp(most, 0.0, 16384.0)).to_u32() + TILE - 1) / TILE, count))
 }
 
+/// A large clipped surface or tilted rectangle often touches just a
+/// fraction of its bounding box. Intersect each row of tiles with its
+/// outline before allocating links for it. This is a conservative span,
+/// including the antialiasing fringe, even for concave polygons.
+priv struct Outline {
+    points: Vec<(f32, f32)> = []
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+}
+
+priv fn outline(s: Shape, effects: [u32], m: ichor.animation.Matrix) -> Outline {
+    let e = effects[s.fx.to_u64()..effects.len()]
+    let n = e[12].to_u64()
+    if n == 0 {
+        if m.b == 0.0 && m.c == 0.0 { return Outline {} }
+        let (l, t, r, b) = (s.x0 - s.pad, s.y0 - s.pad, s.x1 + s.pad, s.y1 + s.pad)
+        return Outline { points: [m.point(l, t), m.point(r, t), m.point(r, b), m.point(l, b)], dx: 0.5, dy: 0.5 }
+    }
+    // A glyph can have a transform of its own inside the effect.
+    let back = ichor.animation.Matrix {
+        a: f32.from_bits(e[2]), b: f32.from_bits(e[3]), c: f32.from_bits(e[4]),
+        d: f32.from_bits(e[5]), x: f32.from_bits(e[6]), y: f32.from_bits(e[7])
+    }
+    let (x, y, w, h) = (f32.from_bits(e[8]), f32.from_bits(e[9]), f32.from_bits(e[10]), f32.from_bits(e[11]))
+    if w < 0.0001 || h < 0.0001 || (back.a * back.d - back.b * back.c).abs() < 1.0e-8 { return Outline {} }
+    let f = back.inverse()
+    let points: Vec<(f32, f32)> = Vec.with_capacity(n)
+    for i in 0..n {
+        let p = f.point(x + w * f32.from_bits(e[28 + i * 2]), y + h * f32.from_bits(e[29 + i * 2]))
+        if p.0.abs() > 100000.0 || p.1.abs() > 100000.0 { return Outline {} }
+        points.push(p)
+    }
+    Outline { points: move points, dx: f.a.abs() + f.c.abs() + 0.5, dy: f.b.abs() + f.d.abs() + 0.5 }
+}
+
+priv fn Outline.span(o: Outline, row: u32, across: u32) -> (u32, u32) {
+    let top = (row * TILE).to_f32() - o.dy
+    let bottom = ((row + 1) * TILE).to_f32() + o.dy
+    let (l, r) = (16384.0f32, 0.0f32)
+    let prev = o.points[o.points.len() - 1]
+    for p in o.points {
+        let (a, b) = if prev.1 <= p.1 { (prev, p) } else { (p, prev) }
+        prev = p
+        if b.1 < top || a.1 > bottom { continue }
+        let x0 = if a.1 < top { a.0 + (top - a.1) / (b.1 - a.1) * (b.0 - a.0) } else { a.0 }
+        let x1 = if b.1 > bottom { b.0 + (bottom - b.1) / (b.1 - a.1) * (b.0 - a.0) } else { b.0 }
+        l = std.f32.min(l, std.f32.min(x0, x1))
+        r = std.f32.max(r, std.f32.max(x0, x1))
+    }
+    if l > r { (0, 0) } else { along(l - o.dx, r + o.dx, across) }
+}
+
 /// Puts a shape in its tiles. Where it hides all that is behind it, it takes the place of that.
-priv fn Tiles.add(mut t: Tiles, shapes: [Shape], shape: u32, in_group: bool) {
+priv fn Tiles.add(mut t: Tiles, shapes: [Shape], effects: [u32], shape: u32, in_group: bool) {
     let s = shapes[shape.to_u64()]
     let c = shapes[s.clip.to_u64()]
     let pad = s.pad
-    let (x0, y0, x1, y1) = if s.fx != 0 { s.back.inverse().bounds(s.x0 - pad, s.y0 - pad, s.x1 + pad, s.y1 + pad) } else { (s.x0, s.y0, s.x1, s.y1) }
+    let m = if s.fx != 0 { s.back.inverse() } else { ichor.animation.Matrix {} }
+    let (x0, y0, x1, y1) = if s.fx != 0 { m.bounds(s.x0 - pad, s.y0 - pad, s.x1 + pad, s.y1 + pad) } else { (s.x0, s.y0, s.x1, s.y1) }
     if c.back == (ichor.animation.Matrix {}) {
         x0 = std.f32.max(x0, c.x0)
         y0 = std.f32.max(y0, c.y0)
         x1 = std.f32.min(x1, c.x1)
         y1 = std.f32.min(y1, c.y1)
+    } else if (c.back.a * c.back.d - c.back.b * c.back.c).abs() >= 1.0e-8 {
+        // A transformed clip can bound an entire sprite sheet to one sprite.
+        let (l, top, r, b) = c.back.inverse().bounds(c.x0 - 1.0, c.y0 - 1.0, c.x1 + 1.0, c.y1 + 1.0)
+        x0 = std.f32.max(x0, l)
+        y0 = std.f32.max(y0, top)
+        x1 = std.f32.min(x1, r)
+        y1 = std.f32.min(y1, b)
     }
     if x1 <= x0 || y1 <= y0 { return }
     let hides = s.kind == .Box && s.fx == 0 && c.clip == 0 && c.fx == 0 && !in_group && s.color & 255 == 255 && (s.edge == 0.0 || s.edge_color & 255 == 255)
     let round = s.radius + c.radius
     let (left, right) = along(x0, x1, t.across)
     let (top, bottom) = along(y0, y1, t.down)
+    if left >= right || top >= bottom { return }
+    // Walking the edges of small boxes would cost more than the tiles saved.
+    let hull = if s.fx != 0 && (right - left) * (bottom - top) >= 64 { outline(s, effects, m) } else { Outline {} }
     for y in top..bottom {
-        for x in left..right {
+        let (lo, hi) = if hull.points.is_empty() { (left, right) } else { hull.span(y, t.across) }
+        for x in std.num.max(lo, left)..std.num.min(hi, right) {
             let tile = (y * t.across + x).to_u64()
             let (tx, ty) = ((x * TILE).to_f32(), (y * TILE).to_f32())
             let size = TILE.to_f32()
@@ -346,7 +410,7 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
             1 => {
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
                 shapes.push(Shape { kind: .Box, fx: brush.fx, back: brush.back, pad: brush.pad, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: r.whole(list)?, edge_color: r.whole(list)?, data: 0, across: 0 })
-                tiles.add(shapes, n, groups.len() > 0)
+                tiles.add(shapes, effects, n, groups.len() > 0)
             }
             2 => {
                 let (font, size, color, y, count) = (r.whole(list)?, r.near(list)?, r.whole(list)?, r.near(list)?, r.whole(list)?)
@@ -359,7 +423,7 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                     let left = ((quarters >> 2) + l.left).to_f32()
                     let top = std.f32.round(y) - l.top.to_f32()
                     shapes.push(brush.glyph(Shape { kind: .Letter, fx: brush.fx, back: brush.back, pad: brush.pad, x0: left, y0: top, x1: left + l.width.to_f32(), y1: top + l.height.to_f32(), radius: 0.0, edge: 0.0, clip, color, edge_color: 0, data: l.at, across: l.width }))
-                    tiles.add(shapes, shapes.len().to_u32() - 1, groups.len() > 0)
+                    tiles.add(shapes, effects, shapes.len().to_u32() - 1, groups.len() > 0)
                 }
             }
             // A tinted picture has the numbers of a picture, and a color.
@@ -368,7 +432,7 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                 if data.to_u64() >= i.pictures.len() { fail BadList { why: "there is no picture $data" } }
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
                 shapes.push(Shape { kind: .Picture, fx: brush.fx, back: brush.back, pad: brush.pad, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: if kind == 9 { r.whole(list)? } else { 0 }, edge_color: 0, data, across: 0 })
-                tiles.add(shapes, n, groups.len() > 0)
+                tiles.add(shapes, effects, n, groups.len() > 0)
             }
             4 => {
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
@@ -400,7 +464,7 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                 if groups.len() == GROUPS { fail BadList { why: "more than $GROUPS groups of the list are in each other" } }
                 groups.push(n)
                 shapes.push(Shape { kind: .Group, x0: x, y0: y, x1: x + w, y1: y + h, radius: 0.0, edge: r.near(list)?, blend: if kind == 12 { r.whole(list)? } else { 0 }, clip: 0, color: 0, edge_color: 0, data: 0, across: 0 })
-                tiles.add(shapes, n, true)
+                tiles.add(shapes, effects, n, true)
             }
             6 => {
                 let .Some(begin) = groups.get_cloned(groups.len().wrapping_sub(1)) else { fail BadList { why: "the list ends a group that did not begin" } }
@@ -417,7 +481,7 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                     let left = std.f32.round(x) + l.left.to_f32()
                     let top = std.f32.round(y) - l.top.to_f32()
                     shapes.push(brush.glyph(Shape { kind: .Letter, fx: brush.fx, back: brush.back, pad: brush.pad, x0: left, y0: top, x1: left + l.width.to_f32(), y1: top + l.height.to_f32(), radius: 0.0, edge: 0.0, clip, color, edge_color: 0, data: l.at, across: l.width }))
-                    tiles.add(shapes, n, groups.len() > 0)
+                    tiles.add(shapes, effects, n, groups.len() > 0)
                 }
             }
             _ => fail BadList { why: "the list has a record of kind $kind" }
@@ -426,15 +490,16 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
     if stack.len() > 0 || clips.len() > 0 { fail BadList { why: "unclosed UI effect or clip" } }
     if groups.len() > 0 { fail BadList { why: "a group of the list does not end" } }
 
-    let used: Vec<Tile> = []
-    let marks: Vec<u32> = []
+    let used: Vec<Tile> = Vec.with_capacity(std.num.min(tiles.last.len(), tiles.links.len()))
+    let marks: Vec<u32> = Vec.with_capacity(tiles.links.len())
     for tile in 0..tiles.last.len() {
         let link = tiles.last[tile]
         if link == NOTHING { continue }
         let first = marks.len()
         while link != NOTHING {
-            marks.push(link)
-            link = tiles.links[link.to_u64()].1
+            let (index, before) = tiles.links[link.to_u64()]
+            marks.push(index)
+            link = before
         }
         // The chain goes from front to back.
         let count = marks.len() - first
@@ -443,7 +508,6 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
             marks[first + k] = marks[first + count - 1 - k]
             marks[first + count - 1 - k] = other
         }
-        for k in first..marks.len() { marks[k] = tiles.links[marks[k].to_u64()].0 }
         used.push(Tile { x: tile.to_u32() % across, y: tile.to_u32() / across, first: first.to_u32(), count: (marks.len() - first).to_u32() })
     }
     Drawing { width, height, shapes, tiles: used, marks, effects }

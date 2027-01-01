@@ -342,3 +342,27 @@ test "two drawings in one keep what is theirs" { provide { std.sys.Host } {
     let s = d.shapes[d.marks[d.tiles[1].first.to_u64()].to_u64()]
     assert s.x0 == 32.0 && d.shapes[s.clip.to_u64()].x0 == 32.0
 } }
+
+test "tilted thin polygons keep every antialiased pixel while skipping empty tiles" { provide { std.sys.Host } {
+    let i = Interface.new(FONT_FOLDER, [])?
+    // A concave stripe with a horizontal edge, crossing several tile boundaries.
+    let d = i.read([
+        320.0, 192.0,
+        10.0, 47.0, 0.94, 0.07, -0.11, 1.05, 20.5, -10.0, 0.0, 0.0, 300.0, 180.0, 6.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0,
+        0.1, 0.0, 0.15, 0.0, 0.78, 0.4, 0.65, 1.0, 0.6, 1.0, 0.73, 0.4,
+        1.0, 0.0, 0.0, 300.0, 180.0, 0.0, 0.0, 4294967295.0, 0.0, 11.0
+    ])?
+    assert d.tiles.len() > 0 && d.tiles.len() < 120
+    let reduced: Vec<u32> = std.Vec.filled(320 * 192, 0xff00_0000u32)
+    let reference = reduced.clone()
+    i.paint(d, mut reduced)
+    d.tiles.clear()
+    d.marks = [1]
+    for y in 0..12u32 { for x in 0..20u32 {
+        d.tiles.push(Tile { x, y, first: 0, count: 1 })
+    } }
+    i.paint(d, mut reference)
+    assert reference == reduced && reference.any(|p| p != 0xff00_0000)
+} }
