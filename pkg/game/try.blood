@@ -1,7 +1,13 @@
 /// Checks a game without a picture: how it is written, its types, its places, and its tests.
 namespace ichor.game
 
-@derive(std.Json) struct About { title: str, names: str, first: str, places: Vec<str>, tests: Vec<TestName>, rendering: str = "" }
+@derive(std.Json) struct About { title: str, names: str, first: str, places: Vec<str>, tests: Vec<TestName>, rendering: str = "", light: Option<str> = .None }
+
+/// The game's choice of lighting, before any overrides at packaging or launch.
+pub fn Game.light(g: Game) -> Option<str> fails { Wrong } {
+    let about: About = decode(g.about, "what the game has")?
+    about.light
+}
 
 pub fn Game.rendering(g: Game) -> str fails { Wrong } {
     let about: About = decode(g.about, "the rendering plan")?

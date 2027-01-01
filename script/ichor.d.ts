@@ -249,6 +249,9 @@ declare module "ichor" {
   }
   export interface GameDef<S> {
     rendering?: Rendering
+    /** Default lighting for play, serve and pack. "steady" (the default) and "paths" trace rays.
+     * "raster" requires Vulkan on Linux or Windows. Override with `light=` when packing or launching. */
+    light?: "steady" | "paths" | "raster"
     title: string
     /** The place that the game begins in. */
     first: PlaceName

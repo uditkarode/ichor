@@ -226,7 +226,7 @@ const calls: Record<string, (text: string) => unknown> = {
     return {
       names: declared(files, { ...known, spawned: [...files.kinds.keys(), ...files.characters.keys()].filter(k => !files.plain.has(k) && mostOf(files, k) !== undefined), models: Object.keys(library.models), figures: library.figures, garments: Object.keys(library.garments), grips: [...new Set(Object.values(library.garments).flatMap(g => g.grips ?? []))].sort(), clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
       problems: loadProblems,
-      rendering, title: files.game.title, first: files.game.first, places: [...files.places.keys()],
+      rendering, light: files.game.light, title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
     }
   },

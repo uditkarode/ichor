@@ -5,8 +5,18 @@ namespace ichor
 /// The folders beside the program that can have a packed game. The second one is that of a Mac app.
 const PACKED: [str; 2] = ["data", "../Resources"]
 
-/// What someone can say behind the name of a packed game, for tests.
-const PACKED_OPTIONS: [str; 11] = ["light", "place", "size", "upscale", "budget", "sound", "volume", "focus", "without", "run", "detail"]
+/// Options that can be saved in a package. Command files (run=) are local to a launch.
+const PACKED_OPTIONS: [str; 10] = ["light", "place", "size", "upscale", "budget", "sound", "volume", "focus", "without", "detail"]
+
+/// Systems can add arguments of their own. Keep only known options, with the player's choices first.
+fn packed_options(args: [str], defaults: [str]) -> Vec<str> {
+    let given: Vec<str> = []
+    for name in PACKED_OPTIONS {
+        let value = option(args, name) ?? option(defaults, name) ?? continue
+        given.push("$name=$value")
+    }
+    given
+}
 
 /// The folder of the game that comes with this program, or none for the engine itself.
 fn packed_game() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
@@ -174,11 +184,9 @@ priv fn note(began: u64, what: str) needs { std.sys.Stdio } { std.sys.Stdio.epri
 
 priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.game.Broken, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let began = std.perf.now_ns()
-    // Systems can add words of their own.
-    let given = [a.clone() for a in args if PACKED_OPTIONS.any(|o| a.starts_with("$o="))]
-    let without: Set<str> = Set.new()
-    for x in (option(given, "without") ?? "").split(",") { without.insert(x.clone()) }
-    let light = one_of("light", option(given, "light") ?? "steady", ["steady", "paths", "raster"])?
+    let given = packed_options(args, pack.options)
+    let without = without_parts(given)?
+    let light = light_of(option(given, "light") ?? "steady")?
     if light == "raster" { without.insert("ray_tracing") }
     let dev = try { ichor.gpu.Gpu.open(without, own)? } catch {
         ichor.gpu.GpuError { what, found, .. } => fail ichor.gpu.GpuError { what, found: if found == "" { "no graphics card that answers" } else { found } }
@@ -202,8 +210,8 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     let loading = Loading.new(dev, window, pack.title, width, height)?
     let _ = loading.show(dev, 0.02)
     note(began, "the window is open")
-    let upscale = if option(given, "upscale") is .Some(x) { number("upscale", x)? } else if dev.raster { 1.0 } else { opening_scale(startup, 2.0) }
-    let low = match option(given, "detail") { .Some(x) => x == "low", .None => dev.raster || wants_low(startup, dev) }
+    let upscale = if option(given, "upscale") is .Some(x) { upscale_of(x)? } else if dev.raster { 1.0 } else { opening_scale(startup, 2.0) }
+    let low = if option(given, "detail") is .Some(x) { low_detail(x)? } else { dev.raster || wants_low(startup, dev) }
     let settings = ichor.render.Settings { width, height, upscale, texture_limit: if low { LOW_TEXTURES } else { 16384 }, steady: light == "steady", low, paints: startup.photo_look }
     if low { note(began, "with little detail") }
     let s = try { open_play(dev, move opening, move settings, ichor.gpu.Screen.screen_size(), |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })? } catch {
@@ -254,7 +262,7 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
             s.hearing.begin()
         } catch { ichor.sound.SoundError { what } => note(began, "no sound: $what"), _ => ? }
     }
-    if option(given, "run") is .Some(commands) {
+    if option(args, "run") is .Some(commands) {
         for line in std.sys.Fs.read_text(commands)?.split("\n") { if line.trim() != "" && !s.quit { std.sys.Stdio.eprintln(s.run(line.trim())) } }
     }
     note(began, "the game begins")

@@ -5,6 +5,8 @@ namespace ichor.game
 /// What `pack.json` has.
 @derive(std.Json) pub struct Pack {
     pub rendering: str = ""
+    /// Defaults for the player, in the same form as arguments on the command line.
+    pub options: Vec<str> = []
     pub title: str
     /// The title in the letters that file names can have everywhere.
     pub name: str

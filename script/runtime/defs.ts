@@ -72,6 +72,7 @@ export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
 export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: WardrobeDef; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
 export interface GameDef {
   rendering?: import("ichor").Rendering
+  light?: import("ichor").GameDef<{}>["light"]
   title: string
   first: string
   state?: Record<string, Data>

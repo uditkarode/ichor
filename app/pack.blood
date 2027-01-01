@@ -6,7 +6,7 @@ namespace ichor
 
 priv const PACK_OPTIONS: [str; 7] = ["game", "for", "out", "textures", "dlss", "anyway", "engine"]
 priv const SYSTEMS: [str; 3] = ["mac", "windows", "linux"]
-priv const PACK_EXAMPLE: str = "ichor pack game=games/cafe_night for=windows"
+priv const PACK_EXAMPLE: str = "ichor pack game=games/moths for=windows light=raster"
 /// A program that takes this long has stopped.
 priv const PACK_NS: u64 = 1_800_000_000_000
 
@@ -296,6 +296,7 @@ fn pack(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.J
 struct Order {
     system: str
     folders: ichor.game.Folders
+    options: Vec<str>
     anyway: bool
     /// Whether NVIDIA's and Intel's networks go inside. Those that are there do when nobody says it.
     dlss: Option<bool>
@@ -305,10 +306,43 @@ struct Order {
     tried: str
 }
 
+/// Reject bad launch settings before trying the game or copying any files.
+fn pack_defaults(args: [str], system: str) -> Vec<str> fails { Refused } {
+    for a in args {
+        if PACK_OPTIONS.any(|o| a.starts_with("$o=")) || PACKED_OPTIONS.any(|o| a.starts_with("$o=")) { continue }
+        let valid = ["${o}=" for o in PACK_OPTIONS]
+        for o in PACKED_OPTIONS { valid.push("${o}=") }
+        fail Refused { why: "\"$a\" is no option of pack", valid, example: PACK_EXAMPLE }
+    }
+    if option(args, "light") is .Some(x) { let _ = light_of(x, system)? }
+    if option(args, "size") is .Some(x) { let _ = size_of(x)? }
+    if option(args, "upscale") is .Some(x) { let _ = upscale_of(x)? }
+    if option(args, "detail") is .Some(x) { let _ = low_detail(x)? }
+    if option(args, "budget") is .Some(x) && number("budget", x)? < 0.0 { fail Refused { why: "budget must be zero or more milliseconds" } }
+    if option(args, "volume") is .Some(x) {
+        let v = number("volume", x)?
+        if v < 0.0 || v > 1.0 { fail Refused { why: "volume must be between 0 and 1" } }
+    }
+    for name in ["sound", "focus"] {
+        if option(args, name) is .Some(x) && x != "0" && x != "1" { fail Refused { why: "$name must be 0 or 1" } }
+    }
+    let _ = without_parts(args)?
+    packed_options(args, [])
+}
+
+/// An explicit choice at pack time replaces the game's choice for this package only.
+fn game_defaults(g: ichor.game.Game, system: str, mut options: Vec<str>) fails { Refused, ichor.game.Wrong } {
+    if option(options, "light") is .None && g.light()? is .Some(light) {
+        let _ = light_of(light, system)?
+        options.push("light=$light")
+    }
+    if option(options, "place") is .Some(place) { let _ = g.place_named(.Some(place))? }
+}
+
 /// Reads the options, and tries the game.
 fn order_of(args: [str]) -> Order needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
-    for a in args { if !PACK_OPTIONS.any(|o| a.starts_with("$o=")) { fail Refused { why: "\"$a\" is no option of pack", valid: ["${o}=" for o in PACK_OPTIONS], example: PACK_EXAMPLE } } }
     let system = option(args, "for") ?? own_system()
+    let options = pack_defaults(args, system)?
     if !SYSTEMS.any(|s| s == system) { fail Refused { why: "there are no packages for \"$system\"", valid: [s.clone() for s in SYSTEMS], example: PACK_EXAMPLE } }
     if system == "mac" && own_system() != "mac" { fail Refused { why: "a package for the Mac needs Apple's tools for its signature, so make it on a Mac" } }
     let anyway = (option(args, "anyway") ?? "0") != "0"
@@ -320,7 +354,7 @@ fn order_of(args: [str]) -> Order needs { ichor.scene.Fbx, std.os.Libc, ichor.sc
     let tried = about_game("try", ["game=${folders.game}", "engine=$engine"])?
     if is_refusal(tried) && !anyway { fail ichor.game.Wrong { json: "{\"ok\":false,\"error\":\"ichor try finds mistakes, so players would too. Mend them, or pack it all the same with anyway=1\",\"try\":$tried}" } }
     let dlss: Option<bool> = if option(args, "dlss") is .Some(x) { .Some(x != "0") } else { .None }
-    Order { system, folders, anyway, dlss, limit: limit.to_u32(), tried }
+    Order { system, folders, options, anyway, dlss, limit: limit.to_u32(), tried }
 }
 
 /// The works to credit for files that come with the engine.
@@ -335,7 +369,7 @@ fn Cargo.works(c: Cargo, more: [str]) -> Vec<u64> {
 }
 
 priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
-    let Order { system, folders, anyway, dlss, limit, tried } = order_of(args)?
+    let Order { system, folders, options, anyway, dlss, limit, tried } = order_of(args)?
     let engine = folders.engine.clone()
     // The program and what it loads besides, which other systems have in a folder of their own.
     let is_own = system == own_system()
@@ -350,13 +384,14 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     let library = library_of(engine, folders.game)?
     let cargo = Cargo { folders: folders.clone(), sources: sources_of(engine) }
     let g = ichor.game.Game.open(folders, library, .None)?
+    defer g.close()
+    game_defaults(g, system, mut options)?
     for place in g.places()? {
         let made = make_place(mut g, folders, library, place)?
         cargo.add_place(made)?
         cargo.add_drapes(mut made.closet)?
     }
     let script_credits = std.json.decode<str>(g.tell("engine_credits", "", library)?) ?? ""
-    g.close()
 
     let words_at = std.path.join(folders.game, "credits.txt")
     let own_words = std.sys.Fs.read_text(words_at) ?? ""
@@ -390,6 +425,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     std.sys.Fs.make_dir_all(data)?
     errdefer remove_quietly(work)
     let p = ichor.game.pack_scripts(folders, library, data)?
+    p.options = move options
     title = p.title.clone()
     p.name = file_name_of(title, std.path.file_name(folders.game) ?? "Game")
     std.sys.Fs.write(std.path.join(data, ichor.game.PACK), std.bytes.of_str(std.json.encode(p)))?
