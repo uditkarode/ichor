@@ -2,11 +2,26 @@
  * What the engine does for the scripts. Each function is one question to the program, by its name, with a text and
  * numbers. Places are in meters, headings in radians clockwise from north, and turns are quaternions x, y, z, w.
  */
+import type { Data } from "ichor"
 import { Refusal } from "./refusal.js"
 import type { Sight } from "./ui.js"
 
 export type V3 = [number, number, number]
 export type Q4 = [number, number, number, number]
+
+/** Storage and network messages share the game API’s plain JSON data type. */
+export function encodeData(value: Data, use: "storage" | "multiplayer"): string {
+  try {
+    return JSON.stringify(value, (_, x: unknown) => {
+      if (x === null || typeof x === "string" || typeof x === "boolean" || Number.isFinite(x) || Array.isArray(x) ||
+          (typeof x === "object" && (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null))) return x
+      throw new Refusal(`${use} needs plain JSON data with finite numbers`)
+    })
+  } catch (error) {
+    if (error instanceof Refusal) throw error
+    throw new Refusal(`${use} needs plain JSON data without cycles`)
+  }
+}
 
 type Answer = number[] | string | ArrayBuffer
 const engine = (globalThis as unknown as { ask: (what: string, text?: string, ...given: [] | [readonly number[]] | ArrayBuffer[]) => Answer }).ask
@@ -245,6 +260,10 @@ export const host = {
 
   /** Live device configuration. The caller decides what to persist. */
   devices(all: object): void { ask("devices", JSON.stringify(all)) },
+  multiplayer(command: Data): void {
+    const problem = ask("multiplayer", encodeData(command, "multiplayer"))
+    if (typeof problem === "string" && problem) throw new Refusal(problem)
+  },
   storageEnabled(): boolean { return numbers("storage_enabled").length !== 0 },
   storage(action: "read" | "write" | "list" | "entries" | "remove", text = ""): string {
     const answer = ask(`storage_${action}`, text) as string

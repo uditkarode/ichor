@@ -8,7 +8,11 @@ struct Played {
     brought: str = ""
     /// What `engine_tick` got, one entry for each step.
     lines: Vec<str> = []
+    /// A remote sender must not be able to grow the debugger's log indefinitely.
+    network_bytes: u64 = 0
 }
+
+const MARK_NETWORK_LIMIT: u64 = 64 * 1024 * 1024
 
 /// Where the inputs of the next steps come from.
 @derive(Eq) enum Source {
@@ -32,6 +36,7 @@ const MARK_KEY: str = "m"
 fn Session.mark(mut s: Session, key: str) -> Option<u64> needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let now = s.ask_play("engine_mark", key)?
     if now == "" { return .None }
+    if s.plays[0].played.network_bytes > MARK_NETWORK_LIMIT { fail Refused { why: "multiplayer input exceeded the 64 MiB replay limit for this place. Restart to begin a new recording" } }
     if s.plays[0].played.how == "" { fail Refused { why: "a test was played again here. After restart moments can be marked", example: "restart" } }
     let folder = s.plays[0].folders.out("marks")
     std.sys.Fs.make_dir_all(folder)?

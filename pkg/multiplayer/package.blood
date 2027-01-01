@@ -1,0 +1,5 @@
+/// Networking for Ichor clients and standalone Blood servers.
+Package {
+    name: "ichor_multiplayer"
+    caps: [.Net, .Random]
+}

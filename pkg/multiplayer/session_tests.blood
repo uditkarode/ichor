@@ -1,0 +1,160 @@
+namespace ichor.multiplayer
+
+/// Loopback can split a batch at any byte. Drive both ends until the expected
+/// event, with a deadline so that a broken handshake fails the test.
+priv fn exchange(mut s: Server, mut c: Client, kind: str) -> Vec<Event> needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { Error } {
+    let found: Vec<Event> = []
+    let end = now() + 2.0
+    while now() < end {
+        s.pump()?
+        found.append_move(c.poll())
+        if found.any(|e| e.kind == kind || e.kind == "disconnected") { return found }
+    }
+    fail Error { why: "timed out waiting for $kind" }
+}
+
+test "relay takes the sender from the socket and snapshots only the latest retained values" {
+    provide { std.sys.Host } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "test-1")?
+        defer s.close()
+        let a = Client.connect(s.address, "test-1")?
+        defer a.close()
+        let _ = exchange(mut s, mut a, "ready")?
+        assert a.ready && a.peer != 0
+        a.publish(0, "after", .Bool { value: false })?
+        a.publish(0, "after", .Str { value: "最新" })?
+        a.send(0, .Str { value: "one time" })?
+        a.publish(0, "temporary", .Null)?
+        a.remove(0, "temporary")?
+        let _ = exchange(mut s, mut a, "remove")?
+        let b = Client.connect(s.address, "test-1")?
+        defer b.close()
+        let first = exchange(mut s, mut b, "ready")?
+        assert b.ready && b.peer != a.peer
+        assert first.len() == 3 && first[0].kind == "join" && first[0].peer == a.peer && first[2].kind == "ready"
+        assert first[1].kind == "state" && first[1].key == "after" && first[1].data == .Str { value: "最新" }
+        b.publish(a.peer, "after", .Str { value: "private" })?
+        // An untrusted client attempts to attribute its message to a different peer.
+        b.request(Event { kind: "message", peer: a.peer, target: a.peer, server: 123.0, received: 123.0, sent: 7.0 })?
+        let _ = b.poll()
+        let seen = exchange(mut s, mut a, "message")?
+        assert seen.any(|e| e.kind == "state" && e.peer == b.peer && e.target == a.peer && e.data == .Str { value: "private" })
+        assert seen.any(|e| e.kind == "message" && e.peer == b.peer && e.target == a.peer && e.sent == 7.0 && e.server != 123.0 && e.received >= e.server)
+        assert !b.poll().any(|e| e.target == a.peer)
+    }
+}
+
+test "a custom server controls requests and a reconnect gets current public and private state" {
+    provide { std.sys.Host } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "v1")?
+        defer s.close()
+        let a = Client.connect(s.address, "v1")?
+        defer a.close()
+        let _ = exchange(mut s, mut a, "ready")?
+        let id = a.peer
+        a.publish(0, "unapproved", .Bool { value: true })?
+        let _ = a.poll()
+        let end = now() + 2.0
+        let requests: Vec<Event> = []
+        while requests.len() == 0 && now() < end { requests = s.poll()? }
+        assert requests.len() == 1 && requests[0].peer == id && requests[0].key == "unapproved"
+        s.publish(0, "x", .Bool { value: true })?
+        s.publish(id, "x", .Str { value: "before" })?
+        a.disconnect()
+        let b = Client.connect(s.address, "v1")?
+        defer b.close()
+        let first = exchange(mut s, mut b, "ready")?
+        assert first.any(|e| e.kind == "state" && e.key == "x" && e.target == 0)
+        assert !first.any(|e| e.kind == "state" && (e.key == "unapproved" || e.target != 0))
+        s.publish(id, "x", .Str { value: "after" })?
+        a.reconnect()?
+        let next = exchange(mut s, mut a, "ready")?
+        assert a.ready && a.peer == id && next.len() == 4
+        assert next.any(|e| e.kind == "state" && e.target == id && e.data == .Str { value: "after" })
+        assert next.any(|e| e.kind == "state" && e.target == 0 && e.data == .Bool { value: true })
+        assert !b.poll().any(|e| e.target == id)
+    }
+}
+
+test "a mismatched protocol and an expired ticket cannot join the session" {
+    provide { std.sys.Host } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "v1")?
+        defer s.close()
+        let bad = Client.connect(s.address, "v2")?
+        defer bad.close()
+        let refused = exchange(mut s, mut bad, "disconnected")?
+        assert refused[0].key == "different game or protocol version" && bad.peer == 0
+        s.grace = 0.0
+        let c = Client.connect(s.address, "v1")?
+        defer c.close()
+        let _ = exchange(mut s, mut c, "ready")?
+        c.disconnect()
+        let end = now() + 2.0
+        let left = false
+        while !left && now() < end { left = s.poll()?.any(|e| e.kind == "leave" && e.peer == c.peer) }
+        assert left
+        c.reconnect()?
+        let expired = exchange(mut s, mut c, "disconnected")?
+        assert expired[0].key == "session expired" && !c.ready
+    }
+}
+
+test "a snapshot spanning several reads arrives intact before any later updates" {
+    provide { std.sys.Host } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "stream")?
+        defer s.close()
+        let large = "多".repeat(50000)
+        s.publish(0, "small", .Null)?
+        s.publish(0, "large", .Str { value: large.clone() })?
+        let c = Client.connect(s.address, "stream")?
+        defer c.close()
+        let end = now() + 2.0
+        let sent = false
+        let saw = false
+        let ready = false
+        while now() < end && !saw {
+            let arrivals = s.poll()?
+            if arrivals.any(|e| e.kind == "join") {
+                s.remove(0, "small")?
+                sent = true
+            }
+            let events = c.poll()
+            if events.len() == 0 { continue }
+            assert c.ready && sent
+            if !ready {
+                assert events.len() >= 3 && events[0].kind == "state" && events[0].key == "small"
+                assert events[1].data.as_str_view() == .Some(large) && events[2].kind == "ready"
+                ready = true
+            }
+            saw = events.any(|e| e.kind == "remove" && e.key == "small")
+        }
+        assert saw
+    }
+}
+
+test "an oversized frame closes only the offending socket" {
+    provide { std.sys.Host } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "bounded")?
+        defer s.close()
+        let c = Client.connect(s.address, "bounded")?
+        defer c.close()
+        let _ = exchange(mut s, mut c, "ready")?
+        let bad = std.sys.Net.connect(s.address, .None)?
+        defer std.sys.Net.close_quiet(move bad)
+        std.sys.Net.send(bad, [255, 255, 255, 255])?
+        std.sys.Net.set_nonblocking(bad, true)?
+        let end = now() + 2.0
+        let closed = false
+        while !closed && now() < end {
+            s.pump()?
+            closed = try { std.sys.Net.recv_upto(bad, mut std.bytes.Bytes.new(), 1)? == 0 } catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => false
+                _ => true
+            }
+        }
+        assert closed
+        s.send(c.peer, .Bool { value: true })?
+        let received = exchange(mut s, mut c, "message")?
+        assert received.len() == 1 && received[0].peer == 0 && received[0].target == c.peer
+    }
+}

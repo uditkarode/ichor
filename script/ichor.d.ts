@@ -185,6 +185,68 @@ declare module "ichor" {
     /** Exactly one pass writes the full display before the interface. */
     output?: "display"
   }
+  /**
+   * Optional client for an Ichor Blood server. Each connection has one peer number. A game can associate any local
+   * participants, objects or other data with it. For shared-device play, input.gamepads and input.keyboard work offline.
+   * Open connections from live game callbacks. See Multiplayer for operations and MultiplayerEvent for game.network.
+   * Build the dedicated Blood host with `blood build ichor.host.main --release -o build/ichor-host`.
+   * The host uses unencrypted TCP. See pkg/multiplayer/README.md for server code and limits.
+   * @example
+   * import { multiplayer } from "ichor"
+   * // Inside the definition passed to game(...)
+   * start() { multiplayer.join("127.0.0.1:9000", "my-game/1") }
+   */
+  export const multiplayer: Multiplayer
+  /** Messages and state travel as JSON over an ordered TCP connection. A custom Blood server decides how to handle each request. */
+  export interface Multiplayer {
+    /** False outside live play, including tests and replays. */
+    readonly available: boolean
+    readonly status: "offline" | "connecting" | "connected" | "disconnected"
+    /** This client's ID once connected. Zero identifies the server in incoming data. */
+    readonly peer: number
+    /** Currently connected peers, including this client. */
+    readonly peers: readonly number[]
+    /** The requested address, updated with the assigned port when hosting on port zero. */
+    readonly address: string
+    readonly hosting: boolean
+    /** Start the built-in Blood server and connect a local client. Bind an IP and port, for example "0.0.0.0:9000".
+     * The protocol name defaults to the game title and must match on both ends. Returns false outside live play. */
+    host(address: string, protocol?: string): boolean
+    /** Connect to an IPv4 or bracketed IPv6 address, including the port. A new join leaves any previous session. */
+    join(address: string, protocol?: string): boolean
+    /** Resume an established session during the server's grace period. Returns false without a peer ID or while connecting. Wait for ready again. */
+    reconnect(): boolean
+    /** Leave and stop any server hosted here. */
+    leave(): void
+    /** Send a one-time message. The built-in server forwards to one peer or, by default, all other peers.
+     * send, publish and remove return false when disconnected. A true result means queued locally. */
+    send(data: Data, target?: number): boolean
+    /** Retain a value under your peer ID. The built-in server sends it to everyone including you, or only to the target peer. */
+    publish(key: string, data: Data, target?: number): boolean
+    /** Request deletion of your retained value for the same target. */
+    remove(key: string, target?: number): boolean
+    /** Current confirmed value, or undefined. Defaults to public server state. For a private value use your peer ID as target. */
+    get(key: string, peer?: number, target?: number): Data | undefined
+    /** All current state visible to this client, including the snapshot installed before ready. */
+    readonly states: readonly MultiplayerEvent[]
+  }
+  /** The snapshot arrives as a single ready notification. A peer can disconnect temporarily, resume, or leave permanently. */
+  export interface MultiplayerEvent {
+    readonly kind: "ready" | "join" | "disconnect" | "resume" | "leave" | "message" | "state" | "remove" | "disconnected" | "error"
+    /** Origin of a message or value, or the peer whose presence changed. */
+    readonly peer: number
+    /** Zero for public data, otherwise the recipient. */
+    readonly target: number
+    /** State name, address on ready, or explanation on error or disconnected. */
+    readonly key: string
+    readonly data: Data
+    /** Monotonic seconds on the sender's clock, as claimed by that sender. */
+    readonly sent: number
+    /** When the server received the request or created the event, on its own clock. */
+    readonly server: number
+    /** When this client read the event, on its local clock. Clocks on different machines have independent origins. */
+    readonly received: number
+  }
   export interface GameDef<S> {
     rendering?: Rendering
     title: string
@@ -196,6 +258,8 @@ declare module "ichor" {
     display?: () => Display
     /** Runs once per session before the first place starts. Travel and restores keep live controls. */
     start?: (e: Event) => void
+    /** Incoming multiplayer events, including while a local menu pauses the world. Read the initial state at "ready". */
+    network?: (e: Event & { readonly event: MultiplayerEvent }) => void
     /** Escape or controller Menu when no visible screen handles Back. */
     back?: (e: Event) => void
     /** Artwork for every screen. A function can choose a theme at runtime. */
@@ -1399,12 +1463,31 @@ declare module "ichor" {
    * const prompt = `${input.keys.use} to open`
    */
   export const input: InputControls
+  /** One controller on this device. All connected controllers are available together, even offline. */
+  export interface LocalGamepad {
+    /** Use the ID to track a controller as the list changes. IDs can be reused after unplugging. */
+    readonly id: number
+    readonly make: "xbox" | "playstation" | "nintendo"
+    /** Buttons pressed since the previous frame, including short taps. */
+    readonly pressed: readonly (Button | "pad_menu")[]
+    readonly down: readonly (Button | "pad_menu")[]
+    /** Stick axes from -1 to 1, right and up positive. */
+    readonly left: readonly [number, number]
+    readonly right: readonly [number, number]
+    /** Left and right trigger amounts from 0 to 1. */
+    readonly pulls: readonly [number, number]
+  }
   export interface InputControls {
     mouse_speed: number
     invert_look: boolean
     stick_speed: number
     invert_stick: boolean
     rumble: boolean
+    /** Inputs before merging gamepads or translating key names to game actions. */
+    readonly keyboard: { readonly pressed: readonly string[]; readonly down: readonly string[] }
+    readonly gamepads: readonly LocalGamepad[]
+    /** Which controller drives built-in controls. "auto" follows the last used pad. Set a pad ID, or null to handle all pads yourself. */
+    primaryPad: "auto" | number | null
     readonly device: "keys" | "xbox" | "playstation" | "nintendo"
     readonly actions: readonly string[]
     readonly keys: KeyNames

@@ -1,0 +1,112 @@
+/// One live client per running game, optionally sharing the process with the
+/// same Blood server used by ichor-host. Sockets stay outside saved worlds.
+namespace ichor
+
+struct Network {
+    client: Option<ichor.multiplayer.Client> = .None
+    host: Option<ichor.multiplayer.Server> = .None
+    address: str = ""
+}
+
+@derive(std.Json) priv struct Request {
+    kind: str
+    address: str = ""
+    protocol: str = ""
+    target: u64 = 0
+    key: str = ""
+    data: std.json.Value = .Null
+}
+
+fn Network.close(move n: Network) needs { std.sys.Net } {
+    let Network { client, host, .. } = move n
+    if move client is .Some(c) { c.close() }
+    if move host is .Some(s) { s.close() }
+}
+
+fn Network.reset(mut n: Network) needs { std.sys.Net } { std.mem.replace(mut n, Network {}).close() }
+
+priv fn Network.open(mut n: Network, r: Request) needs { std.sys.Net } fails { ichor.multiplayer.Error } {
+    let address = std.sys.SocketAddr.parse(r.address) ?? fail ichor.multiplayer.Error { why: "expected an address like 127.0.0.1:9000 or [::1]:9000" }
+    if r.kind == "host" {
+        let s = ichor.multiplayer.Server.listen(address, r.protocol)?
+        n.address = s.address.text()
+        // A wildcard bind is useful to other machines. Dial it via loopback locally.
+        address = s.address
+        if address == std.sys.SocketAddr.unspecified(address.port()) { address = std.sys.SocketAddr.localhost(address.port()) }
+        if address == std.sys.SocketAddr.unspecified_v6(address.port()) { address = std.sys.SocketAddr.localhost_v6(address.port()) }
+        if std.mem.replace(mut n.host, .Some(move s)) is .Some(old) { old.close() }
+    } else { n.address = address.text() }
+    let c = ichor.multiplayer.Client.connect(address, r.protocol)?
+    if std.mem.replace(mut n.client, .Some(move c)) is .Some(old) { old.close() }
+}
+
+priv fn Network.request(mut n: Network, r: Request) needs { std.sys.Net } fails { ichor.multiplayer.Error } {
+    if r.kind == "host" || r.kind == "join" || r.kind == "leave" {
+        n.reset()
+        if r.kind != "leave" {
+            errdefer n.reset()
+            n.open(r)?
+        }
+        return
+    }
+    let .Some(c) = move n.client else {
+        n.client = .None
+        fail ichor.multiplayer.Error { why: "no session" }
+    }
+    defer { n.client = .Some(move c) }
+    match r.kind {
+        "reconnect" => c.reconnect()?
+        "message" => c.send(r.target, r.data)?
+        "state" => c.publish(r.target, r.key, r.data)?
+        "remove" => c.remove(r.target, r.key)?
+        _ => fail ichor.multiplayer.Error { why: "unknown multiplayer request" }
+    }
+}
+
+priv fn problem(why: str, lost: bool) -> ichor.multiplayer.Event {
+    ichor.multiplayer.Event { kind: if lost { "disconnected" } else { "error" }, key: why.clone(), received: ichor.multiplayer.now() }
+}
+
+/// Commands are drained in order. Switching sessions discards pending notices
+/// from the previous connection, including those queued before a failed dial.
+fn Network.step(mut n: Network, commands: [str], mut inbox: Vec<ichor.multiplayer.Event>) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let waiting = inbox.len() != 0
+    for text in commands {
+        let r = std.json.decode<Request>(text) ?? { inbox.push(problem("invalid multiplayer request", false)); continue }
+        let opening = r.kind == "host" || r.kind == "join" || r.kind == "reconnect"
+        if opening || r.kind == "leave" { inbox.clear(); waiting = false }
+        try { n.request(r)? } catch {
+            ichor.multiplayer.Error { why } => {
+                let e = problem(why, opening)
+                if n.client is .Some(c) { e.peer = c.peer }
+                inbox.push(move e)
+            }
+        }
+    }
+    if move n.host is .Some(s) {
+        try { s.pump()? } catch {
+            ichor.multiplayer.Error { why } => {
+                s.close()
+                n.host = .None
+                n.reset()
+                inbox.push(problem(why, true))
+                return
+            }
+        }
+        n.host = .Some(move s)
+    } else { n.host = .None }
+    // A debugger can stop the simulation for an arbitrary time. Keep serving
+    // other peers, but let TCP apply backpressure until this batch is consumed.
+    if waiting { return }
+    if move n.client is .Some(c) {
+        let failed = false
+        for e in move c.poll() {
+            if e.kind == "ready" { e.key = n.address.clone() }
+            if e.kind == "disconnected" && e.peer == 0 { failed = true }
+            inbox.push(move e)
+        }
+        n.client = .Some(move c)
+        // With no identity there is nothing to resume. Close a local listener too.
+        if failed { n.reset() }
+    } else { n.client = .None }
+}

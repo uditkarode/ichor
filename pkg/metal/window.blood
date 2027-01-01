@@ -118,7 +118,7 @@ pub layer Window: ichor.gpu.Screen needs { Mtl, Pads } {
             }
             Mtl.app_send(app, e)
         }
-        for pad in pads_now() { out.push(.Pad { pad }) }
+        for pad in pads_now(w.raw) { out.push(.Pad { pad }) }
         Mtl.pool_pop(pool)
         out.push(.Focus { on: Mtl.window_key(obj(w.raw)) })
         // A window in the Dock and those of a hidden program are not visible either.

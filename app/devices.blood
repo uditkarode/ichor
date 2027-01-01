@@ -18,6 +18,8 @@ pub struct Devices {
     pub speech: f32 = 1.0
     pub effects: f32 = 1.0
     pub camera_shake: bool = true
+    /// The pad that receives feedback when the game selects one.
+    pub primary_pad: Option<u32> = .None
     /// What keys count as that are not themselves.
     priv counts: Vec<(str, str)> = []
     /// The scale from the traced size to the picture that the game was opened with.
@@ -171,6 +173,7 @@ fn Session.apply_devices(mut s: Session, text: str) {
     k.speech = share_in(v, "speech")
     k.effects = share_in(v, "effects")
     k.camera_shake = yes_in(v, "camera_shake")
+    k.primary_pad = if v.get_view("primaryPad") is .Some(id) && id.as_u64() is .Some(number) { .Some(number.to_u32()) } else { .None }
     // Ears tell loudness apart by its ratio, so a slider with the bare number would do most of its work at the lower end.
     s.hearing.mixer.volume = k.volume * k.volume
     s.hearing.mixer.groups = ichor.sound.Groups { music: k.music * k.music, speech: k.speech * k.speech, effects: k.effects * k.effects }

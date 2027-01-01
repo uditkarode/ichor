@@ -417,6 +417,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
 on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } } }`,
     try_them: "ichor do press w shift seconds=1 holds keys down in the game that runs, and bot.press(\"f\") does in a test.",
     gamepad: "Every game can be played with a gamepad too: ichor help gamepad",
+    local: "Read input.keyboard and input.gamepads for independent inputs on the same device. See ichor help LocalGamepad and ichor help multiplayer.",
     others_can_change_them: "Import input from ichor. Use input.bind to change an action and input.keys.use for its label.",
     on_a_screen: "ichor help slider: sliders, switches, inputs and things to drag",
   }
@@ -435,6 +436,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     driving: "A car goes by the left stick, and pad_a is its hand brake: ichor help drive. player.stick has the left stick, or W A S D, as numbers for something of your own that the player steers, and player.amount(\"gas\") how far a trigger is down, with keys: { gas: [\"shift\", \"right_trigger\"] }.",
     rumble: "player.rumble(0.8, 0.3) shakes the gamepad. Shots and blasts do that by themselves.",
     the_player_chooses: "Import input from ichor for stick_speed, invert_stick, rumble and bind.",
+    local: "input.gamepads lists each controller separately. Set input.primaryPad to a controller ID for built-in controls, or null to handle every pad yourself. See ichor help LocalGamepad.",
     in_a_test: 'bot.stick("left", [0, 1], 2) walks for two seconds, bot.stick("right", [0.5, 0]) looks to the right, bot.press("right_trigger") fires, bot.press("right_trigger", 1, { pull: 0.5 }) holds it half down, and bot.press("pad_menu") sends Back.',
     try_it: "ichor do press right_trigger seconds=0.2, and ichor do press stick=0,1 look_stick=0.5,0 seconds=1 with the two sticks",
   }

@@ -267,6 +267,16 @@ priv fn need_facts(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: 
     }
 }
 
+priv fn new_world() -> bbox3d.World fails { bbox3d.WorldError } {
+    bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
+}
+
+/// An empty simulation for programs that supply their own bodies via add_thing.
+pub fn Motion.empty() -> Motion fails { MotionError } {
+    let world = try { new_world()? } catch { e => fail told(e) }
+    Motion { world: move world, bodies: [], shelves: [], solid_triangles: 0, shapes: bbox3d.GeometryTable.new() }
+}
+
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
 /// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back. `Scene.find_colors` has to have
 /// looked at the pictures, since rays of light tell how white something is.
@@ -339,7 +349,7 @@ fn surface(kind: u8, white: f32 = 0.0) -> bbox3d.SurfaceMaterial { bbox3d.Surfac
 priv const KNOCKS_FROM: f32 = 0.35
 
 priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], hues: [u64], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
-    let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
+    let w = new_world()?
     let triangles: u64 = 0
     for (cloth, filter) in [(false, bbox3d.Filter { category_bits: SCENERY }), (true, bbox3d.Filter { category_bits: SHADE, mask_bits: SHADE })] {
         let (all, materials) = scenery(s, kinds, hues, cloth)

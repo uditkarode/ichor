@@ -35,6 +35,8 @@ pub struct Play {
     outworn: bool = false
     /// Where the inputs of the next steps come from, and all that were since the place began.
     pub source: Source = .Player
+    priv inbound: Vec<ichor.multiplayer.Event> = []
+    priv replaced: bool = false
     pub played: Played = Played {}
     /// The inputs that play again, and which one is next.
     pub again: Vec<str> = []
@@ -304,6 +306,7 @@ fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys
 fn Session.begin_with(mut s: Session, how: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
     s.plays[0].played.how = how.clone()
     s.plays[0].played.lines = []
+    s.plays[0].played.network_bytes = 0
     let answer = s.plays[0].ask(mut s.motion, "engine_begin", how)?
     s.hear_out(answer)
     // The body stands as the start of the place says from the first frame on.
@@ -344,6 +347,17 @@ fn Play.put_pointer(mut p: Play, at: math.Vec2) {
     p.points = true
 }
 
+/// Only live play may open sockets. A new script has its own client session.
+fn Play.network(mut p: Play, mut n: Network) needs { std.sys.Net, std.sys.Random, std.sys.Poll } {
+    let commands = p.game.take_outbound()
+    let live = p.source is .Player && p.stage.keeps.user != ""
+    if std.mem.replace(mut p.replaced, false) || !live {
+        n.reset()
+        p.inbound.clear()
+    }
+    if live { n.step(commands, mut p.inbound) }
+}
+
 /// What someone does at the keys, for the rules.
 priv fn Session.input(mut s: Session, seconds: f32) -> str {
     let tapped = std.mem.replace(mut s.plays[0].tapped, [])
@@ -352,6 +366,11 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_f64("dt", seconds.to_f64())
+    if s.plays[0].inbound.len() > 0 {
+        j.key("network")
+        j.value(s.plays[0].inbound)
+        s.plays[0].inbound.clear()
+    }
     j.field_f64("yaw", (s.yaw * RADIANS).to_f64())
     j.field_f64("pitch", (s.pitch * RADIANS).to_f64())
     j.field_f64("ahead", if on { s.axis("w", "s").to_f64() } else { 0.0 })
@@ -369,7 +388,10 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.begin_array()
     if on { for h in s.held { if !is_button(h.key) { j.str(h.key) } } }
     j.end_array()
-    if on { s.plays[0].hands.put(mut j, tapped, [h.key.clone() for h in s.held], s.time) }
+    if on {
+        s.plays[0].hands.put(mut j, tapped, [h.key.clone() for h in s.held], s.time)
+        s.plays[0].hands.put_pads(mut j)
+    }
     let m = s.plays[0].mouse
     j.key("mouse")
     j.begin_array()
@@ -452,8 +474,13 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.scene.Fbx, ichor.
         s.people.brace(mut s.motion, seconds * s.pace())?
         try {
             if s.plays[0].source is .Test { s.next_frame(true)? } else {
+                let network = s.plays[0].inbound.len() != 0
                 let input = if s.plays[0].source is .Before { s.next_line()? } else { s.input(seconds) }
-                s.plays[0].played.lines.push(input.clone())
+                if !s.plays[0].folders.packed && s.plays[0].played.network_bytes <= MARK_NETWORK_LIMIT {
+                    if network { s.plays[0].played.network_bytes += input.len() }
+                    if s.plays[0].played.network_bytes > MARK_NETWORK_LIMIT { s.plays[0].played.lines.clear() }
+                    else { s.plays[0].played.lines.push(input.clone()) }
+                }
                 s.hear_out(s.plays[0].ask(mut s.motion, "engine_tick", input)?)
             }
         } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
@@ -810,6 +837,7 @@ priv fn Session.renew(mut s: Session) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ic
             _ => ?
         }
         old.close()
+        s.plays[0].replaced = true
     } catch {
         e => {
             std.mem.replace(mut s.plays[0].game, old).close()

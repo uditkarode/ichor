@@ -44,7 +44,9 @@ import { isExact, keptIn, mended } from "./snapshot.js"
 import type { Kept } from "./snapshot.js"
 import { NO_PAD } from "./pads.js"
 import { useStorage } from "./storage.js"
-import { flushDevices, keyboardKeys, ownKeys, rejectUpscaling, setDevice, takenKeys, useDevices } from "./devices.js"
+import { receive, useMultiplayer } from "./multiplayer.js"
+import type { MultiplayerEvent } from "ichor"
+import { flushDevices, keyboardKeys, ownKeys, readDevices, rejectUpscaling, setDevice, takenKeys, useDevices } from "./devices.js"
 import type { Hardware } from "./devices.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
@@ -356,7 +358,7 @@ const calls: Record<string, (text: string) => unknown> = {
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3; look?: string; change?: Record<string, string> }
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; network?: MultiplayerEvent[]; pressed?: string; put?: string | V3; look?: string; change?: Record<string, string> }
     // What `ichor do click`, `ichor do put`, `ichor do look` and `ichor do set` did between two frames.
     if (i.pressed !== undefined) {
       const what = i.pressed
@@ -389,6 +391,8 @@ const calls: Record<string, (text: string) => unknown> = {
       return shown(w, true)
     }
     const { files } = game(), own = keyboardKeys(files), taken = takenKeys(files)
+    readDevices(i)
+    if (i.network) receive(i.network, event => w.call("game.network", files.game.network, { event }))
     /** The game's own actions that are on some of these keys. */
     const actionsOn = (keys: readonly string[]): string[] => (keys.length ? Object.keys(own).filter(name => own[name]!.some(k => keys.includes(k))) : [])
     const pressed = i.keys
@@ -816,6 +820,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   playing = live
   if (starting) {
     useStorage(live)
+    useMultiplayer(live, files.game.title)
     useDevices(files, person)
   }
   const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))

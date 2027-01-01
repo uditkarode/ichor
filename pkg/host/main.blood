@@ -1,0 +1,27 @@
+namespace ichor.host
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("usage: ichor-host IP:PORT PROTOCOL")
+        return 1
+    }
+    let address = std.sys.SocketAddr.parse(args[0]) ?? {
+        std.sys.Stdio.eprintln("expected an address like 0.0.0.0:9000 or [::1]:9000")
+        return 1
+    }
+    try {
+        let server = ichor.multiplayer.Server.listen(address, args[1])?
+        defer server.close()
+        std.sys.Stdio.eprintln("listening on ${server.address.text()}")
+        loop {
+            server.pump()?
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+    } catch {
+        ichor.multiplayer.Error { why } => {
+            std.sys.Stdio.eprintln(why)
+            1
+        }
+    }
+}

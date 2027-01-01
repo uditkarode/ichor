@@ -1,12 +1,14 @@
 /// Gamepads on their way from the window to the scripts, which decide what they do: see script/runtime/pads.ts.
 namespace ichor
 
+struct PadFrame { pad: ichor.gpu.Pad, pressed: u32 }
+
 /// What someone does with their gamepad.
 pub struct Hands {
     /// The gamepad that was used last, as it is now, or none.
     now: Option<ichor.gpu.Pad> = .None
-    /// The buttons of each gamepad in the last frame, with its number.
-    priv before: Vec<(u32, u32)> = []
+    /// Independent input for shared-device play, including idle controllers.
+    priv pads: Vec<PadFrame> = []
     /// Buttons that went down since the last step.
     priv pressed: u32 = 0
     /// Whether `now` was used since it was there.
@@ -30,21 +32,23 @@ priv fn rests(p: ichor.gpu.Pad) -> bool { p.buttons == 0 && p.left.length() < UN
 /// Lets go of all gamepads, while another program has them.
 fn Hands.leave(mut h: Hands) {
     h.now = .None
-    h.before = []
+    h.pads = []
     h.used = false
 }
 
 /// Takes in the gamepads as they are now, all that there are. Whoever has several plays with the one that they touched last. When that one is
 /// gone, it counts as a press of its menu button, so that the game waits until it is back.
 fn Hands.take(mut h: Hands, all: [ichor.gpu.Pad]) {
-    let before = std.mem.replace(mut h.before, [])
+    let before = std.mem.replace(mut h.pads, [])
     let mine: Option<ichor.gpu.Pad> = .None
     let other: Option<ichor.gpu.Pad> = .None
     for p in all {
         let last: u32 = 0
-        for b in before { if b.0 == p.id { last = b.1 } }
-        h.pressed = h.pressed | (p.buttons & ~last)
-        h.before.push((p.id, p.buttons))
+        let pressed: u32 = 0
+        for b in before { if b.pad.id == p.id { last = b.pad.buttons; pressed = b.pressed; break } }
+        let went = p.buttons & ~last
+        h.pressed = h.pressed | went
+        h.pads.push(PadFrame { pad: p, pressed: pressed | went })
         let was = if h.now is .Some(n) { n.id == p.id } else { false }
         if was { mine = .Some(p) }
         if !was && (!rests(p) || other is .None) { other = .Some(p) }
@@ -74,6 +78,22 @@ fn Hands.put(mut h: Hands, mut j: std.json.Writer, tapped: [str], held: [str], t
         p.left = h.left
         p.right = h.right
     }
+    put_pad(mut j, p, went, tapped, held, false)
+}
+
+fn Hands.put_pads(mut h: Hands, mut j: std.json.Writer) {
+    if h.pads.len() == 0 { return }
+    j.key("gamepads")
+    j.begin_array()
+    for frame in mut h.pads {
+        put_pad(mut j, frame.pad, frame.pressed, [], [], true)
+        frame.pressed = 0
+    }
+    j.end_array()
+}
+
+priv fn put_pad(mut j: std.json.Writer, pad: ichor.gpu.Pad, went: u32, tapped: [str], held: [str], individual: bool) {
+    let p = pad
     let pressed: Vec<str> = []
     let down: Vec<str> = []
     for i in 0..ichor.gpu.PAD_BUTTONS.len() {
@@ -83,9 +103,12 @@ fn Hands.put(mut h: Hands, mut j: std.json.Writer, tapped: [str], held: [str], t
     }
     if holds(held, "left_trigger") { p.left_pull = 1.0 }
     if holds(held, "right_trigger") { p.right_pull = 1.0 }
-    if pressed.len() == 0 && down.len() == 0 && rests(p) { return }
-    j.key("pad")
+    if !individual {
+        if pressed.len() == 0 && down.len() == 0 && rests(p) { return }
+        j.key("pad")
+    }
     j.begin_object()
+    if individual { j.field_u64("id", p.id.to_u64()) }
     j.field_str("make", p.make.word())
     if pressed.len() > 0 { put_names(mut j, "pressed", pressed) }
     if down.len() > 0 { put_names(mut j, "down", down) }

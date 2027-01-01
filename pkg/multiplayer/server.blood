@@ -1,0 +1,242 @@
+/// A session belongs to a Blood program. Only the program decides what to do
+/// with incoming messages and state requests.
+namespace ichor.multiplayer
+
+struct Link { wire: Wire, peer: u64 = 0, opened: f64 = now() }
+struct Member { peer: u64, ticket: str, expires: f64 = 0.0 }
+struct Record { peer: u64, target: u64, key: str, text: str }
+
+/// A peer is a connection identity. It has no implied role in the game.
+pub struct Server {
+    pub address: std.sys.SocketAddr
+    /// Disconnected peers retain their identity and state for this many seconds.
+    pub grace: f64 = 60.0
+    pub capacity: u64 = 64
+    priv listener: std.os.Fd
+    priv protocol: str
+    priv links: Vec<Link> = []
+    priv members: Vec<Member> = []
+    priv next: u64 = 1
+    priv records: Vec<Record> = []
+    priv bytes: u64 = 0
+}
+
+/// Port zero asks the OS to choose a free port. Read address for the result.
+pub fn Server.listen(address: std.sys.SocketAddr, protocol: str) -> Server needs { std.sys.Net } fails { Error } {
+    validate_protocol(protocol)?
+    let fd = std.sys.Net.listen(address, std.sys.ListenOptions {}) ?? fail Error { why: "could not listen on ${address.text()}" }
+    let port = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Net.local_port(fd)?
+    } catch {
+        _ => {
+            std.sys.Net.close_quiet(move fd)
+            fail Error { why: "could not configure the listener" }
+        }
+    }
+    Server { listener: move fd, address: address.with_port(port), protocol: "$VERSION$protocol" }
+}
+
+pub fn Server.close(move s: Server) needs { std.sys.Net } {
+    let Server { listener, links, .. } = move s
+    std.sys.Net.close_quiet(move listener)
+    Vec.drain_with(move links) { move link =>
+        let Link { wire, .. } = move link
+        wire.close()
+    }
+}
+
+priv fn Server.deliver(mut s: Server, text: str, target: u64, except: u64) {
+    for link in mut s.links {
+        if link.peer != 0 && link.peer != except && (target == 0 || target == link.peer) { link.wire.offer(text) }
+    }
+}
+
+/// A server can address a disconnected peer's state, but a one-time message
+/// needs a live recipient. Validate before modifying any retained data.
+priv fn Server.route(mut s: Server, e: Event) fails { Error } {
+    if e.target != 0 && !s.members.any(|m| m.peer == e.target && (e.kind != "message" || m.expires == 0.0)) {
+        fail Error { why: "no such recipient" }
+    }
+    let text = std.json.encode(e)
+    if text.len() > FRAME { fail Error { why: "event exceeds 256 KiB" } }
+    if e.kind == "message" {
+        s.deliver(text, e.target, if e.target == 0 { e.peer } else { 0 })
+        return
+    }
+    if e.key.len() == 0 || e.key.len() > 256 { fail Error { why: "expected a state key of 1 to 256 bytes" } }
+    let index = s.records.len()
+    let before: u64 = 0
+    for i in 0..s.records.len() {
+        let r = s.records[i]
+        if r.peer == e.peer && r.target == e.target && r.key == e.key {
+            index = i
+            before = r.text.len() + 4
+            break
+        }
+    }
+    if e.kind == "remove" {
+        if before == 0 { return }
+        let _ = s.records.try_remove(index)
+        s.bytes -= before
+    } else {
+        let size = s.bytes - before + 4 + text.len()
+        if size > QUEUE / 2 || (before == 0 && s.records.len() >= 4096) { fail Error { why: "session state is full" } }
+        let r = Record { peer: e.peer, target: e.target, key: e.key.clone(), text: text.clone() }
+        if before == 0 { s.records.push(move r) } else { s.records[index] = move r }
+        s.bytes = size
+    }
+    s.deliver(text, e.target, 0)
+}
+
+/// Send a one-time message. Target zero reaches all connected peers.
+pub fn Server.send(mut s: Server, target: u64, data: std.json.Value) fails { Error } {
+    let t = now()
+    s.route(Event { kind: "message", target, data: data.clone(), sent: t, server: t })?
+}
+
+/// Retain a public (target zero) or private value for late joins and reconnects.
+/// Public and private records with the same key are independent.
+pub fn Server.publish(mut s: Server, target: u64, key: str, data: std.json.Value) fails { Error } {
+    let t = now()
+    s.route(Event { kind: "state", target, key: key.clone(), data: data.clone(), sent: t, server: t })?
+}
+
+pub fn Server.remove(mut s: Server, target: u64, key: str) fails { Error } {
+    let t = now()
+    s.route(Event { kind: "remove", target, key: key.clone(), sent: t, server: t })?
+}
+
+/// Optionally forward a request returned by poll. A peer owns only its own keys.
+pub fn Server.relay(mut s: Server, e: Event) fails { Error } {
+    if e.kind != "message" && e.kind != "state" && e.kind != "remove" { return }
+    if !s.members.any(|m| m.peer == e.peer) { return }
+    s.route(e)?
+}
+
+priv fn Server.presence(mut s: Server, kind: str, peer: u64, mut events: Vec<Event>) {
+    let t = now()
+    let e = Event { kind: kind.clone(), peer, server: t, received: t }
+    s.deliver(std.json.encode(e), 0, peer)
+    events.push(move e)
+}
+
+/// Forget a peer's private and owned records as well as its reconnect ticket.
+priv fn Server.forget(mut s: Server, peer: u64, mut events: Vec<Event>) {
+    s.members.retain(|m| m.peer != peer)
+    s.records.retain(|r| r.peer != peer && r.target != peer)
+    s.bytes = 0
+    for r in s.records { s.bytes += r.text.len() + 4 }
+    s.presence("leave", peer, mut events)
+}
+
+priv fn Server.welcome(mut s: Server, i: u64, e: Event, mut events: Vec<Event>) needs { std.sys.Random } fails { Error } {
+    if e.kind != "hello" || e.key != s.protocol { fail Error { why: "different game or protocol version" } }
+    let .Str { value } = e.data else { fail Error { why: "invalid request to join" } }
+    let peer: u64 = 0
+    let ticket = value.clone()
+    if ticket == "" {
+        if s.members.len() >= s.capacity { fail Error { why: "server full" } }
+        let random = std.sys.Random.bytes(24) ?? fail Error { why: "could not create a session" }
+        ticket = std.enc.hex_str(random)
+        peer = s.next
+        s.next += 1
+        s.members.push(Member { peer, ticket: ticket.clone() })
+    } else {
+        for m in mut s.members {
+            if m.ticket == ticket { peer = m.peer; m.expires = 0.0; break }
+        }
+        if peer == 0 { fail Error { why: "session expired" } }
+        // The old TCP connection may be half-open after a network outage.
+        for link in mut s.links {
+            if link.peer == peer { link.peer = 0; link.wire.broken = true }
+        }
+    }
+    s.links[i].peer = peer
+    s.links[i].wire.offer(std.json.encode(Event { kind: "welcome", peer, data: .Str { value: move ticket } }))
+    for m in s.members {
+        if m.peer != peer && m.expires == 0.0 { s.links[i].wire.offer(std.json.encode(Event { kind: "join", peer: m.peer, server: now() })) }
+    }
+    for r in s.records {
+        if r.target == 0 || r.target == peer { s.links[i].wire.offer(r.text) }
+    }
+    s.links[i].wire.offer(std.json.encode(Event { kind: "ready", peer, server: now() }))
+    s.presence(if value == "" { "join" } else { "resume" }, peer, mut events)
+}
+
+/// Service connections without waiting. A game server gets requests here, before
+/// anything is relayed or retained. Commands carry the connection's peer number.
+pub fn Server.poll(mut s: Server) -> Vec<Event> needs { std.sys.Net, std.sys.Random } fails { Error } {
+    s.service(false)?
+}
+
+/// Run the built-in host policy. Forward messages and retain peer-owned state.
+pub fn Server.pump(mut s: Server) needs { std.sys.Net, std.sys.Random } fails { Error } {
+    let _ = s.service(true)?
+}
+
+priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.sys.Net, std.sys.Random } fails { Error } {
+    let out: Vec<Event> = []
+    let expired = [m.peer for m in s.members if m.expires != 0.0 && now() >= m.expires]
+    for peer in expired { s.forget(peer, mut out) }
+    // Leave room for a reconnect even while the old connection looks live.
+    for _ in 0..16 {
+        if s.links.len() >= s.capacity + 16 { break }
+        let fd = try { std.sys.Net.accept_nonblocking(s.listener)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => break
+            std.sys.IoError { kind: .Other { code }, .. } if code == std.os.EINTR || code == std.os.ECONNABORTED || code == std.os.ECONNRESET => continue
+            std.sys.IoError { kind, .. } => fail Error { why: "accept: $kind" }
+        }
+        s.links.push(Link { wire: Wire { fd: move fd } })
+    }
+    let i: u64 = 0
+    while i < s.links.len() {
+        let leaving = false
+        if s.links[i].peer == 0 && now() - s.links[i].opened > 10.0 { s.links[i].wire.broken = true }
+        for e in move s.links[i].wire.read() {
+            let peer = s.links[i].peer
+            if peer == 0 {
+                try { s.welcome(i, e, mut out)? } catch {
+                    Error { why } => {
+                        s.links[i].wire.offer(std.json.encode(Event { kind: "reject", key: why }))
+                        s.links[i].wire.flush()
+                        s.links[i].wire.broken = true
+                        break
+                    }
+                }
+                continue
+            }
+            if e.kind == "leave" { leaving = true; break }
+            let state = (e.kind == "state" || e.kind == "remove") && e.key.len() > 0 && e.key.len() <= 256
+            if (!state && e.kind != "message") || !std.f64.is_finite(e.sent) {
+                s.links[i].wire.broken = true
+                break
+            }
+            // These fields are facts about this connection, never client claims.
+            e.peer = peer
+            e.server = e.received
+            if e.kind == "message" { e.key = "" }
+            if forward {
+                try { s.route(e)? } catch {
+                    Error { why } => s.links[i].wire.offer(std.json.encode(Event { kind: "error", key: why, server: now() }))
+                }
+            } else { out.push(move e) }
+        }
+        if !leaving && !s.links[i].wire.broken { i += 1; continue }
+        let link = s.links.remove(i) ?? break
+        let Link { wire, peer, .. } = move link
+        wire.close()
+        if peer == 0 { continue }
+        if leaving || s.grace <= 0.0 { s.forget(peer, mut out) } else {
+            for m in mut s.members { if m.peer == peer { m.expires = now() + s.grace } }
+            s.presence("disconnect", peer, mut out)
+        }
+    }
+    s.flush()
+    out
+}
+
+/// Flush queued replies now or let the next poll do it.
+pub fn Server.flush(mut s: Server) needs { std.sys.Net } {
+    for link in mut s.links { link.wire.flush() }
+}

@@ -14,6 +14,8 @@ In these tests, the light is traced at half the width and height, and then the p
 
 ## How to run it
 
+For a standalone multiplayer server, see the [Blood server guide](pkg/multiplayer/README.md). The built-in host requires only Blood. [Client controls and multiplayer](script/README.md#multiplayer) cover local play and live connections.
+
 You need:
 
 - Blood 0.0.28
@@ -551,6 +553,7 @@ build/ichor do help                                # list all commands
 | `games` | Example games |
 | `script` | What games are made with. See [script/README.md](script/README.md) |
 | `pkg/game`, `pkg/script` | Load games and run their code |
+| `pkg/multiplayer`, `pkg/host` | Standalone Blood networking library and dedicated server |
 | `pkg/light` | Works out how bright a place is without a graphics card, for the tests of games |
 | `pkg/interface` | Letters and boxes over the picture, for the screens of games |
 | `pkg/gpu` | The interface for graphics cards. `pkg/metal` and `pkg/vulkan` are the two versions of it |

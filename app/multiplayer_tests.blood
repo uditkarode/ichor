@@ -1,0 +1,78 @@
+/// Exercise the script boundary without a window, renderer or any gameplay.
+namespace ichor
+
+test "live multiplayer callbacks can host, read independent controls, reconnect and leave" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let tmp = std.r#test.TempDir.with_prefix("ichor-network")?
+        defer tmp.close_quiet()
+        let files = ichor.game.Folders { engine: std.path.resolve(".")?, game: tmp.path().clone(), user: tmp.path().clone() }
+        std.sys.Fs.make_dir_all(tmp.join("places")?)?
+        std.sys.Fs.write(tmp.join("places/empty.ts")?, std.bytes.of_str("import { place } from 'ichor'\nexport default place({ start: { at: [0, 0, 0] }, things: {} })"))?
+        let callbacks = """
+            import { game, input, multiplayer } from "ichor"
+            export default game({
+              title: "test", first: "empty", state: { id: 0, changes: 0, result: false },
+              start() { input.primaryPad = null; multiplayer.host("127.0.0.1:0") },
+              network({ event, world }) {
+                if (event.kind === "ready") {
+                  if (world.state.id) {
+                    world.state.result = multiplayer.peer === world.state.id && world.state.changes === 1 &&
+                      multiplayer.get("ok", multiplayer.peer) === true
+                    multiplayer.leave()
+                    return
+                  }
+                  world.state.id = multiplayer.peer
+                  const [a, b] = input.gamepads
+                  multiplayer.publish("ok", multiplayer.hosting && !multiplayer.address.endsWith(":0") &&
+                    multiplayer.peers.includes(multiplayer.peer) && input.keyboard.pressed.includes("f") &&
+                    a?.id === 9 && a.down.includes("pad_b") && !a.pressed.includes("pad_a") &&
+                    b?.id === 3 && b.pressed.includes("pad_a") && !b.down.length)
+                }
+                if (event.kind === "state") {
+                  world.state.changes++
+                  multiplayer.reconnect()
+                }
+              },
+            })
+            """
+        std.sys.Fs.write(tmp.join("game.ts")?, std.bytes.of_str(callbacks))?
+        let library = "{\"models\":{},\"figures\":[]}"
+        let g = ichor.game.Game.open(files, library, .None)?
+        defer g.close()
+        assert g.check_types()? == ""
+        let set = g.set("empty", library)?
+        set.stage.keeps = files.clone()
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?
+        let n = Network {}
+        defer n.close()
+        let h = Hands {}
+        h.take([ichor.gpu.Pad { id: 3, buttons: 1 }, ichor.gpu.Pad { id: 9 }])
+        h.take([ichor.gpu.Pad { id: 9, buttons: 2 }, ichor.gpu.Pad { id: 3 }])
+        let events: Vec<ichor.multiplayer.Event> = []
+        let end = ichor.multiplayer.now() + 3.0
+        let ready: u32 = 0
+        while ready < 2 && ichor.multiplayer.now() < end {
+            n.step(g.take_outbound(), mut events)
+            if events.len() == 0 { continue }
+            assert !events.any(|e| e.kind == "error" || e.kind == "disconnected")
+            if events.any(|e| e.kind == "ready") { ready += 1 }
+            let j = std.json.Writer.new()
+            j.begin_object()
+            j.key("network")
+            j.value(events)
+            h.put_pads(mut j)
+            j.end_object()
+            let extra = j.finish()
+            let step = "{\"dt\":0.016,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[\"f\"],\"mouse\":[0,0],\"size\":[640,480],${extra[1..]}"
+            let _ = g.call(mut set.stage, mut set.motion, "engine_tick", step)?
+            events.clear()
+        }
+        assert ready == 2 && g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"result\":true")
+        n.step(g.take_outbound(), mut events)
+        assert n.host is .None && n.client is .None
+        // Replaying the same start callback cannot open a listener.
+        set.stage.keeps = ichor.game.Folders { engine: "", game: "" }
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?
+        assert g.take_outbound().len() == 0
+    }
+}

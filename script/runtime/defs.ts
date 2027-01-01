@@ -77,6 +77,7 @@ export interface GameDef {
   state?: Record<string, Data>
   display?: () => import("ichor").Display
   start?: Rule
+  network?: Rule
   back?: Rule
   theme?: import("ichor").GameDef<{}>["theme"]
   uiScale?: (width: number, height: number) => number
@@ -137,6 +138,7 @@ export const each = <T>(of: number | readonly T[], part: (item: T | number, i: n
 export { motion, stagger } from "./ui.js"
 export { audio, graphics, input, ui } from "./devices.js"
 export { storage } from "./storage.js"
+export { multiplayer } from "./multiplayer.js"
 export { thumbnails } from "./thumbnails.js"
 export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
 export const test = (def: TestDef): Made => ({ of: "test", def })

@@ -1,0 +1,8 @@
+/// A standalone server that forwards messages and retains peer-owned state.
+Package {
+    name: "ichor_host"
+    entry: "ichor.host.main"
+    deps: [
+        Dep { name: "ichor_multiplayer", caps: [.Net, .Random] }
+    ]
+}

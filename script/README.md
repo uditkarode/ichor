@@ -96,6 +96,20 @@ export function changeVolume(value: number) {
 
 Call storage from callbacks after the modules have loaded. Reads return a copy or `undefined` for a missing key. Each write atomically replaces one value. `storage.remove(key)` deletes it and `storage.list()` returns the keys. `storage.entries()` reads just the metadata, newest first. See `ichor help storage`. The separate `thumbnails` API captures and removes named images independently of these records.
 
+## Multiplayer
+
+For shared-device play, read `input.keyboard` and `input.gamepads` in a callback. Each pad has an ID, button presses, held buttons, two sticks and two trigger amounts. Set `input.primaryPad` to one ID to reserve the built-in controls for it, or to `null` to handle every pad yourself. The default is `"auto"`. This works offline and alongside a network connection.
+
+Import `multiplayer` from `"ichor"` on the client. A local client can call `multiplayer.host("0.0.0.0:9000", "my-game/1")` from a callback. Other clients use `multiplayer.join("192.168.1.10:9000", "my-game/1")` with the host's address. Both calls start a connection asynchronously. Use the same protocol name on both ends. Omitting it uses the game title.
+
+- Define `network({ world, player, event })` in `game.ts`. It runs before the simulation step, even while a local menu pauses the world. `ready` means the full current snapshot is available in `multiplayer.states` and `multiplayer.peers`.
+- Use `send(data, target?)` for one-time messages. With the built-in server, omitting the target sends to all other peers. `publish(key, data, target?)` and `remove(key, target?)` request changes to your own retained state. Only the target receives a private change. A public change comes back to you too as a `state` or `remove` event. A custom server decides which requests it accepts.
+- `multiplayer.get(key, owner, target)` reads current state. Owner and target default to zero for public server state. Use `multiplayer.peer` as the target for private server data. A missing value returns `undefined`. Each client manages its own input, camera, audio and screens.
+- On `disconnected`, call `multiplayer.reconnect()` to retry with the same session ticket. The next `ready` installs a fresh snapshot. On `error`, read `event.key` for the failed request's reason. `leave()` ends the session on this client and stops any local host.
+- `multiplayer.available` is false for tests, bots and replay. Replays read recorded network input without sending anything. Development marks can include received data, including private values, so treat them accordingly. Recording stops for that place after 64 MiB of network input. Packed games skip recording.
+
+See `ichor help multiplayer`, `ichor help MultiplayerEvent` and the [Blood server guide](../pkg/multiplayer/README.md) for peer identity, timestamps, limits, the dedicated executable and custom server logic.
+
 ## Optional pause screen
 
 A screen declared with `modal: true` pauses play and takes input while open. Use any filename. Escape and controller Menu go to the front screen’s `back` handler first. An unhandled Back closes the active modal, or calls `game.back` when there is none.

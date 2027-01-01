@@ -64,11 +64,32 @@ priv fn pad_of(c: Obj, id: u32) -> Option<ichor.gpu.Pad> needs { Mtl, Pads } {
     .Some(ichor.gpu.Pad.of_values(id, make, [value_of(x) for x in parts]))
 }
 
-/// All gamepads that are there. They are numbered from 0.
-priv fn pads_now() -> Vec<ichor.gpu.Pad> needs { Mtl, Pads } {
+/// GameController can reorder the array whenever a device leaves. Keep each
+/// number on its controller, separate from the shaker stored under the window key.
+priv fn controllers(key: u64) -> Vec<(Obj, u32)> needs { Mtl, Pads } {
     let all = Pads.all(Pads.c_controller())
+    let known: Vec<(Obj, u32)> = []
+    let fresh: Vec<Obj> = []
+    for i in 0..Mtl.array_len(all) {
+        let c = Mtl.array_at(all, i)
+        if Pads.kept_with(c, key + 1) is .Some(label) {
+            let id = std.num.parse_u32(words_of(label)) ?? 0
+            if !known.any(|pair| pair.1 == id) { known.push((c, id)); continue }
+        }
+        fresh.push(c)
+    }
+    let id: u32 = 0
+    for c in fresh {
+        while known.any(|pair| pair.1 == id) { id += 1 }
+        Pads.keep_with(c, key + 1, text("$id"), 1)
+        known.push((c, id))
+    }
+    known
+}
+
+priv fn pads_now(key: u64) -> Vec<ichor.gpu.Pad> needs { Mtl, Pads } {
     let out: Vec<ichor.gpu.Pad> = []
-    for i in 0..Mtl.array_len(all) { if pad_of(Mtl.array_at(all, i), i.to_u32()) is .Some(p) { out.push(p) } }
+    for pair in controllers(key) { if pad_of(pair.0, pair.1) is .Some(p) { out.push(p) } }
     out
 }
 
@@ -85,9 +106,9 @@ priv fn shaker_of(c: Obj, key: u64) -> Option<Obj> needs { Mtl, Pads } {
 
 /// Shakes a controller for some seconds.
 priv fn shake(id: u32, key: u64, much: f32, seconds: f32) needs { Mtl, Pads } {
-    let all = Pads.all(Pads.c_controller())
-    if id.to_u64() >= Mtl.array_len(all) { return }
-    let .Some(e) = shaker_of(Mtl.array_at(all, id.to_u64()), key) else { return }
+    let all = controllers(key)
+    let .Some(i) = all.find_index(|pair| pair.1 == id) else { return }
+    let .Some(e) = shaker_of(all[i].0, key) else { return }
     let err: Option<Obj> = .None
     if !Pads.start(e, mut err) { return }
     let strength = Pads.parameter(Mtl.alloc(Pads.c_haptic_parameter()), text("HapticIntensity"), much)
@@ -124,7 +145,7 @@ test "a controller of macOS becomes a gamepad" {
         // One that nobody made can't shake, and nothing goes wrong.
         assert shaker_of(c, 1) is .None
         shake(99, 1, 1.0, 0.1)
-        let _ = pads_now()
+        let _ = pads_now(1)
         Mtl.pool_pop(pool)
     }
 }

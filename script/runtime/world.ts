@@ -1549,7 +1549,7 @@ export class World {
     this.use(p, name)
   }
   /** Shakes the gamepad that the player has in their hands, unless they do not want that. */
-  rumble(much: number, seconds: number): void { if (this.s.pad.by !== "keys" && input.rumble && much > 0) host.rumble(clamp(much, 0, 1), clamp(seconds, 0, 5)) }
+  rumble(much: number, seconds: number): void { if (this.s.pad.by !== "keys" && input.primaryPad !== null && input.rumble && much > 0) host.rumble(clamp(much, 0, 1), clamp(seconds, 0, 5)) }
   /** Turns the player's view to where the mouse has it. It comes before all rules, so that a shot goes where the picture shows. */
   look(i: Input): void {
     this.orbitInput = null

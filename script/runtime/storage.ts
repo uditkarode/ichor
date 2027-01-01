@@ -1,7 +1,7 @@
 /** Plain JSON values scoped to one game and player. Keys are independent of
  * simulation state. Tests, bots and replays use an isolated memory backend. */
 import type { Data, Storage, StorageEntry } from "ichor"
-import { host } from "./host.js"
+import { encodeData, host } from "./host.js"
 import { Refusal } from "./refusal.js"
 
 interface Row { id: string; head: string; modified: string }
@@ -22,19 +22,6 @@ export function idOf(key: string): string {
 }
 const keyOf = (id: string): string => id.slice(5).replace(/../g, pair => String.fromCharCode(parseInt(pair, 16)))
 
-function encode(value: Data): string {
-  try {
-    return JSON.stringify(value, (_, x: unknown) => {
-      if (x === null || typeof x === "string" || typeof x === "boolean" || Number.isFinite(x) || Array.isArray(x) ||
-          (typeof x === "object" && (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null))) return x
-      throw new Refusal("storage needs plain JSON data with finite numbers")
-    })
-  } catch (error) {
-    if (error instanceof Refusal) throw error
-    throw new Refusal("storage needs plain JSON data without cycles")
-  }
-}
-
 function ready(): void {
   if (!active) throw new Refusal("storage is available in game callbacks, after modules have loaded")
 }
@@ -53,9 +40,9 @@ export const storage: Storage = {
   },
   write(key, value, options) {
     ready()
-    const id = idOf(key), head = encode(options?.metadata ?? null)
+    const id = idOf(key), head = encodeData(options?.metadata ?? null, "storage")
     if (head.length > 8192) throw new Refusal("storage metadata is limited to 8192 characters")
-    const raw = `${head}\n${encode(value)}`
+    const raw = `${head}\n${encodeData(value, "storage")}`
     if (memory) { memory.delete(id); memory.set(id, raw) }
     else host.storage("write", `${id}\n${raw}`)
   },

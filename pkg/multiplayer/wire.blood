@@ -1,0 +1,107 @@
+/// A frame is the byte length followed by one JSON event. The same transport serves
+/// the built-in host, standalone Blood servers and native clients.
+namespace ichor.multiplayer
+
+/// Times are monotonic seconds. sent is on the sender's clock and is a claim,
+/// server is stamped by the server, received by the local poll.
+@derive(std.Json) pub struct Event {
+    pub kind: str
+    pub peer: u64 = 0
+    pub target: u64 = 0
+    pub key: str = ""
+    pub data: std.json.Value = .Null
+    pub sent: f64 = 0.0
+    pub server: f64 = 0.0
+    pub received: f64 = 0.0
+}
+
+pub struct Error { pub why: str }
+
+pub fn now() -> f64 { std.perf.now_ns().to_f64() / 1.0e9 }
+
+const VERSION: str = "ichor/1/"
+const FRAME: u64 = 262144
+const QUEUE: u64 = 4194304
+const TIMEOUT: f64 = 30.0
+
+fn validate_protocol(protocol: str) fails { Error } {
+    if protocol.len() == 0 || protocol.len() > 256 { fail Error { why: "expected a protocol name of 1 to 256 bytes" } }
+}
+
+struct Wire {
+    fd: std.os.Fd
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    offset: u64 = 0
+    heard: f64 = now()
+    wrote: f64 = now()
+    broken: bool = false
+}
+
+fn Wire.close(move w: Wire) needs { std.sys.Net } {
+    let Wire { fd, .. } = move w
+    std.sys.Net.close_quiet(move fd)
+}
+
+fn Wire.queue(mut w: Wire, text: str) -> bool {
+    if w.broken || text.len() > FRAME || w.tx.len() - w.offset + 4 + text.len() > QUEUE { return false }
+    if w.offset > 0 && w.tx.len() + 4 + text.len() > QUEUE {
+        w.tx.consume(w.offset)
+        w.offset = 0
+    }
+    w.tx.push_u32_le(text.len().to_u32())
+    w.tx.push_str(text)
+    true
+}
+
+/// The server drops an overrun link. A reconnect starts at a fresh snapshot.
+fn Wire.offer(mut w: Wire, text: str) {
+    if !w.queue(text) { w.broken = true }
+}
+
+fn Wire.flush(mut w: Wire) needs { std.sys.Net } {
+    if w.broken { return }
+    if w.tx.is_empty() {
+        if now() - w.wrote < 5.0 { return }
+        w.offer(std.json.encode(Event { kind: "ping" }))
+    }
+    let count = try { std.sys.Net.send_from(w.fd, w.tx, w.offset)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return
+        _ => { w.broken = true; return }
+    }
+    if count == 0 { w.broken = true; return }
+    w.wrote = now()
+    w.offset += count
+    if w.offset == w.tx.len() { w.tx.clear(); w.offset = 0 }
+}
+
+/// Limit the bytes and events processed per connection on each poll. Leave
+/// incomplete frames in place, including a length split across reads.
+fn Wire.read(mut w: Wire) -> Vec<Event> needs { std.sys.Net } {
+    let out: Vec<Event> = []
+    if now() - w.heard > TIMEOUT { w.broken = true }
+    if w.broken { return out }
+    if w.rx.len() < 4 || std.bytes.load_u32_le(w.rx.view_of(), 0).to_u64() + 4 > w.rx.len() {
+        let ended = try { std.sys.Net.recv_upto(w.fd, mut w.rx, 65536)? == 0 } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => false
+            _ => true
+        }
+        if ended { w.broken = true; return out }
+    }
+    let at: u64 = 0
+    for _ in 0..256 {
+        if w.rx.len() - at < 4 { break }
+        let length = std.bytes.load_u32_le(w.rx.view_of(), at).to_u64()
+        if length == 0 || length > FRAME { w.broken = true; break }
+        let end = at + 4 + length
+        if end > w.rx.len() { break }
+        let e = std.json.decode_bytes<Event>(w.rx.view_range(at + 4, end)) ?? { w.broken = true; break }
+        at = end
+        w.heard = now()
+        if e.kind == "ping" { continue }
+        e.received = w.heard
+        out.push(move e)
+    }
+    w.rx.consume(at)
+    out
+}
