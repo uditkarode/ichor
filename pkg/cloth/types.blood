@@ -161,7 +161,7 @@ pub enum Hold {
 }
 
 /// Fingers, a nail or a pointer that hold cloth. All points within `size` of where it takes hold are held, as between two fingers, and turn with
-/// what holds them.
+/// what holds them. A point remains with its pin or the grip that already holds it until released.
 pub struct Grip {
     pub hold: Hold
     /// Where what holds it is and how it is turned, now. Whoever began the grip moves it on.

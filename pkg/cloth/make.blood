@@ -131,7 +131,11 @@ pub fn Sheet.fault(s: Sheet, fabrics: u64) -> Option<str> {
         if !(t.layers > 0.0) { return .Some("triangle $i of $who has ${t.layers} layers") }
     }
     for f in s.folds { for p in [f.a, f.b, f.c, f.d] { if p.to_u64() >= n { return .Some("a fold of $who has the point $p, but there are $n") } } }
-    for p in s.pins { if p.point.to_u64() >= n { return .Some("a pin of $who has the point ${p.point}, but there are $n") } }
+    let pinned: Set<u32> = Set.new()
+    for p in s.pins {
+        if p.point.to_u64() >= n { return .Some("a pin of $who has the point ${p.point}, but there are $n") }
+        if !pinned.insert(p.point) { return .Some("point ${p.point} of $who is pinned twice") }
+    }
     for w in s.wraps { if w.spot.triangle.to_u64() >= s.triangles.len() { return .Some("a drawn vertex of $who hangs on triangle ${w.spot.triangle}, but there are ${s.triangles.len()}") } }
     .None
 }
@@ -156,6 +160,14 @@ test "a grid has the points, folds and places that its size asks for" {
     }
     assert (area - 0.06).abs() < 1.0e-6
     assert s.fault(3) is .None && s.fault(2) is .Some
+}
+
+test "a point can be pinned only once" {
+    let s = grid(0.1, 0.1, 0.05, 0)
+    s.pins.push(Pin { point: 0, at: math.Vec3.ZERO })
+    assert s.fault(1) is .None
+    s.pins.push(Pin { point: 0, at: math.Vec3.Y })
+    assert s.fault(1) is .Some
 }
 
 test "each fold has the two triangles at its edge" {

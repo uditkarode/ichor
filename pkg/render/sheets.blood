@@ -1291,16 +1291,39 @@ priv fn Sheets.asks(s: Sheets) -> (Vec<u32>, f32) {
         push_vec(mut w, n.now)
         push_vec(mut w, n.before)
     }
-    for i in 0..GRIPS {
-        if s.holders[i].state != .Begins { continue }
-        if s.holders[i].grip.hold is .Points { sheet, points } {
+    ask_points(mut w, s.order, s.holders)
+    (move w, farthest)
+}
+
+/// Each sheet_ask invocation owns one point. Pins are already in the list,
+/// then new grips get the remaining points in slot order.
+priv fn ask_points(mut w: Vec<u32>, order: [Vec<u32>], hands: [Holder]) {
+    let taken: Set<u32> = Set.new()
+    for i in 0..hands.len() {
+        if hands[i].state != .Begins { continue }
+        if hands[i].grip.hold is .Points { sheet, points } {
+            if taken.len() == 0 { for k in 0..w.len() / ASK_WORDS { taken.insert(w[k * ASK_WORDS]) } }
             for p in points {
-                if w.len() / ASK_WORDS >= s.cloth_points.to_u64() { return (move w, farthest) }
-                for v in [s.order[sheet.to_u64()][p.to_u64()], i.to_u32(), 1, 0, 0, 0, 0, 0, 0] { w.push(v) }
+                let point = order[sheet.to_u64()][p.to_u64()]
+                if !taken.insert(point) { continue }
+                for v in [point, i.to_u32(), 1, 0, 0, 0, 0, 0, 0] { w.push(v) }
             }
         }
     }
-    (move w, farthest)
+}
+
+test "overlapping grips leave each point to one hand or its pin" {
+    let w: Vec<u32> = [2, 0, 0, 0, 0, 0, 0, 0, 0]
+    let hands = [
+        Holder { state: .Begins, grip: ichor.cloth.Grip { hold: .Points { sheet: 0, points: [0, 1, 1] } } },
+        Holder { state: .Begins, grip: ichor.cloth.Grip { hold: .Points { sheet: 0, points: [1, 2] } } },
+        Holder { state: .Begins, grip: ichor.cloth.Grip { hold: .Points { sheet: 1, points: [1] } } }
+    ]
+    ask_points(mut w, [[2, 0, 1], [3, 4]], hands)
+    assert w.len() == 4 * ASK_WORDS
+    assert w[ASK_WORDS] == 0 && w[ASK_WORDS + 1] == 0
+    assert w[2 * ASK_WORDS] == 1 && w[2 * ASK_WORDS + 1] == 1
+    assert w[3 * ASK_WORDS] == 4 && w[3 * ASK_WORDS + 1] == 2
 }
 
 /// Takes sheets that become another fabric a frame closer to it.

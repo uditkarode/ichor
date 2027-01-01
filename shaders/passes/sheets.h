@@ -1907,6 +1907,7 @@ KERNEL_LINE(sheet_near) {
         float3 at = float3(c.at) + turned_back(g.now, off);
         SheetHold h = { k + 1u, packed_float3(at), packed_float3(at), c.at };
         F.holds[i] = h;
+        break;
     }
 }
 
@@ -2003,6 +2004,7 @@ KERNEL_LINE(sheet_ask) {
     SheetAsk a = F.asks[px.x];
     SheetHold h = { a.grip + 1u, a.now, a.before, a.now };
     if (a.here != 0u) {
+        if (is_held(F, a.point)) return;
         SheetGrip g = F.grips[a.grip];
         // The offset belongs to the pose at grab time. The grip may
         // already have a different end pose for this step.
@@ -2068,7 +2070,7 @@ KERNEL_LINE(sheet_take) {
     SheetCatch c = F.catches[push.a];
     SheetGrip g = F.grips[push.a];
     uint i = px.x, owner = F.points[i].owner;
-    if (c.sheet != owner) return;
+    if (c.sheet != owner || is_held(F, i)) return;
     float3 at = turned_back(g.now, from_place(F.sheets[owner], F.states[sheet_side(F, push.c) + i], float3(g.now.at)));
     if (distance(at, float3(c.at)) > c.size) return;
     SheetHold h = { push.a + 1u, packed_float3(at), packed_float3(at), c.at };

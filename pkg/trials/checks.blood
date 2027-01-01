@@ -882,6 +882,17 @@ priv fn Checks.nail(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
     }
     c.within("nail: millimeters from where it should be", most * 1000.0, 0.0, 0.05)?
     c.within("nail: whether it still holds", if t.room.sheets.holds(id) { 1.0 } else { 0.0 }, 1.0, 1.0)?
+
+    // The second hand can take the corner only once the first lets go.
+    let hand = ichor.cloth.Grip { hold: .Points { sheet: 0, points: [one.to_u32()] }, strength: std.f32.INFINITY }
+    let .Some(other) = t.room.sheets.grip(hand.clone()) else { fail ichor.gpu.GpuError { what: "missing second grip" } }
+    t.run(0.2)?
+    c.within("nail: second hand stole the corner", if t.room.sheets.holds(other) { 1.0 } else { 0.0 }, 0.0, 0.0)?
+    t.room.sheets.let_go(other)
+    t.room.sheets.let_go(id)
+    let .Some(next) = t.room.sheets.grip(move hand) else { fail ichor.gpu.GpuError { what: "missing new grip" } }
+    t.run(0.2)?
+    c.within("nail: second hand took the released corner", if t.room.sheets.holds(next) { 1.0 } else { 0.0 }, 1.0, 1.0)?
     t.room.close()
 }
 
