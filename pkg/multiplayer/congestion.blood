@@ -1,0 +1,96 @@
+/// Acknowledgements for datagrams are feedback for pacing and loss
+/// measurement only. A lost update is never retransmitted.
+namespace ichor.multiplayer
+
+struct Window {
+    latest: u64 = 0
+    mask: u64 = 0
+}
+
+fn Window.accept(mut w: Window, number: u64) -> bool {
+    if number == 0 { return false }
+    if number > w.latest {
+        let distance = number - w.latest
+        w.mask = if distance < 64 { (w.mask << distance) | 1 } else { 1 }
+        w.latest = number
+        return true
+    }
+    let behind = w.latest - number
+    if behind >= 64 || ((w.mask >> behind) & 1) != 0 { return false }
+    let bit: u64 = 1
+    w.mask |= bit << behind
+    true
+}
+
+struct Flight { number: u64, at: f64, bytes: u64 }
+
+struct Feedback {
+    received: Window = Window {}
+    next: u64 = 1
+    outstanding: Vec<Flight> = []
+    in_flight: u64 = 0
+    ack_due: f64 = 0.0
+    pacing: Budget = Budget {}
+    window: u64 = 12000
+    cutoff: u64 = 65536
+    reduced: f64 = 0.0
+    rtt: f64 = 0.05
+    delivered: u64 = 0
+    lost: u64 = 0
+}
+
+fn Feedback.sent(mut f: Feedback, bytes: u64, t: f64) {
+    f.outstanding.push(Flight { number: f.next, at: t, bytes })
+    f.next += 1
+    f.in_flight += bytes
+    f.pacing.spend(bytes)
+    f.ack_due = 0.0
+}
+
+fn Feedback.feedback(mut f: Feedback, newest: u64, mask: u64, t: f64) {
+    if newest >= f.next || f.outstanding.is_empty() { return }
+    let timeout = std.f64.max(0.10, f.rtt * 3.0)
+    let misses = false
+    let good: u64 = 0
+    let keep: u64 = 0
+    for i in 0..f.outstanding.len() {
+        let p = f.outstanding[i]
+        let distance = if newest >= p.number { newest - p.number } else { 0 }
+        let acked = newest >= p.number && distance < 64 && ((mask >> distance) & 1) != 0
+        if acked {
+            good += p.bytes
+            f.delivered += 1
+            if newest == p.number { f.rtt = f.rtt * 0.875 + std.f64.max(t - p.at, 0.001) * 0.125 }
+        } else if distance >= 64 || t - p.at >= timeout {
+            f.lost += 1
+            misses = true
+        } else {
+            if i != keep { f.outstanding[keep] = p.clone() }
+            keep += 1
+            continue
+        }
+        f.in_flight -= p.bytes
+    }
+    f.outstanding.truncate(keep)
+    if misses && t - f.reduced >= f.rtt {
+        f.reduced = t
+        f.window = std.num.max(2400, f.window / 2)
+        f.cutoff = f.window
+    } else if good != 0 {
+        let growth = if f.window < f.cutoff { good } else { std.num.max(1, 1200 * good / f.window) }
+        f.window = std.num.min(524288, f.window + growth)
+    }
+}
+
+fn Feedback.allowance(mut f: Feedback, t: f64, rate: u64) -> u64 {
+    f.feedback(0, 0, t)
+    let paced = (f.window.to_f64() / std.f64.max(0.002, f.rtt)).to_u64()
+    f.pacing.refill(t, std.num.min(rate, paced), 4800)
+    if f.in_flight >= f.window || f.outstanding.len() >= 64 { return 0 }
+    std.num.min(f.window - f.in_flight, f.pacing.available())
+}
+
+fn Feedback.loss(f: Feedback) -> f64 {
+    if f.lost == 0 { return 0.0 }
+    f.lost.to_f64() / (f.delivered + f.lost).to_f64()
+}

@@ -105,3 +105,21 @@ A successful reconnect replaces the old socket and rotates the ticket. Use `disc
 Priorities are `URGENT`, `NORMAL` and `BACKGROUND`. Scheduling considers bytes and preserves order on a stream. TCP loss, partially written frames and bytes handed to the OS can still delay every stream.
 
 Set `limits` before polling. Defaults include a 256 KiB frame, 256-byte name or key, 4 MiB send queue, 131,072 records and 64 MiB of retained data. See [Limits and ServerLimits](limits.blood) for rates, bursts and aggregate limits. Check `client.stats()`, `server.stats(peer)` and the corresponding `streams` calls for counters and queue times. `client.server_time()` returns an optional estimate with uncertainty and drift. Times are seconds. Estimates expire after ten seconds without a sample and reset on disconnect.
+
+## Optional datagrams
+
+Pass `--udp` to `ichor-host` or call `server.enable_datagrams()?` before accepting connections. Set `client.datagrams = true` before polling. UDP uses the same numeric port as TCP. Both directions must be reachable. The engine does no NAT traversal. A TLS proxy that terminates the connection can carry the TCP stream but cannot supply its TLS session to a plaintext backend. For encrypted datagrams, terminate TLS and DTLS in Ichor and forward both ports intact.
+
+The `transport` event announces path changes. Its key is `udp` or `dtls` while usable. A zero sequence means unavailable. Check `stats().datagrams` and `stats().mtu` before sending. A capable server can be unreachable over UDP even after negotiation. No reliable message depends on the datagram handshake. The built-in host does not retry missed updates over TCP. If the path fails permanently, a reconnect creates a fresh binding.
+
+Use `client.update(message, lifetime)` or `server.update(audience, message, lifetime)` for replaceable data. Lifetime is a positive number of seconds in the sender's queue. A fresh update replaces an unsent one from the same sender on the same stream. Choose different streams for independent data. The receiver discards duplicates and older sequence numbers per sender and stream. The 1,072-byte payload budget fits binary or encoded JSON even after forwarding. Oversized sends fail. Custom servers receive `update` events and choose what to do with them.
+
+Each datagram fits 1,200 bytes. Ichor batches small updates and uses packet acknowledgements to estimate loss and pace a bounded number of outstanding packets. Acknowledgements never trigger retransmission of application updates. Network loss is inferred, so delayed or lost acknowledgements can inflate the estimate. Expired, replaced, stale and refused updates have separate counters.
+
+**Security.** A TLS connection uses [TLS 1.3 exporter keying material](https://www.rfc-editor.org/rfc/rfc8446#section-7.5) with a fresh session binding as the pre-shared key for AWS-LC's DTLS 1.2 handshake. The only enabled DTLS cipher is ECDHE-PSK with ChaCha20-Poly1305. AWS-LC provides record authentication and replay protection. Ichor checks the return path and stream sequences. Plain UDP uses a random connection tag and a return-path challenge. These provide no protection against an observer or active attacker. Use plain mode only on trusted links.
+
+## Service operation
+
+`--capacity N` sets membership capacity. `--health` writes a JSON status line to stdout every five seconds. The traffic counters include departed connections. Stderr carries startup and shutdown messages. On an interrupt or termination signal the standalone host drains until no connections remain or thirty seconds elapse. A second signal requests an immediate stop.
+
+For a cross-platform check, run the host with protocol `probe`, `--udp` and `--tls`. Build `blood build ichor.netbench.main --release -o build/netbench` on the client machine. Run `build/netbench probe IP:PORT NAME ROOT.pem` with the server's certificate name and a trusted CA file. Two clients verify a binary datagram and a reliable reply over real connections.

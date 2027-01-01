@@ -49,7 +49,7 @@ fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
     c.started_hello = true
 }
 
-fn Client.accept(mut c: Client, mut w: Wire, e: Event) fails { Error } {
+fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Native } fails { Error } {
     if e.kind != "welcome" || !e.binary || e.sequence != VERSION { fail Error { why: "incompatible Ichor wire version" } }
     let result = std.json.decode_bytes<Welcome>(e.bytes) ?? fail Error { why: "invalid welcome" }
     if e.peer == 0 || result.ticket.len() != 48 || result.message < 1024 ||
@@ -61,6 +61,7 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) fails { Error } {
     c.peer = e.peer
     c.ticket = result.ticket.clone()
     c.features = result.features
+    if (c.features & DATAGRAMS) != 0 { c.open_udp(mut w, result.binding) }
     w.limits.message = result.message
     w.live = true
     c.welcomed = true
@@ -149,6 +150,16 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     defer random.zeroize()
     let ticket = std.enc.hex_str(random)
     let result = Welcome { ticket: ticket.clone(), features: p.features, message: p.message }
+    if (p.features & DATAGRAMS) != 0 {
+        let tag = std.sys.Random.bytes(24) ?? fail Error { why: "could not initialize datagram session" }
+        let route = std.bytes.load_u64_le(tag, 0)
+        if s.routes.contains(route) { fail Error { why: "datagram route collision" } }
+        let binding = tag.view_range(0, 16)
+        result.binding = std.enc.hex_str(binding)
+        s.links[i].wire.start_path(binding)
+        s.links[i].wire.path.challenge = std.bytes.load_u64_le(tag, 16) | 1
+        s.routes.insert(route, i)
+    }
     s.links[i].wire.limits.message = p.message
     let welcome = Event { kind: "welcome", sequence: VERSION, peer, bytes: control_bytes(result), binary: true }
     if !s.links[i].wire.push(0, URGENT, welcome.frame()) { fail Error { why: "welcome does not fit queue" } }

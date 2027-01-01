@@ -1,0 +1,114 @@
+namespace ichor.multiplayer
+
+priv fn wait_udp(mut s: Server, mut c: Client) needs { std.sys.Net, std.sys.Poll, std.sys.Random, Native } fails { Error } {
+    let end = now() + 4.0
+    while now() < end {
+        let _ = s.poll()?
+        for e in move c.poll() {
+            if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+            if e.kind == "transport" && e.sequence != 0 { return }
+        }
+    }
+    fail Error { why: "UDP setup timed out" }
+}
+
+test "a TLS session binds real datagrams, batches streams and keeps only fresh updates" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "udp")?
+        defer s.close()
+        s.enable_datagrams()?
+        let c = Client.connect_invite(s.address, "udp", s.invite)?
+        defer c.close()
+        c.datagrams = true
+        c.required = DATAGRAMS
+        wait_udp(mut s, mut c)?
+        assert c.ready && c.stats().secure && c.stats().mtu == DATAGRAM_BYTES
+        let .Some(initial) = s.stats(c.peer) else { assert false; return }
+        assert initial.datagrams && initial.secure
+        c.update(Message { stream: 7, bytes: .Some([0]) }, 0.5)?
+        c.update(Message { stream: 8, data: .Str { value: "another" } }, 0.5)?
+        c.update(Message { stream: 7, bytes: .Some([0, 255]) }, 0.5)?
+        c.update(Message { stream: 4, bytes: .Some([1]) }, 1.0e-12)?
+        let too_large = Vec.filled<u8>(DATAGRAM_BYTES + 1, 1)
+        let oversize = try { c.update(Message { bytes: .Some(move too_large) }, 0.5)?; false } catch {
+            Error { why } => why.contains("exceeds")
+        }
+        assert oversize
+        let end = now() + 2.0
+        let seen: Vec<Event> = []
+        while now() < end && seen.len() < 2 {
+            let _ = c.poll()
+            for e in move s.poll()? { if e.kind == "update" { seen.push(move e) } }
+        }
+        assert seen.len() == 2
+        assert seen.any(|e| e.stream == 7 && e.bytes == [0, 255] && e.peer == c.peer)
+        assert seen.any(|e| e.stream == 8 && e.data.as_str_view() == .Some("another"))
+        let stats = c.stats()
+        assert stats.replaced == 1 && stats.expired == 1 && stats.sent == 2
+        let body = Vec.filled<u8>(DATAGRAM_BYTES, 255)
+        let result = s.update(.Only { peers: [c.peer] }, Message { target: c.peer, bytes: .Some(body.clone()) }, 0.5)?
+        assert result.queued == 1
+        let arrived = false
+        while now() < end && !arrived {
+            let _ = s.poll()?
+            arrived = c.poll().any(|e| e.kind == "update" && e.bytes == body && e.target == c.peer)
+        }
+        assert arrived
+        let old = s.links[0].wire.path.binding.clone()
+        c.reconnect()?
+        wait_udp(mut s, mut c)?
+        assert s.links.len() == 1 && old != s.links[0].wire.path.binding && s.routes.len() == 1
+    }
+}
+
+test "a blocked UDP port leaves TCP operational and the path can come back" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "blocked")?
+        defer s.close()
+        s.enable_datagrams()?
+        let c = Client.connect(s.address, "blocked")?
+        defer c.close()
+        c.datagrams = true
+        // Keep the port bound and withhold reads. Advance the path deadline
+        // rather than waiting for a three-second network timeout.
+        s.aggregate.datagrams = 0
+        let _ = exchange(mut s, mut c, "ready")?
+        let .Some(w) = move c.wire else { c.wire = .None; assert false; return }
+        w.path.born -= 4.0
+        c.wire = .Some(move w)
+        let blocked = c.poll()
+        assert blocked.any(|e| e.kind == "transport" && e.sequence == 0)
+        let denied = try { c.update(Message {}, 1.0)?; false } catch { _ => true }
+        assert denied && c.ready
+        s.send_bytes(c.peer, [123])?
+        assert exchange(mut s, mut c, "message")?.any(|e| e.binary && e.bytes == [123])
+        s.aggregate.datagrams = 32
+        wait_udp(mut s, mut c)?
+        assert c.stats().datagrams && !c.stats().secure
+    }
+}
+
+test "out-of-order feedback and stream freshness are independent across senders" {
+    let path = Path { up: true, challenge: 123, established: true }
+    defer { provide { Native } { path.close() } }
+    let traffic = Traffic {}
+    let received: Vec<Event> = []
+    let inputs: Vec<(u64, u64, u16, u64)> = [(3, 1, 1, 7), (1, 1, 1, 2), (3, 1, 1, 7), (2, 2, 1, 1), (4, 1, 2, 1)]
+    for (number, peer, stream, sequence) in inputs {
+        let e = Event { kind: "update", peer, stream, sequence }
+        let frame = e.frame()
+        let data = path.header(UPDATES, number)
+        data.push_u16_le(frame.len().to_u16())
+        data.push_bytes(frame)
+        path.consume(data.view_of(), 5, Limits {}, mut traffic, mut received, 8)
+    }
+    assert received.len() == 3 && received[0].sequence == 7 && received[1].peer == 2 && received[2].stream == 2
+    assert traffic.totals.stale == 2
+    let f = Feedback {}
+    for _ in 0..4 { f.sent(100, 1.0) }
+    f.feedback(4, 11, 1.02)
+    assert f.delivered == 3 && f.in_flight == 100
+    let before = f.window
+    f.feedback(0, 0, 1.4)
+    assert f.lost == 1 && f.window < before && f.loss() == 0.25
+}

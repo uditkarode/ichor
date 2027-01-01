@@ -1,0 +1,484 @@
+/// Optional UDP path. An unpredictable 16-byte tag selects the connection
+/// on a shared port. It changes on every welcome. Secure paths additionally
+/// require DTLS authentication with the corresponding TLS exporter.
+namespace ichor.multiplayer
+
+/// 1200 outer bytes minus routing, DTLS overhead, feedback, a frame length
+/// and all possible message fields. This bound also fits forwarded packets.
+pub const DATAGRAM_BYTES: u64 = 1072
+const PACKET: u64 = 1200
+const PLAINTEXT: u64 = 1152
+const FEEDBACK: u64 = 33
+const PROBE: u8 = 1
+const CHALLENGE: u8 = 2
+const RESPONSE: u8 = 3
+const CONFIRMED: u8 = 4
+const UPDATES: u8 = 5
+const ACK: u8 = 6
+
+linear struct DatagramCipher { id: DatagramId }
+struct Update {
+    peer: u64
+    stream: u16
+    priority: u8
+    frame: Vec<u8>
+    since: f64
+    expires: f64
+}
+
+struct Path {
+    binding: Vec<u8> = []
+    remote: Option<std.sys.SocketAddr> = .None
+    cipher: Option<DatagramCipher> = .None
+    server: bool = false
+    encrypted: bool = false
+    established: bool = false
+    failed: bool = false
+    up: bool = false
+    change: str = ""
+    born: f64 = 0.0
+    heard: f64 = 0.0
+    retry: f64 = 0.0
+    blocked: bool = false
+    challenge: u64 = 0
+    answer: u8 = 0
+    received_bytes: u64 = 0
+    sent_bytes: u64 = 0
+    next: u64 = 1
+    history: Map<(u64, u16), u64> = Map.new()
+    pending: Vec<Update> = []
+    queued: u64 = 0
+    feedback: Feedback = Feedback {}
+}
+
+fn Path.close(move d: Path) needs { Native } {
+    let Path { cipher, .. } = move d
+    if move cipher is .Some(c) {
+        let DatagramCipher { id } = move c
+        Native.dtls_free(id)
+    }
+}
+
+fn Path.start(mut d: Path, transport: Transport, binding: [u8], server: bool) needs { Native } {
+    d.server = server
+    d.born = now()
+    d.binding = copy_bytes(binding)
+    if transport.conn is .Some(conn) {
+        d.encrypted = true
+        let .Some(id) = Native.dtls(conn.id, binding) else { d.fail_path(); return }
+        if std.mem.replace(mut d.cipher, .Some(DatagramCipher { id })) is .Some(old) {
+            let DatagramCipher { id: previous } = move old
+            Native.dtls_free(previous)
+        }
+    } else { d.established = true }
+}
+
+fn Path.fail_path(mut d: Path) {
+    d.failed = true
+    d.up = false
+    d.change = "datagram setup failed"
+    d.pending.clear()
+    d.queued = 0
+}
+
+fn Path.notice(mut d: Path, peer: u64) -> Option<Event> {
+    if d.change == "" { return .None }
+    .Some(Event {
+        kind: "transport", peer, key: std.mem.replace(mut d.change, ""),
+        sequence: if d.up { DATAGRAM_BYTES } else { 0 }, received: now()
+    })
+}
+
+fn Path.accepted(mut d: Path, at: f64) {
+    d.heard = at
+    if d.up { return }
+    d.up = true
+    d.blocked = false
+    d.change = if d.encrypted { "dtls" } else { "udp" }
+}
+
+/// Emit a single packet. Before a client proves it receives replies,
+/// limit server output to three times the bytes received from that endpoint.
+priv fn Path.transmit(mut d: Path, fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net } {
+    let .Some(to) = d.remote else { return false }
+    let size = data.len + 16
+    if size > PACKET || (d.server && !d.up && d.sent_bytes + size > d.received_bytes * 3) { return false }
+    let packet = std.bytes.Bytes.with_capacity(size)
+    packet.push_bytes(d.binding)
+    packet.push_bytes(data)
+    let n = std.sys.Net.send_to(fd, to, packet.view_of()) ?? 0
+    d.sent_bytes += n
+    n == size
+}
+
+priv fn Path.drain(mut d: Path, fd: std.os.Fd) -> bool needs { std.sys.Net, Native } {
+    let .Some(c) = d.cipher else { return false }
+    let id = c.id
+    let ok = true
+    let packet: [u8; 1184] = [0; 1184]
+    for _ in 0..8 {
+        let n = Native.dtls_take(id, mut packet)
+        if n < 0 { d.fail_path(); return false }
+        if n == 0 { break }
+        if !d.transmit(fd, packet[0..n.to_u64()]) { ok = false }
+    }
+    ok
+}
+
+priv fn Path.send(mut d: Path, fd: std.os.Fd, data: [u8]) -> bool needs { std.sys.Net, Native } {
+    if !d.established || d.failed { return false }
+    if !d.encrypted { return d.transmit(fd, data) }
+    let .Some(c) = d.cipher else { return false }
+    if Native.dtls_write(c.id, data) != data.len.to_i32() { d.fail_path(); return false }
+    d.drain(fd)
+}
+
+fn Path.header(d: Path, opcode: u8, number: u64) -> std.bytes.Bytes {
+    let packet = std.bytes.Bytes.with_capacity(if opcode == UPDATES { PLAINTEXT } else { FEEDBACK })
+    packet.push_byte(opcode)
+    packet.push_u64_le(number)
+    packet.push_u64_le(d.feedback.received.latest)
+    packet.push_u64_le(d.feedback.received.mask)
+    packet.push_u64_le(d.challenge)
+    packet
+}
+
+priv fn Path.probe(mut d: Path, fd: std.os.Fd, t: f64) needs { std.sys.Net, Native } {
+    if d.remote.is_none() || d.failed { return }
+    if !d.established {
+        if d.cipher is .Some(c) {
+            let ready: u8 = 0
+            let plain: [u8; 1184] = [0; 1184]
+            if Native.dtls_read(c.id, [], mut plain, mut ready) < 0 { d.fail_path(); return }
+            d.established = ready != 0
+            let _ = d.drain(fd)
+        }
+        if !d.established { return }
+    }
+    let opcode = d.answer
+    if opcode == 0 && !d.server && t >= d.retry { opcode = PROBE }
+    if opcode == 0 && d.up && d.feedback.ack_due != 0.0 && t >= d.feedback.ack_due { opcode = ACK }
+    if opcode != 0 {
+        let data = d.header(opcode, 0)
+        if d.send(fd, data.view_of()) {
+            d.feedback.ack_due = 0.0
+            if !d.server { d.retry = t + if d.up { 1.0 } else { 0.25 } }
+        }
+        d.answer = 0
+    }
+}
+
+fn Path.enqueue(mut d: Path, e: Event, lifetime: f64, limit: Limits, mut traffic: Traffic) fails { Error } {
+    if !d.up { fail Error { why: "datagram path unavailable" } }
+    if !std.f64.is_finite(lifetime) || lifetime <= 0.0 { fail Error { why: "invalid update lifetime" } }
+    let body = e.content()
+    if body.len() > DATAGRAM_BYTES { fail Error { why: "datagram payload exceeds $DATAGRAM_BYTES bytes" } }
+    let stamp = Event {
+        kind: "update", peer: e.peer, target: e.target, stream: e.stream, priority: e.priority,
+        sent: e.sent, server: e.server, binary: e.binary, sequence: d.next
+    }
+    let frame = stamp.frame_with(body)
+    let t = now()
+    let u = Update { peer: e.peer, stream: e.stream, frame: move frame, since: t, expires: t + lifetime, priority: e.priority }
+    let size = u.frame.len()
+    for i in 0..d.pending.len() {
+        if d.pending[i].peer == e.peer && d.pending[i].stream == e.stream {
+            let total = d.queued - d.pending[i].frame.len() + size
+            if total > limit.queue { fail Error { why: "datagram queue full" } }
+            d.queued = total
+            d.pending[i] = move u
+            d.next += 1
+            traffic.totals.replaced += 1
+            return
+        }
+    }
+    if d.queued + size > limit.queue || d.pending.len() >= std.num.min(limit.queue_count, limit.streams) {
+        traffic.totals.refused += 1
+        fail Error { why: "datagram queue full" }
+    }
+    d.queued += size
+    d.pending.push(move u)
+    d.next += 1
+}
+
+/// Pack several small messages into the available space. Age waiting
+/// streams to prevent an urgent producer from monopolizing the budget.
+priv fn Path.batch(mut d: Path, mut traffic: Traffic, max: u64, t: f64) -> (std.bytes.Bytes, u64) {
+    let out = d.header(UPDATES, d.feedback.next)
+    let count: u64 = 0
+    loop {
+        let index = d.pending.len()
+        let score = std.f64.MAX
+        for i in 0..d.pending.len() {
+            let u = d.pending[i]
+            if out.len() + 2 + u.frame.len() > max { continue }
+            let due = u.since + u.priority.to_f64() * 0.015
+            if due < score { index = i; score = due }
+        }
+        if index == d.pending.len() { break }
+        let u = d.pending.swap_remove(index) ?? break
+        d.queued -= u.frame.len()
+        out.push_u16_le(u.frame.len().to_u16())
+        out.push_bytes(u.frame)
+        traffic.waited(t - u.since)
+        traffic.sent(u.stream, u.frame.len(), true)
+        count += 1
+    }
+    (move out, count)
+}
+
+fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffic: Traffic) needs { std.sys.Net, Native } {
+    if d.binding.is_empty() || d.failed { return }
+    let t = now()
+    if !d.blocked && t - std.f64.max(d.born, d.heard) > 3.0 {
+        d.up = false
+        d.blocked = true
+        d.change = "datagrams unavailable"
+        traffic.totals.expired += d.pending.len()
+        d.pending.clear()
+        d.queued = 0
+    }
+    let before = d.sent_bytes
+    d.probe(fd, t)
+    if !d.up { return }
+    let i: u64 = 0
+    while i < d.pending.len() {
+        if d.pending[i].expires > t { i += 1; continue }
+        d.queued -= d.pending[i].frame.len()
+        let _ = try d.pending.swap_remove(i)
+        traffic.totals.expired += 1
+    }
+    let allowance = d.feedback.allowance(t, limit.datagram_rate)
+    let available = std.num.min(budget, allowance)
+    let overhead: u64 = if d.encrypted { 48 } else { 16 }
+    while !d.pending.is_empty() && available > d.sent_bytes - before + FEEDBACK + overhead {
+        let max = std.num.min(PLAINTEXT, available - (d.sent_bytes - before) - overhead)
+        let (packet, count) = d.batch(mut traffic, max, t)
+        if count == 0 { break }
+        let base = d.sent_bytes
+        if !d.send(fd, packet.view_of()) {
+            traffic.totals.throttled += count
+            break
+        }
+        d.feedback.sent(d.sent_bytes - base, t)
+        traffic.totals.sent += count
+        if d.feedback.outstanding.len() >= 64 { break }
+    }
+}
+
+/// Authenticate before inspecting an application frame. A packet carrying
+/// an invalid frame is never forwarded verbatim to another peer.
+fn Path.receive(mut d: Path, fd: std.os.Fd, source: std.sys.SocketAddr, packet: [u8], sender: u64,
+    limit: Limits, mut traffic: Traffic, mut into: Vec<Event>, allowance: u64) needs { std.sys.Net, Native } {
+    if packet.len <= 16 || packet.len > PACKET || d.failed || !std.crypto.ct_eq(d.binding, packet[0..16]) {
+        traffic.totals.invalid += 1
+        return
+    }
+    if d.remote is .Some(addr) {
+        if addr != source { traffic.totals.invalid += 1; return }
+    } else { d.remote = .Some(source) }
+    d.received_bytes += packet.len
+    let data = packet[16..packet.len]
+    if d.encrypted {
+        let .Some(c) = d.cipher else { return }
+        let opened: [u8; 1184] = [0; 1184]
+        let ready: u8 = 0
+        let n = Native.dtls_read(c.id, data, mut opened, mut ready)
+        if n < 0 { d.fail_path(); return }
+        d.established = ready != 0
+        let _ = d.drain(fd)
+        if n == 0 || !d.established { return }
+        d.consume(opened[0..n.to_u64()], sender, limit, mut traffic, mut into, allowance)
+    } else { d.consume(data, sender, limit, mut traffic, mut into, allowance) }
+}
+
+fn Path.consume(mut d: Path, data: [u8], sender: u64, limit: Limits,
+    mut traffic: Traffic, mut into: Vec<Event>, allowance: u64) {
+    if data.len < FEEDBACK || data.len > PLAINTEXT {
+        traffic.totals.invalid += 1
+        return
+    }
+    let at = now()
+    let opcode = data[0]
+    let number = std.bytes.load_u64_le(data, 1)
+    let ack = std.bytes.load_u64_le(data, 9)
+    let mask = std.bytes.load_u64_le(data, 17)
+    let proof = std.bytes.load_u64_le(data, 25)
+    if opcode != UPDATES && (data.len != FEEDBACK || number != 0) { traffic.totals.invalid += 1; return }
+    if d.server && opcode == PROBE {
+        d.answer = CHALLENGE
+        return
+    }
+    if !d.server && opcode == CHALLENGE {
+        d.challenge = proof
+        d.answer = RESPONSE
+        return
+    }
+    if d.challenge == 0 || proof != d.challenge { traffic.totals.invalid += 1; return }
+    if d.server && opcode == RESPONSE {
+        d.accepted(at)
+        d.answer = CONFIRMED
+        return
+    }
+    if !d.server && opcode == CONFIRMED { d.accepted(at); return }
+    if !d.up || (opcode != UPDATES && opcode != ACK) { traffic.totals.invalid += 1; return }
+    d.feedback.feedback(ack, mask, at)
+    d.heard = at
+    if opcode == ACK { return }
+    if !d.feedback.received.accept(number) { traffic.totals.stale += 1; return }
+    if d.feedback.ack_due == 0.0 { d.feedback.ack_due = at + 0.010 }
+    let offset = FEEDBACK
+    let accepted: u64 = 0
+    while offset + 2 <= data.len {
+        if accepted >= allowance { traffic.totals.throttled += 1; return }
+        let len = std.bytes.load_u16_le(data, offset).to_u64()
+        offset += 2
+        if len == 0 || offset + len > data.len { traffic.totals.invalid += 1; return }
+        let e = decode_frame(data[offset..offset + len]) ?? { traffic.totals.invalid += 1; return }
+        offset += len
+        if e.kind != "update" || e.key != "" || e.sequence == 0 { traffic.totals.invalid += 1; return }
+        if d.server { e.peer = sender; e.server = at }
+        else if e.target != 0 && e.target != sender { traffic.totals.invalid += 1; continue }
+        let key = (e.peer, e.stream)
+        let last = d.history.get(key) ?? 0
+        if last >= e.sequence { traffic.totals.stale += 1; continue }
+        if last == 0 && d.history.len() >= limit.streams {
+            traffic.totals.refused += 1
+            continue
+        }
+        d.history.insert(key, e.sequence)
+        e.received = at
+        traffic.totals.received += 1
+        into.push(move e)
+        accepted += 1
+    }
+}
+
+fn datagram_socket(address: std.sys.SocketAddr) -> std.os.Fd needs { std.sys.Net } fails { Error } {
+    let fd = std.sys.Net.socket(address.family(), .Datagram) ?? fail Error { why: "could not open UDP socket" }
+    try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Net.bind(fd, address)?
+    } catch {
+        _ => { std.sys.Net.close_quiet(move fd); fail Error { why: "could not bind UDP on ${address.text()}" } }
+    }
+    move fd
+}
+
+/// Call before accepting connections. TCP and UDP share the port number.
+pub fn Server.enable_datagrams(mut s: Server) needs { std.sys.Net } fails { Error } {
+    if s.udp.is_some() { return }
+    let socket = datagram_socket(s.address)?
+    if std.mem.replace(mut s.udp, .Some(move socket)) is .Some(old) { std.sys.Net.close_quiet(move old) }
+}
+
+fn Server.features(s: Server, secure: bool) -> u64 {
+    // A TLS-terminating proxy can still carry reliable traffic. It cannot
+    // authenticate a datagram path on behalf of a plaintext backend.
+    if s.udp.is_some() && secure == s.secure.is_some() { DATAGRAMS } else { 0 }
+}
+
+fn Client.open_udp(mut c: Client, mut w: Wire, binding: str) needs { std.sys.Net, Native } {
+    let tag = std.enc.hex_decode_vec(binding) ?? { w.path.fail_path(); return }
+    if tag.len() != 16 { w.path.fail_path(); return }
+    let local = if c.address.is_v4() { std.sys.SocketAddr.unspecified(0) } else { std.sys.SocketAddr.unspecified_v6(0) }
+    let fd = datagram_socket(local) ?? { w.path.fail_path(); return }
+    if std.mem.replace(mut c.udp, .Some(move fd)) is .Some(old) { std.sys.Net.close_quiet(move old) }
+    w.path.start(w.transport, tag, false)
+    w.path.remote = .Some(c.address)
+}
+
+fn Wire.datagrams(mut w: Wire, fd: std.os.Fd, budget: u64) needs { std.sys.Net, Native } {
+    if w.broken { return }
+    let before = w.path.sent_bytes
+    w.output.refill(now(), w.limits.write_rate, w.limits.burst)
+    w.path.flush(fd, w.limits, std.num.min(budget, w.output.available()), mut w.traffic)
+    w.output.spend(w.path.sent_bytes - before)
+}
+
+fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { std.sys.Net, Native } {
+    if !c.ready || c.features & DATAGRAMS == 0 { return }
+    if c.udp is .Some(fd) {
+        let packet = std.bytes.Bytes.with_capacity(PACKET + 1)
+        for _ in 0..w.limits.events {
+            if events.len() >= w.limits.events || w.input.available() < PACKET { break }
+            packet.clear()
+            let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
+            w.input.spend(packet.len())
+            let available = w.limits.events - events.len()
+            w.path.receive(fd, info.addr, packet.view_of(), c.peer, w.limits, mut w.traffic, mut events, available)
+        }
+        w.datagrams(fd, w.limits.burst)
+    }
+    if w.path.notice(c.peer) is .Some(e) { events.push(move e) }
+}
+
+fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { std.sys.Net, Native } {
+    let .Some(fd) = s.udp.take() else { return }
+    defer { if std.mem.replace(mut s.udp, .Some(move fd)) is .Some(old) { std.sys.Net.close_quiet(move old) } }
+    let packet = std.bytes.Bytes.with_capacity(PACKET + 1)
+    for _ in 0..s.aggregate.datagrams {
+        if remaining == 0 || s.input.available() < PACKET { break }
+        packet.clear()
+        let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
+        s.input.spend(packet.len())
+        if packet.len() <= 16 || packet.len() > PACKET { continue }
+        let route = std.bytes.load_u64_le(packet.view_of(), 0)
+        let i = s.routes.get(route) ?? continue
+        if i >= s.links.len() || s.links[i].peer == 0 || s.links[i].wire.broken { continue }
+        if s.links[i].wire.input.available() < packet.len() { continue }
+        s.links[i].wire.input.spend(packet.len())
+        let updates: Vec<Event> = []
+        let peer = s.links[i].peer
+        s.links[i].wire.receive_packet(fd, info.addr, packet.view_of(), peer, mut updates, remaining)
+        remaining -= updates.len()
+        for e in move updates {
+            if forward { let _ = try s.forward_update(e, 0.10, .All) }
+            else { s.notices.push(move e) }
+        }
+    }
+}
+
+priv fn Wire.receive_packet(mut w: Wire, fd: std.os.Fd, source: std.sys.SocketAddr, packet: [u8], peer: u64,
+    mut events: Vec<Event>, remaining: u64) needs { std.sys.Net, Native } {
+    w.path.receive(fd, source, packet, peer, w.limits, mut w.traffic, mut events, remaining)
+}
+
+pub fn Client.update(mut c: Client, message: Message, lifetime: f64) fails { Error } {
+    if !c.ready { fail Error { why: "not connected" } }
+    let e = message.event(false)?
+    let .Some(w) = move c.wire else { c.wire = .None; fail Error { why: "not connected" } }
+    defer { c.wire = .Some(move w) }
+    w.path.enqueue(e, lifetime, w.limits, mut w.traffic)?
+}
+
+pub fn Server.update(mut s: Server, audience: Audience, message: Message, lifetime: f64) -> Delivery fails { Error } {
+    s.forward_update(message.event(true)?, lifetime, audience)?
+}
+
+fn Server.forward_update(mut s: Server, e: Event, lifetime: f64, audience: Audience) -> Delivery fails { Error } {
+    if !std.f64.is_finite(lifetime) || lifetime <= 0.0 { fail Error { why: "invalid update lifetime" } }
+    if e.content().len() > DATAGRAM_BYTES { fail Error { why: "datagram payload exceeds $DATAGRAM_BYTES bytes" } }
+    let report = Delivery {}
+    let found = false
+    for link in mut s.links {
+        if link.peer == 0 || link.wire.broken || (e.target == 0 && link.peer == e.peer) ||
+            (e.target != 0 && link.peer != e.target) || !audience.includes(link.peer) { continue }
+        found = true
+        if !link.wire.path.up { report.unavailable.push(link.peer); continue }
+        try {
+            link.wire.enqueue_update(e, lifetime)?
+            report.queued += 1
+        } catch { _ => report.full.push(link.peer) }
+    }
+    if !found && e.target != 0 { report.unavailable.push(e.target) }
+    move report
+}
+
+fn Wire.start_path(mut w: Wire, binding: [u8]) needs { Native } {
+    w.path.start(w.transport, binding, true)
+}
+
+fn Wire.enqueue_update(mut w: Wire, e: Event, lifetime: f64) fails { Error } {
+    w.path.enqueue(e, lifetime, w.limits, mut w.traffic)?
+}

@@ -11,6 +11,7 @@ pub struct Client {
     pub credentials: std.json.Value = .Null
     pub features: u64 = 0
     priv started_hello: bool = false
+    priv udp: Option<std.os.Fd> = .None
     priv address: std.sys.SocketAddr
     priv protocol: str
     priv ticket: str = ""
@@ -53,6 +54,7 @@ pub fn Client.reconnect(mut c: Client) needs { std.sys.Net, std.sys.Random, std.
 
 /// Interrupt the connection without relinquishing the session.
 pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
+    if c.udp.take() is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     if c.wire.take() is .Some(w) { w.close() }
     c.ready = false
     c.connecting = false
@@ -66,7 +68,8 @@ pub fn Client.disconnect(mut c: Client) needs { std.sys.Net, Native } {
 /// Leave permanently. If the final write cannot reach the server, the normal
 /// reconnect grace period bounds the lifetime of this peer's records.
 pub fn Client.close(move c: Client) needs { std.sys.Net, Native } {
-    let Client { wire, ready, trust, .. } = move c
+    let Client { wire, ready, trust, udp, .. } = move c
+    if move udp is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     if move wire is .Some(w) {
         if ready { w.offer(Event { kind: "leave" }.frame()); w.flush() }
         w.close()
@@ -116,6 +119,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>) needs { 
         }
     }
     if w.broken { fail Error { why: w.problem.clone() } }
+    c.service_udp(mut w, mut out)
 }
 
 /// A new snapshot arrives in a single batch ending in ready. Disconnected

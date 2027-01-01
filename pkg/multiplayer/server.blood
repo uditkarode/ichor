@@ -24,6 +24,7 @@ pub struct Server {
     pub compatible: Vec<str> = []
     pub required: u64 = 0
     pub draining: bool = false
+    priv completed: Counters = Counters {}
     priv cursor: u64 = 0
     priv input: Budget = Budget {}
     priv output: Budget = Budget {}
@@ -33,6 +34,8 @@ pub struct Server {
     pub invite: str = ""
     priv access: str = ""
     priv secure: Option<Context> = .None
+    priv udp: Option<std.os.Fd> = .None
+    priv routes: Map<u64, u64> = Map.new()
     priv listener: std.os.Fd
     priv protocol: str
     priv links: Vec<Link> = []
@@ -59,7 +62,8 @@ pub fn Server.listen(address: std.sys.SocketAddr, protocol: str) -> Server needs
 }
 
 pub fn Server.close(move s: Server) needs { std.sys.Net, Native } {
-    let Server { listener, links, secure, .. } = move s
+    let Server { listener, links, secure, udp, .. } = move s
+    if move udp is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     std.sys.Net.close_quiet(move listener)
     Vec.drain_with(move links) { move link =>
         let Link { wire, .. } = move link
@@ -131,6 +135,7 @@ pub fn Server.remove(mut s: Server, target: u64, key: str) fails { Error } {
 
 /// Optionally forward a request returned by poll. A peer owns only its own keys.
 pub fn Server.relay(mut s: Server, e: Event) fails { Error } {
+    if e.kind == "update" { s.forward_update(e, 0.10, .All)?.check()?; return }
     if e.kind != "message" && e.kind != "state" && e.kind != "remove" { return }
     if !s.members.any(|m| m.peer == e.peer) { return }
     s.route(e)?
@@ -151,8 +156,6 @@ fn Server.forget(mut s: Server, peer: u64) {
     for r in s.records { s.bytes += r.text.len() + 4 }
     s.presence("leave", peer)
 }
-
-fn Server.features(s: Server, secure: bool) -> u64 { 0 }
 
 fn Server.snapshot(mut s: Server, i: u64) {
     let peer = s.links[i].peer
@@ -205,6 +208,13 @@ priv fn Server.reap(mut s: Server) needs { std.sys.Net, Native } {
         if !s.links[i].wire.broken { i += 1; continue }
         let link = s.links.swap_remove(i) ?? break
         let Link { wire, peer, .. } = move link
+        s.completed.add(wire)
+        if wire.path.binding.len() == 16 {
+            let _ = s.routes.remove(std.bytes.load_u64_le(wire.path.binding, 0))
+        }
+        if i < s.links.len() && s.links[i].wire.path.binding.len() == 16 {
+            s.routes.insert(std.bytes.load_u64_le(s.links[i].wire.path.binding, 0), i)
+        }
         wire.close()
         if peer == 0 { continue }
         let can_resume = s.grace > 0.0 && s.members.any(|m| m.peer == peer && m.ticket != "")
@@ -263,8 +273,12 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
             } else { s.notices.push(move e) }
         }
     }
+    s.receive_udp(forward, mut remaining)
     s.reap()
     s.flush()
+    for link in mut s.links {
+        if link.peer != 0 && link.wire.path.notice(link.peer) is .Some(e) { s.notices.push(move e) }
+    }
     std.mem.replace(mut s.notices, [])
 }
 
@@ -273,13 +287,39 @@ pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
     s.output.refill(now(), s.aggregate.write_rate, s.aggregate.burst)
     for k in 0..s.links.len() {
         let i = (s.cursor + k) % s.links.len()
+        if s.udp is .Some(socket) {
+            let previous = s.links[i].wire.path.sent_bytes
+            s.links[i].wire.datagrams(socket, s.output.available())
+            s.output.spend(s.links[i].wire.path.sent_bytes - previous)
+        }
         let before = s.links[i].wire.transport.written_bytes
         s.links[i].wire.write_up_to(std.num.min(65536, s.output.available()))
         s.output.spend(s.links[i].wire.transport.written_bytes - before)
     }
 }
 
+@derive(std.Json) pub struct Counters {
+    pub read: u64 = 0
+    pub written: u64 = 0
+    pub updates_in: u64 = 0
+    pub updates_out: u64 = 0
+    pub dropped: u64 = 0
+    pub refused: u64 = 0
+}
+
+priv fn Counters.add(mut totals: Counters, wire: Wire) {
+    let t = wire.traffic.totals
+    totals.read += wire.path.received_bytes + wire.transport.read_bytes
+    totals.written += wire.path.sent_bytes + wire.transport.written_bytes
+    totals.updates_in += t.received
+    totals.updates_out += t.sent
+    totals.dropped += t.expired + t.stale + t.invalid + t.throttled + t.replaced
+    totals.refused += t.refused
+}
+
 @derive(std.Json) pub struct Health {
+    pub traffic: Counters
+    pub accepted: u64
     pub draining: bool
     pub capacity: u64
     pub members: u64
@@ -291,10 +331,11 @@ pub fn Server.flush(mut s: Server) needs { std.sys.Net, Native } {
 }
 
 pub fn Server.health(s: Server) -> Health {
-    let h = Health { draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.records.len(), retained: s.bytes }
+    let h = Health { traffic: s.completed.clone(), accepted: s.connection - 1, draining: s.draining, capacity: s.capacity, members: s.members.len(), records: s.records.len(), retained: s.bytes }
     for link in s.links {
         if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
         h.queued += link.wire.queued()
+        h.traffic.add(link.wire)
     }
     move h
 }

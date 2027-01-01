@@ -1,0 +1,20 @@
+namespace ichor.netbench
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    provide { ichor.multiplayer.Native } {
+        try {
+            if args.len() == 4 && args[0] == "probe" {
+                let address = std.sys.SocketAddr.parse(args[1]) ?? fail ichor.multiplayer.Error { why: "invalid address" }
+                let pem = std.sys.Fs.read(args[3]) ?? fail ichor.multiplayer.Error { why: "cannot read certificate" }
+                probe(address, args[2], .Pem { bytes: std.bytes.Bytes.from_vec(move pem) })?
+            } else {
+                std.sys.Stdio.eprintln("usage: netbench probe IP:PORT NAME ROOT.pem")
+                return 1
+            }
+            0
+        } catch {
+            ichor.multiplayer.Error { why } => { std.sys.Stdio.eprintln(why); 1 }
+        }
+    }
+}

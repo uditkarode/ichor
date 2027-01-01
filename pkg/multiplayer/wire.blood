@@ -3,6 +3,7 @@ namespace ichor.multiplayer
 
 struct Wire {
     fd: std.os.Fd
+    path: Path = Path {}
     transport: Transport = Transport {}
     limits: Limits = Limits {}
     rx: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -21,7 +22,8 @@ struct Wire {
 }
 
 fn Wire.close(move w: Wire) needs { std.sys.Net, Native } {
-    let Wire { fd, transport, .. } = move w
+    let Wire { fd, transport, path, .. } = move w
+    path.close()
     transport.close(fd)
     std.sys.Net.close_quiet(move fd)
 }
@@ -32,7 +34,7 @@ fn Wire.stop(mut w: Wire, reason: str) {
 }
 
 fn Wire.queued(w: Wire) -> u64 {
-    w.outgoing.bytes + w.tx.len() - w.offset + w.transport.outgoing.len() - w.transport.sent
+    w.path.queued + w.outgoing.bytes + w.tx.len() - w.offset + w.transport.outgoing.len() - w.transport.sent
 }
 
 fn Wire.stats(w: Wire) -> Stats {
@@ -43,6 +45,12 @@ fn Wire.stats(w: Wire) -> Stats {
     s.rtt = w.clock.rtt
     s.jitter = w.clock.jitter
     s.queued = w.queued()
+    s.datagrams = w.path.up
+    s.mtu = if w.path.up { DATAGRAM_BYTES } else { 0 }
+    s.loss = w.path.feedback.loss()
+    s.lost = w.path.feedback.lost
+    s.written += w.path.sent_bytes
+    s.read += w.path.received_bytes
     s.read += w.transport.read_bytes
     s.written += w.transport.written_bytes
     s.queue_p99 = w.traffic.p99()

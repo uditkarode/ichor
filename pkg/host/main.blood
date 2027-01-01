@@ -8,31 +8,75 @@ fn secure_server(address: std.sys.SocketAddr, protocol: str, chain_path: str, ke
     ichor.multiplayer.Server.listen_tls(address, protocol, chain.view_of(), key.view_of())?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage: ichor-host IP:PORT PROTOCOL [--tls CHAIN.pem KEY.pem] [--udp] [--capacity N] [--health]")
+    1
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Signals } {
     let args = std.os.args()
-    if args.len() != 2 && (args.len() != 5 || args[2] != "--tls") {
-        std.sys.Stdio.eprintln("usage: ichor-host IP:PORT PROTOCOL [--tls CHAIN.pem KEY.pem]")
-        return 1
-    }
+    if args.len() < 2 { return usage() }
     let address = std.sys.SocketAddr.parse(args[0]) ?? {
         std.sys.Stdio.eprintln("expected an address like 0.0.0.0:9000 or [::1]:9000")
         return 1
     }
+    let health = false
+    let udp = false
+    let capacity: u64 = 64
+    let identity: u64 = 0
+    let i: u64 = 2
+    while i < args.len() {
+        match args[i] {
+            "--tls" if i + 2 < args.len() && identity == 0 => { identity = i + 1; i += 2 }
+            "--udp" => udp = true
+            "--health" => health = true
+            "--capacity" if i + 1 < args.len() => {
+                i += 1
+                capacity = std.num.parse_u64(args[i]) ?? return usage()
+                if capacity == 0 { return usage() }
+            }
+            _ => return usage()
+        }
+        i += 1
+    }
     provide { ichor.multiplayer.Native } {
         try {
-            let secure = args.len() == 5
-            let server = if secure {
-                secure_server(address, args[1], args[3], args[4])?
+            let server = if identity != 0 {
+                secure_server(address, args[1], args[identity], args[identity + 1])?
             } else {
                 ichor.multiplayer.Server.listen(address, args[1])?
             }
             defer server.close()
-            let mode = if secure { "TLS 1.3" } else { "plain TCP" }
+            server.capacity = capacity
+            if udp { server.enable_datagrams()? }
+            let signals = std.sys.Signals.open([.Int, .Term]) ?? fail ichor.multiplayer.Error { why: "could not watch shutdown signals" }
+            defer { let _ = try signals.close() }
+            let mode = if identity != 0 {
+                if udp { "TLS 1.3 + DTLS" } else { "TLS 1.3" }
+            } else {
+                if udp { "plain TCP + UDP" } else { "plain TCP" }
+            }
             std.sys.Stdio.eprintln("listening on ${server.address.text()} ($mode)")
+            let next: f64 = 0.0
+            let deadline: f64 = 0.0
             loop {
+                let t = ichor.multiplayer.now()
+                if (std.sys.Signals.try_recv(signals) ?? .None).is_some() {
+                    if server.draining { break }
+                    server.draining = true
+                    deadline = t + 30.0
+                    next = 0.0
+                    std.sys.Stdio.eprintln("draining for up to 30 seconds, signal again to stop immediately")
+                }
                 server.pump()?
+                if health && t >= next {
+                    let _ = try std.sys.Stdio.write_out("${std.json.encode(server.health())}\n")
+                    next = t + 5.0
+                }
+                if server.draining && (server.health().connected == 0 || t >= deadline) { break }
                 std.sys.Clock.sleep(std.time.millis(2))
             }
+            0
         } catch {
             ichor.multiplayer.Error { why } => {
                 std.sys.Stdio.eprintln(why)

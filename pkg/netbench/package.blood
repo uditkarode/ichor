@@ -1,0 +1,6 @@
+/// Headless interoperability and load measurements.
+Package {
+    name: "ichor_netbench"
+    entry: "ichor.netbench.main"
+    deps: [Dep { name: "ichor_multiplayer", caps: [.Net, .Random, .Fs, .Clock], allow_ffi: true }]
+}

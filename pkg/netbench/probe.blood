@@ -1,0 +1,43 @@
+/// Interoperate with the actual forwarding host, including cross builds.
+/// One connection sends binary datagrams to the other and receives a
+/// reliable reply. Either endpoint can run under a different OS.
+namespace ichor.netbench
+
+fn probe(address: std.sys.SocketAddr, name: str, roots: std.sys.RootSource)
+    needs { std.sys.Net, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Stdio, ichor.multiplayer.Native }
+    fails { ichor.multiplayer.Error } {
+    let a = ichor.multiplayer.Client.connect_trusted(address, "probe", name, roots)?
+    defer a.close()
+    let b = ichor.multiplayer.Client.connect_trusted(address, "probe", name, roots)?
+    defer b.close()
+    a.datagrams = true
+    b.datagrams = true
+    a.required = ichor.multiplayer.DATAGRAMS
+    b.required = ichor.multiplayer.DATAGRAMS
+    let until = ichor.multiplayer.now() + 10.0
+    let next: f64 = 0.0
+    let sent: u64 = 0
+    while ichor.multiplayer.now() < until {
+        for e in move a.poll() {
+            if e.kind == "disconnected" || e.kind == "error" { fail ichor.multiplayer.Error { why: e.key.clone() } }
+            if e.kind == "message" && e.peer == b.peer && e.binary && e.bytes == [255, 0, 1] {
+                std.sys.Stdio.eprintln("verified TLS and DTLS forwarding after $sent send(s)")
+                return
+            }
+        }
+        for e in move b.poll() {
+            if e.kind == "disconnected" || e.kind == "error" { fail ichor.multiplayer.Error { why: e.key.clone() } }
+            if e.kind == "update" && e.stream == 5 && e.peer == a.peer && e.binary && e.bytes == [255, 0, 1] {
+                b.send_bytes(a.peer, e.bytes)?
+            }
+        }
+        let t = ichor.multiplayer.now()
+        if t >= next && a.stats().datagrams && b.stats().datagrams {
+            a.update(ichor.multiplayer.Message { stream: 5, target: b.peer, bytes: .Some([255, 0, 1]) }, 0.5)?
+            sent += 1
+            next = t + 0.1
+        }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    fail ichor.multiplayer.Error { why: "interoperability probe timed out after $sent send(s)" }
+}
