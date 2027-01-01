@@ -137,18 +137,18 @@ priv fn hits(state: str) -> f64 {
     std.num.parse_f64(rest[1].splitn("\"hits\":", 2)[1].splitn("}", 2)[0].splitn(",", 2)[0]) ?? 0.0
 }
 
-test "a saved game of someone who plays has what was spawned, and its rules go on" {
+test "a snapshot restores spawned things and resumes their rules" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         // The ball jumps half a second after the game was saved, which its own event does, and strikes the ground again.
         let spawns = "  on: { start({ world }) { world.spawn(\"ball\", { at: [1, 0, 0], name: \"mine\", state: { hits: 40 } }).after(1.5, \"jump\"); world.spawn(\"guard\", { at: [-2, 0, 3], name: \"scout\" }).goTo([2, 0, 3]) },"
         let files: Vec<(str, str)> = [(f.0.clone(), if f.0 == "places/yard.ts" { f.1.replace("  on: {", spawns) } else { f.1.clone() }) for f in FILES]
-        let (_, soon) = loaded_from(files, { x => x.clone() }, [], 1)?
+        let soon = loaded_from(files, [], 1)?
         assert soon.contains("\"scout\"") && hits(soon) >= 40.0
-        let (_, later) = loaded_from(files, { x => x.clone() }, [], 120)?
+        let later = loaded_from(files, [], 120)?
         assert hits(later) > hits(soon)
         // In a version of the place with one more thing they have other numbers in the engine.
         let more = files[4].1.replace("  things: {", "  things: { more: put(\"gate\", { at: [6, 0, 4] }),")
-        let (_, other) = loaded_from(files, { x => x.clone() }, [("places/yard.ts", more)], 120)?
+        let other = loaded_from(files, [("places/yard.ts", more)], 120)?
         assert other.contains("\"more\"") && other.contains("\"scout\"") && hits(other) > hits(soon)
     }
 }

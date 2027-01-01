@@ -23,7 +23,7 @@ priv fn a_test(body: str) -> str { "import { test } from \"ichor\"\nexport defau
 
 /// What `ichor try` says about the two rooms with a player like this and these files.
 priv fn looked(player: str, files: [(str, str)]) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
-    let all: Vec<(str, str)> = [("game.ts", a_game(player)), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS)]
+    let all: Vec<(str, str)> = [("game.ts", if files.any(|f| f.0 == "ui/pause.tsx") { with_pause(a_game(player)) } else { a_game(player) }), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS)]
     for f in files { all.push((f.0.clone(), f.1.clone())) }
     let folders = write_game(all)?
     let answer = attempt(folders, LIBRARY, Aim {})?
@@ -287,28 +287,28 @@ test "a dialogue waits behind the pause screen, and one that was saved goes on" 
               const { time } = world
               bot.press("escape")
               bot.wait(0.5)
-              expect(world.menu === "pause" && world.time === time && world.dialogue?.choices.length === 2, "all waits")
+              expect(world.modal === "pause" && world.time === time && world.dialogue?.choices.length === 2, "all waits")
               bot.press("escape")
-              expect(world.menu === null && world.dialogue?.choices.length === 2, "it goes on")
-              world.save("one")
+              expect(world.modal === null && world.dialogue?.choices.length === 2, "it goes on")
+              const checkpoint = world.snapshot()
               bot.wait(0.1)
               bot.choose("Yes.")
               bot.wait(0.5)
               expect(world.state.n === 1 && world.dialogue === null, "she gave it")
-              world.load("one")
+              world.restore(checkpoint)
               bot.waitUntil(() => world.dialogue !== null, "she asks again", 3)
               expect(world.state.n === 0 && world.dialogue?.text === "Do you want the key?", "it is as it was saved")
               bot.choose("Yes.")
               bot.waitUntil(() => world.dialogue === null, "she gives it again", 5)
               expect(world.state.n === 1, "once")
             """
-        assert looked("view: \"angle\"", [("dialogues/chat.ts", CHAT), ("tests/chat.ts", a_test(body))])?.contains("\"ok\":true,\"passed\":1")
+        assert looked("view: \"angle\"", [("ui/pause.tsx", PAUSE), ("dialogues/chat.ts", CHAT), ("tests/chat.ts", a_test(body))])?.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "a cutscene waits behind the pause screen" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let folders = write_game([("game.ts", a_game("view: \"angle\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS), ("cutscenes/meeting.ts", MEETING)])?
+        let folders = write_game([("game.ts", with_pause(a_game("view: \"angle\""))), ("ui/pause.tsx", PAUSE), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS), ("cutscenes/meeting.ts", MEETING)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let g = Game.open(folders, LIBRARY, .None)?
         defer g.close()
@@ -342,7 +342,7 @@ test "random players take part in dialogues and cutscenes" {
 test "the camera shakes as long as the settings let it" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         for on in [true, false] {
-            let place = ROOMS.replace("start: \"hall.middle\",", "start: \"hall.middle\",\n  on: { start({ world }) { world.settings.camera_shake = $on; world.camera.shake(3, { seconds: 5 }) } },")
+            let place = ROOMS.replace("import { place, put, room }", "import { graphics, place, put, room }").replace("start: \"hall.middle\",", "start: \"hall.middle\",\n  on: { start({ world }) { graphics.camera_shake = $on; world.camera.shake(3, { seconds: 5 }) } },")
             let folders = write_game([("game.ts", a_game("")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", place)])?
             defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
             let g = Game.open(folders, LIBRARY, .None)?

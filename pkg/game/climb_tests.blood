@@ -35,11 +35,11 @@ test "the player climbs a ladder and a rope up and down, jumps off, and pulls up
               const held = player.at[1]
               bot.wait(0.5)
               expect(player.at[1] === held, "they stay where they are without a key")
-              world.save("on")
               bot.wait(1 / 60)
+              const checkpoint = world.snapshot({ exact: true })
               bot.press("w", 0.5)
               const then = JSON.stringify(player.at)
-              world.load("on")
+              world.restore(checkpoint)
               bot.wait(1 / 60)
               bot.press("w", 0.5)
               expect(JSON.stringify(player.at) === then && player.climbs !== null, "it goes on after a load")

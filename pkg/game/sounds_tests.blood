@@ -82,7 +82,7 @@ test "a sound of a rule goes on, is told to characters once each time it begins,
 }
 
 /// A box that begins music and a sound that goes on, saves, and ends both. The key f loads.
-priv const SAVED: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false },\n  on: { start({ self }) { self.after(0.3, \"begins\"); self.after(1, \"saves\"); self.after(1.2, \"ends\") } },\n  events: {\n    begins({ self, world }) { world.music(\"creak\", { loud: 0.5 }); self.sound(\"creak\", { on: true, loud: 0.8 }) },\n    saves({ world }) { world.save(\"middle\") },\n    ends({ self, world }) { world.music(null); self.sound(\"creak\", { on: false }) },\n  },\n})\n"
+priv const SAVED: str = "import { kind, storage } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false },\n  on: { start({ self }) { self.after(0.3, \"begins\"); self.after(1, \"saves\"); self.after(1.2, \"ends\") } },\n  events: {\n    begins({ self, world }) { world.music(\"creak\", { loud: 0.5 }); self.sound(\"creak\", { on: true, loud: 0.8 }) },\n    saves({ world }) { world.atEnd(() => storage.write(\"middle\", world.snapshot())) },\n    ends({ self, world }) { world.music(null); self.sound(\"creak\", { on: false }) },\n  },\n})\n"
 
 /// What the engine was told to play last: the music with its loudness, and how many sounds go on.
 priv fn told_to_play(n: News) -> (str, f32, u64) {
@@ -92,7 +92,7 @@ priv fn told_to_play(n: News) -> (str, f32, u64) {
 
 test "music and sounds that go on are there again after a saved game is loaded" {
     provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx } {
-        let yard = YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  goal: ({ world }) => world.thing(\"box\").open,\n", "  on: { press({ world }) { world.load(\"middle\") } },\n")
+        let yard = YARD.replace("{ place, put }", "{ place, put, storage }").replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  goal: ({ world }) => world.thing(\"box\").open,\n", "  on: { press({ world }) { const saved = storage.read(\"middle\"); if (typeof saved === \"string\") world.restore(saved) } },\n")
         let folders = write_game([("game.ts", GAME.replace("first: \"yard\"", "first: \"yard\", keys: { again: \"f\" }")), ("kinds/box.ts", SAVED), ("kinds/ear.ts", EAR), ("places/yard.ts", yard)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         folders.user = std.path.join(folders.game, "out/saves")

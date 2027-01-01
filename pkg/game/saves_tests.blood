@@ -2,20 +2,21 @@
 /// of tests.blood.
 namespace ichor.game
 
+priv const PAUSE: str = "import { pauseMenu } from \"ichor/standard\"\nexport default pauseMenu()\n"
+priv fn with_pause(game: str) -> str { game.replace("game({", "game({ back: ({ world }) => world.openScreen(\"pause\"),") }
+
 /// The files of the game beside its tests.
-const FILES: [(str, str); 8] = [
-    ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { heard: 0, name: \"\" as string, loud: 0.5, on: false, size: \"small\" as string, bag: { a: \"apple\" as string, b: \"\" as string },  }, keys: { torch: \"f\" } })\n")
+const FILES: [(str, str); 9] = [
+    ("game.ts", "import { game } from \"ichor\"\nimport { standardSettings } from \"ichor/standard\"\nexport default game({ start: standardSettings.start, display: standardSettings.display, back: ({ world }) => world.openScreen(\"pause\"), title: \"T\", first: \"yard\", state: { heard: 0, name: \"\" as string, loud: 0.5, on: false, size: \"small\" as string, bag: { a: \"apple\" as string, b: \"\" as string },  }, keys: { torch: \"f\" } })\n")
     ("kinds/gate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [1, 2, 0.1] }, state: { open: false }, pose: ({ self }) => ({ turn: self.open ? 90 : 0, seconds: 2 }), on: { use({ self }) { self.open = true } } })\n")
     ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", weight: 4, body: \"loose\", carry: true, hold: { grip: \"two_hands\", at: [0, 0.2, 0] }, most: 4, state: { hits: 0 }, on: { hit({ self }) { self.hits += 1 } }, events: { jump({ self }) { self.push([0.6, 3, 0.4]) } } })\n")
     ("kinds/guard.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", walk: 1, hearing: 4, most: 2, on: { hear({ world }) { world.state.heard += 1 } } })\n")
-    ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({\n  things: { gate: put(\"gate\", { at: [3, 0, -2] }), ball: put(\"ball\", { at: [0, 0, -2] }), other: put(\"ball\", { at: [0.2, 0.9, -2.1] }), ann: put(\"guard\", { at: [-3, 0, -3] }) },\n  start: { at: [0, 0, 1] },\n  on: { tick({ world }) { if (Math.round(world.time * 60) === 60) world.save(\"checkpoint\") } },\n})\n")
+    ("places/yard.ts", "import { place, put, storage } from \"ichor\"\nexport default place({\n  things: { gate: put(\"gate\", { at: [3, 0, -2] }), ball: put(\"ball\", { at: [0, 0, -2] }), other: put(\"ball\", { at: [0.2, 0.9, -2.1] }), ann: put(\"guard\", { at: [-3, 0, -3] }) },\n  start: { at: [0, 0, 1] },\n  on: { tick({ world }) { if (Math.round(world.time * 60) === 60) world.atEnd(() => storage.write(\"checkpoint\", world.snapshot())) } },\n})\n")
+    ("ui/pause.tsx", PAUSE)
     ("ui/desk.tsx", "import { screen } from \"ichor\"\nexport default screen({\n  show: ({ world }) => world.state.on,\n  pauses: true,\n  view: ({ world }) => (\n    <box style={{ width: 700, margin: 60, padding: 30, gap: 20, backgroundColor: \"#15181d\", borderRadius: 10, transition: 0.3, enter: { opacity: 0, top: 40 }, leave: { opacity: 0 } }}>\n      <text style={{ fontSize: 30 }}>{world.texts.title}</text>\n      <text>{world.texts.apples(3)}</text>\n      <input name=\"name\" value={world.state.name} set={t => { world.state.name = t }} hint=\"Your name\" />\n      <slider name=\"loud\" value={world.state.loud} set={v => { world.state.loud = v }} tip=\"How loud it is\" />\n      <choice name=\"size\" value={world.state.size} of={[\"small\", \"large\"]} set={v => { world.state.size = v }} />\n      <grid columns={2} style={{ gap: 8 }}>\n        {([\"a\", \"b\"] as const).map(k => (\n          <slot key={k} id={k} drop={from => { const f = from as \"a\" | \"b\", x = world.state.bag[k]; world.state.bag = { ...world.state.bag, [k]: world.state.bag[f], [f]: x } }} tip={world.state.bag[k] || undefined}>\n            <text>{world.state.bag[k]}</text>\n          </slot>\n        ))}\n      </grid>\n      <button press={() => { world.state.on = false }}><text>Close</text></button>\n    </box>\n  ),\n})\n")
     ("texts/en.ts", "import { texts } from \"ichor\"\nexport default texts({ title: \"The desk\", apples: (n: number) => `$${n} apples` })\n")
     ("texts/fr.ts", "import { translation } from \"ichor\"\nexport default translation({ title: \"Le bureau\", apples: n => `$${n} pommes` })\n")
 ]
-
-/// A test of the game with this in its `play`.
-priv fn plays(what: str) -> str { "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\nvoid player\n$what\n} })\n" }
 
 /// What `try` says about the game with one more file, or another one in the place of one that it has.
 priv fn tried_with(path: str, text: str) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
@@ -27,24 +28,111 @@ priv fn tried_with(path: str, text: str) -> str needs { ichor.scene.Fbx, ichor.s
     answer
 }
 
-test "a saved game goes on as before, with all that was in motion" {
+test "an exact snapshot replays all motion tick for tick" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let answer = tried_with("tests/it.ts", plays("    world.thing(\"ball\").after(0.5, \"jump\")\n    world.thing(\"ann\").goTo([4, 0, 3])\n    world.thing(\"gate\").open = true\n    const what = () => JSON.stringify([world.time, player.at, world.thing(\"ball\").at, world.thing(\"other\").at, world.thing(\"ann\").at, world.thing(\"ann\").task, world.thing(\"ball\").hits, world.random(), world.state.heard])\n    bot.press(\"w\", 0.8)\n    world.save(\"now\")\n    bot.press(\"w\", 0.05)\n    const begun = world.time\n    const run = () => { const all: string[] = []; for (let i = 0; i < 90; i++) { bot.wait(1 / 60); all.push(what()) } return all }\n    const first = run()\n    world.load(\"now\")\n    bot.press(\"w\", 0.05)\n    expect(world.time === begun, `the time is $${world.time} again, and it was $${begun}`)\n    const second = run()\n    const odd = first.findIndex((x, i) => x !== second[i])\n    expect(odd < 0, `it goes on as before: $${first[odd]} and $${second[odd]}`)\n    expect(world.saves.map(s => s.slot).join() === \"checkpoint,now\", `there are saves: $${JSON.stringify(world.saves)}`)\n    expect(world.saves[1]!.place === \"yard\" && world.saves[1]!.broken === null, \"a save tells its place\")\n"))?
-        assert answer.contains("\"ok\":true,\"passed\":1")
+        let answer = tried_with("tests/it.ts", """
+            import { test } from "ichor"
+            export default test({ place: "yard", play({ bot, world, player, expect }) {
+              world.thing("ball").after(0.5, "jump")
+              world.thing("ann").goTo([4, 0, 3])
+              world.thing("gate").open = true
+              const what = () => JSON.stringify([world.time, player.at, world.thing("ball").at, world.thing("other").at, world.thing("ann").at, world.thing("ann").task, world.thing("ball").hits, world.random(), world.state.heard])
+              bot.press("w", 0.85)
+              const checkpoint = world.snapshot({ exact: true })
+              const begun = world.time
+              const run = () => { const all: string[] = []; for (let i = 0; i < 90; i++) { bot.wait(1 / 60); all.push(what()) } return all }
+              const first = run()
+              world.restore(checkpoint)
+              bot.wait(1 / 60)
+              expect(world.time === begun, `the time is $${world.time} again, and it was $${begun}`)
+              const second = run()
+              const odd = first.findIndex((x, i) => x !== second[i])
+              expect(odd < 0, `it goes on as before: $${first[odd]} and $${second[odd]}`)
+            } })
+            """)?
+        assert trouble(answer) == ""
     }
 }
 
-test "the pause screen saves, loads, changes settings and begins anew" {
+test "the standard pause menu saves, loads, changes settings and restarts" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let answer = tried_with("tests/it.ts", plays("    bot.wait(0.2)\n    bot.press(\"escape\")\n    const time = world.time\n    bot.wait(0.5)\n    expect(world.time === time && world.menu === \"pause\", \"the world stands still\")\n    expect(bot.reads(\"Resume\"), \"the pause screen shows\")\n    bot.click(\"Settings\")\n    bot.set(\"Music\", 0.3)\n    expect(world.settings.music === 0.3, \"the slider sets the music\")\n    bot.click(\"controls\")\n    bot.set(\"Invert up and down\", true)\n    expect(world.settings.invert_look, \"the switch works\")\n    bot.click(\"Save\")\n    bot.set(\"Mouse speed\", 2)\n    bot.press(\"escape\")\n    expect(world.menu === \"settings\" && bot.reads(\"Save changes?\"), \"it asks about changes\")\n    bot.press(\"escape\")\n    expect(bot.reads(\"Mouse speed\") && world.settings.mouse_speed === 2, \"escape goes back to the settings\")\n    bot.press(\"escape\")\n    bot.click(\"Don’t save\")\n    expect(world.menu === \"pause\" && world.settings.mouse_speed === 1 && world.settings.invert_look && world.settings.music === 0.3, \"only what was saved stays\")\n    bot.click(\"Save\")\n    bot.click(\"New save\")\n    bot.wait(0.1)\n    expect(world.menu === null && world.saves[0]!.slot === \"save_1\", \"it is saved\")\n    bot.press(\"escape\")\n    bot.click(\"Load\")\n    bot.press(\"escape\")\n    bot.press(\"escape\")\n    expect(world.menu === null, \"escape goes back\")\n    bot.press(\"escape\")\n    bot.click(\"Restart\")\n    bot.wait(0.1)\n    expect(world.time < 0.2, \"it began anew\")\n"))?
-        assert answer.contains("\"ok\":true,\"passed\":1")
+        let answer = tried_with("tests/it.ts", """
+            import { audio, input, test } from "ichor"
+            import { standardSaves as saves } from "ichor/standard"
+            export default test({ place: "yard", play({ bot, world, expect }) {
+              bot.wait(0.2)
+              bot.press("escape")
+              const time = world.time
+              bot.wait(0.5)
+              expect(world.time === time && world.modal === "pause", "the world stands still")
+              expect(bot.reads("Resume"), "the pause screen shows")
+              bot.click("Settings")
+              bot.set("Music", 0.3)
+              expect(audio.music === 0.3, "the slider sets the music")
+              bot.click("controls")
+              bot.set("Invert up and down", true)
+              expect(input.invert_look, "the switch works")
+              bot.click("Save")
+              bot.set("Mouse speed", 2)
+              bot.press("escape")
+              expect(world.modal === "pause" && bot.reads("Save changes?"), "it asks about changes")
+              bot.press("escape")
+              expect(bot.reads("Mouse speed") && input.mouse_speed === 2, "escape goes back to the settings")
+              bot.press("escape")
+              bot.click("Don’t save")
+              expect(world.modal === "pause" && bot.reads("Resume") && input.mouse_speed === 1 && input.invert_look && audio.music === 0.3, "only what was saved stays")
+              bot.click("Save")
+              bot.click("New save")
+              bot.wait(0.1)
+              expect(world.modal === null && saves.list()[0]!.slot === "save_1", "it is saved")
+              bot.press("escape")
+              bot.click("Load")
+              bot.press("escape")
+              bot.press("escape")
+              expect(world.modal === null, "escape goes back")
+              const saved = saves.list()[0]!
+              expect(saved.place === "yard", "the slot names its place")
+              bot.press("escape")
+              bot.click("Load")
+              bot.click(saved.slot)
+              expect(world.modal === null && world.time === saved.time, "loading resumes the selected checkpoint")
+              bot.press("escape")
+              bot.click("Restart")
+              bot.wait(0.1)
+              expect(world.time < 0.2, "it began anew")
+            } })
+            """)?
+        assert trouble(answer) == ""
     }
 }
 
 test "a game has controls, texts that are typed, things that are dragged, and another language" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let answer = tried_with("tests/it.ts", plays("    world.state.on = true\n    bot.wait(0.5)\n    expect(bot.reads(\"The desk\") && bot.reads(\"3 apples\"), \"the texts are there\")\n    bot.set(\"name\", \"Zoë Жук Αθηνά\")\n    expect(world.state.name === \"Zoë Жук Αθηνά\", \"a text can be typed\")\n    bot.set(\"loud\", 0.8)\n    expect(world.state.loud === 0.8, \"the slider moves\")\n    bot.set(\"size\", \"large\")\n    bot.drag(\"a\", \"b\")\n    expect(world.state.bag.b === \"apple\" && world.state.bag.a === \"\", `the apple is in b: $${JSON.stringify(world.state.bag)}`)\n    world.settings.language = \"fr\"\n    bot.wait(0.1)\n    expect(bot.reads(\"Le bureau\") && bot.reads(\"3 pommes\"), \"it is French\")\n    bot.press(\"escape\")\n    expect(bot.reads(\"Reprendre\"), \"so is the pause screen\")\n    bot.press(\"escape\")\n    bot.click(\"Close\")\n    bot.wait(0.5)\n    expect(!bot.reads(\"Le bureau\"), \"it is gone\")\n"))?
-        assert answer.contains("\"ok\":true,\"passed\":1")
+        let answer = tried_with("tests/it.ts", """
+            import { test, ui } from "ichor"
+            export default test({ place: "yard", play({ bot, world, expect }) {
+              world.state.on = true
+              bot.wait(0.5)
+              expect(bot.reads("The desk") && bot.reads("3 apples"), "the texts are there")
+              bot.set("name", "Zoë Жук Αθηνά")
+              expect(world.state.name === "Zoë Жук Αθηνά", "a text can be typed")
+              bot.set("loud", 0.8)
+              expect(world.state.loud === 0.8, "the slider moves")
+              bot.set("size", "large")
+              bot.drag("a", "b")
+              expect(world.state.bag.b === "apple" && world.state.bag.a === "", `the apple is in b: $${JSON.stringify(world.state.bag)}`)
+              ui.language = "fr"
+              bot.wait(0.1)
+              expect(bot.reads("Le bureau") && bot.reads("3 pommes"), "it is French")
+              bot.press("escape")
+              expect(bot.reads("Reprendre"), "so is the pause screen")
+              bot.press("escape")
+              bot.click("Close")
+              bot.wait(0.5)
+              expect(!bot.reads("Le bureau"), "it is gone")
+            } })
+            """)?
+        assert trouble(answer) == ""
     }
 }
 
@@ -78,105 +166,114 @@ fn Run.tick(mut r: Run, count: u64, keys: str) -> str needs { ichor.script.Js, s
     for k in 0..count { told = r.ask("engine_tick", "{\"dt\":0.016666666666666666,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[${if k == 0 { keys } else { "" }}],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]}")? }
     told
 }
-priv fn Run.now(mut r: Run) -> std.json.Value needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError, std.Malformed, std.json.Bad } { std.json.Value.parse(r.ask("engine_save", "")?)? }
 
-/// Saves as someone who plays, changes the file with `change`, and loads it with the rules in `kinds`. Returns what shows then, and the state.
-priv fn loaded_after(change: fn(str) -> str, kinds: [(str, str)]) -> (str, str) needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } { loaded_from([(f.0.clone(), f.1.clone()) for f in FILES], change, kinds, 0)? }
+/// Seed a settings record in the same storage the game reads at startup.
+priv fn seed_settings(folders: Folders, settings: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = std.enc.hex_str(std.bytes.of_str("settings"))
+    let _ = storage_request(folders, "storage_write", "data_$id\nnull\n$settings")?
+}
 
-/// The same for a game with these files, some ticks after it was loaded.
-fn loaded_from(files: [(str, str)], change: fn(str) -> str, kinds: [(str, str)], ticks: u64) -> (str, str) needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } {
-    let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in files]
-    let folders = write_game(all)?
+/// Open a snapshot in a new session after optionally changing the rules.
+fn loaded_from(files: [(str, str)], kinds: [(str, str)], ticks: u64) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } {
+    let resume = """
+        import { game, storage } from "ichor"
+        export default game({ title: "T", first: "yard", start({ world }) {
+          const snapshot = storage.read("checkpoint")
+          if (typeof snapshot === "string") world.restore(snapshot)
+        } })
+        """
+    let folders = write_game([(f.0.clone(), if f.0 == "game.ts" { resume.clone() } else { f.1.clone() }) for f in files])?
     defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
-    folders.user = std.path.join(folders.game, "out/saves")
+    folders.user = std.path.join(folders.game, "out/player")
     let r = run_in(folders)?
     r.begin()?
     let _ = r.tick(70, "")?
     r.game.close()
-    let path = std.path.join(folders.user, "checkpoint.save")
-    std.sys.Fs.write(path, std.bytes.of_str(change(std.sys.Fs.read_text(path)?)))?
+
     for k in kinds { std.sys.Fs.write(std.path.join(folders.game, k.0), std.bytes.of_str(k.1))? }
     let again = run_in(folders)?
     defer again.game.close()
     again.begin()?
-    let _ = again.tick(1, "\"escape\"")?
-    let _ = again.ask("engine_tick", "{\"pressed\":\"Load\"}")?
-    let _ = again.tick(1, "")?
-    let shows = again.ask("engine_screens", "")?
-    if shows.contains("checkpoint") {
-        let _ = again.ask("engine_tick", "{\"pressed\":\"checkpoint\"}")?
-        let told = again.tick(1, "")?
-        if told.contains("\"next\":\"yard\"") {
-            let state = again.ask("engine_save", "")?
-            let _ = again.ask("engine_bring", state)?
-            again.begin()?
-            let _ = again.tick(ticks, "")?
-        } else { shows = again.ask("engine_screens", "")? }
-    }
-    (shows, again.ask("engine_save", "")?)
+    let told = again.tick(1, "")?
+    assert told.contains("\"next\":\"yard\"")
+    let state = again.ask("engine_save", "")?
+    let _ = again.ask("engine_bring", state)?
+    again.begin()?
+    let _ = again.tick(ticks, "")?
+    again.ask("engine_save", "")?
 }
 
-test "someone who plays finds their saved games in files, and goes on from them" {
+test "a snapshot in player storage survives a new session" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let (_, state) = loaded_after({ x => x.clone() }, [])?
+        let state = loaded_from(FILES, [], 0)?
         let v = std.json.Value.parse(state)?
         assert (v.get("time")?.as_f64() ?? 0.0) >= 1.0
     }
 }
 
-test "a save of a version with other rules and things loads as far as both have the same" {
+test "a snapshot restores matching state after rules and things change" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { gate: put(\"gate\", { at: [2, 0, -2] }), lid: put(\"gate\", { at: [0, 0, -4] }) }, start: { at: [0, 0, 1] } })\n"
         let gate = "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", state: { open: \"no\", locked: true } })\n"
-        let (_, state) = loaded_after({ x => x.clone() }, [("places/yard.ts", yard), ("kinds/gate.ts", gate)])?
+        let state = loaded_from(FILES, [("places/yard.ts", yard), ("kinds/gate.ts", gate)], 0)?
         let v = std.json.Value.parse(state)?
         assert (v.get("time")?.as_f64() ?? 0.0) >= 1.0
         assert state.contains("\"open\":\"no\",\"locked\":true") && state.contains("\"lid\"") && !state.contains("\"name\":\"ann\"")
     }
 }
 
-test "a save that can't be loaded says why" {
+test "invalid snapshots report their version, place or damaged data" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let (newer, _) = loaded_after({ x => x.replace("{\"ichor\":1,", "{\"ichor\":7,") }, [])?
-        assert newer.contains("A newer version of the engine wrote it")
-        let (lost, _) = loaded_after({ x => x.replace("\"place\":\"yard\"", "\"place\":\"attic\"") }, [])?
-        assert lost.contains("no place attic")
-        let (torn, _) = loaded_after({ x => x[0..x.len() / 2].clone() }, [])?
-        assert torn.contains("can't be loaded: the file")
-        let (empty, _) = loaded_after({ _ => "" }, [])?
-        assert empty.contains("damaged")
+        let answer = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/invalid.ts", """
+            import { test } from "ichor"
+            export default test({ place: "yard", play({ world, expect }) {
+              const snapshot = world.snapshot()
+              function refused(text: string, why: string) {
+                let message = ""
+                try { world.restore(text) } catch (error) { message = String(error) }
+                expect(message.includes(why), message || "the invalid snapshot was accepted")
+              }
+              const data = JSON.parse(snapshot)
+              refused(JSON.stringify({ ...data, version: 7 }), "unsupported snapshot version")
+              data.state.place = "attic"
+              refused(JSON.stringify(data), 'no place "attic"')
+              refused(snapshot.slice(0, snapshot.length / 2), "damaged simulation snapshot")
+              refused("", "damaged simulation snapshot")
+            } })
+            """)])?
+        assert trouble(answer) == ""
     }
 }
 
-test "settings that do not fit are the usual ones, and the others hold" {
+test "standard settings keep valid preferences and fall back for invalid ones" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
-        let folders = write_game(all)?
+        let folders = write_game(FILES)?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
-        folders.user = std.path.join(folders.game, "out/saves")
+        folders.user = std.path.join(folders.game, "out/player")
+        seed_settings(folders, "{\"music\":0.25,\"volume\":5,\"resolution\":\"bad\",\"upscaling\":\"bad\",\"bindings\":{\"keys\":{\"use\":\"x\"}}}")?
         let r = run_in(folders)?
         defer r.game.close()
+        let launch = r.ask("engine_display", "")?
+        assert launch.contains("\"resolution\":\"auto\"") && launch.contains("\"upscaling\":\"auto\"")
         r.begin()?
         let told = r.stage.news.devices.clone() ?? ""
-        assert told.contains("\"music\":0.25") && told.contains("\"upscaling\":\"auto\"") && told.contains("\"resolution\":\"auto\"")
-        // What is on the keyboard counts as the key that the rules go by, and that one is free.
+        assert told.contains("\"music\":0.25") && told.contains("\"volume\":1") && told.contains("\"upscaling\":\"auto\"")
         assert told.contains("\"counts\":{") && told.contains("\"x\":\"e\"") && told.contains("\"e\":\"\"")
     }
 }
 
-test "the settings offer made-up frames only where the graphics card makes them" {
+test "the standard menu offers frame generation only on supported graphics cards" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
-        let folders = write_game(all)?
+        let folders = write_game(FILES)?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
-        folders.user = std.path.join(folders.game, "out/saves")
-        let r = run_in(folders)?
-        defer r.game.close()
-        let _ = r.ask("engine_begin", "{\"seed\":1}")?
-        let open = r.ask("engine_save", "")?.replace("\"menu\":null", "\"menu\":\"settings\"").replace("\"page\":\"sound\"", "\"page\":\"picture\"")
         for makes in [true, false] {
-            let _ = r.ask("engine_begin", "{\"seed\":1,\"keep\":$open,\"person\":{\"upscaler\":\"DLSS\",\"frames\":$makes,\"settings\":{},\"saves\":[]}}")?
+            let r = run_in(folders)?
+            defer r.game.close()
+            let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"upscaler\":\"DLSS\",\"frames\":$makes}}")?
             let _ = r.ask("engine_paint", "[1280,720]")?
+            let _ = r.tick(1, "\"escape\"")?
+            let _ = r.ask("engine_tick", "{\"pressed\":\"Settings\"}")?
+            let _ = r.ask("engine_tick", "{\"pressed\":\"picture\"}")?
             let told = r.ask("engine_screens", "")?
             assert told.contains("DLSS") && told.contains("Frame generation") == makes
         }
@@ -185,17 +282,17 @@ test "the settings offer made-up frames only where the graphics card makes them"
 
 test "a graphics card without room for the upscaling gets the one before, or the automatic one" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
-        let folders = write_game(all)?
+        let folders = write_game(FILES)?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
-        folders.user = std.path.join(folders.game, "out/saves")
+        folders.user = std.path.join(folders.game, "out/player")
+        seed_settings(folders, "{\"upscaling\":\"native\",\"resolution\":\"2560x1440\"}")?
         let r = run_in(folders)?
         defer r.game.close()
-        let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"upscaler\":\"DLSS\",\"settings\":{\"upscaling\":\"native\",\"resolution\":\"2560x1440\"},\"saves\":[]}}")?
-        let first = r.stage.news.devices.clone() ?? ""
-        assert first.contains("\"upscaling\":\"native\"") && first.contains("\"resolution\":\"2560x1440\"")
+        let launch = r.ask("engine_display", "")?
+        assert launch.contains("\"upscaling\":\"native\"") && launch.contains("\"resolution\":\"2560x1440\"")
+        let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"upscaler\":\"DLSS\",\"upscaling\":\"native\",\"resolution\":\"2560x1440\"}}")?
+        assert (r.stage.news.devices.clone() ?? "").contains("\"upscaling\":\"native\"")
         let _ = r.ask("engine_no_room", "")?
-        let _ = r.tick(1, "")?
         assert (r.stage.news.devices.clone() ?? "").contains("\"upscaling\":\"auto\"")
     }
 }

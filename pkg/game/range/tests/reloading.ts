@@ -30,10 +30,10 @@ export default test({
     // A saved game has it, too.
     guard.reload({ seconds: 2 })
     bot.wait(0.5)
-    world.save("now")
+    const checkpoint = world.snapshot()
     bot.wait(2)
     expect(!guard.reloads, "it is over")
-    world.load("now")
+    world.restore(checkpoint)
     bot.wait(0.1)
     expect(world.all("guard").some(g => g.reloads), "and goes on in the loaded game")
   },

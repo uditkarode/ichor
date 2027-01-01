@@ -18,22 +18,22 @@ export default test({
 
     const what = () => JSON.stringify([world.time, world.random(), ...world.all("ball"), ...world.all("guard"), ...world.all("arrow"), ...world.all("blaster")], (k, v) => (v !== null && typeof v === "object" && "kind" in v ? [v.name, v.at, v.heading, v.kind === "guard" ? [v.hits, v.posture, v.on_target, v.items.length] : v.kind === "ball" ? [v.worth, v.met] : null] : k === "" || typeof v !== "function" ? v : null))
     const run = () => { const all: string[] = []; for (let i = 0; i < 150; i++) { bot.wait(1 / 60); all.push(what()) } return all }
-    world.save("now")
     bot.wait(0.05)
+    const checkpoint = world.snapshot({ exact: true })
     const first = run()
     // All that happens after it is undone by the load.
     ball.remove()
     scout.remove()
     world.spawn("ball", { at: [4, 0, 4], name: "late" })
     world.spawn("rare", { in: "yard" })
-    world.load("now")
-    bot.wait(0.05)
+    world.restore(checkpoint)
+    bot.wait(1 / 60)
     const second = run()
     const odd = first.findIndex((x, i) => x !== second[i])
     expect(odd < 0, `it goes on as before from tick ${odd}: ${first[odd]} and ${second[odd]}`)
 
-    world.load("now")
-    bot.wait(0.05)
+    world.restore(checkpoint)
+    bot.wait(1 / 60)
     expect(world.all("ball").length === 2 && world.all("rare").length === 0, `only what was there then: ${world.all("ball").map(b => b.name)}`)
     const same = world.all("ball").find(b => b.worth === 9), again = world.all("guard").find(g => g.name === "scout")
     expect(same !== undefined && again !== undefined && again.hits === 5 && again.has("blaster"), "they have their state and what they carry")

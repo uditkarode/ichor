@@ -45,11 +45,11 @@ test "the player gets into a car, drives it to a place with the keys, and gets o
               world.thing("man").drive("other", [[12, 0, -30], [30, 0, -30]])
               bot.use("car")
               bot.press("w", 3)
-              world.save("now")
               bot.wait(1 / 60)
+              const checkpoint = world.snapshot({ exact: true })
               const on = (): string => { bot.press("d", 1); bot.press("w", 1); const car = world.thing("car"); return JSON.stringify([car.at, car.speed, player.at, player.heading, world.thing("other").at, world.thing("man").at]) }
               const first = on()
-              world.load("now")
+              world.restore(checkpoint)
               bot.wait(1 / 60)
               expect(player.vehicle?.name === "car", "the player still drives")
               const second = on()

@@ -2,16 +2,17 @@
 namespace ichor.game
 
 /// The files of the game beside its tests. A cart goes by the numbers of the stick and the triggers, and a drone hears of shots.
-const PAD_FILES: [(str, str); 6] = [
-    ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { log: [] as string[], used: 0, gas: 0, pressed: \"\" as string, asks: false }, keys: { fire: \"click\", aim: \"right_click\", torch: \"f\", gas: [\"g\", \"h\", \"right_trigger\"], map: \"tab\" } })\n")
+const PAD_FILES: [(str, str); 7] = [
+    ("game.ts", "import { game } from \"ichor\"\nimport { standardSettings } from \"ichor/standard\"\nexport default game({ start: standardSettings.start, back: ({ world }) => world.openScreen(\"pause\"), title: \"T\", first: \"yard\", state: { log: [] as string[], used: 0, gas: 0, pressed: \"\" as string, asks: false }, keys: { fire: \"click\", aim: \"right_click\", torch: \"f\", gas: [\"g\", \"h\", \"right_trigger\"], map: \"tab\" } })\n")
     ("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.6, 1.7, 0.6] }, on: { use({ world }) { world.state.used += 1 } } })\n")
     ("kinds/blaster.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.05, 0.16, 0.3] }, weight: 0.9, body: \"loose\", carry: true, aim: { as: \"pistol\", muzzle: [0, 0.128, -0.15], grip: [0, 0.05, 0.09], rest: [0, 0.04, 0.09] }, most: 2 })\n")
     ("kinds/drone.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.6, 0.6, 0.2] }, target: true, events: { shot({ world }) { world.state.log = [...world.state.log, \"shot\"] } } })\n")
+    ("ui/pause.tsx", PAUSE)
     ("ui/ask.tsx", "import { screen } from \"ichor\"\nconst Answer = ({ word, press }: { word: string; press: () => void }) => <button press={press} style={{ padding: 20, backgroundColor: \"#303840\" }}><text style={{ fontSize: 30 }}>{word}</text></button>\nexport default screen({\n  show: ({ world }) => world.state.asks,\n  pauses: true,\n  view: ({ world }) => {\n    const answer = (word: string) => () => { world.state.pressed = word; world.state.asks = false }\n    return <box style={{ gap: 20, padding: 40 }}><Answer word=\"one\" press={answer(\"one\")} /><Answer word=\"two\" press={answer(\"two\")} /><Answer word=\"three\" press={answer(\"three\")} /></box>\n  },\n})\n")
     ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({\n  things: { box: put(\"box\", { at: [0, 0, -4] }), drone: put(\"drone\", { at: [6, 1.4, 0] }) },\n  start: { at: [0, 0, 1] },\n  on: {\n    press({ world, player, key }) { world.state.log = [...world.state.log, `down $${key}`]; if (key === \"torch\") { player.rumble(0.25, 2); player.rumble(0.75, 0.5) } },\n    release({ world, key }) { world.state.log = [...world.state.log, `up $${key}`] },\n    tick({ world, player }) { world.state.gas = player.amount(\"gas\") },\n  },\n})\n")
 ]
 
-priv fn plays_with_pad(what: str) -> str { "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\nvoid player\n$what\n} })\n" }
+priv fn plays_with_pad(what: str) -> str { "import { test, input } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\nvoid [player, input]\n$what\n} })\n" }
 
 /// What `try` says about the game with one more file, or another one in the place of one that it has.
 priv fn pad_tried(path: str, text: str) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
@@ -75,12 +76,11 @@ test "a game is walked, looked around in and used with a gamepad, without a word
 test "the keys of a game are on buttons, and hints name what the player used last" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let answer = pad_tried("tests/it.ts", plays_with_pad("""
-    const { settings } = world
-    expect(settings.keys["use"] === "e" && settings.keys["fire"] === "click" && settings.keys["gas"] === "g", "it begins with the keys")
+    expect(input.keys["use"] === "e" && input.keys["fire"] === "click" && input.keys["gas"] === "g", "it begins with the keys")
     bot.press("left_trigger")
     bot.wait(0.05)
     expect(world.state.log.join() === "down aim,up aim", `the left trigger aims: $${world.state.log}`)
-    expect(settings.keys["use"] === "X" && settings.keys["torch"] === "Y" && settings.keys["map"] === "LB" && settings.keys["fire"] === "RT" && settings.keys["forward"] === "left stick", `buttons by their names: $${JSON.stringify(settings.keys)}`)
+    expect(input.keys["use"] === "X" && input.keys["torch"] === "Y" && input.keys["map"] === "LB" && input.keys["fire"] === "RT" && input.keys["forward"] === "left stick", `buttons by their names: $${JSON.stringify(input.keys)}`)
     world.state.log = []
     bot.press("right_trigger", 0.5, { pull: 0.2 })
     expect(world.state.log.length === 0 && Math.abs(player.amount("gas") - 0.2) < 0.001 && !player.isDown("gas"), `a little: $${world.state.gas}`)
@@ -89,14 +89,15 @@ test "the keys of a game are on buttons, and hints name what the player used las
     bot.wait(0.1)
     expect(player.amount("gas") === 0, "it is let go")
     bot.press("h")
-    expect(world.state.log.filter(x => x === "down gas").length === 2 && settings.keys["gas"] === "g", `a second key does the same: $${world.state.log}`)
+    expect(world.state.log.filter(x => x === "down gas").length === 2 && input.keys["gas"] === "g", `a second key does the same: $${world.state.log}`)
     bot.press("d", 0.2)
     expect(player.stick.x === 1, "the keys that walk steer too")
-    settings.keys = { ...settings.keys, torch: "pad_up", use: "x" }
-    expect(settings.keys["torch"] === "f" && settings.keys["use"] === "x", "a button goes beside the key")
+    input.bind("torch", "pad_up")
+    input.bind("use", "x")
+    expect(input.keys["torch"] === "f" && input.keys["use"] === "x", "a button goes beside the key")
     bot.press("pad_up")
     bot.wait(0.05)
-    expect(settings.keys["torch"] === "D-pad up" && settings.keys["use"] === "X" && world.state.log.at(-1) === "up torch", `the button moved: $${settings.keys["torch"]}`)
+    expect(input.keys["torch"] === "D-pad up" && input.keys["use"] === "X" && world.state.log.at(-1) === "up torch", `the button moved: $${input.keys["torch"]}`)
 """))?
         assert trouble(answer) == ""
         let alone = pad_tried("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { log: [] as string[], used: 0, gas: 0, pressed: \"\" as string, asks: false }, keys: { gas: \"right_trigger\" } })\n")?
@@ -135,25 +136,25 @@ test "the pause screen and the screens of a game take a gamepad" {
     bot.press("pad_a")
     expect(world.state.pressed === "one", `the first press of a gamepad counts: $${world.state.pressed}`)
     bot.press("pad_menu")
-    expect(world.menu === "pause", "the menu button pauses")
+    expect(world.modal === "pause", "the menu button pauses")
     const time = world.time
     bot.press("pad_down"); bot.press("pad_down"); bot.press("pad_a")
-    expect(world.menu === "settings" && world.time === time, `two down from Resume and Save are the settings, with nothing to load: $${world.menu}`)
+    expect(world.modal === "pause" && bot.reads("Settings") && world.time === time, `two down from Resume and Save are the settings, with nothing to load: $${world.modal}`)
     bot.press("right_bumper")
     expect(bot.reads("Controller vibration") && bot.reads("Look speed") && !bot.reads("Mouse speed"), "the page of the controls is about the gamepad")
     bot.set("Look speed", 2)
     bot.set("Invert up and down", true)
-    expect(world.settings.stick_speed === 2 && world.settings.invert_stick && !world.settings.invert_look, "the settings of the stick are its own")
+    expect(input.stick_speed === 2 && input.invert_stick && !input.invert_look, "the settings of the stick are its own")
     bot.click("key jump")
     expect(bot.reads("Press a button"), "it asks for a button")
     bot.press("pad_y")
-    expect(world.settings.keys["jump"] === "Y" && world.settings.keys["torch"] === "A", `both buttons change places: $${world.settings.keys["jump"]} $${world.settings.keys["torch"]}`)
+    expect(input.keys["jump"] === "Y" && input.keys["torch"] === "A", `both buttons change places: $${input.keys["jump"]} $${input.keys["torch"]}`)
     bot.press("pad_b")
-    expect(world.menu === "settings" && bot.reads("Save changes?"), "it asks about changes")
+    expect(world.modal === "pause" && bot.reads("Save changes?"), "it asks about changes")
     bot.press("pad_a")
-    expect(world.menu === "pause" && world.settings.stick_speed === 2, "they are saved, one step back")
+    expect(world.modal === "pause" && bot.reads("Resume") && input.stick_speed === 2, "they are saved, one step back")
     bot.press("pad_b")
-    expect(world.menu === null, "and out")
+    expect(world.modal === null, "and out")
     bot.wait(0.1)
     world.state.asks = true
     bot.wait(0.1)
@@ -183,11 +184,10 @@ test "a gamepad at the window turns the view, shakes, and keeps what its owner c
         let folders = write_game(PAD_FILES)?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         folders.user = std.path.join(folders.game, "out/saves")
+        seed_settings(folders, "{\"invert_stick\":true,\"stick_speed\":2,\"bindings\":{\"buttons\":{\"use\":\"pad_y\",\"torch\":\"pad_x\",\"jump\":\"nose\"}}}")?
         let r = run_in(folders)?
         defer r.game.close()
-        let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"settings\":{\"invert_stick\":true,\"stick_speed\":2,\"buttons\":{\"use\":\"pad_y\",\"torch\":\"pad_x\",\"jump\":\"nose\"}},\"saves\":[]}}")?
-        assert (r.stage.news.devices.clone() ?? "").contains("\"use\":\"pad_y\"") && (r.stage.news.devices.clone() ?? "").contains("\"jump\":\"pad_a\"")
-        let _ = r.ask("engine_paint", "[1280,720]")?
+        r.begin()?
         assert r.ask("engine_tick", pad_step("0.5", "{\"make\":\"playstation\",\"left\":[0.1,0]}"))? == ""
         let turned = std.json.Value.parse(r.ask("engine_tick", pad_step("0.5", "{\"make\":\"playstation\",\"right\":[0,1]}"))?)?
         // 120 degrees a second for 0.05 seconds, twice as fast, and down since it is swapped.
@@ -199,6 +199,10 @@ test "a gamepad at the window turns the view, shakes, and keeps what its owner c
         assert r.stage.news.shake == .Some((0.75f32, 0.5f32))
         let now = r.ask("engine_save", "")?
         assert now.contains("down torch") && now.contains("up torch") && now.contains("\"by\":\"playstation\"")
+        // The invalid jump binding leaves the default button working.
+        let _ = r.ask("engine_tick", pad_step("0", "{\"make\":\"playstation\",\"pressed\":[\"pad_a\"]}"))?
+        let player = std.json.Value.parse(r.ask("engine_save", "")?)?.get("player")?
+        assert item_in(player, "at", 1) > 0.0
     }
 }
 

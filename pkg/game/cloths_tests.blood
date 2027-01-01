@@ -355,14 +355,17 @@ test "how far a grip is from its place on the cloth is measured from a hand, and
 
 test "a saved hand grip keeps the folds of its cloth through a reload" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
-        let yard = PARLOR.replace("  start:", """
+        let yard = PARLOR.replace("{ place, put }", "{ place, put, storage }").replace("  start:", """
               on: {
                 start({ world, player }) {
                   world.thing("shawl").grip("hand", { at: "top_left", by: player })
                 },
                 tick({ world }) {
-                  if (world.time > 0.05 && world.time < 0.075) world.save("held")
-                  if (world.time > 0.1) world.load("held")
+                  if (world.time > 0.05 && world.time < 0.075) storage.write("held", world.snapshot())
+                  if (world.time > 0.1) {
+                    const held = storage.read("held")
+                    if (typeof held === "string") world.restore(held)
+                  }
                 },
               },
               start:
