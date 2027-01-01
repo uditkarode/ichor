@@ -451,7 +451,9 @@ fn Wire.datagrams(mut w: Wire, fd: std.os.Fd, budget: u64) needs { std.sys.Net, 
 }
 
 fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { std.sys.Net, Native } {
-    if !c.ready || c.features & DATAGRAMS == 0 { return }
+    // Set up and maintain the return path while the snapshot is in
+    // progress. Only expose application traffic once the view is ready.
+    if c.features & DATAGRAMS == 0 { return }
     if c.udp is .Some(fd) {
         let packet = std.bytes.Bytes.with_capacity(PACKET + 1)
         for _ in 0..w.limits.events {
@@ -459,12 +461,12 @@ fn Client.service_udp(c: Client, mut w: Wire, mut events: Vec<Event>) needs { st
             packet.clear()
             let info = std.sys.Net.recv_from(fd, mut packet, PACKET + 1) ?? break
             w.input.packet(packet.len())
-            let available = w.limits.events - w.traffic.processed
+            let available = if c.ready { w.limits.events - w.traffic.processed } else { 0 }
             w.path.receive(info.addr, packet.view_of(), c.peer, mut w.traffic, mut events, available)
         }
         w.datagrams(fd, w.limits.burst)
     }
-    if w.path.notice(c.peer) is .Some(e) { events.push(move e) }
+    if c.ready && w.path.notice(c.peer) is .Some(e) { events.push(move e) }
 }
 
 fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { std.sys.Net, Native } {
@@ -528,7 +530,7 @@ fn Server.forward_update(mut s: Server, e: Event, lifetime: f64, audience: Audie
         if link.peer == 0 || link.wire.broken || (e.target == 0 && link.peer == e.peer) ||
             (e.target != 0 && link.peer != e.target) || !audience.includes(link.peer) { continue }
         found = true
-        if !link.wire.path.up { report.unavailable.push(link.peer); continue }
+        if link.wire.synchronizing || !link.wire.path.up { report.unavailable.push(link.peer); continue }
         try {
             let other = queued - link.wire.path.queued
             let available = s.aggregate.queue - std.num.min(s.aggregate.queue, other)

@@ -109,6 +109,7 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
     w.limits.transfers = result.transfers
     w.local = c.peer
     w.live = true
+    w.synchronizing = true
     c.welcomed = true
 }
 

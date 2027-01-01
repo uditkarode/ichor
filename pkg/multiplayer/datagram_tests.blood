@@ -138,3 +138,40 @@ test "long-lived paths rotate freshness history and ignore updates from a sender
     assert events.len() == 1022 && events[1021].sequence == 1024 && d.history.len() <= 128
     assert traffic.totals.stale == 2 && traffic.totals.refused == 0
 }
+
+test "DTLS establishes during a large snapshot but the client only exposes datagrams after ready" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen_invite(std.sys.SocketAddr.localhost(0), "parallel")?
+        defer s.close()
+        s.enable_datagrams()?
+        let chunk = Vec.filled<u8>(850, 4)
+        for i in 0..48 { s.publish_bytes(0, "item$i", chunk)? }
+        let c = Client.connect_invite(s.address, "parallel", s.invite)?
+        defer c.close()
+        c.limits.message = 1024
+        c.datagrams = true
+        let end = now() + 3.0
+        let early = false
+        let ready = false
+        let announced = false
+        while !announced && now() < end {
+            let _ = s.poll()?
+            let events = c.poll()
+            for e in events {
+                if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+                if e.kind == "ready" { ready = true }
+                if e.kind == "transport" {
+                    assert ready && e.key == "dtls" && e.sequence == DATAGRAM_BYTES
+                    announced = true
+                }
+            }
+            if !early && !c.ready && c.wire is .Some(w) && w.path.up {
+                assert !c.stats().datagrams && c.stats().mtu == 0
+                assert (try c.update(Message {}, 1.0)) is .Err(_)
+                assert s.update(.All, Message {}, 1.0)?.unavailable == [c.peer]
+                early = true
+            }
+        }
+        assert early && announced && c.stats().datagrams && c.cache.records.len() == 48
+    }
+}

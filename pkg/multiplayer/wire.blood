@@ -68,8 +68,8 @@ fn Wire.stats(w: Wire) -> Stats {
     s.rtt = w.clock.rtt
     s.jitter = w.clock.jitter
     s.queued = w.backlog()
-    s.datagrams = w.path.up
-    s.mtu = if w.path.up { DATAGRAM_BYTES } else { 0 }
+    s.datagrams = s.connected && !w.synchronizing && w.path.up
+    s.mtu = if s.datagrams { DATAGRAM_BYTES } else { 0 }
     s.loss = w.path.feedback.loss()
     s.lost = w.path.feedback.lost
     s.written += w.path.sent_bytes

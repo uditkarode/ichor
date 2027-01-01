@@ -266,7 +266,7 @@ priv fn Server.service(mut s: Server, forward: bool) -> Vec<Event> needs { std.s
     s.reap()
     s.flush()
     for link in mut s.links {
-        if link.peer != 0 && link.wire.path.notice(link.peer) is .Some(e) {
+        if link.peer != 0 && !link.wire.synchronizing && link.wire.path.notice(link.peer) is .Some(e) {
             e.connection = link.id
             s.notices.push(move e)
         }

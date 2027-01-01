@@ -125,6 +125,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             }
             c.progress = Progress { resumed: true, total: e.sequence, applied: c.cache.records.len() }
             c.ready = false
+            w.synchronizing = true
             w.path.present.clear()
             e.batch = c.cache.token
             out.push(move e)
@@ -133,6 +134,7 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
         if e.kind == "ready" {
             if !w.state_rx.is_empty() { fail Error { why: "incomplete initial state" } }
             c.complete(e, mut w.path, mut out)?
+            w.synchronizing = false
             continue
         }
         if e.kind == "batch" {

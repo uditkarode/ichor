@@ -69,8 +69,10 @@ test "DTLS keeps a handshake reply intact until the aggregate socket budget perm
         let c = Client.connect_invite(s.address, "handshake", s.invite)?
         defer c.close()
         c.datagrams = true
+        s.aggregate.datagrams = 0
         let _ = exchange(mut s, mut c, "ready")?
         assert c.ready
+        s.aggregate.datagrams = 32
         s.output = Budget { credit: 20.0, last: now() }
         s.aggregate.write_rate = 1
         let until = now() + 1.0
