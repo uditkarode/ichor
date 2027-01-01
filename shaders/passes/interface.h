@@ -126,13 +126,14 @@ float4 screen_shape(FRAME, ScreenShape s, float2 p) {
     }
     float4 fill = screen_ink(s.color);
     uint fx = s.fx;
-    if (fx == 0u) return screen_sample(F, s, p, fill) * alpha;
+    if (alpha <= 0.0f) return float4(0.0f);
+    if (fx == 0u) return screen_sample(F, s, screen_local(s, p), fill) * alpha;
     for (uint j = fx; j != 0u; j = F.screen_marks[j + 1u]) {
         alpha *= screen_mask(F, j, p);
         if (alpha == 0.0f) return float4(0.0f);
     }
     float2 q = screen_local(s, p), uv = screen_uv(F, fx, p);
-    q.x += UI_FLOAT(16u) * sin(uv.y * 25.132741f + UI_FLOAT(17u));
+    if (UI_FLOAT(16u) != 0.0f) q.x += UI_FLOAT(16u) * sin(uv.y * 25.132741f + UI_FLOAT(17u));
     if (UI_WORD(18u) != 0u || UI_WORD(19u) != 0u) {
         float2 dir = UI_PAIR(20u);
         fill = mix(screen_ink(UI_WORD(18u)), screen_ink(UI_WORD(19u)), saturate(0.5f + dot(uv - 0.5f, dir) / (abs(dir.x) + abs(dir.y)))) * fill.a;
@@ -164,12 +165,20 @@ KERNEL(lay_interface) {
     uint tile = cell.y * SCREEN_TILES + cell.x;
     if (tile >= push.b) return;
     ScreenTile t = F.screen_tiles[push.c + tile];
-    uint2 at = uint2(t.x, t.y) * SCREEN_TILE + px % SCREEN_TILE;
+    uint2 local_pixel = px % SCREEN_TILE;
+    uint2 at = (uint2(t.x, t.y) & 65535u) * SCREEN_TILE + local_pixel;
     if (any(at >= uint2(F.size_out))) return;
     float2 p = float2(at) + 0.5f;
     float4 c = float4(0.0f), below[SCREEN_GROUPS];
-    uint deep = 0u;
-    for (uint i = 0u; i < t.count; i++) {
+    uint deep = 0u, start = 0u;
+    uint layers = t.y >> 16u;
+    uint slot = (t.x >> 16u) * SCREEN_TILE * SCREEN_TILE + local_pixel.y * SCREEN_TILE + local_pixel.x;
+    if (push.d == 2u && layers != 0u) {
+        uint bg = F.screen_background[slot];
+        c = float4(bg >> 24u, (bg >> 16u) & 255u, (bg >> 8u) & 255u, bg & 255u) / 255.0f;
+        start = layers;
+    }
+    for (uint i = start; i < t.count; i++) {
         ScreenShape s = F.screen_shapes[F.screen_marks[t.first + i]];
         if (s.kind == SCREEN_GROUP) {
             below[deep++] = c;
@@ -182,6 +191,10 @@ KERNEL(lay_interface) {
         } else {
             float4 top = screen_shape(F, s, p);
             c = top + c * (1.0f - top.a);
+            if (push.d == 1u && i + 1u == layers) {
+                uint4 rgba = uint4(round(saturate(c) * 255.0f));
+                F.screen_background[slot] = (rgba.r << 24u) | (rgba.g << 16u) | (rgba.b << 8u) | rgba.a;
+            }
         }
     }
     if (c.a <= 0.0f) return;

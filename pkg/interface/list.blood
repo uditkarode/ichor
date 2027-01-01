@@ -343,7 +343,10 @@ priv fn Reader.read_effect(mut r: Reader, list: [f64], mut words: Vec<u32>, pare
         a: r.near(list)?, b: r.near(list)?, c: r.near(list)?, d: r.near(list)?, x: r.near(list)?, y: r.near(list)?
     }.inverse()
     words.push(0)
-    words.push(parent)
+    // Descendants inherit the full transform in their own matrix. Only
+    // ancestors with a polygon or image mask contribute per pixel.
+    let p = parent.to_u64()
+    words.push(if p > 0 && words[p + 12] == 0 && words[p + 13] == 0 { words[p + 1] } else { parent })
     for v in [back.a, back.b, back.c, back.d, back.x, back.y] { words.push(v.to_bits()) }
     for _ in 0..4 { words.push(r.near(list)?.to_bits()) }
     let (points, mask) = (r.whole(list)?, r.whole(list)?)
