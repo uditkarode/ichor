@@ -11,6 +11,9 @@ pub const BACKGROUND: u8 = 2
     pub bytes: u64 = 0
     pub frames: u64 = 0
     pub datagrams: u64 = 0
+    pub received_bytes: u64 = 0
+    pub received_frames: u64 = 0
+    pub received_datagrams: u64 = 0
     pub replaced: u64 = 0
     pub expired: u64 = 0
     pub stale: u64 = 0
@@ -32,6 +35,8 @@ pub const BACKGROUND: u8 = 2
     pub waiting: f64 = 0.0
     pub queue_p99: f64 = 0.0
     pub queue_max: f64 = 0.0
+    pub queue_samples: u64 = 0
+    pub state_waiting: u64 = 0
     pub refused: u64 = 0
     pub sent: u64 = 0
     pub received: u64 = 0
@@ -41,6 +46,7 @@ pub const BACKGROUND: u8 = 2
     pub invalid: u64 = 0
     pub lost: u64 = 0
     pub throttled: u64 = 0
+    pub read_limited: u64 = 0
     pub snapshots: u64 = 0
     pub state_bytes: u64 = 0
     pub deltas: u64 = 0
@@ -53,20 +59,20 @@ struct Traffic {
     totals: Stats = Stats {}
     streams: Map<u16, StreamStats> = Map.new()
     delay: [u64; 128] = [0; 128]
-    samples: u64 = 0
 }
 
 fn Traffic.waited(mut t: Traffic, seconds: f64) {
     let ms = std.f64.max(0.0, seconds) * 1000.0
     let slot: u64 = if ms >= 127.0 { 127 } else { ms.to_u64() }
     t.delay[slot] += 1
-    t.samples += 1
+    t.totals.queue_samples += 1
     t.totals.queue_max = std.f64.max(t.totals.queue_max, seconds)
 }
 
 fn Traffic.p99(t: Traffic) -> f64 {
-    if t.samples == 0 { return 0.0 }
-    let target = t.samples - t.samples / 100
+    let samples = t.totals.queue_samples
+    if samples == 0 { return 0.0 }
+    let target = samples - samples / 100
     let n: u64 = 0
     for i in 0..127 {
         n += t.delay[i]
@@ -75,16 +81,43 @@ fn Traffic.p99(t: Traffic) -> f64 {
     t.totals.queue_max
 }
 
-fn Traffic.sent(mut t: Traffic, stream: u16, bytes: u64, udp: bool) {
-    let i = t.streams.index_of(stream) ?? {
-        if t.streams.len() >= 1024 { return }
+/// Keep instrumentation bounded even for a peer that changes its stream
+/// ID on every message. Totals continue past this detail limit.
+fn Traffic.index(mut t: Traffic, stream: u16) -> Option<u64> {
+    .Some(t.streams.index_of(stream) ?? {
+        if t.streams.len() >= 1024 { return .None }
         t.streams.insert(stream, StreamStats { stream })
         t.streams.len() - 1
-    }
+    })
+}
+
+fn Traffic.sent(mut t: Traffic, stream: u16, bytes: u64, udp: bool) {
+    let .Some(i) = t.index(stream) else { return }
     let entries = t.streams.values_view_mut()
     entries[i].bytes += bytes
     entries[i].frames += 1
     if udp { entries[i].datagrams += 1 }
+}
+
+fn Traffic.received(mut t: Traffic, stream: u16, bytes: u64, udp: bool) {
+    let .Some(i) = t.index(stream) else { return }
+    let entries = t.streams.values_view_mut()
+    entries[i].received_bytes += bytes
+    entries[i].received_frames += 1
+    if udp { entries[i].received_datagrams += 1 }
+}
+
+enum Drop { Replaced, Expired, Stale, Refused }
+
+fn Traffic.dropped(mut t: Traffic, stream: u16, reason: Drop) {
+    let index = t.index(stream)
+    let entries = t.streams.values_view_mut()
+    match reason {
+        .Replaced => { t.totals.replaced += 1; if index is .Some(i) { entries[i].replaced += 1 } }
+        .Expired => { t.totals.expired += 1; if index is .Some(i) { entries[i].expired += 1 } }
+        .Stale => { t.totals.stale += 1; if index is .Some(i) { entries[i].stale += 1 } }
+        .Refused => { t.totals.refused += 1; if index is .Some(i) { entries[i].refused += 1 } }
+    }
 }
 
 /// No pending work means no reserved slot. The vector head advances in

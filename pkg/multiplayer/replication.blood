@@ -51,6 +51,7 @@ priv fn Replica.encode(v: Replica, world: World, name: Name) -> Option<Encoded> 
 }
 
 struct Chunk {
+    since: f64
     data: std.bytes.Bytes = std.bytes.Bytes.new()
     names: Vec<Name> = []
     revisions: Vec<u64> = []
@@ -66,12 +67,15 @@ priv fn Chunk.add(mut chunk: Chunk, name: Name, move encoded: Encoded) {
     chunk.revisions.push(encoded.revision)
 }
 
-priv fn Replica.due(v: Replica, world: World, name: Name, dirty: Dirty, t: f64) -> bool {
-    if dirty.immediate || v.syncing { return true }
+/// Delay starts when the value is first eligible for transmission. Time
+/// offline and an intentional minimum publication interval are excluded.
+fn Replica.eligible(v: Replica, world: World, name: Name, dirty: Dirty) -> f64 {
+    let since = std.f64.max(v.started, dirty.since)
+    if dirty.immediate || v.syncing { return since }
     if world.values.get_view(name) is .Some(record) && record.interval > 0.0 && v.known.get_view(name) is .Some(base) {
-        return t - base.at >= record.interval
+        return std.f64.max(since, base.at + record.interval)
     }
-    true
+    since
 }
 
 /// Prefer high-priority changes, promoting anything that has already waited
@@ -83,7 +87,7 @@ priv fn Replica.live_names(v: Replica, world: World, t: f64) -> Vec<Name> {
     for priority in 0..3 {
         for i in 0..names.len {
             let p: u64 = if t - work[i].since >= 0.25 { 0 } else { work[i].priority.to_u64() }
-            if p == priority && v.due(world, names[i], work[i], t) {
+            if p == priority && t >= v.eligible(world, names[i], work[i]) {
                 out.push(names[i].clone())
                 if out.len() == 256 { return out }
             }
@@ -93,7 +97,7 @@ priv fn Replica.live_names(v: Replica, world: World, t: f64) -> Vec<Name> {
 }
 
 fn Replica.batch(mut v: Replica, world: World, max: u64, t: f64) -> Chunk fails { Error } {
-    let chunk = Chunk {}
+    let chunk = Chunk { since: if v.initial.is_empty() { t } else { v.started } }
     let atomic = !v.groups.is_empty()
     let initial = !v.initial.is_empty()
     let candidates = if atomic { v.groups.pop() ?? [] }
@@ -105,6 +109,9 @@ fn Replica.batch(mut v: Replica, world: World, max: u64, t: f64) -> Chunk fails 
             let end = chunk.data.len() + 4 + encoded.frame.len()
             if !atomic && !chunk.names.is_empty() && end > std.num.min(32768, max) { break }
             if end > max { fail Error { why: "state commit exceeds the negotiated frame limit" } }
+            if !initial && v.pending.get_view(name) is .Some(dirty) {
+                chunk.since = std.f64.min(chunk.since, v.eligible(world, name, dirty))
+            }
             chunk.add(name, move encoded)
         }
         if initial { let _ = try v.initial.pop() }
@@ -165,8 +172,8 @@ fn Server.replicate(mut s: Server, i: u64, t: f64) {
     if finished { views[index].syncing = false }
     let header = Event { kind: "batch", sequence: token, binary: true }
     let frame = header.frame_with(chunk.data.view_of())
-    let Chunk { names, saved, deltas, .. } = move chunk
-    s.links[i].wire.stage_state(move names, frame, saved, deltas, t)
+    let Chunk { names, saved, deltas, since, .. } = move chunk
+    s.links[i].wire.stage_state(move names, frame, saved, deltas, since)
     if finished { s.ready(i, token) }
 }
 

@@ -192,3 +192,28 @@ test "aggregate subscription limits admit only views that fit and free all refer
         assert s.health().subscriptions == 0 && s.health().records == 2
     }
 }
+
+test "state queue delay starts at eligibility and includes waits before serialization" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "rates")?
+        defer s.close()
+        let c = Client.connect(s.address, "rates")?
+        defer c.close()
+        until_ready(mut s, mut c)?
+        let id = s.views.index_of(c.peer)?
+        let at = now()
+        let views = s.views.values_view_mut()
+        views[id].started = at - 6.0
+        s.commit([Change { key: "limited", interval: 2.0, bytes: .Some([1]) }])?
+        s.replicate(0, at + 0.1)
+        s.flush()
+        s.commit([Change { key: "limited", interval: 2.0, bytes: .Some([2]) }])?
+        let .Some(waiting) = s.stats(c.peer) else { assert false; return }
+        assert waiting.state_waiting == 1 && waiting.waiting == 0.0
+        s.replicate(0, at + 2.0)
+        assert s.links[0].wire.tx.is_empty()
+        s.replicate(0, at + 2.5)
+        assert !s.links[0].wire.tx.is_empty()
+        assert std.f64.abs(s.links[0].wire.staged - (at + 2.1)) < 0.0001
+    }
+}

@@ -184,16 +184,16 @@ fn Path.enqueue(mut d: Path, e: Event, lifetime: f64, limit: Limits, mut traffic
     for i in 0..d.pending.len() {
         if d.pending[i].peer == e.peer && d.pending[i].stream == e.stream {
             let total = d.queued - d.pending[i].frame.len() + size
-            if total > limit.queue { fail Error { why: "datagram queue full" } }
+            if total > limit.queue { traffic.dropped(e.stream, .Refused); fail Error { why: "datagram queue full" } }
             d.queued = total
             d.pending[i] = move u
             d.next += 1
-            traffic.totals.replaced += 1
+            traffic.dropped(e.stream, .Replaced)
             return
         }
     }
     if d.queued + size > limit.queue || d.pending.len() >= std.num.min(limit.queue_count, limit.streams) {
-        traffic.totals.refused += 1
+        traffic.dropped(e.stream, .Refused)
         fail Error { why: "datagram queue full" }
     }
     d.queued += size
@@ -234,7 +234,7 @@ fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffi
         d.up = false
         d.blocked = true
         d.change = "datagrams unavailable"
-        traffic.totals.expired += d.pending.len()
+        for item in d.pending { traffic.dropped(item.stream, .Expired) }
         d.pending.clear()
         d.queued = 0
     }
@@ -245,8 +245,8 @@ fn Path.flush(mut d: Path, fd: std.os.Fd, limit: Limits, budget: u64, mut traffi
     while i < d.pending.len() {
         if d.pending[i].expires > t { i += 1; continue }
         d.queued -= d.pending[i].frame.len()
+        traffic.dropped(d.pending[i].stream, .Expired)
         let _ = try d.pending.swap_remove(i)
-        traffic.totals.expired += 1
     }
     let allowance = d.feedback.allowance(t, limit.datagram_rate)
     let available = std.num.min(budget, allowance)
@@ -341,14 +341,15 @@ fn Path.consume(mut d: Path, data: [u8], sender: u64, limit: Limits,
         else if e.target != 0 && e.target != sender { traffic.totals.invalid += 1; continue }
         let key = (e.peer, e.stream)
         let last = d.history.get(key) ?? 0
-        if last >= e.sequence { traffic.totals.stale += 1; continue }
+        if last >= e.sequence { traffic.dropped(e.stream, .Stale); continue }
         if last == 0 && d.history.len() >= limit.streams {
-            traffic.totals.refused += 1
+            traffic.dropped(e.stream, .Refused)
             continue
         }
         d.history.insert(key, e.sequence)
         e.received = at
         traffic.totals.received += 1
+        traffic.received(e.stream, len, true)
         into.push(move e)
         accepted += 1
     }

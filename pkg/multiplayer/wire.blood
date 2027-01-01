@@ -65,6 +65,7 @@ fn Wire.stats(w: Wire) -> Stats {
     s.written += w.transport.written_bytes
     s.queue_p99 = w.traffic.p99()
     s.waiting = w.outgoing.oldest(t)
+    for u in w.path.pending { s.waiting = std.f64.max(s.waiting, t - u.since) }
     if w.staged != 0.0 { s.waiting = std.f64.max(s.waiting, t - w.staged) }
     move s
 }
@@ -73,7 +74,7 @@ fn Wire.push(mut w: Wire, stream: u16, priority: u8, move frame: Vec<u8>) -> boo
     if w.broken || priority > BACKGROUND || frame.len() > w.limits.message ||
         w.queued() + frame.len() + 4 > w.limits.queue || w.outgoing.count >= w.limits.queue_count ||
         !w.outgoing.push(Item { queued: now(), bytes: move frame, priority }, stream, w.limits.streams) {
-        w.traffic.totals.refused += 1
+        w.traffic.dropped(stream, .Refused)
         return false
     }
     let n = w.queued()
@@ -136,7 +137,7 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
         w.offset = 0
         if w.transport.outgoing.is_empty() { w.in_flight.clear() }
         if w.staged != 0.0 && w.transport.outgoing.is_empty() {
-            w.traffic.waited(t - w.staged)
+            w.traffic.waited(now() - w.staged)
             w.staged = 0.0
         }
     }
@@ -163,7 +164,7 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
     w.input.refill(t, w.limits.read_rate, w.limits.burst)
     let budget = std.num.min(65536, std.num.min(limit, w.input.available()))
     if w.rx.len() < 4 || std.bytes.load_u32_le(w.rx.view_of(), 0).to_u64() + 4 > w.rx.len() {
-        if budget == 0 { w.traffic.totals.throttled += 1; return out }
+        if budget == 0 { w.traffic.totals.read_limited += 1; return out }
         let before = w.transport.read_bytes
         try { w.transport.read(w.fd, mut w.rx, budget)? } catch {
             Error { why } => { w.stop(why); return out }
@@ -191,6 +192,9 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
             continue
         }
         if w.live && e.kind == "pong" { w.clock.pong(e); continue }
+        if e.kind == "message" || e.kind == "part" || e.kind == "cancel" || e.kind == "state" || e.kind == "remove" {
+            w.traffic.received(e.stream, length + 4, false)
+        }
         if w.live && (e.kind == "part" || e.kind == "cancel") {
             if w.server { e.peer = 0 }
             else if e.target != 0 && e.target != w.local { w.stop("wrong transfer destination"); break }

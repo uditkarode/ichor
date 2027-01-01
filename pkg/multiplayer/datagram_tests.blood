@@ -45,6 +45,9 @@ test "a TLS session binds real datagrams, batches streams and keeps only fresh u
         assert seen.any(|e| e.stream == 8 && e.data.as_str_view() == .Some("another"))
         let stats = c.stats()
         assert stats.replaced == 1 && stats.expired == 1 && stats.sent == 2
+        assert c.streams().any(|x| x.stream == 7 && x.replaced == 1 && x.datagrams == 1)
+        assert c.streams().any(|x| x.stream == 4 && x.expired == 1 && x.frames == 0)
+        assert s.streams(c.peer).any(|x| x.stream == 8 && x.received_datagrams == 1 && x.received_bytes > 0)
         let body = Vec.filled<u8>(DATAGRAM_BYTES, 255)
         let result = s.update(.Only { peers: [c.peer] }, Message { target: c.peer, bytes: .Some(body.clone()) }, 0.5)?
         assert result.queued == 1

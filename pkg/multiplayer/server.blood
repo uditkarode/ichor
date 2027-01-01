@@ -322,7 +322,21 @@ pub fn Server.health(s: Server) -> Health {
 }
 
 pub fn Server.stats(s: Server, peer: u64) -> Option<Stats> {
-    for link in s.links { if link.peer == peer && peer != 0 { return .Some(link.wire.stats()) } }
+    for link in s.links {
+        if link.peer != peer || peer == 0 { continue }
+        let snapshot = link.wire.stats()
+        if s.views.get_view(peer) is .Some(v) {
+            snapshot.state_waiting = v.initial.len() + v.pending.len()
+            let at = now()
+            if !v.initial.is_empty() { snapshot.waiting = std.f64.max(snapshot.waiting, at - v.started) }
+            let names = v.pending.keys_view()
+            let values = v.pending.values_view()
+            for i in 0..names.len {
+                snapshot.waiting = std.f64.max(snapshot.waiting, at - v.eligible(s.world, names[i], values[i]))
+            }
+        }
+        return .Some(move snapshot)
+    }
     .None
 }
 

@@ -23,6 +23,7 @@ struct Replica {
     oldest: u64 = 0
     online: bool = true
     syncing: bool = true
+    started: f64 = now()
     reset: bool = false
     initial: Vec<Name> = []
     pending: Map<Name, Dirty> = Map.new()
@@ -137,6 +138,7 @@ fn Replica.resume(mut v: Replica, epoch: u64, token: u64, limit: u64) -> bool {
     if v.reset || epoch != v.epoch || token < v.oldest || token < v.acknowledged || token > v.token { return false }
     v.online = true
     v.syncing = true
+    v.started = now()
     v.groups.clear()
     while v.token > token {
         let .Some(receipt) = v.history.pop_back() else { return false }
