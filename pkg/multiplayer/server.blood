@@ -14,6 +14,7 @@ struct Member { peer: u64, ticket: str, generation: u64, expires: f64 = 0.0 }
 
 /// A peer is a connection identity. It has no implied role in the game.
 pub struct Server {
+    priv playing: bool = false
     pub address: std.sys.SocketAddr
     /// Disconnected peers retain their identity and state for this many seconds.
     pub grace: f64 = 60.0

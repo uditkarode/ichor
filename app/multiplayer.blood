@@ -4,6 +4,8 @@ namespace ichor
 struct Network {
     client: Option<ichor.multiplayer.Client> = .None
     host: Option<ichor.multiplayer.Server> = .None
+    executable: str = ""
+    child: Option<PlayerHost> = .None
     address: str = ""
     report_at: f64 = 0.0
     max_age: f64 = 0.0
@@ -33,37 +35,61 @@ struct Network {
     id: u64 = 0
 }
 
-fn Network.close(move n: Network) needs { std.sys.Net, ichor.multiplayer.Native } {
-    let Network { client, host, .. } = move n
+fn Network.close(move n: Network) needs { std.sys.Process, std.sys.Net, ichor.multiplayer.Native } {
+    let Network { client, host, child, .. } = move n
     if move client is .Some(c) { c.close() }
     if move host is .Some(s) { s.close() }
+    if move child is .Some(h) { h.close() }
 }
 
-fn Network.reset(mut n: Network) needs { std.sys.Net, ichor.multiplayer.Native } { std.mem.replace(mut n, Network {}).close() }
+fn Network.reset(mut n: Network) needs { std.sys.Process, std.sys.Net, ichor.multiplayer.Native } {
+    let executable = n.executable.clone()
+    std.mem.replace(mut n, Network { executable }).close()
+}
 
 priv fn Network.open(mut n: Network, r: Request)
+    needs { std.sys.Process, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
+    fails { ichor.multiplayer.Error } {
+    n.max_age = r.max_age
+    if r.kind == "host" {
+        let bind = std.sys.SocketAddr.parse(r.address) ?? fail ichor.multiplayer.Error { why: "a host needs an IP address and port" }
+        if r.protocol.len() == 0 || r.protocol.len() > 256 {
+            fail ichor.multiplayer.Error { why: "expected a protocol name of 1 to 256 bytes" }
+        }
+        let o = ichor.multiplayer.HostOptions {
+            address: bind.text(), protocol: r.protocol.clone(), secure: r.secure, datagrams: r.datagrams
+        }
+        if n.executable != "" {
+            let h = PlayerHost.launch(n.executable, o, r)?
+            if std.mem.replace(mut n.child, .Some(move h)) is .Some(old) { old.close() }
+            return
+        }
+        let s = o.listen()?
+        errdefer s.close()
+        n.join_host(r, s.address, s.invite)?
+        if std.mem.replace(mut n.host, .Some(move s)) is .Some(old) { old.close() }
+    } else {
+        n.address = r.address.clone()
+        n.dial(r, r.address, r.invite)?
+    }
+}
+
+priv fn Network.join_host(mut n: Network, r: Request, bound: std.sys.SocketAddr, invite: str)
     needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
     fails { ichor.multiplayer.Error } {
-    let address = r.address.clone()
-    n.max_age = r.max_age
-    let invite = r.invite.clone()
-    if r.kind == "host" {
-        let bind = std.sys.SocketAddr.parse(address) ?? fail ichor.multiplayer.Error { why: "a host needs an IP address and port" }
-        let s = if r.secure {
-            ichor.multiplayer.Server.listen_invite(bind, r.protocol)?
-        } else { ichor.multiplayer.Server.listen(bind, r.protocol)? }
-        if r.datagrams { try { s.enable_datagrams()? } catch { e => { s.close(); fail e } } }
-        invite = s.invite.clone()
-        n.address = s.address.text()
-        // Wildcard binds are useful to other machines. Dial via loopback locally.
-        let local = s.address
-        if local == std.sys.SocketAddr.unspecified(local.port()) { local = std.sys.SocketAddr.localhost(local.port()) }
-        if local == std.sys.SocketAddr.unspecified_v6(local.port()) { local = std.sys.SocketAddr.localhost_v6(local.port()) }
-        address = local.text()
-        if std.mem.replace(mut n.host, .Some(move s)) is .Some(old) { old.close() }
-    } else { n.address = address.clone() }
+    n.address = bound.text()
+    // A wildcard bind is useful to other machines. Dial locally via loopback.
+    let local = bound
+    if bound == std.sys.SocketAddr.unspecified(bound.port()) { local = std.sys.SocketAddr.localhost(bound.port()) }
+    if bound == std.sys.SocketAddr.unspecified_v6(bound.port()) { local = std.sys.SocketAddr.localhost_v6(bound.port()) }
+    n.dial(r, local.text(), invite)?
+}
+
+priv fn Network.dial(mut n: Network, r: Request, address: str, invite: str)
+    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
+    fails { ichor.multiplayer.Error } {
     let security = if !r.secure { ichor.multiplayer.Security.Plain }
-        else if invite != "" && r.server_name == "" { ichor.multiplayer.Security.Invite { code: move invite } }
+        else if invite != "" && r.server_name == "" { ichor.multiplayer.Security.Invite { code: invite.clone() } }
         else if invite == "" { ichor.multiplayer.Security.Tls { name: r.server_name.clone() } }
         else { fail ichor.multiplayer.Error { why: "use a server name or an invite" } }
     let c = ichor.multiplayer.Client.dial(address, r.protocol, security)?
@@ -75,7 +101,7 @@ priv fn Network.open(mut n: Network, r: Request)
 }
 
 fn Network.request(mut n: Network, r: Request, command: ichor.game.NetworkCommand)
-    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
+    needs { std.sys.Process, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
     fails { ichor.multiplayer.Error } {
     if r.kind == "host" || r.kind == "join" || r.kind == "leave" {
         n.reset()
@@ -138,15 +164,17 @@ priv fn link_quality(c: ichor.multiplayer.Client, queue: GameQueueStats) -> icho
 
 /// Switching sessions invalidates any unsent notices from the previous one.
 fn Network.step(mut n: Network, commands: [ichor.game.NetworkCommand], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str)
-    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
     n.service(commands, mut inbox, mut invite, true)
 }
 
 fn Network.service(mut n: Network, commands: [ichor.game.NetworkCommand], mut inbox: Vec<ichor.multiplayer.Event>, mut invite: str, read_stream: bool)
-    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
     defer {
         if n.host is .Some(s) {
             if invite != s.invite { invite = s.invite.clone() }
+        } else if n.child is .Some(h) {
+            if invite != h.invite { invite = h.invite.clone() }
         } else { invite = "" }
     }
     for command in commands {
@@ -163,6 +191,22 @@ fn Network.service(mut n: Network, commands: [ichor.game.NetworkCommand], mut in
                 inbox.push(move e)
             }
         }
+    }
+    if n.child.take() is .Some(h) {
+        try {
+            if h.poll()? is .Some((r, port)) {
+                let bind = std.sys.SocketAddr.parse(r.address) ?? fail ichor.multiplayer.Error { why: "invalid player server address" }
+                n.join_host(r, bind.with_port(port), h.invite)?
+            }
+        } catch {
+            ichor.multiplayer.Error { why } => {
+                h.close()
+                n.reset()
+                inbox.push(problem(why, true))
+                return
+            }
+        }
+        if std.mem.replace(mut n.child, .Some(move h)) is .Some(old) { old.close() }
     }
     if move n.host is .Some(s) {
         try { s.pump()? } catch {

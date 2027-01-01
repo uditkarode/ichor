@@ -4,7 +4,7 @@
 /// engine's own one, with the game in `game`, and has only the files that the places of the game read. app/start.blood runs it.
 namespace ichor
 
-priv const PACK_OPTIONS: [str; 7] = ["game", "for", "out", "textures", "dlss", "anyway", "engine"]
+priv const PACK_OPTIONS: [str; 8] = ["server", "game", "for", "out", "textures", "dlss", "anyway", "engine"]
 priv const SYSTEMS: [str; 3] = ["mac", "windows", "linux"]
 priv const PACK_EXAMPLE: str = "ichor pack game=games/moths for=windows light=raster"
 /// A program that takes this long has stopped.
@@ -425,6 +425,10 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     std.sys.Fs.make_dir_all(data)?
     errdefer remove_quietly(work)
     let p = ichor.game.pack_scripts(folders, library, data)?
+    if option(args, "server") is .Some(binary) {
+        let _ = std.sys.Fs.copy_file(std.path.resolve(binary)?, std.path.join(work, "player-server"))?
+        p.player_host = true
+    }
     p.options = move options
     title = p.title.clone()
     p.name = file_name_of(title, std.path.file_name(folders.game) ?? "Game")
@@ -461,6 +465,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     let credits = credits_of(title, cargo.sources, used, cargo.said, own_words, cargo.license_texts(used, built, fonts))
     room.insert("engine", weight(data)? + std.sys.Fs.stat(program)?.len - [x.0 for x in largest].fold(0u64, |a, b| a + b))
 
+    if p.player_host { room.insert("server", std.sys.Fs.stat(std.path.join(work, "player-server"))?.len) }
     let icons = icon_of(folders.game, title)?
     let made = finish_for(system, program, p, work, out, icons, credits)?
     if std.sys.Fs.exists(work)? { std.sys.Fs.remove_tree(work)? }
@@ -632,10 +637,23 @@ priv fn add_networks(system: str, built: str, data: str, networks: [str]) needs 
     }
 }
 
+/// The bundle contains a fixed native path. Nothing in game scripts can select it.
+fn host_path(base: str, system: str) -> str {
+    let name = if system == "windows" { "ichor-host.exe" } else { "ichor-host" }
+    std.path.join(std.path.join(base, if system == "mac" { "Helpers" } else { "libexec" }), name)
+}
+
 /// Puts the program beside its data in the way of a system. Returns the folder that people get.
 priv fn finish_for(system: str, program: str, p: ichor.game.Pack, work: str, out: str, icons: [Vec<u8>], credits: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
     let made = std.path.join(out, if system == "mac" { "${p.name}.app" } else { "$system/${p.name}" })
     if std.sys.Fs.exists(made)? { std.sys.Fs.remove_tree(made)? }
+    if p.player_host {
+        let host = host_path(if system == "mac" { std.path.join(made, "Contents") } else { made }, system)
+        std.sys.Fs.make_dir_all(std.path.parent(host) ?? made)?
+        std.sys.Fs.rename(std.path.join(work, "player-server"), host)?
+        if system != "windows" { make_runnable(host)? }
+        if system == "mac" { tool("codesign", ["--force", "--sign", "-", host.clone()], "")? }
+    }
     if system == "mac" {
         let contents = std.path.join(made, "Contents")
         std.sys.Fs.make_dir_all(std.path.join(contents, "MacOS"))?

@@ -4,21 +4,22 @@
 namespace ichor
 
 struct NetworkPipe {
+    executable: str = ""
     state: std.sync.Mutex<NetworkQueue> = std.sync.Mutex.new(NetworkQueue {})
     wake: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
     started: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
 }
 
 fn NetworkPipe.close(move p: NetworkPipe) {
-    let NetworkPipe { state, wake, started } = move p
+    let NetworkPipe { state, wake, started, .. } = move p
     let _ = state.into_inner()
     wake.release()
     started.release()
 }
 
 fn NetworkPipe.run(p: NetworkPipe)
-    needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
-    let net = Network {}
+    needs { std.sys.Process, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+    let net = Network { executable: p.executable.clone() }
     defer net.close()
     let invite = ""
     let active = false
@@ -36,7 +37,7 @@ fn NetworkPipe.run(p: NetworkPipe)
         net.queue = work.stats.clone()
         let events: Vec<ichor.multiplayer.Event> = []
         net.service(work.commands, mut events, mut invite, work.read_stream)
-        active = net.host.is_some() || (net.client is .Some(c) && c.active())
+        active = net.host.is_some() || net.child.is_some() || (net.client is .Some(c) && c.active())
         let prepared = prepare_events(move events)
         p.state.with { mut q =>
             q.publish(work.generation, std.mem.replace(mut prepared, []), active, invite, net.max_age)

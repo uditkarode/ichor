@@ -10,6 +10,7 @@ linear struct Context { id: ContextId }
 linear struct Cipher { id: ConnId }
 
 pub shareable extern service Native {
+    priv fn parent_open() -> i32 = "ichor_net_parent_open"
     priv fn resolve(host: [u8]) -> Option<ResolverId> = "ichor_net_resolve"
     priv fn resolve_poll(q: ResolverId, mut out: [u8]) -> i32 = "ichor_net_resolve_poll"
     priv fn resolve_free(q: ResolverId) = "ichor_net_resolve_free"

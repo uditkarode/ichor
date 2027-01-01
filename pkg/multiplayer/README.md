@@ -33,7 +33,7 @@ Both endpoints use the same [native adapter](secure.c) to AWS-LC for TLS 1.3. Bl
 
 ## Built-in session behavior
 
-[The executable](../host/main.blood) runs `Server.pump()`. The same policy runs when a client calls `multiplayer.host` or `multiplayer.hostTLS` while playing.
+[The executable](../host/main.blood) runs `Server.pump()`. By default, the same policy runs when a client calls `multiplayer.host` or `multiplayer.hostTLS` while playing.
 
 - Messages go to the target peer or, for target zero, to all other connected peers.
 - A published value belongs to the sending peer. Each update replaces its previous value for that key and target. The server sends public updates and removals to everyone, including the sender. A positive target sends them only to that peer.
@@ -86,6 +86,36 @@ fn tick(mut server: ichor.multiplayer.Server) needs { std.sys.Net, std.sys.Rando
 Data is a `std.json.Value`. Use `std.json.decode<T>(event.data.encode())` to parse a typed request and `std.json.Value.parse(std.json.encode(value))` to send a serializable Blood value. Validate the payload, requested target and timing before using them. Clients cannot assign themselves another sender's number.
 
 For physics, add `Dep { name: "ichor_motion", caps: [.Fs, .Scheduler], allow_ffi: true }` and `Dep { name: "math", source: .Blood }` for vectors. Use `ichor.motion.Motion.empty()?`, `add_thing`, `step(seconds)` and `where_is(thing)` to simulate bodies without creating a scene. If you already have a scene, `Motion.new(scene, props, kinds, chairs)` also loads its collision geometry. The server chooses which results to publish. Neither path needs a window or TypeScript.
+
+## Reuse a server while playing
+
+Build a single Blood program with a dedicated entry path and a player entry path. In `main`, check for one argument equal to `ichor.multiplayer.PLAYER_HOST`. In this mode, call `Server.for_player()` with `std.sys.Stdio` available. Otherwise, choose a dedicated listener as above. Both paths can run exactly the same simulation loop.
+
+```blood
+let server = if args.len() == 1 && args[0] == ichor.multiplayer.PLAYER_HOST {
+    ichor.multiplayer.Server.for_player()?
+} else {
+    ichor.multiplayer.Server.listen_tls(address, protocol, chain, key)?
+}
+defer server.close()
+while server.host_running() {
+    tick(mut server)?
+    std.sys.Clock.sleep(std.time.millis(2))
+}
+```
+
+Set `server.approval` and other options before the first poll. The local player joins through the same connection and admission checks as any other client. A custom server chooses how to treat a host player. A player controls their own machine and can modify a bundled server. Keep dedicated keys and other service secrets off player machines.
+
+Select the trusted executable explicitly at launch or pack time. Use a binary built for the target platform.
+
+```sh
+build/ichor play game=FOLDER server=build/my-server
+build/ichor pack game=FOLDER for=windows server=build/my-server.exe
+```
+
+Ichor starts the process only on `host` or `hostTLS`. It sends the requested bind address, game protocol and transport choices through stdin. The helper opens the listener and replies on stdout with its assigned port and, for TLS, the invite. Reserve both streams for this exchange. Use stderr for diagnostics. Credentials go through the normal session handshake. A missing executable, invalid reply or startup taking over ten seconds fails the request. Ichor never substitutes the built-in forwarding policy on failure.
+
+Leaving, switching sessions or closing the game closes stdin. Check `host_running()` regularly so the server can release resources. The engine allows up to half a second before forcibly ending an unresponsive child. A dedicated server's `host_running()` stays true, so use your own shutdown signal there. The [standalone host](../host/main.blood) includes both entry paths. To exercise a built host with the QuickJS integration tests, run `ICHOR_TEST_PLAYER_HOST="$PWD/build/ichor-host" blood test app/multiplayer_tests.blood --release`.
 
 ## Session lifetime
 

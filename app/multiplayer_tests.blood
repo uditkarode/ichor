@@ -43,7 +43,7 @@ test "live multiplayer callbacks can host with TLS, read independent controls, r
         let set = g.set("empty", library)?
         set.stage.keeps = files.clone()
         let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"person\":{}}")?
-        let pipe = NetworkPipe {}
+        let pipe = NetworkPipe { executable: std.sys.Env.var("ICHOR_TEST_PLAYER_HOST") ?? "" }
         defer pipe.close()
         scope {
             let task = fork { pipe.run() }
@@ -225,7 +225,7 @@ test "script multiplayer exchanges binary streams with a standalone Blood server
 
 test "a player host continues serving through a game stall and drains reliable work in order" {
     provide { std.sys.Host, std.tasks.PoolTasks, ichor.multiplayer.Native } {
-        let pipe = NetworkPipe {}
+        let pipe = NetworkPipe { executable: std.sys.Env.var("ICHOR_TEST_PLAYER_HOST") ?? "" }
         defer pipe.close()
         scope {
             let task = fork { pipe.run() }
@@ -324,4 +324,20 @@ test "a session switch rejects late replies and queued updates expire without sp
     assert q.stats.expired == 1
     let next = q.take()
     assert next.len() == 1 && next[0].key == "defer" && q.stats.queued == 0
+}
+
+test "a missing player server refuses hosting without falling back to the trusted forwarding policy" {
+    provide { std.sys.Host, ichor.multiplayer.Native } {
+        let tmp = std.r#test.TempDir.with_prefix("ichor-host")?
+        defer tmp.close_quiet()
+        let n = Network { executable: tmp.join("missing")? }
+        defer n.close()
+        let events: Vec<ichor.multiplayer.Event> = []
+        let invite = ""
+        let r = Request { kind: "host", address: "127.0.0.1:0", protocol: "missing", secure: true }
+        let command = ichor.game.NetworkCommand { text: std.json.encode(r), at: ichor.multiplayer.now(), switching: true }
+        n.step([command], mut events, mut invite)
+        assert events.len() == 1 && events[0].kind == "disconnected" && events[0].key.contains("configured player server")
+        assert n.host.is_none() && n.child.is_none() && n.client.is_none() && invite == "" && n.executable != ""
+    }
 }

@@ -110,6 +110,8 @@ Import `multiplayer` from `"ichor"` in a client callback. Use the same protocol 
 
 The optional final argument takes `datagrams` and application-defined `credentials`. A custom Blood server can inspect the credentials before admitting the client. Use TLS to keep credentials confidential in transit. The built-in host trusts participants and forwards requests. Game-specific validation belongs to the Blood server.
 
+To run the same Blood server while playing and on a dedicated machine, give `ichor play` or `ichor pack` the option `server=PROGRAM`. Both `host` and `hostTLS` then launch that program. The script API stays the same. See [hosting from Blood](../pkg/multiplayer/README.md#reuse-a-server-while-playing) for setup and shutdown.
+
 ```ts
 multiplayer.joinTLS("play.example.org:9000", {}, "my-game/1", { datagrams: true })
 ```

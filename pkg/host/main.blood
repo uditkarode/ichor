@@ -15,6 +15,21 @@ priv fn usage() -> u8 needs { std.sys.Stdio } {
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Signals } {
     let args = std.os.args()
+    if args.len() == 1 && args[0] == ichor.multiplayer.PLAYER_HOST {
+        provide { ichor.multiplayer.Native } {
+            try {
+                let server = ichor.multiplayer.Server.for_player()?
+                defer server.close()
+                while server.host_running() {
+                    server.pump()?
+                    std.sys.Clock.sleep(std.time.millis(2))
+                }
+                return 0
+            } catch {
+                ichor.multiplayer.Error { why } => { std.sys.Stdio.eprintln(why); return 1 }
+            }
+        }
+    }
     if args.len() < 2 { return usage() }
     let address = std.sys.SocketAddr.parse(args[0]) ?? {
         std.sys.Stdio.eprintln("expected an address like 0.0.0.0:9000 or [::1]:9000")

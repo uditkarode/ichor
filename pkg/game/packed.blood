@@ -5,6 +5,8 @@ namespace ichor.game
 /// What `pack.json` has.
 @derive(std.Json) pub struct Pack {
     pub rendering: str = ""
+    /// The package includes a custom native player server at a fixed location.
+    pub player_host: bool = false
     /// Defaults for the player, in the same form as arguments on the command line.
     pub options: Vec<str> = []
     pub title: str

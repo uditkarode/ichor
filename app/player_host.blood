@@ -1,0 +1,63 @@
+/// One executable, selected at launch or pack time, can serve both player
+/// and dedicated sessions. Pipes carry only listener settings and the reply.
+/// In particular, client credentials go through the usual game connection.
+namespace ichor
+
+struct PlayerHost {
+    process: std.sys.IoChild
+    pending: Option<Request>
+    started: f64 = ichor.multiplayer.now()
+    line: std.bytes.Bytes = std.bytes.Bytes.new()
+    invite: str = ""
+}
+
+fn PlayerHost.launch(path: str, o: ichor.multiplayer.HostOptions, r: Request) -> PlayerHost
+    needs { std.sys.Process } fails { ichor.multiplayer.Error } {
+    let line = "${std.json.encode(o)}\n"
+    if line.len() > 2048 { fail ichor.multiplayer.Error { why: "player host settings too large" } }
+    let cmd = std.sys.command(path)
+    cmd.args = [ichor.multiplayer.PLAYER_HOST]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true
+    }) ?? fail ichor.multiplayer.Error { why: "could not start the configured player server" }
+    errdefer child.abort()
+    // One bounded write to an empty pipe. A stalled reader cannot block
+    // simulation, and the worker never waits for a startup response.
+    if (child.write_some(line) ?? 0) != line.len() {
+        fail ichor.multiplayer.Error { why: "could not send player host settings" }
+    }
+    PlayerHost { process: move child, pending: .Some(r.clone()) }
+}
+
+fn PlayerHost.poll(mut h: PlayerHost) -> Option<(Request, u16)>
+    fails { ichor.multiplayer.Error } {
+    let broken = ichor.multiplayer.Error { why: "player server exited" }
+    if (h.process.try_wait() ?? fail broken).is_some() { fail broken }
+    if h.pending.is_none() { return .None }
+    if ichor.multiplayer.now() - h.started > 10.0 { fail ichor.multiplayer.Error { why: "player server startup timed out" } }
+    let n = try { h.process.read_stdout_within(mut h.line, 0)? } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return .None
+        _ => fail broken
+    }
+    if n == 0 { fail broken }
+    let bad = ichor.multiplayer.Error { why: "invalid player server reply" }
+    if h.line.len() > 4096 { fail bad }
+    if h.line.view_of()[h.line.len() - 1] != 10 { return .None }
+    let ready = std.json.decode_bytes<ichor.multiplayer.HostReady>(h.line.view_of()) ?? fail bad
+    let .Some(r) = h.pending.take() else { fail bad }
+    let bind = std.sys.SocketAddr.parse(r.address) ?? fail bad
+    if ready.port == 0 || (bind.port() != 0 && bind.port() != ready.port) || r.secure != (ready.invite != "") { fail bad }
+    h.invite = ready.invite.clone()
+    h.line = std.bytes.Bytes.new()
+    .Some((move r, ready.port))
+}
+
+fn PlayerHost.close(move h: PlayerHost) needs { std.sys.Process } {
+    let PlayerHost { process, .. } = move h
+    process.close_stdin()
+    // Give a cooperative child time for its normal shutdown. A stuck
+    // binary must not prevent changing sessions or closing the game.
+    let _ = try process.wait_within(500000000)
+    // Also close inherited pipes and reap any remaining child processes.
+    process.abort()
+}

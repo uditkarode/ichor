@@ -190,6 +190,7 @@ declare module "ichor" {
    * participants, objects or other data with it. For shared-device play, input.gamepads and input.keyboard work offline.
    * Open connections from live game callbacks. See Multiplayer for operations and MultiplayerEvent for game.network.
    * Build the dedicated Blood host with `blood build ichor.host.main --release -o build/ichor-host`.
+   * To use a custom Blood server for host and hostTLS, pass server=PROGRAM to ichor play or ichor pack.
    * Use hostTLS and joinTLS for encrypted play. See pkg/multiplayer/README.md for server code and limits.
    * @example
    * import { multiplayer } from "ichor"

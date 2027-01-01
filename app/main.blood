@@ -23,9 +23,10 @@ const USAGE: str = """
         own one does it elsewhere.
         without=dlss,matrices leaves alone what the engine makes use of on this graphics card, by the names under
         \"uses\" in the answer to state.
-    ichor play game=FOLDER [place=NAME] ...
+    ichor play game=FOLDER [place=NAME] [server=PROGRAM] ...
         Opens a place of a game in a window, with the options of open. Files of the game that change are read again while it
         runs. With serve instead of play there is no window.
+        server=PROGRAM selects a trusted Blood server for multiplayer hosting while playing. See pkg/multiplayer/README.md.
         The picture has the size of the screen, unless there is a size=. How much of that is rendered follows the speed of
         the graphics card, or upscale=, or what the player chose in the settings of the game.
         detail=low has small textures and simpler light, for computers that are slow or have little memory, and detail=high
@@ -49,9 +50,10 @@ const USAGE: str = """
         spots that nobody gets out of, falls out of the world, moments after which the goal can't be reached any more, and
         what nobody ever came to or used. Those who know the way to the goal have it from the tests. It tells how the game
         feels too, beside known games: speeds, the longest time without anything that happens, and how often players lose.
-    ichor pack game=FOLDER [for=mac|windows|linux] [out=FOLDER] [textures=2048] [dlss=1] [anyway=0]
+    ichor pack game=FOLDER [for=mac|windows|linux] [out=FOLDER] [server=PROGRAM] [textures=2048] [dlss=1] [anyway=0]
                 [light=steady|paths|raster] [detail=low|high] [place=NAME] [size=WxH] [upscale=2] [budget=MILLISECONDS]
                 [sound=1] [volume=1] [focus=1] [without=FEATURE,...]
+        server=PROGRAM bundles the player host for the target system.
         These launch options override the game's defaults. Arguments passed to the packed program take priority.
         Use light=raster for Vulkan on Linux or Windows.
         Makes a folder and a zip of a game that people start with a double click, without any tools. It runs ichor try first and
@@ -106,7 +108,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 23] = ["light", "game", "place", "name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run", "detail"]
+const OPTIONS: [str; 24] = ["server", "light", "game", "place", "name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run", "detail"]
 
 /// What `serve` ends with when another display has the name.
 const TAKEN: u8 = 3
@@ -252,6 +254,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu
         return 2
     }
     check_options(args[1..])?
+    let player_host = if option(args, "server") is .Some(file) { std.path.resolve(file)? } else { "" }
     let plays = command == "play"
     // Player and agent storage are independent.
     let folders = if option(args, "game") is .Some(folder) {
@@ -354,7 +357,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu
     // A headless batch that ended with quit never needs a listening socket.
     if s.quit && window is .None { return 0 }
     say("{\"ok\":true,\"listening\":\"$path\"}")?
-    serve(mut s, path, claimed, (option(args, "parent") ?? "0") != "0", window, mut speakers)?
+    serve(mut s, path, claimed, (option(args, "parent") ?? "0") != "0", window, mut speakers, player_host)?
     0
 }
 

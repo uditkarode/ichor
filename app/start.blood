@@ -268,5 +268,10 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     note(began, "the game begins")
     let nobody: Option<std.os.Fd> = .None
     defer close_any(move nobody)
-    serve(mut s, "", nobody, false, .Some(window), mut speakers)?
+    let player_host = if pack.player_host {
+        let here = std.path.parent(program) ?? fail Refused { why: "Cannot find the player server folder" }
+        let base = if std.os.target() is .MacOs { std.path.parent(here) ?? here } else { here }
+        host_path(base, own_system())
+    } else { "" }
+    serve(mut s, "", nobody, false, .Some(window), mut speakers, player_host)?
 }

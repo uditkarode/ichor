@@ -1,0 +1,53 @@
+/// Startup protocol for a trusted native server launched with the player.
+/// Only the selected binary may be started. No script or network payload
+/// supplies a path, executable argument or environment variable.
+namespace ichor.multiplayer
+
+pub const PLAYER_HOST: str = "--ichor-player-host"
+
+@derive(std.Json) pub struct HostOptions {
+    pub address: str
+    pub protocol: str
+    pub secure: bool
+    pub datagrams: bool
+}
+
+@derive(std.Json) pub struct HostReady {
+    pub port: u16
+    pub invite: str
+}
+
+pub fn HostOptions.listen(o: HostOptions) -> Server
+    needs { std.sys.Net, std.sys.Random, Native } fails { Error } {
+    let bind = std.sys.SocketAddr.parse(o.address) ?? fail Error { why: "a host needs an IP address and port" }
+    let s = if o.secure { Server.listen_invite(bind, o.protocol)? } else { Server.listen(bind, o.protocol)? }
+    errdefer s.close()
+    if o.datagrams { s.enable_datagrams()? }
+    move s
+}
+
+/// In player-host mode the engine reserves stdin and stdout for setup.
+/// Use stderr for diagnostics. The resulting server uses the same poll,
+/// approval and replication APIs as a dedicated listener.
+pub fn Server.for_player() -> Server
+    needs { std.sys.Net, std.sys.Random, std.sys.Stdio, Native } fails { Error } {
+    let line = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in_max(mut line, 2048 - line.len()) ?? fail Error { why: "player host input failed" }
+        if n == 0 { fail Error { why: "missing player host settings" } }
+        if line.view_of()[line.len() - 1] == 10 { break }
+    }
+    let config = std.json.decode_bytes<HostOptions>(line.view_of()) ?? fail Error { why: "invalid player host settings" }
+    let s = config.listen()?
+    errdefer s.close()
+    s.playing = true
+    let ready = HostReady { port: s.address.port(), invite: s.invite.clone() }
+    std.sys.Stdio.write_out_no_sigpipe("${std.json.encode(ready)}\n") ?? fail Error { why: "player host output failed" }
+    move s
+}
+
+/// A dedicated listener stays open until the game closes it. A player host
+/// should leave its loop on EOF, including when the player process crashes.
+pub fn Server.host_running(s: Server) -> bool needs { Native } {
+    !s.playing || Native.parent_open() != 0
+}
