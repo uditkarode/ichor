@@ -2,7 +2,7 @@ namespace ichor.netbench
 
 struct Player {
     client: ichor.multiplayer.Client
-    seen: Set<u64> = Set.new()
+    seen: Map<u64, Vec<u8>> = Map.new()
     started: f64
     online: bool = false
     path: bool = false
@@ -59,28 +59,35 @@ fn Player.step(mut p: Player, slot: u64, mut m: Measures)
     // Use the end of the sending poll as the handoff boundary. If the
     // update is still queued we cannot attribute a time to the socket.
     if queued && p.client.stats().queued == 0 {
-        m.handoffs[p.client.peer] = Handoff { slot, at: dispatch }
+        m.handoffs[p.client.peer].slot = slot
+        m.handoffs[p.client.peer].at = dispatch
     }
     for e in move events {
         match e.kind {
             "disconnected" | "error" => fail ichor.multiplayer.Error { why: "client ${p.client.peer} failed: ${e.key}" }
-            "sync" => { if e.key == "fresh" { p.seen.clear() } }
+            "sync" => {
+                p.online = false
+                if e.key == "fresh" { p.seen.clear() }
+            }
             "transport" => { p.path = e.sequence != 0 }
             "ready" => {
                 p.online = true
+                m.handoffs[p.client.peer].healthy = p.healthy
                 if p.returning {
                     m.returning.add(dispatch - p.started)
                     if p.client.progress.resumed { m.resumed += 1 }
-                } else { m.first.add(dispatch - p.started) }
+                    p.returning = false
+                } else if p.started != 0.0 { m.first.add(dispatch - p.started) }
+                p.started = 0.0
             }
             "state" => {
                 let id = record_id(e, p.client.peer)?
-                let _ = p.seen.insert(id)
                 m.state_events += 1
                 if p.healthy && p.online && std.bytes.load_u64_le(e.bytes, 24) != 0 {
                     m.downstream.add(dispatch - e.server)
                     m.state_dispatch.add(dispatch - e.received)
                 }
+                p.seen.insert(id, std.mem.replace(mut e.bytes, []))
             }
             "remove" => {
                 let id = std.num.parse_u64(e.key) ?? fail ichor.multiplayer.Error { why: "invalid removal" }
@@ -111,7 +118,10 @@ fn Player.verify(p: Player, records: Records) fails { ichor.multiplayer.Error } 
         }
         expected += 1
         let .Some(e) = p.client.value(0, 0, "$id") else { fail ichor.multiplayer.Error { why: "missing $id on $peer" } }
-        if e.bytes != r.bytes(id) { fail ichor.multiplayer.Error { why: "wrong value $id on $peer" } }
+        let .Some(delivered) = p.seen.get_view(id) else { fail ichor.multiplayer.Error { why: "no event for $id on $peer" } }
+        if e.bytes != r.bytes(id) || delivered != e.bytes {
+            fail ichor.multiplayer.Error { why: "wrong cached or delivered value $id on $peer" }
+        }
     }
     if expected != p.seen.len() { fail ichor.multiplayer.Error { why: "unexpected key on $peer" } }
 }
@@ -127,7 +137,7 @@ fn report(players: [Player], server: ichor.multiplayer.Server, config: Workload,
         reconnect: m.returning.report(), resumed: m.resumed, input_slots: m.generated,
         inputs_queued: m.attempted, healthy_inputs: m.healthy_inputs, inputs_sent: m.sent, inputs_expired: m.expired,
         inputs_replaced: m.replaced, inferred_loss: m.inferred_lost,
-        input_age: m.upstream.report(), input_dispatch: m.input_dispatch.report(),
+        input_age: m.upstream.report(), healthy_input_age: m.healthy_upstream.report(), input_dispatch: m.input_dispatch.report(),
         input_to_socket: m.to_socket.report(), socket_to_decode: m.socket_to_decode.report(),
         state_age: m.downstream.report(), state_dispatch: m.state_dispatch.report(),
         state_delivered: m.state_events, socket_up_bytes_per_client_sec: (after.read - before.read).to_f64() / busy,

@@ -48,11 +48,18 @@ fn Bench.server_step(mut b: Bench, tick: u64, measured: bool)
             }
             b.m.upstream.add(dispatch - e.sent)
             b.m.input_dispatch.add(dispatch - e.received)
+            let slot = std.bytes.load_u64_le(e.bytes, 8)
             let submitted = b.m.handoffs[e.peer]
-            if submitted.slot == std.bytes.load_u64_le(e.bytes, 8) && submitted.at >= e.sent {
+            if slot <= submitted.last_received || std.bytes.load_u64_le(e.bytes, 16) != slot + 1 ||
+                std.bytes.load_u64_le(e.bytes, 24) != slot + 2 {
+                fail ichor.multiplayer.Error { why: "stale or incorrect input for peer ${e.peer}" }
+            }
+            if submitted.healthy { b.m.healthy_upstream.add(dispatch - e.sent) }
+            if submitted.slot == slot && submitted.at >= e.sent {
                 b.m.to_socket.add(submitted.at - e.sent)
                 b.m.socket_to_decode.add(e.received - submitted.at)
             }
+            b.m.handoffs[e.peer].last_received = slot
         }
     }
     if measured {
@@ -127,9 +134,12 @@ fn Bench.run(mut b: Bench, group: u64) -> Result
         // entered the stream. No cross-lane ordering is assumed before that.
         b.server_step(0, false)?
         for p in mut b.players { p.step(0, mut b.m)? }
-        if !barrier && b.players.all(|p| p.online && p.path) && b.server.health().state_waiting == 0 {
-            b.server.send_bytes(0, [7])?
-            barrier = true
+        if !barrier && b.players.all(|p| p.online && p.path) {
+            let health = b.server.health()
+            if health.state_waiting == 0 && health.state_in_flight == 0 && health.synchronizing == 0 {
+                b.server.send_bytes(0, [7])?
+                barrier = true
+            }
         }
         if b.players.all(|p| p.finished) { break }
         if ichor.multiplayer.now() - end > 10.0 { fail ichor.multiplayer.Error { why: "clients did not settle" } }

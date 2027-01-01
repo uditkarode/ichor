@@ -48,13 +48,19 @@ fn Samples.report(s: Samples) -> Distribution {
     }
 }
 
-struct Handoff { slot: u64 = 0, at: f64 = 0.0 }
+struct Handoff {
+    slot: u64 = 0
+    at: f64 = 0.0
+    last_received: u64 = 0
+    healthy: bool = false
+}
 
 struct Measures {
     handoffs: Vec<Handoff> = []
     first: Samples = Samples {}
     returning: Samples = Samples {}
     upstream: Samples = Samples {}
+    healthy_upstream: Samples = Samples {}
     to_socket: Samples = Samples {}
     socket_to_decode: Samples = Samples {}
     downstream: Samples = Samples {}
@@ -107,6 +113,7 @@ fn Measures.account(mut m: Measures, stats: ichor.multiplayer.Stats) {
     inputs_expired: u64
     inferred_loss: u64
     input_age: Distribution
+    healthy_input_age: Distribution
     input_to_socket: Distribution
     socket_to_decode: Distribution
     input_dispatch: Distribution
