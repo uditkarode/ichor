@@ -306,7 +306,9 @@ An action can use just part of the skeleton. For instance, an arm motion can use
 
     ichor add clip reach.fbx game=games/example bones=arm.json name=reach rest=0 begin=0.2
 
-The names in `node` must match the source FBX. Unmapped parent controls still contribute to the rotations. Omit `hips` for a rotation-only gesture. For hip travel or a positive `speed`, map `hips`, `leftToes` and `rightToes` so Ichor can scale the movement to the character's legs. Joint maps also accept `origin`, `pivot` and `turn` as in a figure profile.
+The names in `node` must match the source FBX. Unmapped parent controls still contribute to the rotations. When reusing part of a figure's joint map, keep its `aim` entries and include the joints they point at so the hand follows the same path. Omit `hips` for a rotation-only gesture. Joint maps also accept `origin`, `pivot` and `turn` as in a figure profile.
+
+To scale hip movement to the character's legs, map `hips`, `leftToes` and `rightToes`. For a gesture exported without legs, map `hips` and give the vertical distance in meters from the toe joints to the hips in the source rest pose, for example `"hips_height": 0.92` alongside `"bones"`. With a positive `speed`, Ichor always measures from the mapped toes.
 
 By default the importer uses each joint's bind pose where available and its saved transform otherwise. If the armature is already posed, export a rest frame and give its time in `rest=` seconds. Use `begin=` to keep that frame out of playback.
 

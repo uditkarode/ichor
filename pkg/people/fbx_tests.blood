@@ -147,6 +147,36 @@ test "a mapped FBX gesture needs no figure or leg tracks and includes the motion
     }
 }
 
+test "an upper body FBX gesture can scale its hip motion without exporting legs" {
+    provide { std.sys.MemFs, ichor.scene.Fbx } {
+        for name in ["Male_Adult_02", "Female_Adult_01"] { write_plain_body("/library/$name", name)? }
+        let path = "/torso.json"
+        let map = "{\"hips_height\":0.8,\"bones\":[{\"role\":\"hips\",\"node\":\"base\"}]}"
+        std.sys.Fs.write(path, std.bytes.of_str(map))?
+        let pose = ichor.scene.Pose {}
+        let rig = ichor.scene.Skeleton { names: ["base"], parents: [ichor.scene.NO_BONE], rest: [pose] }
+        let clip = ichor.scene.Clip { name: "dip", names: ["base"], loops: false, seconds: 1.0, poses: [pose, ichor.scene.Pose { at: math.Vec3.Y.scale(-0.08) }] }
+        let source = ichor.scene.FbxMotion { tracks: [rig.tracks(clip)], clips: [move clip], rig: move rig }
+        let take = Take { clip: 0, name: "dip", does: "dips", begin: 0.0, end: 1.0, loops: false, bones: .Some(path.clone()) }
+        let file = fbx_take(source, "torso.fbx", "torso.fbx", "/library", take)?
+        std.sys.Fs.write("/dip.gltf", std.bytes.of_str(file.text))?
+        std.sys.Fs.write("/dip.bin", file.data)?
+        let s = ichor.scene.figure_skeleton(fbx_standard("/library", .Man))?
+        let .Some(person) = s.person.clone() else { assert false }
+        let hips = person.joint("hips")
+        let rest = s.bones(s.rest)
+        let height = rest[hips].at.y - rest[person.joint("leftToes")].at.y
+        assert height > 0.0
+        let moves = ichor.scene.load_moves("/dip.gltf")?
+        let end = s.bones(moves[0].clip.at(s, s.tracks(moves[0].clip), 1.0))
+        assert (rest[hips].at.y - end[hips].at.y - 0.1 * height).abs() < 0.0001
+
+        std.sys.Fs.write(path, std.bytes.of_str(map.replace("0.8", "-1")))?
+        let why = try { let _ = motion_map(path)?; "" } catch { ichor.scene.BadFile { why, .. } => why, _ => ? }
+        assert why.contains("hips_height")
+    }
+}
+
 test "an FBX can start in its bind pose and switch to normal animation on the first step" {
     let s = someone()
     let .Some(person) = s.person.clone() else { assert false }

@@ -24,6 +24,8 @@ pub struct Take {
 @derive(std.Json) priv struct BoneMap {
     bones: Vec<BoneLink>
     origin: Vec<f64> = [0.0, 0.0, 0.0]
+    /// Height above the toe joints in meters for gestures exported without legs.
+    hips_height: Option<f64> = .None
 }
 
 priv fn motion_map(file: str) -> BoneMap needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
@@ -36,6 +38,11 @@ priv fn motion_map(file: str) -> BoneMap needs { std.sys.Fs } fails { std.sys.Io
     if !numbers(map.origin, 3) { fail ichor.scene.BadFile { path: file.clone(), why: "origin needs three coordinates" } }
     if map.bones.len() == 0 { fail ichor.scene.BadFile { path: file.clone(), why: "bones needs at least one mapped joint" } }
     let _ = bone_roles(map.bones, file)?
+    if map.hips_height is .Some(h) {
+        if !(h.to_f32() > 0.0 && std.f32.is_finite(h.to_f32())) || !map.bones.any(|b| b.role == "hips") {
+            fail ichor.scene.BadFile { path: file.clone(), why: "hips_height needs a positive length in meters and a mapped hips joint" }
+        }
+    }
     map
 }
 
@@ -165,7 +172,9 @@ pub fn fbx_take(motion: ichor.scene.FbxMotion, file: str, figure: str, library: 
     // A rotation-only gesture can map just the arms. Only travel needs
     // a measurement of leg length on the source armature.
     let hips = c.bones.find_index(|b| b.role == "hips")
-    let height: Option<f32> = if hips is .Some(i) {
+    let height: Option<f32> = if take.speed == 0.0 && c.hips_height is .Some(h) {
+        .Some(h.to_f32())
+    } else if hips is .Some(i) {
         let left = role_index(c, "leftToes", path)?
         let right = role_index(c, "rightToes", path)?
         let rise = rest[i].at.y - 0.5 * (rest[left].at.y + rest[right].at.y)
