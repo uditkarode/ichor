@@ -19,7 +19,7 @@ pub struct Server {
     /// Disconnected peers retain their identity and state for this many seconds.
     pub grace: f64 = 60.0
     pub capacity: u64 = 64
-    pub limits: Limits = Limits {}
+    pub limits: Limits = Limits { retained: 4194304, records: 8192 }
     pub aggregate: ServerLimits = ServerLimits {}
     pub approval: bool = false
     pub compatible: Vec<str> = []
@@ -188,7 +188,7 @@ priv fn Server.reap(mut s: Server) needs { std.sys.Net, Native } {
         if peer == 0 { continue }
         let can_resume = s.grace > 0.0 && s.members.any(|m| m.peer == peer && m.ticket != "")
         if can_resume {
-            if (try s.views.index_of(peer)) is .Ok(idx) { let views = s.views.values_view_mut(); views[idx].pause(s.limits.history) }
+            if (try s.views.index_of(peer)) is .Ok(idx) { let views = s.views.values_view_mut(); views[idx].pause() }
             for m in mut s.members { if m.peer == peer { m.expires = now() + s.grace } }
             s.presence("disconnect", peer, id)
         } else { s.forget(peer) }

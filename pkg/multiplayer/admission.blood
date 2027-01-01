@@ -184,8 +184,15 @@ priv fn Server.find_request(s: Server, request: u64) -> u64 fails { Error } {
 
 /// Approve a request returned by poll. Recheck the capacity, expiry and
 /// ticket generation here because an authenticator can take time to reply.
-pub fn Server.approve(mut s: Server, request: u64) -> u64 needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
+/// A server can choose different traffic and publication budgets for
+/// this connection. On a resume choose them again after authentication.
+pub fn Server.approve(mut s: Server, request: u64, limits: Option<Limits> = .None) -> u64
+    needs { std.sys.Random, std.sys.Net, Native } fails { Error } {
     let i = s.find_request(request)?
+    if limits is .Some(l) {
+        l.valid()?
+        s.links[i].wire.limits = l.clone()
+    }
     try { s.admit(i)? } catch { e => { s.links[i].finish(e.why); fail e } }
 }
 
@@ -217,6 +224,10 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
         }
         if index == s.members.len() { fail Error { why: "session expired" } }
     }
+    let limits = s.links[i].wire.limits.clone()
+    p.message = std.num.min(p.message, limits.message)
+    p.transfer = std.num.min(p.transfer, limits.transfer)
+    p.transfers = std.num.min(p.transfers, limits.transfers)
     let ticket = p.ticket.clone()
     let result = Welcome { features: p.features, message: p.message, transfer: p.transfer, transfers: p.transfers }
     if (p.features & DATAGRAMS) != 0 {
@@ -232,7 +243,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     s.links[i].wire.limits.message = p.message
     s.links[i].wire.limits.transfer = p.transfer
     s.links[i].wire.limits.transfers = p.transfers
-    result.progress = s.begin_view(peer, generation, p.epoch, p.token)
+    result.progress = s.begin_view(peer, generation, p.epoch, p.token, limits)
     result.epoch = if result.progress.resumed { p.epoch } else { generation }
     result.token = if result.progress.resumed { p.token } else { 0 }
     let welcome = Event { kind: "welcome", sequence: VERSION, peer, bytes: control_bytes(result), binary: true }

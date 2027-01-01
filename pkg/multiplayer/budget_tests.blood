@@ -118,3 +118,69 @@ test "reliable messages, transfers and datagrams share capacity and allow in-pla
         assert s.stats(c.peer) is .Some(stats) && stats.peak >= both && stats.replaced == 1
     }
 }
+
+priv fn request_state(mut s: Server, mut c: Client, target: u64, key: str, bytes: [u8])
+    needs { std.sys.Net, std.sys.Random, std.sys.Poll, Native } fails { Error } {
+    c.publish_bytes(target, key, bytes)?
+    let deadline = now() + 2.0
+    while now() < deadline {
+        let _ = c.poll()
+        for e in move s.poll()? {
+            if e.kind == "state" && e.peer == c.peer { s.relay(e)?; return }
+        }
+    }
+    fail Error { why: "publication did not reach server" }
+}
+
+test "per-connection limits isolate publishers and release charges when a private recipient leaves" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "authors")?
+        defer s.close()
+        s.approval = true
+        let a = Client.connect(s.address, "authors")?
+        defer a.close()
+        let ask = await_admission(mut s, mut a)?
+        let limits = s.limits.clone()
+        limits.records = 1
+        limits.retained = 90
+        limits.message = 2048
+        let _ = s.approve(ask.sequence, .Some(limits))?
+        let _ = admitted(mut s, mut a)?
+        let b = Client.connect(s.address, "authors")?
+        defer b.close()
+        let other = await_admission(mut s, mut b)?
+        let _ = s.approve(other.sequence)?
+        let _ = admitted(mut s, mut b)?
+        assert a.ready && b.ready
+        assert (try a.send_bytes(0, Vec.filled<u8>(2048, 0))) is .Err(_)
+        request_state(mut s, mut a, b.peer, "k", [1, 2, 3])?
+        let initial = s.health().retained
+        let too_many = try request_state(mut s, mut a, 0, "two", [4])
+        let too_large = try request_state(mut s, mut a, b.peer, "k", Vec.filled<u8>(32, 7))
+        assert too_many is .Err(e) && e.why == "peer publication limit reached"
+        assert too_large is .Err(e) && e.why == "peer publication limit reached"
+        assert s.health().retained == initial && s.health().records == 1
+        request_state(mut s, mut a, b.peer, "k", [5])?
+        assert s.health().retained == initial - 2
+        request_state(mut s, mut b, 0, "two", [6])?
+        assert s.health().records == 2
+        s.revoke(b.peer, "done")
+        assert s.health().records == 0 && s.world.authored.is_empty()
+        request_state(mut s, mut a, 0, "next", [7])?
+        s.aggregate.records = 1
+        assert (try s.publish_bytes(0, "at-capacity", [8])) is .Err(_)
+        s.revoke(a.peer, "done")
+        s.publish_bytes(0, "now-free", [8])?
+        assert s.health().records == 1 && s.world.authored.is_empty()
+    }
+}
+
+test "offline history includes existing key storage when late changes arrive" {
+    let v = Replica { peer: 1, epoch: 1, history_limit: 200 }
+    let name = Name { owner: 0, target: 0, key: "a long retained identifier that also consumes offline history space" }
+    v.known.insert(name.clone(), Base { token: 1, revision: 3, at: now() })
+    v.pause()
+    assert !v.reset && !v.online
+    v.changed(Name { owner: 0, target: 0, key: "next-value" }, NORMAL, true)
+    assert v.reset && v.known.is_empty() && v.pending.is_empty()
+}

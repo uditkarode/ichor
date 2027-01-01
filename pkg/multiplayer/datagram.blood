@@ -465,14 +465,15 @@ fn Server.receive_udp(mut s: Server, forward: bool, mut remaining: u64) needs { 
         let i = s.routes.get(route) ?? continue
         if i >= s.links.len() || s.links[i].peer == 0 || s.links[i].wire.broken { continue }
         let before = s.links[i].wire.traffic.processed
-        if before >= s.limits.events || s.links[i].wire.input.available() < packet.len() {
+        let max = s.links[i].wire.limits.events
+        if before >= max || s.links[i].wire.input.available() < packet.len() {
             s.links[i].wire.traffic.totals.throttled += 1
             continue
         }
         s.links[i].wire.input.spend(packet.len())
         let updates: Vec<Event> = []
         let peer = s.links[i].peer
-        let available = std.num.min(remaining, s.limits.events - before)
+        let available = std.num.min(remaining, max - before)
         s.links[i].wire.receive_packet(info.addr, packet.view_of(), peer, mut updates, available)
         remaining -= s.links[i].wire.traffic.processed - before
         for e in move updates {

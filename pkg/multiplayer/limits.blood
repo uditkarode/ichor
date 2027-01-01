@@ -19,6 +19,8 @@ pub struct Limits {
     pub idle: f64 = TIMEOUT
     pub transfer: u64 = 16777216
     pub transfers: u64 = 8
+    /// The client's installed view, or on a server the records authored
+    /// by this peer through forwarding or relay.
     pub retained: u64 = 67108864
     pub records: u64 = 131072
     pub history: u64 = 8388608
@@ -27,6 +29,11 @@ pub struct Limits {
 }
 
 pub struct ServerLimits {
+    /// Combined server and peer publications, plus a separate shared
+    /// byte budget for old payloads used by delta encoding.
+    pub retained: u64 = 67108864
+    pub records: u64 = 131072
+    pub history: u64 = 8388608
     pub pending: u64 = 32
     pub accepts: u64 = 8
     pub read_rate: u64 = 134217728

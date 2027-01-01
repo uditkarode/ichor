@@ -149,7 +149,7 @@ fn Server.replicate(mut s: Server, i: u64, t: f64) {
     let index = s.views.index_of(peer) ?? return
     let max = s.links[i].wire.limits.message - 32
     let views = s.views.values_view_mut()
-    if views[index].reset || views[index].wait > s.limits.pending_state {
+    if views[index].reset || views[index].wait > views[index].pending_limit {
         views[index].invalidate()
         s.links[i].wire.stop("pending state limit exceeded")
         return
@@ -166,7 +166,8 @@ fn Server.replicate(mut s: Server, i: u64, t: f64) {
         Error { why } => { s.links[i].wire.stop(why); return }
     }
     if chunk.names.is_empty() { return }
-    views[index].commit(chunk, t, s.limits.history)
+    let history = views[index].history_limit
+    views[index].commit(chunk, t, history)
     let token = views[index].token
     let finished = views[index].syncing && views[index].idle()
     if finished { views[index].syncing = false }

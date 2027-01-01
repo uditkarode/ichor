@@ -85,9 +85,26 @@ struct World {
     public_names: Set<Name> = Set.new()
     specific: Index = Index {}
     owned: Index = Index {}
+    authored: Map<u64, u64> = Map.new()
     history: History = History {}
     revision: u64 = 0
     bytes: u64 = 0
+}
+
+priv fn World.charge(mut w: World, owner: u64, bytes: u64) {
+    w.bytes += bytes
+    if owner != 0 {
+        let total = w.authored.get(owner) ?? 0
+        w.authored.insert(owner, total + bytes)
+    }
+}
+
+priv fn World.release(mut w: World, owner: u64, bytes: u64) {
+    w.bytes -= bytes
+    if owner != 0 {
+        let total = w.authored.remove(owner) ?? 0
+        if total > bytes { w.authored.insert(owner, total - bytes) }
+    }
 }
 
 fn World.visible(world: World, peer: u64) -> Vec<Name> {
@@ -171,7 +188,7 @@ priv fn Server.validate(mut s: Server, edits: [Edit]) fails { Error } {
         }
     }
     if entries > s.aggregate.subscriptions { fail Error { why: "server subscription limit reached" } }
-    if bytes > s.limits.retained || count > s.limits.records { fail Error { why: "session state is full" } }
+    if bytes > s.aggregate.retained || count > s.aggregate.records { fail Error { why: "session state is full" } }
     if frame > s.limits.message { fail Error { why: "atomic state change exceeds the frame limit" } }
 }
 
@@ -189,19 +206,19 @@ priv fn Server.apply(mut s: Server, move edits: Vec<Edit>) fails { Error } {
             changed = !same_recipients(before.audience, after.audience)
         }
         if move old is .Some(before) {
-            s.world.bytes -= before.size(name)
+            s.world.release(name.owner, before.size(name))
             if changed {
                 s.world.unindex(name, before.audience)
                 s.mark(name, before.audience, URGENT, true)
             }
             let Record { payload, revision, .. } = move before
-            s.world.history.remember(revision, move payload, s.limits.history)
+            s.world.history.remember(revision, move payload, s.aggregate.history)
         }
         if move value is .Some(record) {
             record.revision = s.world.revision
             if changed { s.world.index(name, record.audience) }
             s.mark(name, record.audience, record.priority, changed || atomic)
-            s.world.bytes += record.size(name)
+            s.world.charge(name.owner, record.size(name))
             s.world.values.insert(name.clone(), move record)
         }
         if changed { s.check_in_flight(name) }
@@ -221,6 +238,19 @@ fn Server.retain_event(mut s: Server, e: Event) fails { Error } {
     let value = Record {
         audience: move audience, priority: e.priority, interval: 0.0, sent: e.sent, server: e.server,
         binary: e.binary, payload: e.content()
+    }
+    if name.owner != 0 {
+        let count = if s.world.owned.entries.get_view(name.owner) is .Some(keys) { keys.len() } else { 0 }
+        let owned = s.world.authored.get(name.owner) ?? 0
+        let previous = if s.world.values.get_view(name) is .Some(r) { r.size(name) } else { 0 }
+        let bytes = owned - previous + value.size(name)
+        for link in s.links {
+            if link.peer != name.owner { continue }
+            if (previous == 0 && count >= link.wire.limits.records) || (bytes > link.wire.limits.retained && bytes > owned) {
+                fail Error { why: "peer publication limit reached" }
+            }
+            break
+        }
     }
     s.apply([Edit { name: move name, value: .Some(move value) }])?
 }
@@ -278,7 +308,7 @@ fn Server.forget_records(mut s: Server, peer: u64) {
     }
     for name in dead.items_view() {
         let .Some(value) = s.world.values.remove(name) else { continue }
-        s.world.bytes -= value.size(name)
+        s.world.release(name.owner, value.size(name))
         s.world.unindex(name, value.audience)
         s.mark(name, value.audience, URGENT, true)
     }

@@ -132,6 +132,18 @@ Wire version 3 uses binary framing and checks the game protocol separately. Add 
 
 Set `server.approval = true` and call `poll()`. An event of kind `request` carries a request ID in `sequence`, the proposed game protocol in `key`, and the client's `credentials` in `data`. Treat these credentials as private, untrusted input. Peer zero means a fresh join. A positive peer is a request to resume that identity. Later call `approve(request)` or `reject(request, reason)`. A request can expire while your authentication service is working. Polling continues independently for other peers.
 
+For individual limits, copy the defaults and supply them at approval. Repeat the decision on reconnect. Negotiated message and transfer sizes still respect the smaller endpoint and server ceilings.
+
+```blood
+let limits = server.limits.clone()
+limits.records = 64
+limits.retained = 262144
+limits.write_rate = 524288
+let peer = server.approve(request.sequence, .Some(limits))?
+```
+
+`server.limits` supplies per-connection defaults. A publisher using the forwarding host or `relay` can own up to 8,192 records and 4 MiB by default, including private records. A lower limit on reconnect still allows removal and size reductions. Server-authored writes and all peer publications together share `server.aggregate.records` (131,072) and `server.aggregate.retained` (64 MiB). On a client, `limits.records` and `limits.retained` bound the local view. `server.aggregate.history` limits the shared delta payload cache. Each connection has a separate `limits.history` budget for delivery receipts and disconnected views. Both default to 8 MiB.
+
 A successful reconnect replaces the old socket and rotates the ticket. Before approval the server offers a random, inactive ticket. The client confirms receipt with its join credentials. This adds one round trip during setup. On approval only the new ticket becomes valid. If the connection breaks before the welcome arrives, the same client can retry with both candidates. The server checks them against the one active ticket and rechecks its generation at approval. A second connection cannot use the retired ticket.
 
 Use `disconnect(peer, reason)` to interrupt a connection, `invalidate(peer)` to disable resumption or `revoke(peer, reason)` to remove it. Close reasons are best effort. Set `draining = true` to refuse new joins but allow reconnects. `health()` reports occupancy, pending connections, retained bytes and queue usage.
