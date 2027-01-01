@@ -9,7 +9,7 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { again, buttonNames, buttons, FAMILIES, find, geometry, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, meets, paint, press, problems, same, written } from "./ui.js"
+import { again, buttonNames, buttons, controlAt, FAMILIES, find, geometry, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, meets, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Fonts, Held, Laid, Means, Past, Problem, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
@@ -89,6 +89,8 @@ export class Screens {
   private readonly files: Files
   private means: Means
   private readonly moves = new Moves()
+  /** The cursor is painted after dragged items and never participates in hit testing. */
+  private cursorMoves: Moves | null = null
   /** Whether something moved in the last layout, which then needs another one, and the layers of screens that may fade when they go. */
   private moving = false
   /** Whether the pictures of saved games are asked for since the pause screen opened. */
@@ -98,6 +100,7 @@ export class Screens {
   private readonly own = gameFonts(host.letters())
   private language = ""
   private views: View[] = []
+  private backScreen: string | null = null
   /** What each view made last, and what the engine's own layers above the game did. */
   private readonly past = new Map<string, Past>()
   private readonly over: Past = []
@@ -122,7 +125,7 @@ export class Screens {
   constructor(files: Files) {
     this.files = files
     knowFonts(Object.keys(this.own.own))
-    this.means = { fonts: { ...fonts, own: this.own.own }, pictures: this.pictures(), find: over => target(this.w!, over), moves: this.moves, size: 1, subtitles: 1 }
+    this.means = { fonts: { ...fonts, own: this.own.own }, pictures: this.pictures(), find: over => target(this.w!, over), moves: this.moves, size: 1, subtitles: 1, uiScale: files.game.uiScale }
   }
 
   private pictures(): Means["pictures"] {
@@ -132,7 +135,7 @@ export class Screens {
   }
 
   /** Lets time pass for what moves on the screens. */
-  pass(seconds: number): void { this.moves.pass(seconds) }
+  pass(seconds: number): void { this.moves.pass(seconds); this.cursorMoves?.pass(seconds) }
 
   private view<T>(name: string, view: () => T): T {
     let past = this.past.get(name)
@@ -145,7 +148,10 @@ export class Screens {
     this.w = w
     w.uiTime = this.moves.now
     const event = { world: w.face, player: w.playerFace }, { menu } = w.s.screens
-    const views: View[] = []
+    const source = this.files.game.theme
+    const theme = typeof source === "function" ? w.call("theme", source, event) as Means["theme"] : source
+    if (theme !== this.means.theme) { this.means = { ...this.means, theme }; this.stale = true }
+    let views: View[] = []
     let paused = menu !== null
     const film = w.s.cutscene !== null
     for (const [name, def] of this.files.screens) {
@@ -171,6 +177,20 @@ export class Screens {
     if (this.left > 0) {
       if (--this.left === 0) this.stale = true
       else views.push({ name: "note", layer: 1000, root: noted(this.line) })
+    }
+    if (theme?.screen) {
+      const wrap = theme.screen
+      views = views.flatMap(v => {
+        const root = w.call("theme.screen", () => wrap(v), {}) as JSX.Element | null
+        return root ? [{ ...v, root }] : []
+      })
+    }
+    // Exiting screens have no input. A menu owns Back even if an overlay is above it.
+    let front = -Infinity
+    this.backScreen = null
+    for (const v of views) if ((menu === null || v.name === menu) && v.layer >= front && this.files.screens.get(v.name)?.back) {
+      this.backScreen = v.name
+      front = v.layer
     }
     // A screen that went may still fade.
     for (const v of views) this.layers.set(v.name, v.layer)
@@ -208,17 +228,20 @@ export class Screens {
       // The keys begin at the first button of the engine's own screens, and in those of a game at one that says so. A gamepad does on all.
       const { paused } = w.s.screens, chooses = w.s.talk?.chooses === true && !paused
       const begins = all.held.focus === null && (menu !== null || (w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")))
-      const first = begins ? buttons(all).find(b => !chooses || b.path.startsWith("dialogue/")) : all.held.focus === null ? buttons(all).find(b => b.first) : undefined
+      const available = all.held.focus === null ? buttons(all) : []
+      const first = available.find(b => b.first) ?? (begins ? available.find(b => !chooses || b.path.startsWith("dialogue/")) : undefined)
       if (first) all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
       w.s.screens = holding(w.s.screens, all.held)
       this.last = { ...all, held: heldIn(w.s.screens) }
     } catch (error) { w.fail("screens", error) }
   }
 
-  /** What the escape key does: it opens the pause screen, and goes back in it. */
+  handlesBack(): boolean { return this.backScreen !== null }
+  /** A visible screen can handle Back before the pause menu. */
   escape(w: World): void {
     const { menu, asks } = w.s.screens
     if (asks !== null) w.s.screens = { ...w.s.screens, asks: null }
+    else if (this.backScreen !== null) w.call(`${this.backScreen}.back`, this.files.screens.get(this.backScreen)?.back, {})
     else if (menu !== null) w.back()
     else if (w.files.game.menu !== false) w.openMenu("pause")
     else host.release()
@@ -371,13 +394,26 @@ export class Screens {
   picture(free: boolean): number[] {
     this.changed = false
     const out = this.laid && this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
-    if (!free) { this.pointer = null; this.pointed = false }
+    if (!free) { this.pointer = null; this.pointed = false; this.cursorMoves = null }
     const p = this.w?.s.pointer
-    if (!free || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []
+    const cursor = this.means.theme?.cursor
+    if (!free || cursor === false || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []
     const [x, y] = this.pointer ?? [this.size[0] / 2, this.size[1] / 2]
     // It is larger where a click does something or a pinch takes hold, and full while it holds a cloth.
     const holds = this.w?.s.grips.some(g => g.by === "pointer"), over = p?.over
-    const r = Math.max(this.size[1] / 150, 4) * (!holds && over && (over === this.w!.s.player.target || this.w!.thing(over)?.cloth) ? 1.6 : 1)
+    const active = !!over && (over === this.w!.s.player.target || !!this.w!.thing(over)?.cloth)
+    if (cursor && this.laid) {
+      const { width, height, scale, held } = this.laid, at = controlAt(this.laid, [x, y])
+      try {
+        const child = cursor({ x: x / scale, y: y / scale, width: width / scale, height: height / scale, time: this.moves.now,
+          interactive: !!at || active, holding: !!holds || held.grab != null, dragging: held.lifted != null, control: at?.name ?? at?.path ?? null })
+        const root = jsx("box", { style: { position: "absolute", left: x / scale, top: y / scale, width: 0, height: 0 }, children: child })
+        const layer = lay([{ name: "@cursor", layer: 0, root }], width, height, { ...this.means, moves: this.cursorMoves ??= new Moves(), theme: undefined })
+        const records = paint(layer).slice(2)
+        return records.length ? out.concat(records) : this.views.length ? out : []
+      } catch (error) { this.w!.fail("theme.cursor", error); return out }
+    }
+    const r = Math.max(this.size[1] / 150, 4) * (!holds && active ? 1.6 : 1)
     return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, holds ? 0xffffffff : 0x000000c0]
   }
 

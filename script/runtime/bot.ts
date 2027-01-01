@@ -58,7 +58,8 @@ export function moment(w: World, screens: Screens, i: Input): boolean {
   const { word, quit } = w.wants
   if (word !== null) { screens.note(word); w.wants.word = null }
   if (quit) { host.quit(); w.wants.quit = false }
-  settings().follow(w.s.screens.menu === "settings" && !w.files.screens.has("settings"))
+  // Custom settings screens opt in with settingsMenu.begin(). Always close an existing transaction on exit.
+  if (w.s.screens.menu !== "settings" || !w.files.screens.has("settings")) settings().follow(w.s.screens.menu === "settings")
   settings().tell()
   screens.update(w)
   return again

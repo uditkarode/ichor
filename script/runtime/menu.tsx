@@ -154,6 +154,7 @@ function leaving(w: World): JSX.Element {
 }
 function options(w: World): JSX.Element {
   if (w.s.screens.leaves) return leaving(w)
+  const menu = w.files.game.menu, extra = menu && menu.preferences
   const t = texts(), s = settings().face, { by } = settings(), page = w.s.screens.page, languages = [...w.files.texts.keys()], asks = w.s.screens.asks
   const names: Readonly<Record<string, string>> = { ...t, back: t.backward }
   return (
@@ -202,6 +203,7 @@ function options(w: World): JSX.Element {
           {languages.length > 1 && <Row label={t.language}><choice name={t.language} value={s.language} of={languages} say={nameOf} set={v => { s.language = v }} /></Row>}
           <Level label={t.interface_size} value={s.interface_size} from={0.7} to={1.4} step={0.1} set={v => { s.interface_size = v }} />
           <Level label={t.subtitles} value={s.subtitles} from={0.5} to={2} step={0.1} set={v => { s.subtitles = v }} />
+          {extra && w.call("menu.preferences", extra, {}) as JSX.Child}
         </>}
       </list>
       </box>

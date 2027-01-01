@@ -453,6 +453,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     ok: true,
     about: "Escape opens the pause screen: go on, save, load, settings, begin again and quit. It is there in every game and works with the mouse and with the keys. What the player sets is applied by the engine and kept for the next time.",
     read_and_write: "world.settings in rules and screens. `ichor help Settings` lists all of them.",
+    custom: "Declare preferences in game.ts and change world.preferences in a screen. menu.preferences adds controls to the Game page. See ichor help SettingsMenu for key capture and Apply on a replacement screen.",
     example: "<text>{`${world.settings.keys.use} to open`}</text>",
     from_a_title_screen: 'world.openMenu("settings"), world.openMenu("load") and world.quit() for its buttons.',
     another_look: "A file ui/pause.tsx, ui/settings.tsx, ui/save.tsx or ui/load.tsx takes the place of that part. `ichor help MenuDef` has one.",
@@ -467,10 +468,17 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     names: "Files have the short name of the language: en, de, fr, es, it, pt, pl, ru, uk, el, ja, zh, zh_tw, ko.",
     large_alphabets: "For ja, zh, zh_tw and ko run `uv run tools/fonts.py GAME` in the engine's folder. It writes assets/fonts with the letters that the texts have, so run it again after a change of them.",
   }
+  if (/^(skins?|skinning|themes|custom_ui|cursors?|scrollbars?)$/.test(w)) return {
+    ok: true,
+    about: "Pass theme in game.ts to draw controls across the game. Use skin on one widget for its own drawing, or skin={false} to opt out. ichor help Theme shows the available hooks.",
+    input: "Slider fractionAt and choice indexAt map local pointer coordinates to values. Use <control> for custom gestures, wheel and key actions. See ichor help Control.",
+    layout: "world.uiSize gives the available width, height and scale. Set uiScale in game.ts to choose the layout units.",
+  }
   if (/^(widgets?|on_a_screen|sliders?|switch(es)?_on_a_screen|inputs?|inventory|inventories|drag|tooltips?|animations?|transitions?|fade)$/.test(w)) return {
     ok: true,
     about: "Elements for screens besides box, text, image and button. All of them work with the mouse and with the arrow keys and enter.",
     controls: "slider, switch, choice, tabs, input, grid and slot. `ichor help IntrinsicElements` has what each takes, and `ichor help Slot` an inventory with things to drag.",
+    custom: "ichor help Theme shows how to draw the controls yourself. ichor help Control shows how to add a new one.",
     beside_them: "tip on any element is a text that shows while the mouse is on it. `cut` and `tint` in the style of an image show a part of it, or color it.",
     motion: "transition: 0.3 in a style moves each change of its size, place, color and opacity over so many seconds. enter is the style that it comes from, and leave the one that it goes to:", example: BAR,
     in_a_test: 'bot.set("name", 0.5) for a control with that name, and bot.drag("0", "3") from slot to slot',

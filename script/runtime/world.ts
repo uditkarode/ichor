@@ -37,7 +37,7 @@ import type { TaskState } from "./people.js"
 import { AUTO, checkSlot, list, read, write } from "./saves.js"
 import type { Kept } from "./saves.js"
 import { needHold, needSeat, told as factOf } from "./facts.js"
-import { settings } from "./settings.js"
+import { actionsOf, detailNow, hasPhotoLook, makesFrames, resolutionNow, resolutions, settings, upscalerName } from "./settings.js"
 import { Story, short } from "./story.js"
 import { noNumber, notNumber, Refusal, unknown } from "./refusal.js"
 import { CLEAR, COVERS, FAINT } from "./sounds.js"
@@ -53,6 +53,7 @@ import type { Clothes, ClothCue, Wardrobe } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
+import { layoutSize } from "./ui.js"
 import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatedEyes, seatLeft, speedOf, vehicleOf, driveTask } from "./vehicles.js"
 import type { RideState } from "./vehicles.js"
 import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
@@ -847,9 +848,36 @@ export class World {
   }
   private makeWorld(): any {
     const w = this
+    const options: import("ichor").SettingsMenu = {
+      get device() { return settings().by },
+      get actions() { return actionsOf(w.files).filter(a => settings().by === "keys" || settings().buttons[a] !== undefined) },
+      get languages() { return [...w.files.texts.keys()] as import("ichor").Language[] },
+      get resolutions() { return resolutions() },
+      get upscaler() { return upscalerName() },
+      get frameGeneration() { return makesFrames() },
+      get photoLook() { return hasPhotoLook() },
+      get currentResolution() { return resolutionNow() },
+      get currentDetail() { return detailNow() },
+      get binding() { return w.s.screens.asks },
+      get dirty() { return settings().unsaved },
+      get leaving() { return w.s.screens.leaves },
+      rebind(action) {
+        if (action !== null && !options.actions.includes(action)) throw unknown("action", action, options.actions)
+        w.s.screens = { ...w.s.screens, asks: action }
+      },
+      begin() {
+        if (w.s.screens.menu !== "settings") throw new Refusal('open the settings with world.openMenu("settings") before calling settingsMenu.begin()')
+        settings().follow(true)
+      },
+      apply() { settings().save(); w.s.screens = { ...w.s.screens, leaves: false } },
+      discard() { settings().drop(); w.s.screens = { ...w.s.screens, leaves: false } },
+      reset() { settings().reset() },
+      back() { w.back() },
+    }
     return Object.defineProperties({}, props({
       time: () => w.s.time,
       uiTime: () => w.uiTime,
+      uiSize: () => layoutSize(...w.size, settings().face.interface_size, w.files.game.uiScale),
       dt: () => w.s.dt,
       place: () => w.s.place,
       state: () => w.sharedFace,
@@ -864,6 +892,8 @@ export class World {
       lines: () => { w.reads("lines"); return [w.s.player, ...w.s.people].filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })) },
       saves: () => list(w.files),
       settings: () => settings().face,
+      preferences: () => settings().preferences,
+      settingsMenu: () => options,
       texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
       menu: () => w.s.screens.menu,
       grips: () => gripsOf(w, null),

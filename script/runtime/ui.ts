@@ -2,10 +2,11 @@
  * The screens of a game: elements become boxes that have a place, boxes become numbers that the engine draws, and buttons get
  * pressed. What a person has picked and scrolled is a `Held`, which the caller keeps in the state of the world.
  *
- * Boxes are in pixels of a screen that is 1080 high, so a screen looks the same at all sizes of one shape.
+ * By default boxes use pixels of a screen 1080 high. A game can supply its own scale.
  */
 import { Moves, nativeUI, isFrames, easings } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
+import type { ChoiceState, ControlPoint, SliderState, Theme, WidgetState } from "ichor"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What the caller gives
@@ -46,9 +47,11 @@ export interface Means {
   readonly subtitles?: number
   /** What is on its way from one look to the next. */
   readonly moves?: Moves
+  readonly theme?: Theme | undefined
+  readonly uiScale?: ((width: number, height: number) => number) | undefined
 }
 /** What a layout knows beside that. */
-interface Now extends Means { readonly hover?: string | null | undefined; readonly focus: string | null; readonly caret: number | null; /** Whether what is made here is gone already and only fades. */ readonly dead?: boolean }
+interface Now extends Means { readonly held: Held; readonly decoration?: boolean; /** Whether what is made here is gone already and only fades. */ readonly dead?: boolean }
 type Point = readonly [x: number, y: number, z: number]
 export type Target = readonly [kind: number, a: number, b: number, c: number]
 /** A screen that shows, with what its `view` returned. */
@@ -60,7 +63,7 @@ export type Held = {
   readonly scroll: { readonly [path: string]: number }
   /** What the mouse is on that has a `tip` or `whileHover`. */
   readonly hover?: string | null
-  /** The slider or the slot that the mouse holds since it went down. */
+  /** The slider, slot or custom control that captured the pointer. */
   readonly grab?: string | null
   /** The slot whose content is on its way to another one. */
   readonly lifted?: string | null
@@ -77,16 +80,22 @@ interface Props { readonly [name: string]: unknown; readonly style?: JSX.Style; 
 interface Made extends JSX.Element { readonly tag: Tag | "fragment"; readonly key: string | null; readonly props: Props }
 
 const TAKES: Readonly<Record<Tag, readonly string[]>> = {
-  box: ["children"], text: ["children", "subtitles"], image: ["src", "cut", "tint"], button: ["press", "children", "focused", "first"], list: ["children"], bar: ["value"],
+  control: ["children", "onPointer", "onAction", "directions", "onWheel"],
+  box: ["children"], text: ["children", "subtitles"], image: ["src", "cut", "tint"], button: ["press", "children"], list: ["children", "scrollbar"], bar: ["value", "skin"],
   mark: ["over", "up", "out_of_view", "behind_walls", "children"], arrow: [],
-  slider: ["value", "set", "from", "to", "step"], switch: ["on", "set"], choice: ["value", "of", "set", "say"], tabs: ["value", "of", "set", "say"],
-  input: ["value", "set", "most", "hint"], grid: ["columns", "children"], slot: ["id", "drop", "press", "children", "focused"],
+  slider: ["value", "set", "from", "to", "step", "fractionAt"], switch: ["on", "set"], choice: ["value", "of", "set", "say", "indexAt"], tabs: ["value", "of", "set", "say"],
+  input: ["value", "set", "most", "hint"], grid: ["columns", "children"], slot: ["id", "drop", "press", "children"],
 }
 const ANIMATIONS = ["initial", "animate", "exit", "whileFocus", "whileHover", "whileTap"]
-const SHARED = ["style", "key", "name", "tip", "variants", "transition", ...ANIMATIONS]
+const SHARED = ["style", "key", "name", "tip", "pointerEvents", "variants", "transition", ...ANIMATIONS]
 /** What can have the focus. */
-const CONTROLS: readonly string[] = ["button", "slider", "switch", "choice", "input", "slot"]
+const CONTROLS = ["button", "slider", "switch", "choice", "input", "slot", "control"] as const
+const isControl = (tag: string): tag is typeof CONTROLS[number] => (CONTROLS as readonly string[]).includes(tag)
+const WIDGET = ["skin", "focusRing", "focused", "first", "disabled", "hitTest"]
+const RENDERERS = new Set(["skin", "scrollbar", "fractionAt", "indexAt"])
+const LIVE_PROPS = new Set([...RENDERERS, "say", "onPointer", "onAction", "onWheel", "hitTest"])
 const EXAMPLES: Readonly<Record<Tag, string>> = {
+  control: `<control onAction={key => world.log(key)}>Custom</control>`,
   box: `<box style={{ padding: 16, gap: 8 }}>...</box>`, text: `<text style={{ fontSize: 24 }}>Hello</text>`, image: `<image src="map.png" />`,
   button: `<button press={() => world.restart()}>Again</button>`, list: `<list style={{ height: 400 }}>...</list>`, bar: `<bar value={0.5} />`,
   mark: `<mark over="guard" out_of_view="edge"><text>Guard</text></mark>`, arrow: `<mark over="guard"><arrow /></mark>`,
@@ -177,8 +186,10 @@ function checkTarget(tag: Tag, v: unknown): void {
 }
 
 function check(tag: Tag, props: Props): void {
+  const widget = isControl(tag) || tag === "tabs"
   for (const name in props) {
-    if (!SHARED.includes(name) && !TAKES[tag].includes(name)) throw new Refusal(`<${tag}> does not take "${name}"`, { valid: [...TAKES[tag], ...SHARED], example: EXAMPLES[tag] })
+    if (!SHARED.includes(name) && !TAKES[tag].includes(name) && !(widget && WIDGET.includes(name))) throw new Refusal(`<${tag}> does not take "${name}"`, { valid: [...TAKES[tag], ...SHARED, ...(widget ? WIDGET : [])], example: EXAMPLES[tag] })
+    if (LIVE_PROPS.has(name) && props[name] !== undefined && typeof props[name] !== "function" && !(props[name] === false && RENDERERS.has(name))) throw new Refusal(`${name} of <${tag}> needs a function`)
   }
   check_style(tag, props.style)
   if (props["transition"] !== undefined) checkTime(props["transition"])
@@ -314,27 +325,35 @@ const words_of = (name: string): string => { const t = name.replace(/_/g, " "); 
 /** Tabs are a button for each value, with a line below the one that counts. */
 function tabs_of(p: Props): Props {
   const set = p["set"] as (v: unknown) => void, color = p.style?.color ?? LOOK.color
-  const all = (p["of"] as readonly (string | number)[]).map(v => jsx("button", {
-    press: () => { set(v) }, name: String(v), style: { position: "relative", padding: [8, 0], borderRadius: 0, opacity: v === p["value"] ? 1 : 0.6 },
-    children: [jsx("text", { children: said(p, v) }), box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, backgroundColor: v === p["value"] ? color : "#00000000" })],
-  }, String(v)))
-  const { value: _, of: __, say: ___, set: ____, ...rest } = p
+  const { value, of, say: _, set: __, skin, focusRing, focused, first, disabled, hitTest, ...rest } = p
+  const values = of as readonly string[], labels = values.map(v => said(p, v))
+  const all = values.map((v, index): Made => {
+    const selected = v === value, label = labels[index]!
+    const tab = { value: v, of: values, labels, label, index, selected }
+    return { tag: "button", key: String(v), props: {
+      press: () => { set(v) }, name: String(v), tab, skin, focusRing, focused, disabled, hitTest, first: first && selected,
+      style: { position: "relative", padding: [8, 0], borderRadius: 0, opacity: selected ? 1 : 0.6 },
+      children: [jsx("text", { children: label }), box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, backgroundColor: selected ? color : "#00000000" })],
+    } }
+  })
   return { ...rest, style: { flexDirection: "row", gap: 28, ...p.style }, children: all }
 }
 
 /** What someone can do with something that has the focus. */
 type Control =
+  | { readonly is: "control"; readonly handlers: JSX.Control }
   | { readonly is: "button"; readonly press: () => void }
   | { readonly is: "slider"; readonly value: number; readonly from: number; readonly to: number; readonly step: number; readonly set: (v: number) => void }
   | { readonly is: "switch"; readonly on: boolean; readonly set: (on: boolean) => void }
   | { readonly is: "choice"; readonly value: unknown; readonly of: readonly unknown[]; readonly set: (v: unknown) => void }
   | { readonly is: "input"; readonly value: string; readonly most: number; readonly set: (text: string) => void }
-  | { readonly is: "slot"; readonly id: string; readonly holds: boolean; readonly drop: (from: string) => void; readonly press: (() => void) | null }
+  | { readonly is: "slot"; readonly id: string; readonly children: JSX.Child; readonly holds: boolean; readonly drop: (from: string) => void; readonly press: (() => void) | null }
 
 /** Letters that an input takes when it does not say. */
 const MOST = 60
 function control_of(tag: Tag, p: Props): Control | null {
   switch (tag) {
+    case "control": return { is: tag, handlers: p as JSX.Control }
     case "button": return { is: tag, press: p["press"] as () => void }
     case "slider": {
       const from = Number(p["from"] ?? 0), to = Number(p["to"] ?? 1)
@@ -343,7 +362,7 @@ function control_of(tag: Tag, p: Props): Control | null {
     case "switch": return { is: tag, on: p["on"] as boolean, set: p["set"] as (on: boolean) => void }
     case "choice": return { is: tag, value: p["value"], of: p["of"] as readonly unknown[], set: p["set"] as (v: unknown) => void }
     case "input": return { is: tag, value: p["value"] as string, most: Number(p["most"] ?? MOST), set: p["set"] as (text: string) => void }
-    case "slot": return { is: tag, id: p["id"] as string, holds: listed(p.children).length > 0, drop: p["drop"] as (from: string) => void, press: (p["press"] as (() => void) | undefined) ?? null }
+    case "slot": return { is: tag, id: p["id"] as string, children: p.children, holds: listed(p.children).length > 0, drop: p["drop"] as (from: string) => void, press: (p["press"] as (() => void) | undefined) ?? null }
     default: return null
   }
 }
@@ -361,6 +380,68 @@ const USUAL: { readonly [tag: string]: JSX.Style } = {
 const MOST_DOTS = 12
 /** What stands on what is switched on, and what a control is made of. */
 const DARK: Color = "#14171c"
+
+/** Resolve the skin before layout. No new control is inserted, so its path, focus, capture and key bindings stay intact. */
+function themed(c: Made, path: string, how: Now): Made {
+  const tag = c.tag as Tag, p = c.props, theme = how.theme
+  const kind = p["tab"] ? "tab" : tag
+  const skin = p["skin"] ?? (kind === "tab" || kind === "bar" || isControl(kind) ? theme?.[kind] : undefined)
+  if (!skin && !theme?.style) return c
+  const style: JSX.Style = skin ? { position: "relative", ...(p["tab"] ? {} : p.style) } : p.style ?? {}
+  const patch = theme?.style?.(widget(tag, path, p, style, how))
+  if (patch) check_style(tag, patch as JSX.Style)
+  if (!skin && !patch) return c
+  // A themed focus color also wins over the colors supplied by a menu's focused prop.
+  const focused = patch && p["focused"] ? { ...p["focused"] as JSX.Style, ...patch } : p["focused"]
+  return { ...c, props: { ...p, skin, focused, style: patch ? { ...style, ...patch } as JSX.Style : style } }
+}
+
+function widget(tag: Tag, path: string, p: Props, style: JSX.Style, how: Now): WidgetState {
+  const disabled = p["disabled"] === true
+  const held = how.dead || disabled ? UNTOUCHED : how.held
+  return {
+    tag, path, name: p.name ?? (tag === "slot" ? String(p["id"]) : null), style, children: p.children,
+    disabled, focused: held.focus === path, hovered: held.hover === path || !!held.hover?.startsWith(path + "/"), pressed: !how.dead && !disabled && !!how.moves?.pressed(path),
+    grabbed: held.grab === path, lifted: held.lifted === path,
+  }
+}
+
+/** The same resolved values drive the drawing and the optional pointer mapping. */
+function contents(b: Box, p: Props, how: Now): JSX.Child {
+  const { tag, path } = b, theme = how.theme, skin = p["skin"]
+  if (!skin && tag !== "slider" && tag !== "choice" && tag !== "input" && tag !== "switch") return p.children
+  const standard = (): JSX.Child => parts_of(tag, p, b.look, how.held.focus === path && !how.dead && !p["disabled"], how.held.caret ?? null)
+  const fractionAt = tag === "slider" && ((p["fractionAt"] as Theme["sliderAt"] | false) ?? (skin === false ? undefined : theme?.sliderAt))
+  const indexAt = tag === "choice" && ((p["indexAt"] as Theme["choiceAt"] | false) ?? (skin === false ? undefined : theme?.choiceAt))
+  if (!skin && !fractionAt && !indexAt) return standard()
+  const state = widget(tag, path, p, b.style, how)
+  const render = <T extends WidgetState>(data: T): JSX.Child => skin ? (skin as (s: T) => JSX.Child)(data) : standard()
+  switch (tag) {
+    case "slider": {
+      const { value, from, to, step } = (b.control ?? control_of(tag, p)) as Control & { is: "slider" }
+      const s: SliderState = { ...state, value, from, to, step, fraction: to === from ? 0 : (value - from) / (to - from) }
+      if (fractionAt) b.point = point => fractionAt({ ...s, ...point })
+      return render(s)
+    }
+    case "choice": {
+      const value = String(p["value"]), of = p["of"] as readonly string[], index = of.indexOf(value), labels = of.map(v => said(p, v))
+      const s: ChoiceState = { ...state, value, of, index, labels, label: labels[index]! }
+      if (indexAt) b.point = point => indexAt({ ...s, ...point })
+      return render(s)
+    }
+    case "input": {
+      const value = String(p["value"]), chars = [...value], caret = state.focused ? Math.min(how.held.caret ?? chars.length, chars.length) : chars.length
+      return render({ ...state, value, caret, before: chars.slice(0, caret).join(""), after: chars.slice(caret).join(""), hint: String(p["hint"] ?? ""), most: Number(p["most"] ?? MOST) })
+    }
+    case "control": return render(state)
+    case "button": return render(p["tab"] ? { ...state, ...p["tab"] as object } : state)
+    case "slot": return render({ ...state, id: String(p["id"]), filled: listed(p.children).length > 0 })
+    case "switch": return render({ ...state, on: p["on"] === true })
+    case "bar": return render({ ...state, value: b.value })
+    default: return standard()
+  }
+}
+
 function parts_of(tag: Tag, p: Props, look: Look, has_focus: boolean, caret: number | null): JSX.Child {
   const { color } = look
   switch (tag) {
@@ -404,7 +485,8 @@ function equal(a: unknown, b: unknown): boolean {
   }
   const names = Object.keys(a)
   if (names.length !== Object.keys(b).length) return false
-  for (const n of names) { const x = (a as Props)[n], y = (b as Props)[n]; if (x !== y && !equal(x, y)) return false }
+  // Renderers can close over different state even when the control's value stays the same.
+  for (const n of names) { const x = (a as Props)[n], y = (b as Props)[n]; if (x !== y && (LIVE_PROPS.has(n) || !equal(x, y))) return false }
   return true
 }
 
@@ -431,6 +513,13 @@ export interface Box {
   readonly pad: Four
   readonly margin: Four
   readonly control: Control | null
+  /** Optional pointer mapping for a slider or choice. */
+  point?: (at: ControlPoint) => number | null
+  readonly skinned: boolean
+  readonly decoration: boolean
+  readonly passThrough: boolean
+  readonly hitTest: JSX.Control["hitTest"]
+  readonly scrollbar: Theme["scrollbar"]
   /** Whether it shows by its own style that it has the focus. */
   readonly tells: boolean
   /** Whether the keys begin at it. */
@@ -483,6 +572,7 @@ export interface Laid {
   /** The screens from back to front, each a box as large as the picture. */
   readonly screens: readonly Box[]
   readonly held: Held
+  readonly preview?: Box | false | undefined
 }
 
 const four = (v: JSX.Sides | undefined): Four => v === undefined ? [0, 0, 0, 0] : typeof v === "number" ? [v, v, v, v] : v.length === 2 ? [v[0], v[1], v[0], v[1]] : v
@@ -497,7 +587,9 @@ function look_of(s: JSX.Style, l: Look): Look {
 }
 
 function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look: Look, means: Now, letters: Letters | null, given: JSX.Style = props.style ?? {}): Box {
-  const style: JSX.Style = tag in USUAL ? { ...USUAL[tag], ...(tag === "switch" && props["on"] === true ? { backgroundColor: given.color ?? look.color } : {}), ...given } : given
+  const skinned = !!props["skin"]
+  const style: JSX.Style = !skinned && tag in USUAL ? { ...USUAL[tag], ...(tag === "switch" && props["on"] === true ? { backgroundColor: given.color ?? look.color } : {}), ...given } : given
+  const ring = props["focusRing"] ?? means.theme?.focusRing
   const p = four(style.padding), b = style.borderWidth ?? 0
   const mask = style.maskImage ? means.pictures.findIndex(x => x.name === style.maskImage) : -1
   if (style.maskImage && mask < 0) throw unknown("maskImage", style.maskImage, means.pictures.map(x => x.name))
@@ -513,8 +605,13 @@ function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look:
   }
   return {
     tag, path, name: props.name ?? (tag === "slot" ? String(props["id"]) : null), style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
-    responds: !means.dead && props["whileHover"] !== undefined,
-    control: means.dead ? null : control_of(tag, props), tells: props["focused"] !== undefined || props["whileFocus"] !== undefined, first: props["first"] === true, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
+    responds: !means.dead && (props["whileHover"] !== undefined || skinned || !!means.theme?.style && isControl(tag)),
+    skinned, decoration: !!means.decoration, scrollbar: tag === "list" ? (props["scrollbar"] as Theme["scrollbar"]) ?? means.theme?.scrollbar : undefined,
+    passThrough: !!parent?.passThrough || props["pointerEvents"] === "none",
+    hitTest: props["hitTest"] as JSX.Control["hitTest"],
+    control: means.dead || means.decoration || props["disabled"] ? null : control_of(tag, props),
+    tells: ring !== undefined ? !ring : skinned || props["focused"] !== undefined || props["whileFocus"] !== undefined,
+    first: props["first"] === true, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
     value: tag === "bar" ? Math.max(0, Math.min(1, Number(props["value"] ?? 0))) : 0, cut: (props["cut"] as Four | undefined) ?? null, whole: picture >= 0 ? means.pictures[picture]! : { width: 0, height: 0 }, tint: (props["tint"] as string | undefined) ?? null,
     picture, mask, natural: picture >= 0 ? props["cut"] ? [(props["cut"] as Four)[2], (props["cut"] as Four)[3]] : [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : tag === "arrow" ? ARROW : NOTHING,
     letters, mark: tag === "mark" ? mark_of(props, means, path) : null, x: 0, y: 0, width: 0, height: 0, sure: false, lines: [], long: 0, scrolled: 0, range: null, tall: new Map(),
@@ -533,7 +630,7 @@ function check_place(tag: Tag, parent: Box): void {
   const around = (...tags: Tag[]): Box | null => { for (let b: Box | null = parent; b; b = b.parent) if (tags.includes(b.tag)) return b; return null }
   if (tag === "arrow" && !around("mark")) throw new Refusal("an <arrow> points to what the <mark> around it is over, so it has to be in one", { example: EXAMPLES.arrow })
   if (tag === "mark") { const b = around("list", "mark", "button", "slot"); if (b) throw new Refusal(`a <mark> can't be inside of a <${b.tag}>`, { example: EXAMPLES.mark }) }
-  if ((tag === "list" || CONTROLS.includes(tag)) && around("mark")) throw new Refusal(`a <${tag}> can't be inside of a <mark>`, { valid: ["box", "text", "image", "bar", "arrow"], example: EXAMPLES.mark })
+  if ((tag === "list" || isControl(tag)) && around("mark")) throw new Refusal(`a <${tag}> can't be inside of a <mark>`, { valid: ["box", "text", "image", "bar", "arrow"], example: EXAMPLES.mark })
 }
 
 /** Text of one look, inside of a text or beside boxes. */
@@ -573,19 +670,20 @@ function fill(parent: Box, children: JSX.Child, means: Now): void {
       if (tag === "fragment") return add(props.children, place)
       end_words()
       if (props.style?.display === "none") return
-      if (CONTROLS.includes(tag)) for (let b: Box | null = parent; b; b = b.parent) if (CONTROLS.includes(b.tag)) throw new Refusal(`a <${tag}> can't be inside of a <${b.tag}>`, { example: EXAMPLES[tag] })
+      if (isControl(tag)) for (let b: Box | null = parent; b; b = b.parent) if (isControl(b.tag)) throw new Refusal(`a <${tag}> can't be inside of a <${b.tag}>`, { example: EXAMPLES[tag] })
       check_place(tag, parent)
       let path = `${parent.path}/${place}`
       while (taken.has(path)) path += "'"
       taken.add(path)
-      grow(path, c as Made, style_now(path, c as Made))
+      const child = themed(c as Made, path, means)
+      if (child.props.style?.display !== "none") grow(path, child, style_now(path, child))
     }
   }
   const style_now = (path: string, c: Made): JSX.Style => {
     const s = c.tag === "bar" && (c.props.style?.transition !== undefined || c.props["transition"] !== undefined) ? { ...c.props.style, $value: c.props["value"] } as JSX.Style : c.props.style ?? {}
-    const focus = means.focus === path && !means.dead
+    const focus = means.held.focus === path && !means.dead && !c.props["disabled"]
     if (means.dead) return means.moves?.freeze(path) ?? s
-    if (means.moves) return means.moves.style(path, parent.path, count++, total, c, s, c.props as JSX.MotionProps, focus, means.hover === path)
+    if (means.moves) return means.moves.style(path, parent.path, count++, total, c, s, c.props as JSX.MotionProps, focus, means.held.hover === path)
     return focus && c.props["focused"] ? { ...s, ...c.props["focused"] as JSX.Style } : s
   }
   const grow = (path: string, { tag: of_what, props }: Made, style: JSX.Style, how = means, at = parent.children.length): void => {
@@ -594,7 +692,7 @@ function fill(parent: Box, children: JSX.Child, means: Now): void {
     if (tag === "text" && props["subtitles"] === true) look = { ...look, size: look.size * (means.subtitles ?? 1) }
     const made = new_box(tag, path, parent, given, parent.look, how, tag === "text" ? letters_of(runs_of(props.children, look, []), look, means.fonts) : null, style)
     parent.children.splice(at, 0, made)
-    if (tag !== "text") fill(made, parts_of(tag, props, made.look, how.focus === path && !how.dead, how.caret), how)
+    if (tag !== "text") fill(made, contents(made, given, how), how)
   }
   add(children, "")
   end_words()
@@ -749,7 +847,7 @@ function range_of(b: Box): readonly [least: number, most: number] {
   const pad = b.pad[1] + b.pad[3]
   let least = 0, most = 0
   if (b.letters) { least = b.letters.least; most = b.letters.most }
-  else if (b.tag === "bar" || b.tag === "arrow") least = most = b.natural[0]
+  else if (b.tag === "bar" && !b.skinned || b.tag === "arrow") least = most = b.natural[0]
   else if (b.tag === "image") least = most = wide_for(b, fit_height(b, pixels(b.style.height) ?? b.natural[1] + b.pad[0] + b.pad[2], null)) - pad
   else {
     const row = is_row(b), wraps = b.style.flexWrap === "wrap", high = pixels(b.style.height), high_in = high === undefined || wraps ? null : high - b.pad[0] - b.pad[2]
@@ -783,7 +881,7 @@ function height_of(b: Box, width: number, means: Means): number {
   let h = 0
   if (b.letters) for (const l of lines_of(b.letters, inner, means.fonts)) h += l.height
   else if (b.tag === "image") h = inner * b.natural[1] / b.natural[0]
-  else if (b.tag === "bar" || b.tag === "arrow") h = b.natural[1]
+  else if (b.tag === "bar" && !b.skinned || b.tag === "arrow") h = b.natural[1]
   else h = flow(b, inner, null, false, false, means)
   h += b.pad[0] + b.pad[2]
   b.tall.set(width, h)
@@ -950,7 +1048,7 @@ function settle(b: Box, x: number, y: number, held: Held, means: Means): void {
   b.y = y
   if (b.tag === "list") b.scrolled = between(held.scroll[b.path] ?? 0, 0, Math.max(0, b.long - b.height))
   // A text that is longer than its input shows where the letters go in, or its beginning.
-  const line = b.control?.is === "input" ? b.children.find(c => c.tag === "box") : undefined
+  const line = b.control?.is === "input" && !b.skinned ? b.children.find(c => c.tag === "box") : undefined
   const slid = line ? Math.max(0, line.x + line.width - (b.width - b.pad[1])) : 0
   const width = b.width - b.pad[1] - b.pad[3], height = b.sure ? b.height - b.pad[0] - b.pad[2] : null
   for (const c of b.children) {
@@ -962,6 +1060,15 @@ function settle(b: Box, x: number, y: number, held: Held, means: Means): void {
       dy = of(s.top, height) ?? -(of(s.bottom, height) ?? 0)
     }
     settle(c, x + c.x + dx - slid, y + c.y + dy - b.scrolled, held, means)
+  }
+  // A scrollbar follows the viewport. It never contributes to the measured content or captures input.
+  if (b.scrollbar && scrolls(b) && !b.decoration) {
+    const now: Now = { ...means, held, decoration: true, dead: b.dead }
+    const track = new_box("box", b.path + "/@scroll", b, { style: { position: "relative" } }, b.look, now, null)
+    fill(track, b.scrollbar({ path: b.path, width: b.width, height: b.height, offset: b.scrolled, extent: b.long, fraction: b.scrolled / (b.long - b.height), visible: b.height / b.long }), now)
+    arrange(track, b.width, b.height, true, means)
+    settle(track, x, y, held, means)
+    b.children.push(track)
   }
 }
 
@@ -1003,19 +1110,25 @@ function lay_mark(c: Box, held: Held, means: Means): void {
   settle(c, -width / 2, -height, held, means)
 }
 
+/** One scale for layout, pointers and world.uiSize, including when the window changes shape. */
+export function layoutSize(width: number, height: number, size = 1, uiScale?: Means["uiScale"]): { width: number; height: number; scale: number } {
+  const scale = (uiScale ? uiScale(width, height) : height / 1080) * size
+  if (!finite(scale) || scale <= 0) throw new Refusal("uiScale must return a finite number above zero", { at: "game.ts" })
+  return { width: width / scale, height: height / scale, scale }
+}
+
 /** Gives all that shows a place on a picture of this size. What is held of things that are gone is gone too. */
 export function lay(views: readonly View[], width: number, height: number, means: Means, held: Held = UNTOUCHED): Laid {
-  const scale = height / 1080 * (means.size ?? 1), now: Now = { ...means, focus: held.focus, hover: held.hover, caret: held.caret ?? null }
+  const { scale } = layoutSize(width, height, means.size, means.uiScale), now: Now = { ...means, held }
   means.moves?.begin()
-  const lay_root = (name: string, made: JSX.Element): Box => {
-    const root = new_box("box", name, null, { name }, LOOK, now, null)
-    fill(root, made, now)
+  const lay_root = (name: string, made: JSX.Child, how = now): Box => {
+    const root = new_box("box", name, null, { name }, LOOK, how, null)
+    fill(root, made, how)
     arrange(root, width / scale, height / scale, true, means)
     settle(root, 0, 0, held, means)
     return root
   }
   const screens = [...views].sort((a, b) => a.layer - b.layer).map(v => lay_root(v.name, v.root))
-  means.moves?.end()
   const scroll: Record<string, number> = {}, there = new Map<string, Box>()
   for (const root of screens) each(root, b => {
     if (b.scrolled > 0) scroll[b.path] = b.scrolled
@@ -1023,14 +1136,28 @@ export function lay(views: readonly View[], width: number, height: number, means
   })
   const kept = (path: string | null | undefined): Box | undefined => typeof path === "string" ? there.get(path) : undefined
   const focus = kept(held.focus), hover = kept(held.hover), about = hover ?? focus
-  if (about?.tip) screens.push(lay_tip(about, about.tip, lay_root))
+  const tooltip = means.theme?.tooltip
+  if (about?.tip && tooltip !== false) {
+    const tip = (name: string, child: JSX.Child): Box => lay_root(name, child, { ...now, decoration: true })
+    screens.push(tooltip ? tip(TIP, tooltip({
+      text: about.tip, path: about.path, x: about.x, y: about.y, width: about.width, height: about.height,
+      screenWidth: width / scale, screenHeight: height / scale,
+    })) : lay_tip(about, about.tip, tip))
+  }
+  const lifted = kept(held.lifted), drag = means.theme?.dragPreview
+  let preview: Box | false | undefined
+  if (lifted?.control?.is === "slot" && drag !== undefined) {
+    const { id, children } = lifted.control
+    preview = drag && lay_root("@drag", drag({ id, children, width: lifted.width, height: lifted.height }), { ...now, decoration: true })
+  }
+  means.moves?.end()
   const next: { focus: string | null; scroll: Record<string, number>; hover?: string; grab?: string; lifted?: string; caret?: number } = { focus: focus?.control ? focus.path : null, scroll }
   if (hover) next.hover = hover.path
   if (kept(held.grab)?.control) next.grab = held.grab!
   if (kept(held.lifted)?.control) next.lifted = held.lifted!
   if (focus?.control?.is === "input" && typeof held.caret === "number") next.caret = Math.min(held.caret, [...focus.control.value].length)
   geometry(screens)
-  return { width, height, scale, screens, held: next }
+  return { width, height, scale, screens, held: next, preview }
 }
 
 /** The name of the screen that shows the line for what the mouse or the focus is on. */
@@ -1040,7 +1167,9 @@ const BESIDE = 10
 /** Puts a line above what it is about, or below that where there is no room. */
 function lay_tip(b: Box, text: string, lay_root: (name: string, made: JSX.Element) => Box): Box {
   const line = (at: JSX.Style): JSX.Element => box({ position: "absolute", maxWidth: 420, padding: [8, 12], borderRadius: 6, backgroundColor: "#0e1013f2", borderWidth: 1, borderColor: "#ffffff30", ...at }, jsx("text", { style: { fontSize: 18 }, children: text }))
-  const whole = root_of(b), { width, height } = lay_root(TIP, line({ left: 0, top: 0 })).children[0]!
+  const whole = root_of(b), measured = lay_root(TIP, line({ left: 0, top: 0 }))
+  if (!measured.children.length) return measured
+  const { width, height } = measured.children[0]!
   const above = b.y - BESIDE - height
   return lay_root(TIP, line({ left: between(b.x + b.width / 2 - width / 2, BESIDE, Math.max(whole.width - width - BESIDE, BESIDE)), top: above >= BESIDE ? above : b.y + b.height + BESIDE, width: width + 0.5 }))
 }
@@ -1117,17 +1246,19 @@ function local(b: Box, x: number, y: number): [number, number] {
 }
 function hit(b: Box, x: number, y: number): boolean {
   for (let p: Box | null = b; p; p = p.parent) {
-    if (p !== b && p.parent && p.tag !== "list" && p.tag !== "input" && !p.style.clipPath) continue
+    if (p !== b && p.parent && p.tag !== "list" && p.tag !== "input" && !p.style.clipPath && !p.hitTest) continue
     const [u, v] = local(p, x, y)
-    if (p === b || !p.parent || p.tag === "list" || p.tag === "input") {
-      const a = p === b ? area_of(p) : window_of(p)
+    if (p === b || !p.parent || p.tag === "list" || p.tag === "input" || p.hitTest) {
+      const a = p === b || p.hitTest ? area_of(p) : window_of(p)
       if (u < a[0] || u >= a[2] || v < a[1] || v >= a[3]) return false
     }
+    if (p.hitTest && !p.hitTest(pointIn(p, x, y))) return false
     if (p.style.clipPath && !nativeUI("ui:contains", "", [(u - p.x) / p.width, (v - p.y) / p.height, ...p.style.clipPath.flat()])[0]) return false
   }
   return true
 }
-export function meets(laid: Laid, at: readonly [number, number]): boolean { return under(laid, at).some(b => b.control !== null) }
+export function controlAt(laid: Laid, at: readonly [number, number]): Box | undefined { return under(laid, at).find(b => b.control !== null) }
+export function meets(laid: Laid, at: readonly [number, number]): boolean { return !!controlAt(laid, at) }
 
 /**
  * What `paint` returns, for `host.paint`: the width and the height of the picture, then one record after the other, from back
@@ -1261,7 +1392,7 @@ export function paint(laid: Laid, pointer: readonly [x: number, y: number] | nul
     else if (b.tag === "arrow") {
       const w = b.width - b.pad[1] - b.pad[3], h = b.height - b.pad[0] - b.pad[2], x = (b.x + b.pad[3] + w / 2) * scale, y = (b.y + b.pad[0] + h / 2) * scale, size = Math.min(w, h) * scale
       if (size > 0 && reaches([x - size / 2, y - size / 2, x + size / 2, y + size / 2])) out.push(ARROW_RECORD, x, y, size, Math.PI, rgba(b.look.color, opacity))
-    } else if (b.tag === "image" || b.tag === "bar") {
+    } else if (b.tag === "image" || b.tag === "bar" && !b.skinned) {
       const inside: Area = [at(b.x + b.pad[3]), at(b.y + b.pad[0]), at(b.x + b.width - b.pad[1]), at(b.y + b.height - b.pad[2])], inner = Math.max(0, radius - Math.max(...b.pad) * scale)
       if (b.tag === "image") {
         const picture = (a: Area, round: number): void => {
@@ -1298,7 +1429,7 @@ export function paint(laid: Laid, pointer: readonly [x: number, y: number] | nul
         else set_clip(seen, seen.every((v, i) => v === w[i]) ? Math.max(0, radius - edge) : 0)
       }
       for (const c of b.children) if (!c.mark) draw(c, opacity)
-      if (scrolls(b)) {
+      if (scrolls(b) && b.scrollbar === undefined) {
         const track = (effects ? high(a) - 2 * edge : high(clip)) - 2 * TRACK, size = Math.max(TRACK * 4, track * b.height / b.long), y = b.y + TRACK + (b.height - 2 * TRACK - size / scale) * b.scrolled / (b.long - b.height)
         box([a[2] - edge - at(TRACK * 2), at(y), a[2] - edge - at(TRACK), at(y) + Math.round(size)], TRACK * scale / 2, 0, rgba(b.look.color, 0.5 * opacity), 0)
       }
@@ -1338,9 +1469,18 @@ export function paint(laid: Laid, pointer: readonly [x: number, y: number] | nul
       else set_clip(all, 0)
     })
   }
-  if (lifted) {
+  if (lifted && laid.preview !== false) {
     // What is on its way follows the mouse, or stands a bit above the slot that the keys are at.
     const over = laid.screens.flatMap(boxes_of).find(b => b.path === laid.held.focus) ?? lifted
+    if (laid.preview) {
+      const x = pointer ? pointer[0] / scale : over.x + over.width / 2
+      const y = pointer ? pointer[1] / scale : over.y + over.height / 2
+      shift(laid.preview, x, y)
+      geometry([laid.preview])
+      draw(laid.preview, 1)
+      shift(laid.preview, -x, -y)
+      return out
+    }
     const dx = (pointer ? pointer[0] / scale : over.x + over.width / 2 + 10) - lifted.x - lifted.width / 2, dy = (pointer ? pointer[1] / scale : over.y + over.height / 2 - 10) - lifted.y - lifted.height / 2
     for (const c of lifted.children) { shift(c, dx, dy); draw(c, 1); shift(c, -dx, -dy) }
   }
@@ -1372,7 +1512,7 @@ function under(laid: Laid, at: readonly [number, number]): Box[] {
   const x = at[0] / laid.scale, y = at[1] / laid.scale, out: Box[] = []
   let cover: Box | null = null
   for (const root of [...laid.screens].reverse()) for (const b of boxes_of(root).reverse()) {
-    if (mark_around(b)) continue
+    if (b.decoration || b.passThrough || mark_around(b)) continue
     if (!hit(b, x, y)) continue
     // Behind something that hides the rest there is only what it is in.
     if (cover && !is_in(cover, b)) continue
@@ -1465,9 +1605,17 @@ function focused(held: Held, b: Box): Held {
 /** What comes of an act: what is held then, the button whose `press` has to run, and what to run for any control. */
 export interface Pressed { readonly held: Held; readonly pressed: Box | null; readonly run: { readonly by: Box; readonly what: () => void } | null }
 
-/** The number that a slider has with its knob at some x. */
-function slid(b: Box, c: Control & { is: "slider" }, x: number): number {
-  const left = b.x + b.pad[3], share = between((x - left) / Math.max(b.width - b.pad[1] - b.pad[3], 1), 0, 1)
+/** Pointer in the same coordinate system as the artwork inside a control. */
+function pointIn(b: Box, x: number, y: number): ControlPoint {
+  const [left, top] = local(b, x, y)
+  const width = Math.max(b.width - b.pad[1] - b.pad[3], 0), height = Math.max(b.height - b.pad[0] - b.pad[2], 0)
+  const dx = left - b.x - b.pad[3], dy = top - b.y - b.pad[0]
+  return { x: dx, y: dy, width, height, u: dx / Math.max(width, 1), v: dy / Math.max(height, 1) }
+}
+function slid(b: Box, c: Control & { is: "slider" }, point: ControlPoint): number {
+  const mapped = b.point ? b.point(point) : point.u
+  if (!finite(mapped)) throw new Refusal(`the slider at ${b.path} needs a finite fraction from its pointer mapping`)
+  const share = between(mapped, 0, 1)
   return stepped(c, c.from + (c.to - c.from) * share)
 }
 /** The nearest number that a slider can have. */
@@ -1481,7 +1629,12 @@ export function press(laid: Laid, act: Act): Pressed {
   const none = (h: Held = held): Pressed => ({ held: h, pressed: null, run: null })
   const does = (b: Box, what: () => void, h: Held = held, pressed: Box | null = null): Pressed => ({ held: h, pressed, run: { by: b, what } })
   if ("wheel" in act) {
-    const all = act.at ? under(laid, act.at) : boxes_of(laid.screens[laid.screens.length - 1]!).reverse()
+    const all = act.at ? under(laid, act.at) : laid.screens.flatMap(boxes_of).reverse()
+    const target = act.at && all.find(b => b.control)
+    if (act.at && target && target.control?.is === "control" && target.control.handlers.onWheel) {
+      const wheel = target.control.handlers.onWheel, p = pointIn(target, act.at[0] / laid.scale, act.at[1] / laid.scale)
+      return does(target, () => wheel({ ...p, delta: act.wheel }))
+    }
     const list = all.find(scrolls)
     return none(list ? { ...held, scroll: { ...held.scroll, [list.path]: between(list.scrolled + act.wheel, 0, list.long - list.height) } } : held)
   }
@@ -1510,12 +1663,17 @@ export function press(laid: Laid, act: Act): Pressed {
     if (act.go === "enter") {
       if (!now || !c) return none(all[0] ? focused(held, all[0]) : held)
       switch (c.is) {
+        case "control": return does(now, () => c.handlers.onAction?.("enter"), held, now)
         case "button": return does(now, c.press, held, now)
-        case "switch": return does(now, () => c.set(!c.on))
-        case "choice": return does(now, () => c.set(c.of[(c.of.indexOf(c.value) + 1) % c.of.length]))
+        case "switch": return does(now, () => c.set(!c.on), held, now)
+        case "choice": return does(now, () => c.set(c.of[(c.of.indexOf(c.value) + 1) % c.of.length]), held, now)
         case "slot": return held.lifted != null ? drop(now, free) : c.holds ? none({ ...held, lifted: now.path }) : c.press ? does(now, c.press) : none()
         default: return none()
       }
+    }
+    const direction = act.go
+    if (now && c?.is === "control" && direction !== "next" && direction !== "before" && c.handlers.directions?.includes(direction)) {
+      return does(now, () => c.handlers.onAction?.(direction), held, now)
     }
     const way = act.go === "left" ? -1 : act.go === "right" ? 1 : 0
     if (now && way && c?.is === "slider") return does(now, () => c.set(stepped(c, c.value + way * (c.step || (c.to - c.from) / 20))))
@@ -1524,27 +1682,41 @@ export function press(laid: Laid, act: Act): Pressed {
     const next = step(all, now, act.go)
     return none(next ? { ...moved, ...focused(held, next) } : held)
   }
-  const at = "point" in act ? act.point : "click" in act ? act.click : act.let_go, xAt = (box: Box): number => local(box, at[0] / laid.scale, at[1] / laid.scale)[0]
+  const at = "point" in act ? act.point : "click" in act ? act.click : act.let_go, point = (box: Box): ControlPoint => pointIn(box, at[0] / laid.scale, at[1] / laid.scale)
   const there = under(laid, at), b = there.find(b => b.control), k = b?.control
-  const grabbed = held.grab == null ? undefined : all.find(b => b.path === held.grab)
+  const grabbed = held.grab == null ? undefined : laid.screens.flatMap(boxes_of).find(b => b.path === held.grab)
+  const pointer = (target: Box, send: NonNullable<JSX.Control["onPointer"]>, phase: "down" | "move" | "up", h: Held): Pressed => {
+    const event = { ...point(target), phase, inside: b === target, captured: phase === "down" || grabbed === target }
+    return does(target, () => send(event), h, phase === "down" ? target : null)
+  }
   if ("let_go" in act) {
+    if (grabbed?.control?.is === "control" && grabbed.control.handlers.onPointer) return pointer(grabbed, grabbed.control.handlers.onPointer, "up", free)
     if (held.lifted != null && grabbed) return drop(b, free)
     if (grabbed?.control?.is === "slot" && grabbed.control.press && b === grabbed) return does(grabbed, grabbed.control.press, free)
     return held.grab == null ? none() : none(free)
   }
   if ("point" in act) {
-    if (grabbed?.control?.is === "slider") { const s = grabbed.control, v = slid(grabbed, s, xAt(grabbed)); return v === s.value ? none() : does(grabbed, () => s.set(v)) }
+    if (grabbed?.control?.is === "control" && grabbed.control.handlers.onPointer) {
+      return pointer(grabbed, grabbed.control.handlers.onPointer, "move", { ...held, hover: b === grabbed ? grabbed.path : null })
+    }
+    if (grabbed?.control?.is === "slider") { const s = grabbed.control, v = slid(grabbed, s, point(grabbed)); return v === s.value ? none() : does(grabbed, () => s.set(v)) }
     const tip = there.find(b => b.tip !== null || b.responds)?.path, { hover: ___, ...rest } = held
     const next: Held = { ...rest, ...(tip === undefined ? {} : { hover: tip }), ...(b && held.focus !== b.path && now?.control?.is !== "input" ? { focus: b.path } : {}), ...(grabbed?.control?.is === "slot" && grabbed.control.holds && b !== grabbed ? { lifted: grabbed.path } : {}) }
+    if (!grabbed && b && k?.is === "control" && k.handlers.onPointer) return pointer(b, k.handlers.onPointer, "move", next)
     return none(JSON.stringify(next) === JSON.stringify(held) ? held : next)
   }
   if (!b || !k) return none()
   const { caret: ___, ...before } = held, h: Held = { ...before, focus: b.path }
   switch (k.is) {
+    case "control": return k.handlers.onPointer ? pointer(b, k.handlers.onPointer, "down", { ...h, grab: b.path }) : does(b, () => k.handlers.onAction?.("enter"), h, b)
     case "button": return does(b, k.press, h, b)
-    case "switch": return does(b, () => k.set(!k.on), h)
-    case "slider": return does(b, () => k.set(slid(b, k, xAt(b))), { ...h, grab: b.path })
-    case "choice": { const at = k.of.indexOf(k.value) + (xAt(b) < b.x + b.width / 3 ? -1 : 1); return at in k.of ? does(b, () => k.set(k.of[at]), h) : none(h) }
+    case "switch": return does(b, () => k.set(!k.on), h, b)
+    case "slider": return does(b, () => k.set(slid(b, k, point(b))), { ...h, grab: b.path }, b)
+    case "choice": {
+      const p = point(b)
+      const index = b.point ? b.point(p) : k.of.indexOf(k.value) + (p.x + b.pad[3] < b.width / 3 ? -1 : 1)
+      return index !== null && Number.isInteger(index) && index >= 0 && index < k.of.length ? does(b, () => k.set(k.of[index]), h, b) : none(h)
+    }
     case "slot": return none({ ...h, grab: b.path })
     case "input": return none({ ...h, caret: null })
   }
@@ -1743,7 +1915,7 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
     }
     if (paints && s.backgroundColor !== undefined) painted.push({ area: shown(b, area_of(b)), color: rgba(s.backgroundColor, opacity) })
     if (b.tag === "image") painted.push({ area: shown(b, area_of(b)), color: null })
-    if (b.tag === "bar" && b.value > 0) painted.push({ area: shown(b, [b.x, b.y, b.x + b.width * b.value, b.y + b.height]), color: rgba(b.look.color, opacity) })
+    if (b.tag === "bar" && !b.skinned && b.value > 0) painted.push({ area: shown(b, [b.x, b.y, b.x + b.width * b.value, b.y + b.height]), color: rgba(b.look.color, opacity) })
     if (b.letters && b.letters.codes.length) check_text(b, b.letters, opacity)
     for (const c of b.children) {
       if (!c.mark) { go(c, opacity, told_out); continue }

@@ -44,7 +44,7 @@ import type { Kept, Row } from "./saves.js"
 import { NO_PAD } from "./pads.js"
 import { noRoom } from "./menu.js"
 import { keyboardKeys, ownKeys, settings, takenKeys, useSettings } from "./settings.js"
-import type { Settings } from "./settings.js"
+import type { SavedSettings } from "./settings.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { scenes } from "../bases/all.js"
@@ -77,7 +77,7 @@ let coming: Kept | null = null
 /** Which filling is there, to tell whether a save fits it. That takes a while for many things, and most tests never ask. */
 let filled = (): string => ""
 /** Whoever plays: their settings and their saved games. A test has none. */
-interface Person { upscaler?: string; frames?: boolean; paints?: boolean; detail?: string; sizes?: string[]; resolution?: string; settings: Partial<Settings> | null; saves: Row[] }
+interface Person { upscaler?: string; frames?: boolean; paints?: boolean; detail?: string; sizes?: string[]; resolution?: string; settings: SavedSettings | null; saves: Row[] }
 /** Whether the mouse was free in the last frame. */
 let free = false
 let loadProblems: Told[] = []

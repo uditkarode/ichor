@@ -1,5 +1,7 @@
 /** Tests of the controls of runtime/ui.ts and of what moves in runtime/moving.ts. pkg/script/controls_tests.blood runs them. */
-import { buttons, geometry, lay, paint, press, UNTOUCHED, type Act, type Box, type Held, type Means, type View } from "../runtime/ui.js"
+import { buttons, geometry, lay, paint, press, UNTOUCHED, written, type Act, type Box, type Held, type Means, type View } from "../runtime/ui.js"
+import type { Files } from "../runtime/defs.js"
+import { settings, useSettings } from "../runtime/settings.js"
 import { fonts } from "../runtime/metrics.js"
 import { Moves } from "../runtime/moving.js"
 
@@ -107,6 +109,84 @@ equal("a part of a picture, and a color for it", paint(lay([one(<image src="icon
     return buttons(lay(page, 1920, 1080, means, held)).find(b => b.path === held.focus)?.name
   })
   equal("down goes to a control at the far end of its row", names, ["Sound", "Volume", "Music", "Back", "Music", "Volume", "Sound"])
+}
+
+// --- Skins, custom controls and per-player choices. All inputs and assets here are in memory.
+
+{
+  let value = 0
+  const custom: Means = { ...means, uiScale: () => 2, theme: {
+    style: ({ tag }) => tag === "slider" ? { width: 80, height: 120, padding: 10 } : undefined,
+    slider: ({ fraction, grabbed }) => <text>{`${fraction} ${grabbed ? "held" : "free"}`}</text>,
+    sliderAt: ({ v }) => 1 - v,
+  } }
+  const view = (held = UNTOUCHED) => lay([one(<slider from={0} to={8} step={1} value={value} set={v => { value = v }} />)], 960, 540, custom, held)
+  const first = view()
+  equal("game-defined scale and contents", [first.scale, written(first), buttons(first)[0]!.pad], [2, "0 free", [10, 10, 10, 10]])
+  const down = press(first, { click: [80, 70] })
+  down.run?.what()
+  equal("vertical mapping uses content coordinates", [value, written(view(down.held))], [6, "0.75 held"])
+  press(view(down.held), { point: [200, 400] }).run?.what()
+  equal("drag outside stays clamped", value, 0)
+  const up = press(view(down.held), { let_go: [200, 400] })
+  press(view(up.held), { go: "right" }).run?.what()
+  equal("skinned control retains key adjustment", value, 1)
+}
+{
+  const custom: Means = { ...means, theme: {
+    switch: ({ on }) => <text>{on ? "on" : "off"}</text>,
+    tab: ({ selected, label }) => <text>{selected ? label.toUpperCase() : label}</text>,
+    input: ({ before, after }) => <text>{before + "|" + after}</text>,
+    bar: ({ value }) => <text>{value * 100}</text>,
+  } }
+  const page = [one(<box>
+    <switch on={true} set={() => {}} />
+    <switch on={true} skin={() => <text>local</text>} set={() => {}} />
+    <switch on={true} skin={false} set={() => {}} />
+    <tabs value="a" of={["a", "bee"]} set={() => {}} />
+    <input value="AB" set={() => {}} />
+    <bar value={0.5} />
+  </box>)]
+  const input = buttons(lay(page, 1920, 1080, custom)).find(b => b.tag === "input")!
+  equal("local skins, stock fallback, tab states, caret and bar", written(lay(page, 1920, 1080, custom, { ...UNTOUCHED, focus: input.path, caret: 1 })), "on local A Bee A|B 50")
+}
+{
+  const events: string[] = []
+  const page = [one(<box>
+    <control style={{ width: 100, height: 100, x: 50 }} hitTest={({ u }) => u < 0.5}
+      onPointer={({ phase, captured, inside }) => { events.push(`${phase} ${captured} ${inside}`) }}
+      onWheel={({ delta }) => { events.push(String(delta)) }}
+      directions={["up"]} onAction={key => { events.push(key) }} />
+    <button disabled press={() => {}}>Disabled</button>
+    <box pointerEvents="none" style={{ position: "absolute", width: 300, height: 100, top: 0, left: 0, backgroundColor: "#fff" }} />
+  </box>)]
+  let held = UNTOUCHED
+  const view = () => lay(page, 1920, 1080, means, held)
+  const send = (act: Act): void => { const next = press(view(), act); held = next.held; next.run?.what() }
+  equal("disabled controls are skipped", buttons(view()).length, 1)
+  send({ click: [125, 10] })
+  send({ click: [75, 10] })
+  send({ point: [200, 110] })
+  send({ let_go: [200, 110] })
+  send({ wheel: 4, at: [75, 10] })
+  send({ go: "up" })
+  send({ go: "enter" })
+  equal("custom hit testing, pointer capture and actions", events, ["down true true", "move true false", "up true false", "4", "up", "enter"])
+}
+{
+  const files: Pick<Files, "game" | "texts"> = { game: { title: "", first: "", preferences: { count: 3, hints: true } }, texts: new Map() }
+  useSettings(files as Files, { preferences: { count: 7, hints: "old", removed: true } }, false)
+  const s = settings(), p = s.preferences
+  equal("only known preferences of the right type load", p, { count: 7, hints: true })
+  s.follow(true)
+  p["count"] = 8
+  s.save()
+  p["hints"] = false
+  equal("edits after saving are pending", s.unsaved, true)
+  s.follow(false)
+  equal("an uncommitted edit rolls back on close", p, { count: 8, hints: true })
+  s.reset()
+  equal("reset restores game defaults", p, { count: 3, hints: true })
 }
 
 // --- What moves

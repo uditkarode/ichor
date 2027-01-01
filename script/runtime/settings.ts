@@ -14,7 +14,10 @@ export interface Settings {
   keys: Readonly<Record<string, string>>
 }
 /** `buttons` has the button of a gamepad for each action that is on one. Rules read and write it with `keys`. */
-interface Kept extends Settings { buttons: Readonly<Record<string, Button>> }
+type Preferences = Record<string, number | string | boolean>
+interface Kept extends Settings { buttons: Readonly<Record<string, Button>>; preferences: Preferences }
+export type SavedSettings = Partial<Kept>
+const matches = (initial: unknown, value: unknown): boolean => typeof value === typeof initial && (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value))
 // The settings show these in this order: from automatic to the most.
 export const UPSCALINGS = ["auto", "ultra_performance", "performance", "balanced", "quality", "native"] as const
 export const DETAILS = ["auto", "low", "high"] as const
@@ -61,27 +64,43 @@ class Choices {
   private lacks: string | null = null
   /** The object that rules and screens get. */
   readonly face: Settings
+  readonly preferences: Preferences
 
-  constructor(files: Files, given: Partial<Settings> | null, tells: boolean) {
+  constructor(files: Files, given: SavedSettings | null, tells: boolean) {
     this.files = files
     this.tells = tells
     const languages = [...files.texts.keys()], first = mainLanguage(files)
     this.now = {
       volume: 1, music: 1, speech: 1, effects: 1, mouse_speed: 1, invert_look: false, stick_speed: 1, invert_stick: false, rumble: true, upscaling: "auto", frame_generation: "auto", photo_look: true, resolution: "auto", detail: "auto", full_screen: false, subtitles: 1, interface_size: 1, camera_shake: true,
-      language: first, keys: this.usualKeys(), buttons: usualButtons(ownKeys(files)),
+      language: first, keys: this.usualKeys(), buttons: usualButtons(ownKeys(files)), preferences: { ...files.game.preferences },
     }
+    // Replace the record on every edit so snapshots taken when entering the settings stay immutable.
+    this.preferences = {}
+    for (const [key, initial] of Object.entries(this.now.preferences)) {
+      if (!matches(initial, initial)) throw new Refusal(`preferences.${key} needs a string, boolean or finite number`, { at: "game.ts" })
+      const value = given?.preferences?.[key]
+      if (value !== undefined && matches(initial, value)) this.now.preferences[key] = value
+      Object.defineProperty(this.preferences, key, {
+        enumerable: true, get: () => this.now.preferences[key],
+        set: (v: unknown) => {
+          if (!matches(initial, v)) throw new Refusal(`preferences.${key} needs a ${typeof initial}`, { example: `world.preferences.${key} = ${JSON.stringify(initial)}` })
+          this.keep("preferences", { ...this.now.preferences, [key]: v })
+        },
+      })
+    }
+    Object.preventExtensions(this.preferences)
     // What does not fit this version of the game stays as it is usual.
     for (const [name, v] of Object.entries(given ?? {})) {
       try {
         if (name === "language" && !languages.includes(v as string)) this.now.language = languages.find(l => l === String(v).split("_")[0]) ?? first
         else if (name === "keys") this.now.keys = { ...this.now.keys, ...Object.fromEntries(Object.entries(v as object).filter(([a, k]) => a in this.now.keys && KEYS.has(k as string))) } as Settings["keys"]
         else if (name === "buttons") this.now.buttons = { ...this.now.buttons, ...Object.fromEntries(Object.entries(v as object).filter(([a, b]) => a in this.now.keys && isButton(b as string))) } as Kept["buttons"]
-        else if (name in this.now) this.put(name as keyof Settings, v)
+        else if (name !== "preferences" && Object.hasOwn(this.now, name)) this.put(name as keyof Settings, v)
       } catch (e) { if (!(e instanceof Refusal)) throw e }
     }
     this.changed = false
     const face = {}
-    for (const name of Object.keys(this.now).filter(n => n !== "buttons") as (keyof Settings)[]) Object.defineProperty(face, name, { enumerable: true, get: () => (name === "keys" ? this.shown() : this.now[name]), set: (v: unknown) => { this.put(name, v) } })
+    for (const name of Object.keys(this.now).filter(n => n !== "buttons" && n !== "preferences") as (keyof Settings)[]) Object.defineProperty(face, name, { enumerable: true, get: () => (name === "keys" ? this.shown() : this.now[name]), set: (v: unknown) => { this.put(name, v) } })
     this.face = Object.preventExtensions(face) as Settings
   }
   usualKeys(): Record<string, string> { return { ...ACTIONS, ...Object.fromEntries(Object.entries(keyboardKeys(this.files)).map(([name, all]) => [name, all[0]!])) } }
@@ -195,7 +214,8 @@ class Choices {
     const { unsaved, saved } = this
     const all = { ...this.now, ...(unsaved ? Object.fromEntries(ON_SAVE.map(name => [name, saved![name]])) as Pick<Kept, (typeof ON_SAVE)[number]> : {}) }
     if (all.upscaling !== this.told[1]) this.told = [this.told[1], all.upscaling]
-    host.settings({ ...all, counts: this.counts(), ...(unsaved ? { tries: true } : {}) })
+    const { preferences, ...native } = all
+    host.settings({ ...native, ...(Object.keys(preferences).length ? { preferences } : {}), counts: this.counts(), ...(unsaved ? { tries: true } : {}) })
   }
 }
 
@@ -219,6 +239,6 @@ let sizes: readonly string[] = [], size = "auto"
 export const resolutions = (): readonly string[] => (sizes.length === 0 ? [] : [...new Set(["auto", ...sizes, choices.face.resolution])])
 export const resolutionNow = (): string => size
 /** Begins with the settings that a player has, or with the usual ones for a test. */
-export function useSettings(files: Files, given: Partial<Settings> | null, tells: boolean, enlarges = "", detail = "auto", photo = false, offered: readonly string[] = [], resolution = "auto", frames = false): void { upscaler = enlarges; makes = frames; paints = photo; opened = detail; sizes = offered; size = resolution; choices = new Choices(files, given, tells); choices.tell(true) }
+export function useSettings(files: Files, given: SavedSettings | null, tells: boolean, enlarges = "", detail = "auto", photo = false, offered: readonly string[] = [], resolution = "auto", frames = false): void { upscaler = enlarges; makes = frames; paints = photo; opened = detail; sizes = offered; size = resolution; choices = new Choices(files, given, tells); choices.tell(true) }
 export const settings = (): Choices => choices
 export const actionsOf = (files: Files): string[] => [...Object.keys(ACTIONS), ...Object.keys(files.game.keys ?? {})]

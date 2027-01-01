@@ -88,7 +88,7 @@ export function takePad(w: World, screens: Screens, i: Input): void {
   const free = screens.isFree(w) && !over && !(talk && !talk.chooses), way = wayOf(left, down)
   const own = ownKeys(w.files), { buttons } = known, chooses = free && screens.hasButtons()
   /** Whether a screen has the button for itself, to choose with. The one of a game's own key is that key where the game has it on the space bar, as for "press space to begin". */
-  const chosen = (name: string, b: Button): boolean => chooses && (ARROWS[b] !== undefined || (b === "pad_a" && (talk !== null || !own[name]!.includes("space"))))
+  const chosen = (name: string, b: Button): boolean => (free && b === "pad_b" && screens.handlesBack()) || (chooses && (ARROWS[b] !== undefined || (b === "pad_a" && (talk !== null || !own[name]!.includes("space")))))
   const begins = Object.keys(own).some(name => buttons[name] === "pad_a" && !chosen(name, "pad_a"))
   if (free) onScreen(w, screens, i, pressed.filter(b => b !== "pad_a" || w.s.screens.menu !== null || !begins), way)
   // A stick that is held while a screen opens has to come back first.
@@ -164,7 +164,7 @@ function onScreen(w: World, screens: Screens, i: Input, pressed: readonly string
   }
   for (const b of pressed) {
     if (b === "pad_a") screens.go(w, "enter")
-    else if (b === "pad_b" && menu !== null) i.escape = true
+    else if (b === "pad_b" && (menu !== null || screens.handlesBack())) i.escape = true
     else if (b === "left_bumper" || b === "right_bumper") screens.turnPage(w, b === "left_bumper" ? -1 : 1)
   }
 }

@@ -84,6 +84,7 @@ export class Moves {
   private ended = false
 
   tap(path: string): void { this.tapped = path; this.until = this.now + 0.11 }
+  pressed(path: string): boolean { return this.tapped === path }
   pass(seconds: number): void {
     this.now += seconds
     this.ended = this.tapped !== null && this.now >= this.until

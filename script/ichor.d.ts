@@ -124,7 +124,8 @@ declare module "ichor" {
   type State<S> = { -readonly [K in keyof S]: Wide<S[K]> }
   type StateOf<K extends KindName> = Kinds[K] extends Kind<infer S> ? S : Kinds[K] extends CharacterKind<infer S> ? S : never
   type ThingOf<K extends KindName> = { readonly kind: K } & (Kinds[K] extends CharacterKind<infer S> ? Character<S> : Kinds[K] extends Kind<infer S> ? Thing<S> : never)
-  type SharedState = Shared extends { readonly game: Game<infer S> } ? S : {}
+  type SharedState = Shared extends { readonly game: Game<infer S, unknown> } ? S : {}
+  type Preferences = Shared extends { readonly game: Game<unknown, infer P> } ? P : {}
 
   // ---------------------------------------------------------------------------------------------------------------
   // The game
@@ -134,14 +135,20 @@ declare module "ichor" {
    * @example
    * export default game({ title: "Night at the café", first: "cafe_night", state: { alarm: false } })
    */
-  export function game<const S extends Record<string, Data> = {}>(def: GameDef<S>): Game<State<S>>
-  export interface Game<S> { readonly game: S }
-  export interface GameDef<S> {
+  export function game<const S extends Record<string, Data> = {}, const P extends Record<string, string | number | boolean> = {}>(def: GameDef<S, P>): Game<State<S>, State<P>>
+  export interface Game<S, P = {}> { readonly game: S; readonly preferences: P }
+  export interface GameDef<S, P = {}> {
     title: string
     /** The place that the game begins in. */
     first: PlaceName
     /** State that all places and rules share, as `world.state`. */
     state?: S
+    /** Defaults for world.preferences. Saved per player with the settings, independently of game saves. */
+    preferences?: P
+    /** Artwork for every screen, including the built-in menus. A function can choose a theme at runtime. */
+    theme?: Theme | ((e: Event) => Theme)
+    /** Picture pixels per layout pixel before the player's interface size is applied. Defaults to height / 1080. */
+    uiScale?: (width: number, height: number) => number
     player?: PlayerDef
     /**
      * More keys for the player, with a name for each. `on.press` and `on.release` of the place get the name, and `player.isDown` asks for it:
@@ -176,6 +183,8 @@ declare module "ichor" {
     settings?: boolean
     restart?: boolean
     quit?: boolean
+    /** Extra controls at the bottom of the Game page of the built-in settings. */
+    preferences?: (e: Event) => JSX.Child
   }
   export type Key = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" | "tab" | "space" | "shift" | "ctrl" | "click" | "right_click" | "middle_click" | "up" | "down" | "left" | "right" | "return"
   /** The buttons of a gamepad by their place: `pad_a` is the lower one of the four at the right thumb. `left_stick` and `right_stick` are the sticks pressed down. `pad_menu` opens the pause screen. */
@@ -1033,6 +1042,8 @@ declare module "ichor" {
   export interface World {
     /** Seconds on the UI clock, independent of pauses and slow motion. */
     readonly uiTime: number
+    /** Available width and height in layout pixels after interface scaling. */
+    readonly uiSize: { readonly width: number; readonly height: number; readonly scale: number }
     /** Seconds since the place began. */
     readonly time: number
     /** Seconds of this tick. */
@@ -1139,6 +1150,10 @@ declare module "ichor" {
     readonly saves: readonly Save[]
     /** What the player chose in the settings. A rule and a screen can change it too. */
     readonly settings: Settings
+    /** Game-specific settings. Declare defaults in game.ts, e.g. preferences: { hints: true, difficulty: "normal" }. */
+    readonly preferences: Preferences
+    /** Device information, rebinding and changes awaiting approval on a custom settings screen. */
+    readonly settingsMenu: SettingsMenu
     /** What texts/ has in the language of the player: `world.texts.found_key`. `ichor help texts` tells how. */
     readonly texts: Texts
     /** Which part of the pause screen is open. */
@@ -1205,6 +1220,32 @@ declare module "ichor" {
     next(): void
   }
   export type Menu = "pause" | "settings" | "save" | "load"
+  /**
+   * Tools for a custom ui/settings.tsx. Changes normally persist directly. For an Apply button, call begin() before
+   * the first edit. Closing the menu drops uncommitted changes. Escape sets leaving when there are pending changes.
+   * Call apply() or discard() and then back() to leave, or back() alone to cancel the prompt.
+   */
+  export interface SettingsMenu {
+    readonly device: "keys" | "xbox" | "playstation" | "nintendo"
+    readonly actions: readonly string[]
+    readonly languages: readonly Language[]
+    readonly resolutions: readonly string[]
+    readonly upscaler: string
+    readonly frameGeneration: boolean
+    readonly photoLook: boolean
+    readonly currentResolution: string
+    readonly currentDetail: string
+    readonly binding: string | null
+    /** Capture the next key or pad button for an action. null cancels. */
+    rebind(action: string | null): void
+    readonly dirty: boolean
+    readonly leaving: boolean
+    begin(): void
+    apply(): void
+    discard(): void
+    reset(): void
+    back(): void
+  }
   /**
    * A saved game, one of `world.saves`.
    * @example
@@ -2088,6 +2129,139 @@ declare module "ichor" {
   // ---------------------------------------------------------------------------------------------------------------
   // Screens
 
+  /** State passed to a skin. The path starts with the screen name. Use children to keep a button label or the contents of a slot. */
+  export interface WidgetState {
+    readonly tag: keyof JSX.IntrinsicElements
+    readonly path: string
+    readonly name: string | null
+    readonly style: JSX.Style
+    readonly children: JSX.Child
+    readonly focused: boolean
+    readonly disabled: boolean
+    readonly hovered: boolean
+    /** Short activation pulse, including keyboard and controller activation. */
+    readonly pressed: boolean
+    readonly grabbed: boolean
+    readonly lifted: boolean
+  }
+  export interface SliderState extends WidgetState {
+    readonly value: number
+    readonly from: number
+    readonly to: number
+    readonly step: number
+    readonly fraction: number
+  }
+  export interface ChoiceState extends WidgetState {
+    readonly value: string
+    readonly of: readonly string[]
+    readonly index: number
+    readonly label: string
+    readonly labels: readonly string[]
+  }
+  export interface InputState extends WidgetState {
+    readonly value: string
+    readonly hint: string
+    readonly most: number
+    /** Character index, counting a Unicode code point once. */
+    readonly caret: number
+    readonly before: string
+    readonly after: string
+  }
+  /** Pointer position in the control's content area, after undoing transforms. u and v are fractions from left and top, and may go outside 0..1 while dragging. */
+  export interface ControlPoint {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+    readonly u: number
+    readonly v: number
+  }
+  export type ControlDirection = "left" | "right" | "up" | "down"
+  export interface PointerEvent extends ControlPoint {
+    readonly phase: "down" | "move" | "up"
+    readonly captured: boolean
+    readonly inside: boolean
+  }
+  export interface ScrollState {
+    readonly path: string
+    readonly width: number
+    readonly height: number
+    readonly offset: number
+    readonly extent: number
+    /** Scroll position from 0 to 1 and fraction of the list visible. */
+    readonly fraction: number
+    readonly visible: number
+  }
+  export interface CursorState {
+    /** The cursor is drawn at this point. Offset its children to place the hotspot. */
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+    readonly time: number
+    readonly interactive: boolean
+    readonly holding: boolean
+    readonly dragging: boolean
+    readonly control: string | null
+  }
+  export interface TooltipState {
+    readonly text: string
+    readonly path: string
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+    readonly screenWidth: number
+    readonly screenHeight: number
+  }
+  /**
+   * Put a Theme in shared/theme.tsx and pass it as theme in game.ts. Each skin draws the inside of a control
+   * with ordinary JSX, including images, animation and effects. Size it with style or its children. Skinned controls
+   * start with no built-in decoration and establish a relative position. Keep interactive elements outside the skin.
+   * A control's own skin wins. Use skin={false} to restore the built-in look on one control.
+   * @example
+   * import type { Theme } from "ichor"
+   * export const theme: Theme = {
+   *   slider: ({ fraction, focused }) => (
+   *     <box style={{ position: "relative", width: "100%", height: 28, justifyContent: "center" }}>
+   *       <box style={{ height: 6, backgroundColor: "#233040" }}>
+   *         <box style={{ width: `${fraction * 100}%`, height: 6, backgroundColor: "#ffd560" }} />
+   *       </box>
+   *       <image src="dial.png" style={{ position: "absolute", left: `${fraction * 100}%`, top: 0, margin: [0, -14], width: 28, opacity: focused ? 1 : 0.7 }} />
+   *     </box>
+   *   ),
+   *   cursor: ({ interactive }) => <image src={interactive ? "hand.png" : "pointer.png"} style={{ width: 32 }} />,
+   * }
+   */
+  export interface Theme {
+    /** Override styles by tag, path, name or interaction state, including on engine screens. */
+    readonly style?: (state: WidgetState) => JSX.Loose<JSX.Style> | undefined
+    /** Wrap, replace or hide a screen or overlay. Return root for screens to keep, null to hide one. */
+    readonly screen?: (screen: { readonly name: string; readonly layer: number; readonly root: JSX.Element }) => JSX.Element | null
+    readonly button?: (state: WidgetState) => JSX.Child
+    readonly control?: (state: WidgetState) => JSX.Child
+    readonly slider?: (state: SliderState) => JSX.Child
+    /** Map a click or drag to a fraction. For a vertical slider use ({ v }) => 1 - v. */
+    readonly sliderAt?: (point: ControlPoint & SliderState) => number
+    readonly switch?: (state: WidgetState & { readonly on: boolean }) => JSX.Child
+    readonly choice?: (state: ChoiceState) => JSX.Child
+    /** Map a click to the index of an option. Return null or an out-of-range index to ignore it. */
+    readonly choiceAt?: (point: ControlPoint & ChoiceState) => number | null
+    readonly tab?: (state: ChoiceState & { readonly selected: boolean }) => JSX.Child
+    readonly input?: (state: InputState) => JSX.Child
+    readonly slot?: (state: WidgetState & { readonly id: string; readonly filled: boolean }) => JSX.Child
+    /** A slot's floating preview, drawn from the pointer or the center of the focused slot. false hides it. */
+    readonly dragPreview?: false | ((state: { readonly id: string; readonly children: JSX.Child; readonly width: number; readonly height: number }) => JSX.Child)
+    readonly bar?: (state: WidgetState & { readonly value: number }) => JSX.Child
+    /** Show or suppress the built-in focus ring. A skin can draw its own using focused. */
+    readonly focusRing?: boolean
+    /** Drawn over the list in its own coordinates. */
+    readonly scrollbar?: false | ((state: ScrollState) => JSX.Child)
+    /** Drawn in screen coordinates. */
+    readonly tooltip?: false | ((state: TooltipState) => JSX.Child)
+    readonly cursor?: false | ((state: CursorState) => JSX.Child)
+  }
+
   /**
    * Native animation for JSX. Import from "ichor". Every tag accepts these props, with or without the motion prefix.
    * A key identifies a child across updates. Exit plays automatically while the parent stays, or on the root of a screen.
@@ -2139,6 +2313,8 @@ declare module "ichor" {
   export interface ScreenDef {
     show?: (e: Event) => boolean
     view: (e: Event) => JSX.Element
+    /** Handle Escape or controller Back while this screen is visible. The frontmost handler wins. */
+    back?: (e: Event) => void
     /** Whether the world stands still while it shows, and the mouse is free. */
     pauses?: boolean
     /** Those with a higher one are in front. */
@@ -2264,7 +2440,7 @@ declare namespace JSX {
   /** All sides, [top and bottom, left and right], or [top, right, bottom, left]. */
   type Sides = number | readonly [number, number] | readonly [number, number, number, number]
   /**
-   * CSS with the names of React. Lengths are pixels of a screen that is 1080 high, and grow with it. Sizes have the padding and
+   * CSS with the names of React. Lengths use a screen 1080 high by default. game.uiScale sets a custom scale. Sizes have the padding and
    * the border in them. What comes later is in front.
    */
   interface Style {
@@ -2420,8 +2596,50 @@ declare namespace JSX {
     /** A short pulse when a button is activated with mouse, keys or controller. */
     readonly whileTap?: MotionTarget | string
   }
-  interface Shared extends MotionProps { readonly style?: Loose<Style> | undefined; readonly key?: string | number | undefined; /** What `try` calls it, and tests. */ readonly name?: string | undefined; /** A line that shows while the mouse or the focus is on it. */ readonly tip?: string | undefined }
+  interface Shared extends MotionProps {
+    readonly style?: Loose<Style> | undefined
+    readonly key?: string | number | undefined
+    /** What `try` calls it, and tests. */
+    readonly name?: string | undefined
+    /** A line that shows while the mouse or the focus is on it. */
+    readonly tip?: string | undefined
+    /** With "none", clicks and hover pass through the element and its children. */
+    readonly pointerEvents?: "auto" | "none"
+  }
+  interface Skinned<K extends keyof import("ichor").Theme> extends Shared {
+    readonly skin?: import("ichor").Theme[K] | false
+    readonly focusRing?: boolean
+    /** Keep the artwork and omit the control from focus and input. */
+    readonly disabled?: boolean
+    /** Optional custom hit region inside the layout box, in local coordinates. */
+    readonly hitTest?: (point: import("ichor").ControlPoint) => boolean
+    readonly focused?: Loose<Style> | undefined
+    readonly first?: boolean | undefined
+  }
+  /**
+   * A focusable region with game-defined drawing and input. Give it a size or children. A pointer down captures
+   * moves and the release even outside the region. Without onPointer a click activates onAction("enter").
+   * Keyboard and controller directions move focus unless listed in directions. Tab still moves focus.
+   * @example
+   * <control name="custom" style={{ width: 240, height: 90 }}
+   *   onPointer={({ phase, captured, u }) => {
+   *     if (phase === "down" || captured) world.state.value = Math.max(0, Math.min(1, u))
+   *   }}
+   *   directions={["left", "right"]}
+   *   onAction={key => { world.state.value = key === "left" ? 0 : key === "right" ? 1 : 0.5 }}
+   *   skin={({ focused }) => <text style={{ fontSize: focused ? 34 : 28 }}>{world.state.value}</text>}
+   * />
+   */
+  interface Control extends Skinned<"control"> {
+    readonly children?: Child
+    readonly onPointer?: (event: import("ichor").PointerEvent) => void
+    readonly onAction?: (action: import("ichor").ControlDirection | "enter") => void
+    readonly directions?: readonly import("ichor").ControlDirection[]
+    readonly onWheel?: (event: import("ichor").ControlPoint & { readonly delta: number }) => void
+  }
   interface IntrinsicElements {
+    /** Custom visuals, hit testing, gestures and keyboard/controller actions. */
+    control: Control
     /** Holds others, in a column unless the style says otherwise. */
     box: Shared & { readonly children?: Child }
     /** Breaks into lines where it is too long, and at "\n". A text in a text can have a style of its own. */
@@ -2429,25 +2647,25 @@ declare namespace JSX {
     /** A PNG file in assets/. It keeps its shape when the style has one size. */
     image: Shared & { readonly src: string; /** Only a part of it, in its own pixels: [left, top, width, height]. */ readonly cut?: readonly [number, number, number, number] | undefined; /** A color that it is multiplied with, so that a white picture gets that color. */ readonly tint?: import("ichor").Color | undefined }
     /** Can be pressed with the mouse, the enter key and a gamepad. What is inside is in its middle. There is a ring around the one that the keys are at. */
-    button: Shared & { readonly press: () => void; readonly children?: Child; /** What changes in its style while the mouse or the keys are at it, in place of the ring. */ readonly focused?: Loose<Style> | undefined; /** Whether the keys are at this one when the screen appears. */ readonly first?: boolean | undefined }
+    button: Skinned<"button"> & { readonly press: () => void; readonly children?: Child }
     /** Children in a column that scrolls when they are too long. */
-    list: Shared & { readonly children?: Child }
+    list: Shared & { readonly children?: Child; readonly scrollbar?: import("ichor").Theme["scrollbar"] }
     /** A bar that is filled from 0 to 1, 160 by 8 without a size. `color` of the style fills it. */
-    bar: Shared & { readonly value: number }
+    bar: Shared & { readonly value: number; readonly skin?: import("ichor").Theme["bar"] | false }
     /** Follows something in the world. `ichor help mark` tells how. */
     mark: Mark
     /** In a mark, an arrow to what that is over: down while it is in view, and outwards at the edge of the picture. 24 by 24 without a size, in the `color` of the style. */
     arrow: Shared
     /** A knob on a line, to pull with the mouse or to move with the keys. From 0 to 1 in 20 steps by default. 240 by 32 without a size, in the `color` of the style. */
-    slider: Shared & { readonly value: number; readonly set: (value: number) => void; readonly from?: number | undefined; readonly to?: number | undefined; readonly step?: number | undefined }
+    slider: Skinned<"slider"> & { readonly value: number; readonly set: (value: number) => void; readonly from?: number | undefined; readonly to?: number | undefined; readonly step?: number | undefined; readonly fractionAt?: import("ichor").Theme["sliderAt"] | false }
     /** Something that is on or off. */
-    switch: Shared & { readonly on: boolean; readonly set: (on: boolean) => void }
+    switch: Skinned<"switch"> & { readonly on: boolean; readonly set: (on: boolean) => void }
     /** One of some values, which the arrows beside it and the keys go through from the first to the last. Dots below it show which one it is, for up to 12 values. `say` gives the text for each, by default its name with spaces. */
-    choice: Shared & { readonly value: string; readonly of: readonly string[]; readonly set: (value: string) => void; readonly say?: ((value: string) => string) | undefined }
+    choice: Skinned<"choice"> & { readonly value: string; readonly of: readonly string[]; readonly set: (value: string) => void; readonly say?: ((value: string) => string) | undefined; readonly indexAt?: import("ichor").Theme["choiceAt"] | false }
     /** The same with all of them side by side, for the pages of a screen. */
-    tabs: Shared & { readonly value: string; readonly of: readonly string[]; readonly set: (value: string) => void; readonly say?: ((value: string) => string) | undefined }
+    tabs: Skinned<"tab"> & { readonly value: string; readonly of: readonly string[]; readonly set: (value: string) => void; readonly say?: ((value: string) => string) | undefined }
     /** A line of text that the player types. It takes `most` letters, 60 by default, and shows `hint` while it is empty. */
-    input: Shared & { readonly value: string; readonly set: (text: string) => void; readonly most?: number | undefined; readonly hint?: string | undefined }
+    input: Skinned<"input"> & { readonly value: string; readonly set: (text: string) => void; readonly most?: number | undefined; readonly hint?: string | undefined }
     /** Its children in rows of so many. `gap` of the style is between all of them. */
     grid: Shared & { readonly columns: number; readonly children?: Child }
     /** A place for one thing, 72 by 72 without a size. `ichor help slot` tells how things go from one to another. */
@@ -2471,12 +2689,11 @@ declare namespace JSX {
    *   ))}
    * </grid>
    */
-  interface Slot extends Shared {
+  interface Slot extends Skinned<"slot"> {
     readonly id: string
     readonly drop: (from: string) => void
     /** When it is pressed without being dragged. */
     readonly press?: (() => void) | undefined
-    readonly focused?: Loose<Style> | undefined
     readonly children?: Child
   }
 }

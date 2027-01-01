@@ -69,7 +69,18 @@ export interface CharacterDef {
 }
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
 export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: WardrobeDef; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
-export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; effects?: boolean; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
+export interface GameDef {
+  title: string
+  first: string
+  state?: Record<string, Data>
+  preferences?: Record<string, string | number | boolean>
+  theme?: import("ichor").GameDef<{}>["theme"]
+  uiScale?: (width: number, height: number) => number
+  player?: PlayerDef
+  keys?: Record<string, string | readonly string[]>
+  effects?: boolean
+  menu?: false | import("ichor").MenuDef
+}
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
   base?: string
@@ -96,7 +107,7 @@ export type FileMaterials = Readonly<Record<string, { readonly is?: string; read
 export interface ModelDef extends ThingFacts { size: V3; file?: string; origin?: "middle" | "file"; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; vessel?: boolean; body?: "thin"; drives?: Drives; climb?: "ladder" | "rope"; hinge?: "middle" | "left" | "right"; top?: number; credit?: string; placeholder?: boolean }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; thin?: boolean; glow?: number; beam?: number; grain?: boolean; grip?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
-export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
+export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; back?: Rule; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
 /** What the engine shows of a game by itself. */
 export type EngineLine = "prompt" | "message" | "lines"
 /** What a file in texts/ has. `main` is the one that says which texts there are. */

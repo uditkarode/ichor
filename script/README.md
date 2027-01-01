@@ -39,6 +39,47 @@ A game is a folder of TypeScript files. This folder has what runs them.
 
 The same scripts run with and without a picture. A test has no renderer, and the host drops what is only for eyes and ears.
 
+## Custom screens and controls
+
+A game can share a `Theme` across all its screens, including the pause menu. Define it in a helper such as `shared/theme.tsx`, import it from `game.ts` and pass it to `game({ title, first, theme })`. A function such as `theme: ({ world }) => world.preferences.contrast ? highContrast : regular` can choose between themes. Keep rendering functions pure. The engine can call them several times for different sizes or reuse a layout.
+
+```tsx
+import type { Theme } from "ichor"
+
+export const theme: Theme = {
+  style: ({ tag }) => tag === "slider" ? { width: 260, height: 32, padding: [0, 12] } : undefined,
+  slider: ({ fraction, focused, grabbed }) => (
+    <box style={{ position: "relative", height: "100%", justifyContent: "center" }}>
+      <box style={{ height: 4, backgroundColor: "#414453" }}>
+        <box style={{ height: 4, width: `${100 * fraction}%`, backgroundColor: "#fdc550" }} />
+      </box>
+      <box style={{ position: "absolute", left: `${100 * fraction}%`, top: "50%",
+        margin: -12, width: 24, height: 24, borderRadius: grabbed ? 3 : 12,
+        backgroundColor: focused ? "#ffffff" : "#fdc550" }} />
+    </box>
+  ),
+  switch: ({ on, focused }) => (
+    <text style={{ color: focused ? "#fdc550" : "#ffffff" }}>{on ? "On" : "Off"}</text>
+  ),
+}
+```
+
+- A skin supplies the contents of one control. Style its outer bounds on the element or in `theme.style`. Supply a size when all the artwork is absolutely positioned. An explicit `skin` wins over the theme. `skin={false}` restores the stock drawing. Use `focusRing` to request or suppress the default focus indicator. The state includes focus, hover, activation, capture, disabled status and the original children.
+- Return any arrangement of text, PNG images, boxes and animation. Images support cropping with `cut` and recoloring with `tint`. Put clickable siblings alongside the control. An overlay with `pointerEvents="none"` lets the pointer reach what is underneath. Use `disabled` to skip a control during navigation.
+- The slider's `fractionAt` and the selector's `indexAt` map pointer positions to a fraction or an option index. Their theme equivalents are `sliderAt` and `choiceAt`. Set either local mapping to `false` to use the stock mapping. The game receives layout coordinates relative to the padded content, with transforms undone. For instance, `fractionAt={({ v }) => 1 - v}` increases upwards. Keyboard adjustment, clamping and stepping stay with the slider.
+- For a new interaction, use `<control>`. Its `hitTest` can define a shape. `onPointer` receives down, move and up, including moves and release outside the control after a press. `onWheel` receives the wheel delta. `onAction` handles activation with Enter or a controller, plus any directions the control requests. Remaining directions move focus. See `ichor help Control`.
+- `theme.cursor`, `theme.tooltip`, `theme.dragPreview` and `theme.scrollbar` take JSX renderers or `false`. The cursor and drag preview start at the pointer, so negative margins position their hotspots. Tooltips use screen coordinates. Scrollbars use the list viewport. These decorations keep input with the controls underneath.
+- `theme.screen` receives the name, layer and root of each screen, including engine overlays. Return the root, wrap it, replace it or return `null` to hide the drawing. The screen's pause behavior stays active. For different menu behavior, use `ui/pause.tsx`, `ui/settings.tsx`, `ui/save.tsx` or `ui/load.tsx`. A screen can handle Escape and controller Back with `back`. Give a control `first` to choose the initial focus.
+- `world.uiSize` gives the width and height in layout pixels and the scale. By default a picture 1080 pixels tall has scale 1 before the player's interface size is applied. For a different design size, pass e.g. `uiScale: (w, h) => Math.min(w / 1440, h / 900)` in `game.ts`.
+
+## Game preferences
+
+Declare string, boolean or number defaults with `preferences: { hints: true, contrast: false }` in `game.ts`. Use `world.preferences.hints` in rules and screens. The player keeps these choices across game saves. New preferences use their defaults, removed ones are ignored and a change of type resets that preference.
+
+Pass a function as `menu.preferences` to append arbitrary JSX to the Game page of the built-in settings. It receives the same event as a screen. The built-in Apply, discard and reset operations include the game's preferences.
+
+In a replacement settings screen, edits persist directly by default. For staged edits, call `world.settingsMenu.begin()` while the settings menu is open, before changing a value. Repeated calls keep the original snapshot. Use `dirty` to enable Apply and `leaving` to show a confirmation after Escape. Call `apply()` or `discard()` followed by `back()` to leave, or `back()` alone to return from the confirmation. Closing without applying drops staged changes. Use `actions`, `binding` and `rebind(action)` for keyboard and gamepad capture. See `ichor help SettingsMenu` for the available display and device information.
+
 ## Animated screens
 
 Use the animation props on any JSX screen. Run `./build/ichor help motion` for a complete pause menu.
