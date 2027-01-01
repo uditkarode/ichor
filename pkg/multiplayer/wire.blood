@@ -10,6 +10,8 @@ struct Wire {
     tx: std.bytes.Bytes = std.bytes.Bytes.new()
     controls: std.bytes.Bytes = std.bytes.Bytes.new()
     state_turn: bool = true
+    state_tx: Option<StateSend> = .None
+    state_rx: Vec<u8> = []
     offset: u64 = 0
     staged: f64 = 0.0
     outgoing: Scheduler = Scheduler {}
@@ -48,8 +50,13 @@ fn Wire.queued(w: Wire) -> u64 {
     w.controls.len() + w.path.queued + w.outgoing.bytes + w.tx.len() - w.offset + w.transport.outgoing.len() - w.transport.sent
 }
 
+fn Wire.backlog(w: Wire) -> u64 {
+    let remaining = if w.state_tx is .Some(part) { part.data.len() - part.offset } else { 0 }
+    w.queued() + w.outgoing.large + remaining
+}
+
 fn Wire.measure_peak(mut w: Wire) {
-    w.traffic.totals.peak = std.num.max(w.traffic.totals.peak, w.queued() + w.outgoing.large)
+    w.traffic.totals.peak = std.num.max(w.traffic.totals.peak, w.backlog())
 }
 
 fn Wire.stats(w: Wire) -> Stats {
@@ -59,7 +66,7 @@ fn Wire.stats(w: Wire) -> Stats {
     s.secure = w.transport.conn.is_some()
     s.rtt = w.clock.rtt
     s.jitter = w.clock.jitter
-    s.queued = w.queued() + w.outgoing.large
+    s.queued = w.backlog()
     s.datagrams = w.path.up
     s.mtu = if w.path.up { DATAGRAM_BYTES } else { 0 }
     s.loss = w.path.feedback.loss()
@@ -72,6 +79,7 @@ fn Wire.stats(w: Wire) -> Stats {
     s.waiting = w.outgoing.oldest(t)
     for u in w.path.pending { s.waiting = std.f64.max(s.waiting, t - u.since) }
     if w.staged != 0.0 { s.waiting = std.f64.max(s.waiting, t - w.staged) }
+    if w.state_tx is .Some(part) { s.waiting = std.f64.max(s.waiting, t - part.since) }
     move s
 }
 
@@ -140,7 +148,7 @@ fn Wire.write_up_to(mut w: Wire, limit: u64) needs { std.sys.Net, Native } {
     if w.offset == w.tx.len() {
         w.tx.clear()
         w.offset = 0
-        if w.transport.outgoing.is_empty() { w.in_flight.clear() }
+        if w.transport.outgoing.is_empty() && w.state_tx.is_none() { w.in_flight.clear() }
         if w.staged != 0.0 && w.transport.outgoing.is_empty() {
             w.traffic.waited(now() - w.staged)
             w.staged = 0.0
@@ -219,8 +227,11 @@ fn Wire.read_up_to(mut w: Wire, limit: u64, events: u64) -> Vec<Event> needs { s
             if move result is .Some(complete) { out.push(move complete) }
             continue
         }
+        // One complete state batch can expand many small deltas. Give
+        // the application a chance to drain it before decoding another.
+        let batch = !w.server && e.kind == "batch" && e.stream == 0
         out.push(move e)
-        if !w.live { break }
+        if !w.live || batch { break }
     }
     w.rx.consume(at)
     out

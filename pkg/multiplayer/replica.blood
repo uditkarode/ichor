@@ -132,14 +132,18 @@ fn Replica.group(mut v: Replica, changes: [Name], id: u64) {
 /// Once the initial pass ends, finish the changes already waiting. New
 /// independent edits follow ready. A revocation of an installed value must
 /// still cross the barrier before the game can see its assembled view.
+fn Replica.mark_outstanding(mut v: Replica) {
+    if !v.syncing || v.finishing || !v.initial.is_empty() { return }
+    v.finishing = true
+    v.required = v.pending.len()
+    let entries = v.pending.values_view_mut()
+    for item in mut entries { item.required = true }
+}
+
 fn Replica.finish_sync(mut v: Replica, world: World) -> bool {
     if !v.syncing || !v.initial.is_empty() { return false }
-    if !v.finishing {
-        v.finishing = true
-        v.required = v.pending.len()
-        let entries = v.pending.values_view_mut()
-        for item in mut entries { item.required = true }
-    } else if v.required == 0 {
+    v.mark_outstanding()
+    if v.required == 0 {
         let names = v.pending.keys_view()
         let revoked: Vec<u64> = []
         for i in 0..names.len {

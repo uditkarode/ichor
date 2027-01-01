@@ -118,15 +118,18 @@ priv fn Client.receive(mut c: Client, mut w: Wire, mut out: Vec<Event>, read_str
             }
             continue
         }
-        if e.kind == "ready" { c.complete(e, mut w.path, mut out)?; continue }
+        if e.kind == "ready" {
+            if !w.state_rx.is_empty() { fail Error { why: "incomplete initial state" } }
+            c.complete(e, mut w.path, mut out)?
+            continue
+        }
         if e.kind == "batch" {
-            try { c.cache.apply(e, c.peer, c.limits, c.incremental || c.ready, mut out)? } catch {
+            if !c.ready { c.progress.bytes += e.bytes.len() }
+            if !w.assemble_state(mut e, c.cache.token + 1)? { continue }
+            try { c.cache.apply(e, c.peer, w.limits, c.incremental || c.ready, mut out)? } catch {
                 reason => { c.cache = Cache {}; fail reason }
             }
-            if !c.ready {
-                c.progress.applied = c.cache.records.len()
-                c.progress.bytes += e.bytes.len()
-            }
+            if !c.ready { c.progress.applied = c.cache.records.len() }
             acknowledge = true
             continue
         }

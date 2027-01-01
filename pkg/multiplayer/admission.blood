@@ -15,6 +15,7 @@ pub const DATAGRAMS: u64 = 1
     epoch: u64 = 0
     token: u64 = 0
     message: u64
+    state_batch: u64 = 0
     transfer: u64 = 0
     transfers: u64 = 0
 }
@@ -24,6 +25,7 @@ pub const DATAGRAMS: u64 = 1
     epoch: u64 = 0
     token: u64 = 0
     message: u64
+    state_batch: u64 = 0
     transfer: u64 = 0
     transfers: u64 = 0
     binding: str = ""
@@ -40,6 +42,7 @@ struct Pending {
     epoch: u64 = 0
     token: u64 = 0
     message: u64
+    state_batch: u64 = 0
     transfer: u64 = 0
     transfers: u64 = 0
 }
@@ -56,7 +59,8 @@ fn Client.hello(mut c: Client, mut w: Wire) fails { Error } {
     let opening = Hello {
         epoch: c.cache.epoch, token: c.cache.token, ticket: c.ticket.clone(), proposal: c.proposal.clone(),
         features: if c.datagrams { DATAGRAMS } else { 0 }, required: c.required,
-        secure: c.trust.is_some(), message: c.limits.message, transfer: c.limits.transfer, transfers: c.limits.transfers
+        secure: c.trust.is_some(), message: c.limits.message, state_batch: c.limits.state_batch,
+        transfer: c.limits.transfer, transfers: c.limits.transfers
     }
     let e = Event { kind: "hello", sequence: VERSION, key: c.protocol.clone(), binary: true, bytes: control_bytes(opening) }
     let frame = e.frame()
@@ -83,7 +87,8 @@ fn Client.claim(mut c: Client, mut w: Wire, e: Event) fails { Error } {
 fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Native } fails { Error } {
     if e.kind != "welcome" || !e.binary || e.sequence != VERSION { fail Error { why: "incompatible Ichor wire version" } }
     let result = std.json.decode_bytes<Welcome>(e.bytes) ?? fail Error { why: "invalid welcome" }
-    if !c.confirming || e.peer == 0 || result.message < 1024 ||
+    if !c.confirming || e.peer == 0 || result.message < 1024 || result.state_batch > c.limits.state_batch ||
+        (result.state_batch != 0 && result.state_batch < 1024) ||
         result.transfer > c.limits.transfer || result.transfers > c.limits.transfers || result.message > c.limits.message { fail Error { why: "invalid peer, ticket or message limit" } }
     if c.peer != 0 && c.peer != e.peer { fail Error { why: "session identity changed" } }
     let offered = if c.datagrams { DATAGRAMS } else { 0 }
@@ -99,6 +104,7 @@ fn Client.accept(mut c: Client, mut w: Wire, e: Event) needs { std.sys.Net, Nati
     c.features = result.features
     if (c.features & DATAGRAMS) != 0 { c.open_udp(mut w, result.binding) }
     w.limits.message = result.message
+    w.limits.state_batch = result.state_batch
     w.limits.transfer = result.transfer
     w.limits.transfers = result.transfers
     w.local = c.peer
@@ -114,7 +120,9 @@ fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.s
         fail Error { why: "different game or protocol version" }
     }
     let hello = std.json.decode_bytes<Hello>(e.bytes) ?? fail Error { why: "invalid request to join" }
-    if hello.message < 1024 { fail Error { why: "invalid message limit" } }
+    if hello.message < 1024 || (hello.state_batch != 0 && hello.state_batch < 1024) {
+        fail Error { why: "invalid message or state batch limit" }
+    }
     let features = s.features(hello.secure) & hello.features
     if (hello.required & features) != hello.required || (s.required & features) != s.required {
         fail Error { why: "required multiplayer feature unavailable" }
@@ -152,6 +160,7 @@ fn Server.inspect(mut s: Server, i: u64, e: Event) needs { std.sys.Random, std.s
     s.links[i].pending = .Some(Pending {
         protocol: e.key.clone(), ticket: ticket.clone(),
         peer, generation, features, epoch: hello.epoch, token: hello.token, message: std.num.min(hello.message, s.limits.message),
+        state_batch: std.num.min(hello.state_batch, s.limits.state_batch),
         transfer: std.num.min(hello.transfer, s.limits.transfer), transfers: std.num.min(hello.transfers, s.limits.transfers)
     })
     s.links[i].wire.control(Event { kind: "offer", sequence: selected, key: move ticket })
@@ -226,10 +235,13 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
     }
     let limits = s.links[i].wire.limits.clone()
     p.message = std.num.min(p.message, limits.message)
+    p.state_batch = std.num.min(p.state_batch, limits.state_batch)
     p.transfer = std.num.min(p.transfer, limits.transfer)
     p.transfers = std.num.min(p.transfers, limits.transfers)
     let ticket = p.ticket.clone()
-    let result = Welcome { features: p.features, message: p.message, transfer: p.transfer, transfers: p.transfers }
+    let result = Welcome {
+        features: p.features, message: p.message, state_batch: p.state_batch, transfer: p.transfer, transfers: p.transfers
+    }
     if (p.features & DATAGRAMS) != 0 {
         let tag = std.sys.Random.bytes(24) ?? fail Error { why: "could not initialize datagram session" }
         let route = std.bytes.load_u64_le(tag, 0)
@@ -241,6 +253,7 @@ priv fn Server.admit(mut s: Server, i: u64) -> u64 needs { std.sys.Random, std.s
         s.routes.insert(route, i)
     }
     s.links[i].wire.limits.message = p.message
+    s.links[i].wire.limits.state_batch = p.state_batch
     s.links[i].wire.limits.transfer = p.transfer
     s.links[i].wire.limits.transfers = p.transfers
     result.progress = s.begin_view(peer, generation, p.epoch, p.token, limits)

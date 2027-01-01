@@ -322,7 +322,7 @@ priv fn Counters.add(mut totals: Counters, wire: Wire) {
 /// aggregating counters and constructing a health report for every send.
 fn Server.queued_bytes(s: Server) -> u64 {
     let n: u64 = 0
-    for link in s.links { n += link.wire.queued() + link.wire.outgoing.large }
+    for link in s.links { n += link.wire.backlog() }
     n
 }
 
@@ -331,7 +331,7 @@ pub fn Server.health(s: Server) -> Health {
     for view_info in s.views.values_view() { h.state_waiting += view_info.pending.len() + view_info.initial.len() }
     for link in s.links {
         if link.peer != 0 { h.connected += 1 } else { h.pending += 1 }
-        h.queued += link.wire.queued() + link.wire.outgoing.large
+        h.queued += link.wire.backlog()
         h.traffic.add(link.wire)
     }
     move h

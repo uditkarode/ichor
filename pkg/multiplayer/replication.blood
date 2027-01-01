@@ -1,4 +1,4 @@
-/// Each state frame is a complete commit for one recipient. The outer
+/// Each state batch is a complete commit for one recipient. The outer
 /// sequence is a cumulative acknowledgement token. Inner sequences name
 /// world revisions. A delta always names the exact base revision it uses.
 namespace ichor.multiplayer
@@ -110,7 +110,7 @@ priv fn Replica.live_names(mut v: Replica, world: World, t: f64) -> (Vec<Name>, 
     (move out, false)
 }
 
-fn Replica.batch(mut v: Replica, world: World, max: u64, t: f64) -> Chunk fails { Error } {
+fn Replica.batch(mut v: Replica, world: World, limits: Limits, t: f64) -> Chunk fails { Error } {
     let chunk = Chunk { since: if v.initial.is_empty() { t } else { v.started } }
     let initial = !v.initial.is_empty()
     let (candidates, atomic): (Vec<Name>, bool) = if initial { ([], false) } else { v.live_names(world, t) }
@@ -119,8 +119,9 @@ fn Replica.batch(mut v: Replica, world: World, max: u64, t: f64) -> Chunk fails 
         let name = if initial { v.initial[v.initial.len() - 1].clone() } else { candidates[i].clone() }
         if v.encode(world, name) is .Some(encoded) {
             let end = chunk.data.len() + 4 + encoded.frame.len()
-            if !atomic && !chunk.names.is_empty() && end > std.num.min(32768, max) { break }
-            if end > max { fail Error { why: "state commit exceeds the negotiated frame limit" } }
+            let expanded = end + chunk.saved + encoded.saved
+            if !atomic && !chunk.names.is_empty() && (end > limits.state_part() || expanded > limits.state_limit()) { break }
+            if expanded > limits.state_limit() { fail Error { why: "state commit exceeds the negotiated batch limit" } }
             if !initial && v.pending.get_view(name) is .Some(dirty) {
                 chunk.since = std.f64.min(chunk.since, v.eligible(world, name, dirty))
             }
@@ -155,42 +156,33 @@ priv fn Server.ready(mut s: Server, i: u64, token: u64) {
 
 /// Generate state only when it can be handed straight to the transport.
 /// An ordinary queue can never contain stale serialized state.
-fn Server.replicate(mut s: Server, i: u64, t: f64) {
+fn Server.replicate(mut s: Server, i: u64, t: f64) needs { std.sys.Net, Native } {
     let peer = s.links[i].peer
     if peer == 0 || !s.links[i].wire.can_replicate() { return }
     let index = s.views.index_of(peer) ?? return
-    let max = s.links[i].wire.limits.message - 32
+    let limits = s.links[i].wire.limits.clone()
     let views = s.views.values_view_mut()
     if views[index].reset || views[index].wait > views[index].pending_limit {
         views[index].invalidate()
-        s.links[i].wire.stop("pending state limit exceeded")
+        s.links[i].finish("pending state limit exceeded")
         return
     }
+    if s.links[i].wire.stage_part() { return }
     if views[index].finish_sync(s.world) {
         let token = views[index].token
         s.ready(i, token)
         return
     }
     if views[index].idle() { return }
-    let chunk = try { views[index].batch(s.world, max, t)? } catch {
-        Error { why } => { s.links[i].wire.stop(why); return }
+    let chunk = try { views[index].batch(s.world, limits, t)? } catch {
+        Error { why } => { views[index].invalidate(); s.links[i].finish(why); return }
     }
-    if chunk.names.is_empty() {
-        if views[index].finish_sync(s.world) {
-            let token = views[index].token
-            s.ready(i, token)
-        }
-        return
-    }
+    views[index].mark_outstanding()
+    if chunk.names.is_empty() { return }
     let history = views[index].history_limit
     views[index].commit(chunk, t, history)
     let token = views[index].token
-    let finished = views[index].finish_sync(s.world)
-    let header = Event { kind: "batch", sequence: token, binary: true }
-    let frame = header.frame_with(chunk.data.view_of())
-    let Chunk { names, saved, deltas, since, .. } = move chunk
-    s.links[i].wire.stage_state(move names, frame, saved, deltas, since)
-    if finished { s.ready(i, token) }
+    s.links[i].wire.stage_state(move chunk, token)
 }
 
 fn Wire.can_replicate(w: Wire) -> bool {
@@ -198,14 +190,40 @@ fn Wire.can_replicate(w: Wire) -> bool {
         !w.transport.pending && (w.synchronizing || w.state_turn || w.outgoing.count == 0)
 }
 
-fn Wire.stage_state(mut w: Wire, move names: Vec<Name>, frame: [u8], saved: u64, deltas: u64, t: f64) {
+struct StateSend {
+    token: u64
+    data: Vec<u8>
+    since: f64
+    offset: u64 = 0
+}
+
+fn Wire.stage_state(mut w: Wire, move chunk: Chunk, token: u64) {
+    let Chunk { names, saved, deltas, since, data, .. } = move chunk
     if w.synchronizing { w.traffic.totals.snapshots += names.len() }
     w.traffic.totals.deltas += deltas
     w.traffic.totals.saved += saved
-    w.traffic.totals.state_bytes += frame.len + 4
     w.in_flight = move names
-    w.tx.push_u32_le(frame.len.to_u32())
+    w.state_tx = .Some(StateSend { token, since, data: data.into_vec() })
+    let _ = w.stage_part()
+}
+
+/// Each part gets its own scheduling turn. The receiver installs the
+/// entire batch at once. Keep all names subject to revocation until the
+/// last part clears the transport.
+fn Wire.stage_part(mut w: Wire) -> bool {
+    let .Some(part) = w.state_tx.take() else { return false }
+    let end = std.num.min(part.offset + w.limits.state_part(), part.data.len())
+    let more = end < part.data.len()
+    let header = Event { kind: "batch", sequence: part.token, binary: true, stream: if more { 1 } else { 0 } }
+    let frame = header.frame_with(part.data.view_range(part.offset, end))
+    w.traffic.totals.state_bytes += frame.len() + 4
+    w.tx.push_u32_le(frame.len().to_u32())
     w.tx.push_bytes(frame)
-    w.staged = t
+    if more {
+        part.offset = end
+        w.state_tx = .Some(move part)
+    } else { w.staged = part.since }
     w.state_turn = false
+    w.measure_peak()
+    true
 }

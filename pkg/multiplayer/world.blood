@@ -189,7 +189,7 @@ priv fn Server.validate(mut s: Server, edits: [Edit]) fails { Error } {
     }
     if entries > s.aggregate.subscriptions { fail Error { why: "server subscription limit reached" } }
     if bytes > s.aggregate.retained || count > s.aggregate.records { fail Error { why: "session state is full" } }
-    if frame > s.limits.message { fail Error { why: "atomic state change exceeds the frame limit" } }
+    if frame > s.limits.state_batch { fail Error { why: "atomic state change exceeds the batch limit" } }
 }
 
 priv fn Server.apply(mut s: Server, move edits: Vec<Edit>) fails { Error } {

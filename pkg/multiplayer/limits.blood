@@ -23,6 +23,9 @@ pub struct Limits {
     /// by this peer through forwarding or relay.
     pub retained: u64 = 67108864
     pub records: u64 = 131072
+    /// Maximum size of one fully reconstructed state batch, including
+    /// record headers. Batches can span more than one stream frame.
+    pub state_batch: u64 = 1048576
     pub history: u64 = 8388608
     pub pending_state: u64 = 16777216
     pub datagram_rate: u64 = 262144
@@ -67,8 +70,18 @@ fn Budget.spend(mut b: Budget, bytes: u64) { b.credit -= bytes.to_f64() }
 /// a bounded control exchange must always fit.
 fn Limits.valid(l: Limits) fails { Error } {
     if l.message < 1024 || l.message > 16777216 || l.queue < l.message + 4 || l.queue_count == 0 ||
+        l.state_batch < 1024 || l.state_batch > 16777216 ||
         l.streams == 0 || l.read_rate == 0 || l.write_rate == 0 || l.burst == 0 || l.events == 0 ||
         !std.f64.is_finite(l.handshake) || l.handshake <= 0.0 || !std.f64.is_finite(l.idle) || l.idle <= 0.0 {
         fail Error { why: "invalid multiplayer limits" }
     }
+}
+
+/// A peer omitting the optional batch limit only accepts single frames.
+fn Limits.state_limit(l: Limits) -> u64 {
+    if l.state_batch == 0 { l.message - 32 } else { l.state_batch }
+}
+
+fn Limits.state_part(l: Limits) -> u64 {
+    if l.state_batch == 0 { l.message - 32 } else { std.num.min(l.message - 32, 16384) }
 }

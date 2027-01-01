@@ -285,3 +285,86 @@ test "continuous updates cannot starve ready or split an overlapping commit at t
         assert false
     }
 }
+
+test "a split commit shares the link with urgent messages and resumes before any revoked part" {
+    provide { std.sys.Host, Native } {
+        let s = Server.listen(std.sys.SocketAddr.localhost(0), "segments")?
+        defer s.close()
+        let c = Client.connect(s.address, "segments")?
+        defer c.close()
+        c.limits.message = 1024
+        c.limits.queue = 2048
+        c.limits.state_batch = 8192
+        let long = Vec.filled<u8>(3500, 29)
+        s.publish_bytes(0, "initial", long)?
+        until_ready(mut s, mut c)?
+        assert c.cache.token == 1 && c.progress.bytes > long.len()
+        wait_for_ack(mut s, mut c, 1)?
+        let .Some(initial) = c.value(0, 0, "initial") else { assert false; return }
+        assert initial.bytes == long
+        let x = Vec.filled<u8>(1950, 42)
+        let y = Vec.filled<u8>(1950, 43)
+        s.commit([Change { key: "x", bytes: .Some(x.clone()) }, Change { key: "y", bytes: .Some([3]) }])?
+        s.commit([Change { key: "y", bytes: .Some(y.clone()) }, Change { key: "z", bytes: .Some([55]) }])?
+        let _ = s.poll()?
+        assert s.links[0].wire.state_tx.is_some()
+        let d = s.post(.All, Message { priority: URGENT, bytes: .Some([99]) })?
+        assert d.queued == 1
+        let end = now() + 3.0
+        let urgent = false
+        while now() < end && c.cache.token < 2 {
+            let _ = s.poll()?
+            let events = c.poll()
+            for e in events {
+                if e.kind == "disconnected" { fail Error { why: e.key.clone() } }
+                if e.kind == "message" {
+                    assert e.bytes == [99] && c.cache.token == 1 && c.value(0, 0, "x").is_none()
+                    urgent = true
+                } else {
+                    assert urgent && e.kind == "state" && e.batch == 2 && events.len() == 3
+                }
+            }
+        }
+        assert urgent && c.cache.token == 2
+        let .Some(got_x) = c.value(0, 0, "x") else { assert false; return }
+        let .Some(got_y) = c.value(0, 0, "y") else { assert false; return }
+        assert got_x.bytes == x && got_y.bytes == y
+        wait_for_ack(mut s, mut c, 2)?
+        s.commit([Change { key: "x", bytes: .Some(y.clone()) }, Change { key: "y", bytes: .Some(x.clone()) }])?
+        let _ = s.poll()?
+        let _ = c.poll()
+        assert c.cache.token == 2 && s.links[0].wire.state_tx.is_some()
+        s.visibility("y", .Only { peers: [] })?
+        assert s.links[0].wire.discard
+        let _ = s.poll()?
+        c.reconnect()?
+        until_ready(mut s, mut c)?
+        assert c.progress.resumed && c.value(0, 0, "y").is_none()
+        let .Some(latest) = c.value(0, 0, "x") else { assert false; return }
+        assert latest.bytes == y
+    }
+}
+
+test "small deltas cannot expand past the negotiated atomic budget or change a partial view" {
+    let cache = Cache { epoch: 1, token: 7 }
+    let batch = std.bytes.Bytes.new()
+    let patch = std.bytes.Bytes.new()
+    patch.push_u64_le(7)
+    patch.push_u32_le(800)
+    patch.push_u32_le(0)
+    for key in ["a", "b"] {
+        let name = Name { owner: 0, target: 0, key: key.clone() }
+        cache.records.insert(move name, CopyOf {
+            revision: 7, binary: true, sent: 0.0, server: 0.0, received: 0.0, payload: Vec.filled<u8>(800, 3)
+        })
+        cache.bytes += 865
+        let next = Event { kind: "delta", key: key.clone(), sequence: 8, binary: true }.frame_with(patch.view_of())
+        batch.push_u32_le(next.len().to_u32())
+        batch.push_bytes(next)
+    }
+    let out: Vec<Event> = []
+    let limits = Limits { state_batch: 1024 }
+    let e = Event { kind: "batch", sequence: 8, binary: true, bytes: batch.into_vec() }
+    let rejected = try { cache.apply(e, 1, limits, true, mut out)?; false } catch { _ => true }
+    assert rejected && cache.token == 7 && out.is_empty() && cache.records.values_view()[0].revision == 7
+}

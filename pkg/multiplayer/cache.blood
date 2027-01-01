@@ -57,9 +57,34 @@ pub fn Client.value(c: Client, owner: u64, target: u64, key: str) -> Option<Even
     .Some(r.event(name) ?? return .None)
 }
 
+/// Parts are connection-local. Only a completed batch advances the
+/// checkpoint, so an interruption always resumes before a partial batch.
+fn Wire.assemble_state(mut w: Wire, mut e: Event, expected: u64) -> bool fails { Error } {
+    if !e.binary || e.sequence != expected || e.stream > 1 || e.bytes.is_empty() ||
+       e.peer != 0 || e.target != 0 || e.key != "" ||
+       w.state_rx.len() + e.bytes.len() > w.limits.state_limit() {
+        fail Error { why: "invalid state batch or size" }
+    }
+    if e.stream == 1 {
+        if w.limits.state_batch == 0 || e.bytes.len() != w.limits.state_part() ||
+           w.state_rx.len() + e.bytes.len() == w.limits.state_limit() {
+            fail Error { why: "invalid state fragment" }
+        }
+        w.state_rx.push_bytes(e.bytes)
+        return false
+    }
+    if !w.state_rx.is_empty() {
+        w.state_rx.push_bytes(e.bytes)
+        e.bytes = std.mem.replace(mut w.state_rx, [])
+    }
+    true
+}
+
 fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: bool, mut out: Vec<Event>) fails { Error } {
     let bad = Error { why: "invalid state batch" }
-    if !batch.binary || batch.bytes.is_empty() || batch.sequence != cache.token + 1 { fail bad }
+    let expanded = batch.bytes.len()
+    if !batch.binary || batch.stream != 0 || expanded == 0 || expanded > limits.state_limit() ||
+       batch.sequence != cache.token + 1 { fail bad }
     let changes: Vec<Event> = []
     let distinct: Set<Name> = Set.new()
     let at: u64 = 0
@@ -81,7 +106,11 @@ fn Cache.apply(mut cache: Cache, batch: Event, peer: u64, limits: Limits, emit: 
             total -= old.payload.len() + e.key.len() + 64
             count -= 1
             if e.kind == "delta" {
-                e.bytes = apply_patch(old, e.bytes, limits.message)?
+                // Charge the full reconstructed payload before allocating
+                // it. A short patch can refer to a very large baseline.
+                expanded -= e.bytes.len()
+                e.bytes = apply_patch(old, e.bytes, limits.state_limit() - expanded)?
+                expanded += e.bytes.len()
                 e.kind = "state"
             }
         } else if e.kind == "delta" { fail Error { why: "missing state baseline" } }
