@@ -863,7 +863,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let seconds = w.number("seconds", 0.25)?
             let frames = s.frames_in(seconds)?
             if w.text("stick") is .Some(_) || w.text("look_stick") is .Some(_) {
-                if s.plays.len() == 0 { fail Refused { why: "only a game has a gamepad, and none runs here", example: "ichor play game=games/cafe_night" } }
+                if s.plays.len() == 0 { fail Refused { why: "only a game has a gamepad, and none runs here", example: PLAY_EXAMPLE } }
                 s.plays[0].hands.left = stick_in("stick", w.text("stick") ?? "0,0")?
                 s.plays[0].hands.right = stick_in("look_stick", w.text("look_stick") ?? "0,0")?
                 s.plays[0].hands.until = s.time + seconds.to_f64()

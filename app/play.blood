@@ -1,6 +1,8 @@
 /// A game that runs, with a picture of it. The rules move the world on for each frame, and this side shows what they tell.
 namespace ichor
 
+const PLAY_EXAMPLE: str = "ichor play game=FOLDER"
+
 pub struct Play {
     priv game: ichor.game.Game
     pub stage: ichor.game.Stage
@@ -337,7 +339,7 @@ fn Play.ask(mut p: Play, mut m: ichor.motion.Motion, function: str, text: str) -
 
 /// Asks the scripts of the game that runs.
 fn Session.ask_play(mut s: Session, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
-    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
+    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: PLAY_EXAMPLE } }
     try { s.plays[0].ask(mut s.motion, function, text)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
 }
 

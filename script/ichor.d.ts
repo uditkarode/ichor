@@ -134,7 +134,7 @@ declare module "ichor" {
   /**
    * The game itself, the default export of game.ts.
    * @example
-   * export default game({ title: "Night at the café", first: "cafe_night", state: { alarm: false } })
+   * export default game({ title: "The Archive", first: "hall", state: { alarm: false } })
    */
   export function game<const S extends Record<string, Data> = {}>(def: GameDef<S>): Game<State<S>>
   export interface Game<S> { readonly game: S }
@@ -2551,7 +2551,7 @@ declare module "ichor" {
    * about one place: when a rule goes on to another one, the bot does nothing more.
    * @example
    * export default test({
-   *   place: "cafe_night",
+   *   place: "hall",
    *   play({ bot, world, expect }) {
    *     bot.take("office_key")
    *     bot.use("office_door")

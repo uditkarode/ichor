@@ -6,7 +6,7 @@ namespace ichor
 const MAKE_OPTIONS: [str; 9] = ["game", "engine", "size", "name", "kind", "from", "picture", "like", "wide"]
 /// How a surface sounds: the words of a material's `like`.
 const LIKE_WORDS: [str; 10] = ["stone", "plaster", "brick", "wood", "metal", "fabric", "ceramic", "plastic", "rubber", "grass"]
-const MAKE_EXAMPLE: str = "ichor make \"old leather armchair\" game=games/cafe_night"
+const MAKE_EXAMPLE: str = "ichor make \"old leather armchair\" game=FOLDER"
 
 /// Models with more triangles are left out.
 const MOST_TRIANGLES: u64 = 400_000
@@ -162,7 +162,7 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
         return MadeThing { answer: with_note(taken.answer, notes, []), ..taken }
     }
     if want == "material" && (from_ == "" || from_ == "polyhaven") && like is .None {
-        fail Refused { why: "a material from Poly Haven needs to say how it sounds: with `like`", valid: [x.clone() for x in LIKE_WORDS], example: "ichor make \"mossy stone floor\" like=stone game=games/cafe_night" }
+        fail Refused { why: "a material from Poly Haven needs to say how it sounds: with `like`", valid: [x.clone() for x in LIKE_WORDS], example: "ichor make \"mossy stone floor\" like=stone game=${quote(folders.game)}" }
     }
 
     // Nothing here fits all of the words, so that something at Poly Haven may be nearer to them.
@@ -190,7 +190,7 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
         let taken = take_from_here(folders, library, found, name, [others_line(x) for x in found.there.list])?
         return MadeThing { answer: with_note(taken.answer, notes, found.here.without), ..taken }
     }
-    if want == "material" { fail Refused { why: if notes.len() > found.unread.len() { notes[found.unread.len()].clone() } else { "no material fits \"$words\"" }, valid: [others_line(x) for x in found.here.list], example: "ichor make \"mossy stone floor\" game=games/cafe_night" } }
+    if want == "material" { fail Refused { why: if notes.len() > found.unread.len() { notes[found.unread.len()].clone() } else { "no material fits \"$words\"" }, valid: [others_line(x) for x in found.here.list], example: "ichor make \"mossy stone floor\" game=${quote(folders.game)}" } }
     let others = [others_line(x) for x in found.here.list]
     for x in found.there.list { others.push(others_line(x)) }
     // The box is as large as what comes nearest.

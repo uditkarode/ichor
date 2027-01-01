@@ -273,7 +273,7 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.scene.Fbx, std.os.
     if command == "check" && !args.any(|a| a == "body") { return check_file(args)? }
     if command == "add" || command == "check" { return run_tool(option(args, "engine") ?? ".", command, args)? }
     let rest = rest_of(args)
-    if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
+    if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=FOLDER" } }
     let .Some(seed) = (try std.num.parse_u64(option(args, "seed") ?? "1")).ok() else { fail Refused { why: "seed needs a whole number, and not \"${option(args, "seed") ?? ""}\"", example: "seed=2" } }
     let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed, mark: whole_number(args, "mark", 1000000)?, timeout: whole_number(args, "timeout", 120)? }
     if command != "run" && aim.timeout is .Some(n) { fail Refused { why: "timeout is an option of run. A test has its own, in its file", example: "timeout: $n," } }
@@ -300,7 +300,7 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.scene.Fbx, std.os.
             }
             "bots" => ichor.game.play_alone(folders, library, aim.place, ichor.game.Crew { runs: whole_number(args, "runs", 1000)?, seconds: whole_number(args, "seconds", 3600)? ?? 60, seed: aim.seed, help: .Some(help()?) })?
             "done" => {
-                if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=$engine/games/cafe_night" } }
+                if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=${quote(folders.game)}" } }
                 if aim.mark is .Some(n) { if !std.sys.Fs.exists(folders.out("marks/$n.play"))? { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } } }
                 aim.help = .Some(help()?)
                 let answer = attempt_with_clothes(folders, library, aim)?

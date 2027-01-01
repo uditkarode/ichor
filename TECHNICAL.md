@@ -40,12 +40,12 @@ The numbers in `shaders/core/threads.h` belong to the pictures that `tools/fabri
 
 ### Rasterization
 
-Choose `light=raster` when starting `open`, `play`, `serve` or a packed Vulkan game. For example, after building the engine and fetching the game assets, run one of these commands.
+Choose `light=raster` when starting `open`, `play`, `serve` or a packed Vulkan game. After building the engine and fetching the game assets, run one of these commands. Replace `FOLDER` with the path to the folder containing `game.ts`.
 
 ```sh
-build/ichor play game=games/cafe_night light=raster
+build/ichor play game=FOLDER light=raster
 build/ichor open light=raster size=1280x720
-build/ichor play game=games/cafe_night light=raster detail=high upscale=1.5
+build/ichor play game=FOLDER light=raster detail=high upscale=1.5
 ```
 
 Rasterization uses Vulkan 1.3 dynamic rendering, push descriptors, bindless sampled and storage images, buffer device addresses, scalar layout, half precision, BC textures, anisotropic sampling and independent blending. It opens the device without ray queries or acceleration structures. The Metal backend uses the original renderers.
@@ -295,19 +295,16 @@ uv run tools/check_round.py /tmp/round silk --samples 120 --frames 4
 
 Games can supply [native shaders and image passes](docs/game-rendering.md). The script runtime validates dependencies and plans storage. The renderer binds scene inputs and runs the passes before the interface.
 
-In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
+In Ichor, you can tell an AI agent what game you want. It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
 
-Run the commands under "How to run it" first. Then play the example game:
+Run the commands under "How to run it" first. Choose a game and replace `FOLDER` with the path to its folder. If it has a `fetch.sh`, run that script to download the game's assets before playing.
 
 ```sh
 tools/fetch_tsrs.sh                      # downloads the TypeScript compiler, 25 MB
-games/cafe_night/fetch.sh                # downloads and makes the café, 1.8 GB
-bin/ichor play game=games/cafe_night
+bin/ichor play game=FOLDER
 ```
 
-You play someone who has to take a book out of a safe and leave before the guard catches them.
-
-There are more games. If the folder of a game has a `fetch.sh`, run it before you play. It downloads what only this game needs, which is 1.1 GB for `still`.
+Here are some games made with Ichor.
 
 - `games/still`: a back alley where time has stopped and only you can move. It is short, and shows how real a place can look in Ichor.
 - `games/basement`: you look for fuses in the dark, and something in there can hear you run
@@ -400,7 +397,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor help door` | Explains a word that games can use. `ichor help models` lists all models, and `ichor help scenes` lists the streets to build on |
 | `ichor brief game=FOLDER` | Tells what is in the game and what is broken |
 | `ichor plan game=FOLDER` | Draws a map of a level from above, with the names of all things and rooms |
-| `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
+| `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests |
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
 | `ichor check clothes FILE` | Tells everything that is wrong with the pattern of a garment, with lines |
@@ -459,11 +456,11 @@ If a game needs something that is too slow for TypeScript, like 20,000 moths aro
 
 ### Give your game to other people
 
-This makes a folder and a zip file with your game:
+Replace `FOLDER` with your game directory to make a folder and a zip file for distribution.
 
 ```sh
-bin/ichor pack game=games/cafe_night               # for the computer that you use now
-bin/ichor pack game=games/cafe_night for=windows   # or mac, or linux
+bin/ichor pack game=FOLDER               # for the computer that you use now
+bin/ichor pack game=FOLDER for=windows   # or mac, or linux
 ```
 
 Send the zip file to someone. They unpack it and double click the game. They do not have to install anything.

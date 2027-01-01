@@ -280,7 +280,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu
         return TAKEN
     }
     let scene = option(args, "scene") ?? STREET
-    if plays && option(args, "game") is .None { fail Refused { why: "Tell ichor which game to play, like this: ichor play game=games/cafe_night" } }
+    if plays && option(args, "game") is .None { fail Refused { why: "Choose a game folder with $PLAY_EXAMPLE" } }
     // A game names its own places, which may need no street.
     let needed = if folders.game == "" { scene } else { "script/ichor.d.ts" }
     if !std.sys.Fs.exists(needed)? { fail Refused { why: "The file $needed is missing in ${std.path.resolve(".")?}. Start ichor from its own folder, or give ichor mcp that folder with folder=" } }

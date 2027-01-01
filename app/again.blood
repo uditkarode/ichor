@@ -61,7 +61,7 @@ priv struct Again { told: str, steps: Vec<f32> }
 
 /// Begins what `w` names, a test or a mark, at its start.
 priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
-    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
+    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: PLAY_EXAMPLE } }
     s.time = 0.0
     s.plays[0].stage.news = ichor.game.News {}
     if w.text("mark") is .Some(_) {

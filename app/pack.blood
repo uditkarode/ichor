@@ -684,9 +684,9 @@ priv fn info_plist(p: ichor.game.Pack) -> str {
 }
 
 test "titles become names that every system takes" {
-    assert file_name_of("Night at the café", "cafe_night") == "Night at the cafe"
+    assert file_name_of("The last éclair", "fallback") == "The last eclair"
     assert file_name_of("Who? Me: \"yes\"/no", "x") == "Who Me yesno"
-    assert file_name_of("夜のカフェ", "cafe_night") == "cafe_night" && file_name_of("!!", "x") == "x"
+    assert file_name_of("星空", "game_folder") == "game_folder" && file_name_of("!!", "x") == "x"
 }
 
 test "a picture loses its largest mips" {
