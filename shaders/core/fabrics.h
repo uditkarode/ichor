@@ -38,6 +38,7 @@
 
 // The fabric at a place of a texture, where the material is not all of one.
 uint fabric_at(FRAME, Material m, float2 uv) {
+    if ((CAMERA_OMITS & OMIT_FABRIC) != 0u) return NO_FABRIC;
     if (m.fabric != NO_FABRIC || m.fabric_texture == NO_TEXTURE) return m.fabric;
     float2 size = tex_size(F.textures[m.fabric_texture].t);
     return min(uint(tex_read(F.textures[m.fabric_texture].t, uint2(min(fract(uv) * size, size - 1.0f))).r * (255.0f / 16.0f) + 0.5f), FABRICS - 1u);

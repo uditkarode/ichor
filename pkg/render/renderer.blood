@@ -1436,10 +1436,14 @@ priv struct Kernels {
 /// for the combinations that occur in the scenes we load.
 priv fn camera_passes(library: ichor.gpu.Shaders) -> Vec<str> {
     let .Some(mode) = library.specialization else { return [] }
-    ["primary", "reflect_panes", if mode & 1 == 0 { "find_paths" } else { "trace_gloss" }, "look_through_glass"]
+    // In steady light shade also evaluates the fabric of the first hit.
+    // Only paths can use the separate shade_clean entry point.
+    if mode & 1 != 0 { return ["primary", "reflect_panes", "trace_gloss", "shade", "look_through_glass"] }
+    ["primary", "reflect_panes", "find_paths", "look_through_glass"]
 }
 
-/// These send most of the rays to lamps, or keep what cloth leaves of their light. Without thin cloth in a scene they are quicker when they know nothing of it.
+/// Lamp shaders can leave out light passing through thin cloth and,
+/// independently, the way fabric reflects each lamp.
 priv fn lamp_passes(library: ichor.gpu.Shaders) -> Vec<str> {
     let .Some(mode) = library.specialization else { return [] }
     if mode & 1 != 0 { return ["cache_trace", "patch_trace", "trace_lamps"] }
@@ -1449,7 +1453,7 @@ priv fn lamp_passes(library: ichor.gpu.Shaders) -> Vec<str> {
 priv fn select_lamps(mut k: Kernels, dev: ichor.gpu.Device, omit: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let .Some(mode) = k.library.specialization else { return }
     let passes = lamp_passes(k.library)
-    let cloth = omit & OMIT_CLOTH
+    let cloth = omit & (OMIT_CLOTH | OMIT_FABRIC)
     if k.lamps.lookup(cloth) is .None {
         let shaders = ichor.gpu.Shaders { raw: k.library.raw, specialization: .Some(mode | (cloth << 4)) }
         k.lamps.insert(cloth, ichor.gpu.Gpu.new_pipelines(dev, shaders, passes)?)
@@ -3379,7 +3383,7 @@ pub fn Renderer.all_sources(r: Renderer, language: str, rendering: str = "") -> 
 pub fn Renderer.wear(mut r: Renderer, material: u64, to: ichor.scene.Material) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     r.world.wear(r.dev, material, to)?
-    r.world.visibility.shadow = ShadowView {}
+    r.materials_changed()?
 }
 
 /// Shows another picture in place of a texture of the scene, by its number there.
@@ -3393,12 +3397,24 @@ pub fn Renderer.change_picture(mut r: Renderer, number: u32, to: ichor.scene.Tex
 pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     r.world.change_materials(r.dev, changes)?
+    r.materials_changed()?
+}
+
+/// Keep the general shaders and the history once a fabric has been
+/// introduced, even when a later edit removes the last one.
+priv fn Renderer.materials_changed(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.world.visibility.shadow = ShadowView {}
-    if r.dev.raster { return }
+    if r.dev.raster || !r.world.has_fabric() { return }
     // A first fabric needs zero cloth words for the previous surfaces.
-    // Keep the history if the last fabric was just removed.
-    let first_cloth = !r.settings.steady && r.store.path_left.size <= PATH_LEFT_BYTES && r.world.thin_cloth() != 0
-    if (r.store.fabrics.size <= 4 && r.world.has_fabric()) || first_cloth { r.store.make_material_room(r.dev, r.settings, r.world)? }
+    let thin = r.world.thin_cloth() != 0
+    let first_cloth = thin && !r.settings.steady && r.store.path_left.size <= PATH_LEFT_BYTES
+    if r.store.fabrics.size <= 4 || first_cloth { r.store.make_material_room(r.dev, r.settings, r.world)? }
+    let omit = r.world.camera_omits & ~OMIT_FABRIC
+    if thin { omit &= ~OMIT_CLOTH }
+    if omit != r.world.camera_omits {
+        select_camera(mut r.kernels, r.dev, r.blocks, omit)?
+        r.world.camera_omits = omit
+    }
 }
 
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
@@ -4097,7 +4113,9 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 next.instances.push(ichor.scene.Instance { mesh: m, object: o, to_world: math.Transform.IDENTITY })
                 r.change_scene(move next)?
                 let omit = r.world.camera_omits
+                assert omit & OMIT_FABRIC != 0
                 assert r.kernels.cameras.lookup(omit) is .Some
+                assert r.kernels.lamps.lookup(OMIT_CLOTH | OMIT_FABRIC) is .Some
                 if flags == both {
                     assert r.counting.others.cameras.lookup(omit) is .None
                     r.count_rays(true)?
@@ -4112,6 +4130,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert (r.world.glass_box is .Some) == (flags & ichor.scene.MATERIAL_GLASS != 0)
                 r.change_materials([(unused.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
                 assert !r.world.has_fabric() && r.store.fabrics.size == 4
+                assert r.world.camera_omits == omit
                 let pane_size: u64 = if !steady { 32 } else if flags == 0 { 40 } else if flags == ichor.scene.MATERIAL_PERSON { 52 } else if flags == both { 80 } else { 64 }
                 assert r.store.panes.size == r.store.surfaces[0].size / surface_bytes(steady) * pane_size
                 assert r.resize(1.0)? is .None
@@ -4121,8 +4140,18 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                     r.change_materials([(material.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
                     let bytes = 258u64 * 146 * (if steady { 4 } else { 12 })
                     assert r.store.fabrics.size == bytes
+                    assert r.world.camera_omits == (omit & ~OMIT_FABRIC)
+                    assert r.kernels.cameras.lookup(r.world.camera_omits) is .Some
+                    assert r.kernels.lamps.lookup(OMIT_CLOTH) is .Some
                     r.change_materials([])?
                     assert r.store.fabrics.size == bytes
+                    assert r.world.camera_omits & OMIT_FABRIC == 0
+                } else if flags == 0 {
+                    r.wear(material.to_u64(), ichor.scene.Material { flags: ichor.scene.MATERIAL_CLOTH, fabric: 3 })?
+                    assert r.world.camera_omits == (omit & ~(OMIT_FABRIC | OMIT_CLOTH))
+                    assert r.kernels.lamps.lookup(0) is .Some
+                    assert r.store.fabrics.size > 4
+                    assert (r.store.path_left.size > PATH_LEFT_BYTES) == !steady
                 }
                 assert r.store.panes.size == 258 * 146 * pane_size
                 if person {

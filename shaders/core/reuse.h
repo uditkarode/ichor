@@ -16,9 +16,12 @@ Pixel read_pixel(PixelData data, uint cloth) {
     Pixel x = { data.p, data.t, data.ng, data.n, data.diffuse, data.f0, cloth };
     return x;
 }
+// With no fabric in this world the driver can omit the woven BRDF
+// from the camera and lamp pipelines, including the per-lamp loop.
+bool has_fabric(FRAME) { return (CAMERA_OMITS & OMIT_FABRIC) == 0u && F.has_fabric != 0u; }
 Pixel primary_pixel(FRAME, uint at) {
     uint cloth = 0u;
-    if (F.has_fabric != 0u) cloth = F.pixel_cloth[at];
+    if (has_fabric(F)) cloth = F.pixel_cloth[at];
     PointData p = F.points[at];
     PixelColor c = F.pixel_colors[at];
     Pixel x = { p.p, p.t, p.ng, c.n, c.diffuse, c.f0, cloth };
@@ -32,12 +35,12 @@ PointData previous_point(FRAME, uint at) {
 }
 Pixel path_surface(FRAME, uint at) {
     uint cloth = 0u;
-    if (F.has_fabric != 0u) cloth = F.surface_cloth[at];
+    if (has_fabric(F)) cloth = F.surface_cloth[at];
     return read_pixel(F.surfaces[at], cloth);
 }
 Pixel previous_surface(FRAME, uint at) {
     uint cloth = 0u;
-    if (F.has_fabric != 0u) cloth = F.cloth_before[at];
+    if (has_fabric(F)) cloth = F.cloth_before[at];
     return read_pixel(F.surfaces_before[at], cloth);
 }
 void write_primary_pixel(FRAME, uint at, Pixel x) {
@@ -45,11 +48,11 @@ void write_primary_pixel(FRAME, uint at, Pixel x) {
     PixelColor c = { x.n, x.diffuse, x.f0 };
     F.points[at] = p;
     F.pixel_colors[at] = c;
-    if (F.has_fabric != 0u) F.pixel_cloth[at] = x.cloth;
+    if (has_fabric(F)) F.pixel_cloth[at] = x.cloth;
 }
 void write_path_surface(FRAME, uint at, Pixel x) {
     F.surfaces[at] = pixel_data(x);
-    if (F.has_fabric != 0u) F.surface_cloth[at] = x.cloth;
+    if (has_fabric(F)) F.surface_cloth[at] = x.cloth;
 }
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }

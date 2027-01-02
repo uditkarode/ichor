@@ -187,6 +187,7 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows
 #define OMIT_COAT 16u
 #define OMIT_SOLID 32u
 #define OMIT_CLOTH 64u
+#define OMIT_FABRIC 128u
 #ifndef CAMERA_OMITS
 #define CAMERA_OMITS 0u
 #endif
