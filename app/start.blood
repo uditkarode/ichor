@@ -204,17 +204,18 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     let folders = ichor.game.Folders { engine: engine.clone(), game: std.path.join(engine, "game"), user: own.clone(), packed: true }
     let opening = open_game(folders, option(given, "place"))?
     let startup = opening.startup.clone()
-    let chosen: Option<(u32, u32)> = if option(given, "size") is .None { size_chosen(startup) } else { .None }
+    let screen = ichor.gpu.Screen.screen_size()
+    let chosen: Option<(u32, u32)> = if option(given, "size") is .None { size_chosen(startup, screen) } else { .None }
     let (width, height) = if option(given, "size") is .Some(x) { size_of(x)? } else if chosen is .Some(x) { x } else if known is .Some(q) { (q.width, q.height) } else { MEASURED }
     let window = ichor.gpu.Screen.open_window(dev, pack.title, ichor.gpu.WindowDesc { width: 1280, height: 1280 * height / width, shown_width: width, shown_height: height, focus: (option(given, "focus") ?? "1") != "0" })?
     let loading = Loading.new(dev, window, pack.title, width, height)?
     let _ = loading.show(dev, 0.02)
-    note(began, "the window is open")
+    note(began, "the window is open, output ${width}x$height")
     let upscale = if option(given, "upscale") is .Some(x) { upscale_of(x)? } else if dev.raster { 1.0 } else { opening_scale(startup, 2.0) }
     let low = if option(given, "detail") is .Some(x) { low_detail(x)? } else { dev.raster || wants_low(startup, dev) }
     let settings = ichor.render.Settings { width, height, upscale, texture_limit: if low { LOW_TEXTURES } else { 16384 }, steady: light == "steady", low, paints: startup.photo_look }
     if low { note(began, "with little detail") }
-    let s = try { open_play(dev, move opening, move settings, ichor.gpu.Screen.screen_size(), |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })? } catch {
+    let s = try { open_play(dev, move opening, move settings, screen, |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })? } catch {
         ichor.gpu.GpuError { what, lost, found } => {
             if chosen is .None || lost { fail ichor.gpu.GpuError { what, lost, found } }
             note(began, "it does not open with ${width}x$height pixels: $what")

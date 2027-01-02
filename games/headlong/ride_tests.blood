@@ -102,6 +102,7 @@ test "menus apply saved graphics and pause and resume the ride" {
     let g = game()
     let w = ichor.game.World.empty()?
     g.begin(mut w)
+    assert w.settings.full_screen && display(w.storage).resolution == "native"
     assert g.state.tier == 2 && display(w.storage).upscaling == "native"
     for (name, quality) in [("best", "performance"), ("fast", "balanced"), ("balanced", "native")] {
         click(mut g, mut w, "Graphics: $name")
@@ -112,16 +113,16 @@ test "menus apply saved graphics and pause and resume the ride" {
     assert g.state.mode == .How
     click(mut g, mut w, "Got it")
     assert g.state.mode == .Menu
-    click(mut g, mut w, "Fullscreen: off")
-    assert w.settings.full_screen && (w.storage.read<bool>("fullscreen") ?? false)
+    click(mut g, mut w, "Fullscreen: on")
+    assert !w.settings.full_screen && !(w.storage.read<bool>("fullscreen") ?? true)
     click(mut g, mut w, "Ride")
     for _ in 0..60 { g.advance(mut w, ichor.game.Input {}) }
     g.advance(mut w, ichor.game.Input { presses: ["escape"] })
     let distance = g.state.dist
     g.advance(mut w, ichor.game.Input { dt: 1.0 })
     assert g.state.mode == .Pause && g.state.dist == distance
-    click(mut g, mut w, "Fullscreen: on")
-    assert !w.settings.full_screen && !(w.storage.read<bool>("fullscreen") ?? true)
+    click(mut g, mut w, "Fullscreen: off")
+    assert w.settings.full_screen && (w.storage.read<bool>("fullscreen") ?? false)
     click(mut g, mut w, "Keep riding")
     for _ in 0..60 { g.advance(mut w, ichor.game.Input { held: ["s"] }) }
     assert g.state.dist > distance && g.state.speed < 8.0

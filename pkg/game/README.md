@@ -31,7 +31,7 @@ The player owns one `Game<State>`. Your code mutates state directly, so you can 
 
 ## What runs when
 
-1. `game()` constructs the places, initial state and optional hooks. Keep it independent of files and graphics. The player calls `display(storage)` if provided to choose startup options.
+1. `game()` constructs the places, initial state and optional hooks. Keep it independent of files and graphics. The player calls `display(storage)` if provided to choose startup options. Set `Startup.resolution` to `"native"` for the monitor dimensions or a size like `"1920x1080"` for a fixed output. The default `"auto"` lets the player decide. `size=` overrides the output. `upscaling` controls the internal rendering resolution separately.
 2. The first place is the default. After loading the scene, the player calls `start(mut state, mut w)` if present, then `draw(state, mut w)`. The frame number, elapsed time and delta start at zero.
 3. Each update installs the input, delivers received `event` callbacks, calls `tick`, advances physics, increments `w.frame` and calls `draw`. The same callbacks run in headless simulation. Drawing can update the world’s presentation while its state argument stays read-only.
 4. `w.enter("other")` changes places after the update. Your state, storage and network session carry over. Each entry resets the frame, clock and random stream. Put place-specific initialization in `start`. `w.quit()` ends play.

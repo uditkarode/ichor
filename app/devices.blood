@@ -72,7 +72,19 @@ test "the display offers the sizes that fit on the screen" {
     assert sizes_for(.Some((1366, 768))) == ["1280x720", "1366x768"]
 }
 
-fn size_chosen(startup: ichor.game.Startup) -> Option<(u32, u32)> { (try size_of(startup.resolution)).ok() }
+fn size_chosen(startup: ichor.game.Startup, screen: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    if startup.resolution == "native" { return screen }
+    (try size_of(startup.resolution)).ok()
+}
+
+test "native output follows the monitor independently of render scale" {
+    let screen: Option<(u32, u32)> = .Some((3840, 2160))
+    let native = ichor.game.Startup { resolution: "native", upscaling: "balanced" }
+    assert size_chosen(native, screen) == screen
+    assert size_chosen(native, .None) is .None
+    assert size_chosen(ichor.game.Startup { upscaling: "native" }, screen) is .None
+    assert size_chosen(ichor.game.Startup { resolution: "1280x720" }, screen) == .Some((1280, 720))
+}
 
 /// The longest side of a picture on a surface, with little detail.
 const LOW_TEXTURES: u32 = 1024

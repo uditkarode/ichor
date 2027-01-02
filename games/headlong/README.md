@@ -17,7 +17,7 @@ Select **Ride** with Enter, Space, or a click. The bike pedals on its own. Follo
 | Esc or P | Pause or resume |
 | R | Retry from pause or results |
 
-Toggle **Fullscreen** from the main menu or while paused. The game remembers your choice between launches. Sound stays on.
+Headlong starts fullscreen at the monitor’s resolution. **Graphics: best** renders the scene at that resolution too. Toggle **Fullscreen** from the main menu or while paused. The game remembers your choice between launches. Sound stays on.
 
 The game runs in native Blood and uses Ichor’s canvas, mesh and audio APIs with custom Slang shaders. It requires Vulkan rasterization. The original Three.js models were converted to GLB. Ichor draws the menu lettering, paper shapes, and animations at the output resolution. The mascot and guide illustrations use the original SVG artwork. The menu fonts and their licenses are in `assets/fonts/`. The score rearranges the game's Web Audio parts for stereo playback. A separate percussion layer responds to speed and chains.
 

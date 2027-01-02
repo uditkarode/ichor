@@ -55,6 +55,7 @@ pub fn Input.axis(i: Input, positive: str, negative: str) -> f32 {
 }
 
 @derive(std.Json) pub struct Startup {
+    /// Output pixels as "WIDTHxHEIGHT", "native" for the monitor or "auto" for the player's default.
     pub resolution: str = "auto"
     pub detail: str = "auto"
     pub upscaling: str = "auto"
