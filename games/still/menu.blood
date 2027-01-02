@@ -1,9 +1,11 @@
 namespace project
 
-@derive(Copy, Eq) enum Panel { Closed, Paused, Settings, Leaving }
+@derive(Copy, Eq) enum Panel { Closed, Paused, Settings }
 
 struct Menu {
     panel: Panel = .Closed
+    draft: Preferences = Preferences {}
+    resolutions: Vec<str> = []
     focus: u64 = 0
     page: u64 = 0
     binding: Option<u64> = .None
@@ -19,7 +21,6 @@ fn confirm(i: ichor.game.Input) -> bool { i.pressed("return") || i.pressed("spac
 
 fn Menu.items(m: Menu, display: ichor.game.Display) -> Vec<str> {
     if m.panel == .Paused { return ["Resume", "Settings", "Restart", "Quit"] }
-    if m.panel == .Leaving { return ["Save", "Don’t save", "Back"] }
     let choices: Vec<str> = []
     match m.page {
         0 => choices = ["Master volume", "Music", "Speech", "Effects"]
@@ -51,12 +52,7 @@ fn State.back(mut s: State, mut w: ichor.game.World) {
             w.cursor(false)
             w.stage.film.pace = 1.0
         }
-        .Settings => {
-            let changed = std.json.encode(s.options) != std.json.encode(preferences(w.storage))
-            s.menu.panel = if changed { .Leaving } else { .Paused }
-            s.menu.focus = 0
-        }
-        .Leaving => { s.menu.panel = .Settings; s.menu.focus = 0 }
+        .Settings => s.menu = Menu { panel: .Paused }
         .Closed => {}
     }
 }
@@ -67,6 +63,8 @@ fn Menu.select(mut m: Menu, page: u64) {
     m.scroll = 0
     m.drag = ""
 }
+
+const PICKER_WIDTH: f32 = 272.0
 
 fn setting_width(ui: ichor.game.Canvas) -> f32 { std.f32.min(1140.0, ui.width - 72.0) }
 fn tab_width(ui: ichor.game.Canvas) -> f32 { std.f32.min(300.0, setting_width(ui) * 0.27) }
@@ -79,7 +77,7 @@ fn State.menu_input(mut s: State, mut w: ichor.game.World) {
         if back { s.menu.binding = .None; return }
         let keys = if s.menu.pad { i.pad.presses } else { i.raw }
         if !keys.is_empty() {
-            s.options.rebind(index, s.menu.pad, keys[0])
+            s.menu.draft.rebind(index, s.menu.pad, keys[0])
             s.menu.binding = .None
         }
         return
@@ -126,21 +124,22 @@ fn State.menu_input(mut s: State, mut w: ichor.game.World) {
     if !choose && !sliding && !(settings && (left || right)) { return }
     if key == "Back" || key == "Resume" { if choose { s.back(mut w) }; return }
     if key == "Settings" {
-        s.menu = Menu { panel: .Settings, pad: i.pad_used }
+        s.menu = Menu { panel: .Settings, pad: i.pad_used, draft: s.options.clone(), resolutions: ["auto"] }
+        for size in w.display.sizes { s.menu.resolutions.push(size.clone()) }
         return
     }
     if key == "Restart" { restart(mut s, mut w); return }
     if key == "Quit" { w.quit(); return }
     if key == "Save" {
-        if choose && w.storage.write("settings", s.options) && s.menu.panel == .Leaving { s.menu = Menu { panel: .Paused } }
+        if choose && w.storage.write("settings", s.menu.draft) {
+            s.options = s.menu.draft.clone()
+            s.apply(mut w)
+        }
         return
     }
-    if key == "Don’t save" {
-        s.options = preferences(w.storage)
-        s.menu = Menu { panel: .Paused }
-    } else if key == "Reset everything" {
+    if key == "Reset everything" {
         if !choose { return }
-        s.options = Preferences {}
+        s.menu.draft = Preferences {}
     } else if key.starts_with("Bind ") {
         if choose {
             for k in 0..ACTIONS.len() { if key[5..] == ACTIONS[k] { s.menu.binding = .Some(k) } }
@@ -152,12 +151,31 @@ fn State.menu_input(mut s: State, mut w: ichor.game.World) {
         if click || sliding {
             let end = (w.ui.width + setting_width(w.ui)) * 0.5 - 24.0
             let x = w.ui.pointer_x
-            if s.options.value(key).ends_with("%") {
+            if s.menu.draft.value(key).ends_with("%") {
                 frac = .Some((x - end + 340.0) / 250.0)
                 s.menu.drag = key.clone()
-            } else if x < end - 140.0 { by = -1 }
+            } else if x >= end - PICKER_WIDTH && x < end - PICKER_WIDTH * 0.5 { by = -1 }
         }
-        s.options.change(key, by, frac, w.display.sizes)
+        s.menu.draft.change(key, by, frac, s.menu.resolutions)
     }
-    s.apply(mut w)
+}
+
+test "settings apply only on Save and Back drops later edits" {
+    let g = game()
+    let w = ichor.game.World.empty()?
+    g.begin(mut w)
+    for key in ["escape", "down", "return", "left", "tab", "tab", "right", "right"] {
+        g.advance(mut w, ichor.game.Input { presses: [key.clone()] })
+        assert w.stage.news.devices is .None
+    }
+    assert g.state.menu.draft.settings.upscaling == "performance"
+    assert w.settings.volume == 1.0 && w.settings.upscaling == "auto" && !w.storage.has("settings")
+    // From the first row, Up wraps to Save.
+    for key in ["up", "return"] { g.advance(mut w, ichor.game.Input { presses: [key.clone()] }) }
+    assert w.settings.volume < 1.0 && w.settings.upscaling == "performance"
+    assert w.stage.news.devices is .Some(_) && display(w.storage).upscaling == "performance"
+    // Reset everything, then leave without saving.
+    for key in ["up", "return", "escape"] { g.advance(mut w, ichor.game.Input { presses: [key.clone()] }) }
+    assert g.state.menu.panel == .Paused && g.state.options.settings.upscaling == "performance"
+    assert w.settings.volume < 1.0 && display(w.storage).upscaling == "performance"
 }

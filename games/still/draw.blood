@@ -76,11 +76,31 @@ fn panel(s: State, mut ui: ichor.game.Canvas, display: ichor.game.Display) {
         options(s, mut ui, items, display)
         return
     }
-    title(mut ui, if s.menu.panel == .Leaving { "Save changes?" } else { "Paused" }, x, y, 46.0)
+    title(mut ui, "Paused", x, y, 46.0)
     let top = ui.height * 0.31
     ui.box(ichor.game.rect(x - 210.0, top, 420.0, 56.0 * items.len().to_f32()), 0x000000b0, 0.0, 1.0, LINE)
     for i in 0..items.len() {
         button(mut ui, items[i], ichor.game.rect(x - 210.0, top + 56.0 * i.to_f32(), 420.0, 56.0), s.menu.focus == i)
+    }
+}
+
+fn picker(mut ui: ichor.game.Canvas, area: ichor.game.Rect, size: f32, value: str, position: (u64, u64)) {
+    let right = area.x + area.width - 24.0
+    let x = right - PICKER_WIDTH * 0.5
+    let y = area.y
+    title(mut ui, "‹", right - PICKER_WIDTH + 12.0, y + 36.0, 30.0)
+    title(mut ui, "›", right - 12.0, y + 36.0, 30.0)
+    title(mut ui, choice(value), x, y + 25.0, size)
+    let (at, count) = position
+    for i in 0..count {
+        let active = i == at
+        let cx = x + (i.to_f32() - (count.to_f32() - 1.0) * 0.5) * 20.0
+        let cy = y + 41.0
+        let r = if active { 5.0f32 } else { 3.0 }
+        let jewel = ichor.game.rect(cx - r, cy - r, 2.0 * r, 2.0 * r)
+        ui.brush(jewel, ichor.game.Brush { matrix: ichor.game.around(cx, cy, std.f32.PI * 0.25) })
+        ui.box(jewel, if active { PAPER } else { 0 }, 0.0, 1.0, 0xfff6e688)
+        ui.restore()
     }
 }
 
@@ -104,12 +124,14 @@ fn options(s: State, mut ui: ichor.game.Canvas, items: [str], display: ichor.gam
         let _ = ui.button(key, area)
         ui.box(area, if s.menu.focus == k { 0xffffff30 } else { 0x000000b0 }, 0.0, 1.0, LINE)
         let label = if key.starts_with("Bind ") { key[5..].clone() } else { key.clone() }
-        let value = s.options.value(key)
+        let size = std.f32.min(22.0, area.width / 24.0)
+        ui.text(label, left + 24.0, y + 36.0, ichor.game.Text { size, color: INK })
+        let value = s.menu.draft.value(key)
         if key.starts_with("Bind ") {
             for i in 0..ACTIONS.len() {
                 if label == ACTIONS[i] {
                     value = if s.menu.binding == .Some(i) { if s.menu.pad { "Press a button" } else { "Press a key" } }
-                        else { std.text.ascii_upper_str(if s.menu.pad { s.options.buttons[i] } else { s.options.keys[i] }) }
+                        else { std.text.ascii_upper_str(if s.menu.pad { s.menu.draft.buttons[i] } else { s.menu.draft.keys[i] }) }
                 }
             }
         } else if value.ends_with("%") && area.width > 600.0 {
@@ -123,12 +145,13 @@ fn options(s: State, mut ui: ichor.game.Canvas, items: [str], display: ichor.gam
             ui.box(ichor.game.rect(right - 364.0, y + 26.0, 250.0, 4.0), LINE, 2.0)
             ui.box(ichor.game.rect(right - 364.0, y + 26.0, 250.0 * amount, 4.0), LIGHT, 2.0)
             ui.box(ichor.game.rect(right - 372.0 + 250.0 * amount, y + 20.0, 16.0, 16.0), INK, 8.0)
-        } else if !value.ends_with("%") { value = "‹   $value   ›" }
-        let size = std.f32.min(22.0, area.width / 24.0)
-        ui.text(label, left + 24.0, y + 36.0, ichor.game.Text { size, color: INK })
+        } else if !value.ends_with("%") {
+            picker(mut ui, area, size - 2.0, value, choice_position(key, value, s.menu.resolutions))
+            continue
+        }
         ui.text(value, right - 24.0, y + 36.0, ichor.game.Text { size: size - 2.0, color: INK, align: .Right })
     }
-    if s.menu.page == 2 && (s.options.resolution != display.startup.resolution || s.options.detail != display.startup.detail) {
+    if s.menu.page == 2 && (s.menu.draft.resolution != display.startup.resolution || s.menu.draft.detail != display.startup.detail) {
         ui.text("This will change the next time you start the game.", left, ui.height * 0.86, ichor.game.Text { size: 18.0 })
     }
     let y = ui.height * 0.9

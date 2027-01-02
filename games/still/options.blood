@@ -65,9 +65,28 @@ fn replace_key(mut bindings: Vec<str>, index: u64, name: str) {
     bindings[index] = name.clone()
 }
 
+const UPSCALING: [str; 6] = ["auto", "ultra_performance", "performance", "balanced", "quality", "native"]
+const DETAIL: [str; 3] = ["auto", "low", "high"]
+const GENERATION: [str; 3] = ["auto", "off", "on"]
+const SWITCH: [str; 2] = ["off", "on"]
+
+fn position(value: str, values: [str]) -> (u64, u64) {
+    (values.find_index(|v| v == value) ?? 0, values.len())
+}
+
+fn choice_position(key: str, value: str, sizes: [str]) -> (u64, u64) {
+    match key {
+        "Resolution" => position(value, sizes)
+        "Upscaling" => position(value, UPSCALING)
+        "Detail" => position(value, DETAIL)
+        "Frame generation" => position(value, GENERATION)
+        _ => position(value, SWITCH)
+    }
+}
+
 fn cycle(mut key: str, choices: [str], direction: i32) {
     if choices.is_empty() { return }
-    let i = choices.find_index(|c| c == key) ?? 0
+    let i = choices.find_index(|c| c == key) ?? (if direction < 0 { 0 } else { choices.len() - 1 })
     let next = if direction < 0 { i + choices.len() - 1 } else { i + 1 }
     key = choices[next % choices.len()].clone()
 }
@@ -90,10 +109,10 @@ fn Preferences.change(mut p: Preferences, key: str, by: i32, fraction: Option<f3
         "Controller vibration" => p.rumble = !p.rumble
         "Menu size" => p.size = level(p.size, 0.1, by, fraction, 0.7, 1.4)
         "Subtitle size" => p.subtitles = level(p.subtitles, 0.1, by, fraction, 0.5, 2.0)
-        "Upscaling" => cycle(mut p.settings.upscaling, ["auto", "ultra_performance", "performance", "balanced", "quality", "native"], by)
+        "Upscaling" => cycle(mut p.settings.upscaling, UPSCALING, by)
         "Resolution" => cycle(mut p.resolution, sizes, by)
-        "Detail" => cycle(mut p.detail, ["auto", "low", "high"], by)
-        "Frame generation" => cycle(mut p.settings.frame_generation, ["auto", "off", "on"], by)
+        "Detail" => cycle(mut p.detail, DETAIL, by)
+        "Frame generation" => cycle(mut p.settings.frame_generation, GENERATION, by)
         "DLSS 5 photo look" => p.settings.photo_look = !p.settings.photo_look
         "Full screen" => p.settings.full_screen = !p.settings.full_screen
         "Camera shake" => p.settings.camera_shake = !p.settings.camera_shake
@@ -101,9 +120,23 @@ fn Preferences.change(mut p: Preferences, key: str, by: i32, fraction: Option<f3
     }
 }
 
-fn toggle(on: bool) -> str { if on { "On" } else { "Off" } }
+fn toggle(on: bool) -> str { if on { "on" } else { "off" } }
 fn percent(n: f32) -> str { "${std.f32.round(n * 100.0).to_u64()}%" }
-fn choice(key: str) -> str { if key == "auto" { "Automatic" } else { key.replace("_", " ") } }
+fn choice(key: str) -> str {
+    match key {
+        "auto" => "Automatic"
+        "off" => "Off"
+        "on" => "On"
+        "low" => "Low"
+        "high" => "High"
+        "ultra_performance" => "Ultra performance"
+        "performance" => "Performance"
+        "balanced" => "Balanced"
+        "quality" => "Quality"
+        "native" => "Native"
+        _ => key.clone()
+    }
+}
 
 fn Preferences.value(p: Preferences, key: str) -> str {
     match key {
@@ -118,10 +151,10 @@ fn Preferences.value(p: Preferences, key: str) -> str {
         "Controller vibration" => toggle(p.rumble)
         "Menu size" => percent(p.size)
         "Subtitle size" => percent(p.subtitles)
-        "Upscaling" => choice(p.settings.upscaling)
-        "Resolution" => choice(p.resolution)
-        "Detail" => choice(p.detail)
-        "Frame generation" => choice(p.settings.frame_generation)
+        "Upscaling" => p.settings.upscaling.clone()
+        "Resolution" => p.resolution.clone()
+        "Detail" => p.detail.clone()
+        "Frame generation" => p.settings.frame_generation.clone()
         "DLSS 5 photo look" => toggle(p.settings.photo_look)
         "Full screen" => toggle(p.settings.full_screen)
         "Camera shake" => toggle(p.settings.camera_shake)

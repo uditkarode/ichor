@@ -51,6 +51,9 @@ fn in_reach(w: ichor.game.World) -> bool {
 fn tick(mut s: State, mut w: ichor.game.World) {
     if w.no_room {
         w.no_room = false
+        if s.menu.draft.settings.upscaling == s.options.settings.upscaling {
+            s.menu.draft.settings.upscaling = w.settings.upscaling.clone()
+        }
         s.options.settings.upscaling = w.settings.upscaling.clone()
     }
     let input = w.input
