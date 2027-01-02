@@ -197,18 +197,26 @@ BouncedBoth patches_of(FRAME, float3 p, float3 ng, uint face, float3 n, float3 t
     float3 q = patch_place(p, ng, size), f = q - 0.5f, base = floor(f), u = f - base, faces = abs(ng);
     faces = saturate((faces - max3(faces)) / PATCH_TURNS + 1.0f);
     faces /= faces.x + faces.y + faces.z;
-    for (uint axis = 0u; axis < 3u; axis++) {
-        if (faces[axis] < 0.01f) continue;
+    // Process the first contributing face of every pixel together, even
+    // where adjacent surfaces face different directions.
+    uint axes = uint(faces.x >= 0.01f) | (uint(faces.y >= 0.01f) << 1u) | (uint(faces.z >= 0.01f) << 2u);
+    while (axes != 0u) {
+        uint axis = (axes & 1u) != 0u ? 0u : (axes & 2u) != 0u ? 1u : 2u;
+        axes &= axes - 1u;
         uint side = axis * 2u + (ng[axis] > 0.0f ? 0u : 1u);
         // A surface along the axes is in one layer of cells only.
         bool flat_ = abs(ng[axis]) > 0.985f;
-        float layer = floor(q[axis]);
-        for (uint i = 0u; i < 8u; i++) {
-            float3 o = float3(float(i & 1u), float((i >> 1) & 1u), float(i >> 2)), c = base + o, w3 = 1.0f - u + o * (2.0f * u - 1.0f);
-            if (flat_) {
-                if (c[axis] != layer) continue;
-                w3[axis] = 1.0f;
-            }
+        // Along a flat wall all four neighbors have the same layer.
+        // Insert a zero bit for that axis and keep the same corner order.
+        uint low = (1u << axis) - 1u;
+        float3 corner = base, blend = u;
+        if (flat_) {
+            corner[axis] = floor(q[axis]);
+            blend[axis] = 0.0f;
+        }
+        for (uint j = 0u; j < (flat_ ? 4u : 8u); j++) {
+            uint i = flat_ ? (j & low) | ((j & ~low) << 1u) : j;
+            float3 o = float3(float(i & 1u), float((i >> 1) & 1u), float(i >> 2)), c = corner + o, w3 = 1.0f - blend + o * (2.0f * blend - 1.0f);
             float w = w3.x * w3.y * w3.z * faces[axis];
             if (w < 0.004f) continue;
             uint at = patch_find(F, patch_key(F, int3(c), level, side, face));
