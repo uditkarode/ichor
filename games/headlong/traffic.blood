@@ -1,0 +1,224 @@
+namespace project
+
+const LANES: [f64; 4] = [-4.85, -1.72, 1.72, 4.85]
+
+fn State.spawn(mut g: State, p: Formation, entry: Entry, s: f64, v: f64) {
+    let lane = if p.flip { entry.lane ^ 1 } else { entry.lane }
+    let x = LANES[lane] + (g.dice.roll() - 0.5) * 0.28
+    g.serial += 1
+    let c = Car {
+        id: g.serial, kind: entry.kind, lane, to: lane
+        next: if p.flip { entry.to ^ 1 } else { entry.to }, x, x0: x, s
+        direction: if lane < 2 { -1.0 } else { 1.0 }
+        v, cruise: v, seed: g.dice.roll(), change: if p.id != 0 { 99.0 } else { 6.0 }
+        pattern: p.id, arrival: entry.time, cue: entry.cue
+    }
+    if entry.kind != .Taxi { let _ = g.dice.roll() }
+    g.cars.push(c)
+}
+
+/// Traffic moving with us stays in a rigid formation. Spawn the other
+/// half later and adjust its speed so the two meet at the right instant.
+fn State.direct(mut g: State, dt: f64) {
+    g.tail += VA * dt
+    for p in mut g.groups { p.s += VA * dt }
+    while g.tail < g.s + 350.0 {
+        let d = max(0.0, g.dist + (g.tail - g.s) * 1.5)
+        let closing = 12.0 + 9.0 * (1.0 - exp(-d / 2000.0)) - VA
+        let index = g.director.next(d, g.patterns, mut g.dice)
+        g.serial += 1
+        let p = Formation { index, id: g.serial, s: g.tail, flip: g.patterns[index].flip && g.dice.roll() > 0.5 }
+        g.groups.push(p)
+        let end = 0.0f64
+        for i in 0..g.patterns[index].cars.len() {
+            let entry = g.patterns[index].cars[i]
+            if entry.lane > 1 { g.spawn(p, entry, p.s + entry.time * closing, VA) }
+            end = max(end, entry.time)
+        }
+        let rush = if cycle(d, STAGE) > STAGE - 170.0 { 0.7f64 } else { 1.0 }
+        g.tail += (end + lerp(3.1, 1.55, clamp(d / 2400.0)) * rush) * closing
+    }
+    let kept: u64 = 0
+    for i in 0..g.groups.len() {
+        let p = g.groups[i]
+        let tt = (p.s - g.s) / max(3.0, g.speed - VA)
+        if !p.on && tt * (g.speed + VB) < 375.0 {
+            p.on = true
+            for j in 0..g.patterns[p.index].cars.len() {
+                let q = g.patterns[p.index].cars[j]
+                if q.lane < 2 { g.spawn(p, q, g.s + (g.speed + VB) * max(3.0, tt + q.time), VB) }
+            }
+        }
+        let done = p.on
+        for c in mut g.cars {
+            if c.pattern != p.id { continue }
+            if c.hit { p.hit = true }
+            if c.s >= g.s - 3.0 { done = false }
+            let seconds = tt + c.arrival
+            if c.direction < 0.0 && c.s > g.s && seconds > 0.7 {
+                c.cruise = clamp((c.s - g.s) / seconds - g.speed, 7.0, 16.0)
+            }
+        }
+        if !done { g.groups[kept] = p; kept += 1; continue }
+        g.cleared += 1
+        if !g.patterns[p.index].rest && !p.hit {
+            let points = 100.0 + round(g.patterns[p.index].at / 100.0) * 20.0
+            g.score += points
+            if g.notice_time <= 0.0 { g.pop(g.patterns[p.index].name.clone(), points) }
+        }
+    }
+    g.groups.truncate(kept)
+}
+
+fn State.menu_traffic(mut g: State) {
+    let p = Formation { index: 0, id: 0, s: 0.0, flip: false }
+    for lane in 0u64..4 {
+        let far = g.s - 12.0 + g.dice.roll() * 27.0
+        for c in g.cars { if c.lane == lane { far = max(far, c.s + 40.0) } }
+        while far < g.s + 310.0 {
+            let k = FLEET[g.dice.pick(6)]
+            g.spawn(p, car(lane, 0.0, k), far, if lane > 1 { 6.5 } else { 10.5 })
+            far += 36.0 + g.dice.roll() * 42.0
+        }
+    }
+}
+
+fn Car.want(c: Car, cars: Vec<Car>, crossing: Option<Crossing>) -> f64 {
+    let want = c.cruise
+    let length = c.kind.size().half_length
+    for o in cars {
+        if o.id == c.id || (c.pattern > 0 && o.pattern > 0 && (c.direction > 0.0 || o.pattern == c.pattern)) { continue }
+        if o.lane != c.lane && o.to != c.lane { continue }
+        let gap = (o.s - c.s) * c.direction - o.kind.size().half_length - length
+        if gap > -2.0 && gap < 16.0 { want = min(want, max(0.0, o.v * clamp((gap - 2.5) / 9.0, 0.0, 1.05))) }
+    }
+    if crossing is .Some(x) {
+        let stop = (x.junction - 13.8 * c.direction - c.s) * c.direction - length
+        if stop > -1.0 && stop < 18.0 && x.x * x.direction < 13.0 { want = min(want, c.cruise * clamp((stop - 0.3) / 13.0)) }
+    }
+    want
+}
+
+/// Only traffic on our side changes lanes. Signal before starting a move.
+fn Car.merge(mut c: Car, g: State, dt: f64, mut dice: Dice) {
+    if c.pattern > 0 {
+        if c.cue > 0.0 && c.blink == 0.0 && (c.s - g.s) / max(2.0, g.speed - c.v) < c.cue + 0.8 {
+            c.blink = if c.next == 3 { 1.0 } else { -1.0 }
+            c.signal = 0.8
+            c.cue = 0.0
+        }
+    } else { c.change -= dt }
+    if c.change < 0.0 && c.to == c.lane && c.blink == 0.0 && c.s - g.s > 28.0 && c.s - g.s < 150.0 {
+        let to = c.lane ^ 1
+        let clear = true
+        for o in g.cars {
+            if o.id != c.id && (o.lane == to || o.to == to) && abs(o.s - c.s) < 13.0 { clear = false; break }
+        }
+        if clear {
+            c.blink = if to == 3 { 1.0 } else { -1.0 }
+            c.signal = 1.3
+            c.next = to
+        }
+        c.change = 7.0 + dice.roll() * 9.0 - clamp(g.dist / 2700.0) * 4.0
+    }
+    if c.blink != 0.0 && c.to == c.lane {
+        c.signal -= dt
+        if c.signal < 0.0 {
+            c.to = c.next
+            c.progress = 0.0
+            c.x0 = c.x
+        }
+    }
+    if c.to == c.lane { return }
+    c.progress += dt / 1.5
+    let x = LANES[c.to]
+    c.x = lerp(c.x0, x, smooth(min(1.0, c.progress)))
+    c.yaw = -sin(min(1.0, c.progress) * std.f64.PI) * 0.13 * side(x - c.x0)
+    if c.progress >= 1.0 {
+        c.lane = c.to
+        c.blink = 0.0
+        c.yaw = 0.0
+    }
+}
+
+fn State.traffic(mut g: State, dt: f64) {
+    if g.mode == .Ride { g.direct(dt) } else if g.mode.menu() { g.menu_traffic() }
+    let dice = g.dice
+    for i in 0..g.cars.len() {
+        let c = g.cars[i]
+        let want = c.want(g.cars, g.crossing)
+        c.brake = damp(c.brake, if want < c.v - 0.5 { 1.0 } else { 0.0 }, 8.0, dt)
+        c.v = damp(c.v, want, if want < c.v { 3.0 } else { 1.0 }, dt)
+        c.s += c.v * c.direction * dt
+        c.spin -= c.v * dt / c.kind.size().radius
+        if c.direction > 0.0 && (c.pattern > 0 || c.kind != .Bus) { c.merge(g, dt, mut dice) }
+        g.cars[i] = c
+    }
+    g.dice = dice
+    let s = g.s
+    g.cars.retain({ c => c.s > s - 26.0 && c.s < s + 430.0 })
+}
+
+fn State.busy(g: State, seconds: f64) -> bool {
+    for p in g.groups {
+        let tt = (p.s - g.s) / max(3.0, g.speed - VA)
+        for q in g.patterns[p.index].cars {
+            let wait = if q.kind == .Bus { 1.3f64 } else { 0.85 }
+            if abs(tt + q.time - seconds) < wait { return true }
+        }
+    }
+    false
+}
+
+fn State.hazards(mut g: State, mut w: ichor.game.World, dt: f64) {
+    if g.mode != .Ride { return }
+    let junction = std.f64.ceil(g.s / 180.0) * 180.0
+    if g.crossing is .None && junction != g.last_junction && junction - g.s < 118.0 && g.dist > 420.0 {
+        g.last_junction = junction
+        let seconds = (junction - g.s) / g.speed
+        if !g.busy(seconds) && g.dice.roll() < 0.8 {
+            let direction = if g.dice.roll() > 0.5 { 1.0f64 } else { -1.0 }
+            let v = g.dice.range(8.5, 11.0)
+            let types = [Kind.Sedan, Kind.Suv, Kind.Van, Kind.Sport, Kind.Taxi]
+            let kind = types[g.dice.pick(5)]
+            let offset = if g.dice.roll() > 0.5 { 1.0f64 } else { -1.0 }
+            let x = clamp(g.x * 0.5 + offset * (2.2 + g.dice.roll() * 2.4), -6.0, 6.0) - direction * v * seconds
+            g.crossing = .Some(Crossing { junction, direction, v, kind, x })
+        }
+    }
+    if g.crossing is .Some(crossing) {
+        let x = crossing
+        x.x += x.v * x.direction * dt
+        let ds = x.junction - g.s
+        let size = x.kind.size()
+        if !x.honk && ds < 42.0 { x.honk = true; sound(mut w, "hl_horn") }
+        if abs(ds) < size.half_width + 0.82 {
+            let gap = abs(x.x - g.x) - size.half_length - 0.3
+            if gap < 0.0 {
+                g.crossing = .Some(x)
+                g.crash(mut w, x.kind.name(), side(g.x - x.x))
+                return
+            }
+            x.gap = min(x.gap, gap)
+        }
+        if ds < -3.0 && !x.done {
+            x.done = true
+            if x.gap < 2.6 { g.award(mut w, "Threaded", 300.0, 20.0, true) }
+        }
+        g.crossing = if x.x * x.direction > 75.0 || ds < -25.0 { .None } else { .Some(x) }
+    }
+    for i in 0..g.parked.len() {
+        let p = g.parked[i]
+        let ds = p.s - g.s
+        if ds < -12.0 || ds > 70.0 { continue }
+        if g.dist > 90.0 && p.chance < 0.26 + clamp(g.dist / 2700.0) * 0.3 && p.cue == 0.0 && ds < 8.0 + g.speed * 1.15 && ds > 6.0 { p.cue = 0.0001 }
+        if p.cue == 0.0 { continue }
+        p.cue += dt
+        p.open = smooth(clamp((p.cue - 0.12) / 0.38))
+        if !p.hit && p.open > 0.5 && abs(ds + 0.25 * p.side) < 0.95 && abs(g.x) + 0.3 > 7.72 - p.kind.size().half_width - 1.0 {
+            p.hit = true
+            let _ = g.clip(mut w, "door", -p.side)
+        }
+        g.parked[i] = p
+    }
+}

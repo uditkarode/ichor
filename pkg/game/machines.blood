@@ -1,7 +1,7 @@
-/// Things that drive, and whoever sits in them: the engine's side of script/runtime/vehicles.ts.
+/// Wheeled bodies and third-person cameras for riders.
 namespace ichor.game
 
-/// How a thing drives, as script/runtime/vehicles.ts hands it over.
+/// Vehicle parameters and wheel positions.
 @derive(std.Json) pub struct Drives { pub wheels: Vec<WheelMade>, pub speed: f64, pub speeds_up: f64, pub steers: f64, pub grip: f64, pub leans: bool = false }
 @derive(std.Json) pub struct WheelMade { pub at: Vec<f64>, pub radius: f64, pub wide: f64, pub steers: bool }
 
@@ -60,35 +60,4 @@ pub fn Stage.behind(st: Stage, s: Shoulder) -> Shoulder {
     let .Some(r) = st.riding else { return s }
     if r.back < 0.0 { return s }
     Shoulder { back: r.back, right: 0.0, up: r.up, past: r.thing }
-}
-
-/// Answers the questions about what this file is for.
-fn Stage.answer_machine(mut st: Stage, mut m: ichor.motion.Motion, what: str, n: [f64]) -> Option<Answer> fails { ichor.motion.MotionError } {
-    let done = Answer.Numbers { list: [] }
-    match what {
-        "drive" => {
-            m.drive(n[0].to_u64(), n[1].to_f32(), n[2].to_f32(), n[3].to_f32())
-            .Some(done)
-        }
-        "wet" => .Some(.Numbers { list: [if m.has_water() { 1.0 } else { 0.0 }] })
-        "water" => .Some(.Numbers { list: if m.water_at(n[0].to_f32(), n[1].to_f32()) is .Some(y) { [y.to_f64()] } else { [] } })
-        "drives_at" => {
-            let (along, slides) = m.drives_at(n[0].to_u64())?
-            .Some(.Numbers { list: [along.to_f64(), slides.to_f64(), if m.rig_of(n[0].to_u64()) is .Some(r) { m.rigs[r].gas.to_f64() } else { 0.0 }] })
-        }
-        "ride" => {
-            if n.len() == 0 {
-                st.riding = .None
-                return .Some(done)
-            }
-            st.riding = .Some(Riding { thing: past(n[0]), heading: n[4].to_f32(), back: n[6].to_f32(), up: n[7].to_f32() })
-            st.pawn = ichor.motion.Pawn.new(vec(n, 1))
-            st.pawn.on_ground = true
-            st.eyes = n[5].to_f32()
-            st.low = false
-            st.news.stood = st.news.stood || n[8] != 0.0
-            .Some(done)
-        }
-        _ => .None
-    }
 }

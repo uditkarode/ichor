@@ -14,7 +14,7 @@ const DOLL: u64 = 4
 const PERSON: u64 = 8
 /// What was thrown is loose as well.
 const PROP: u64 = 16
-/// Solid things that scripts place.
+/// Solid things that games place.
 const PLACED: u64 = 32
 /// Cloth, such as that of awnings, which only light meets.
 const SHADE: u64 = 64
@@ -112,7 +112,7 @@ pub struct Motion {
     clothes: u8 = 0
     /// The solid shapes of all saved states, which are too large to save with each.
     priv shapes: bbox3d.GeometryTable
-    /// One for each of the last bodies, which are things that scripts place.
+    /// One for each of the last bodies, which are things that games place.
     roles: Vec<Role> = []
     /// The things among them that drive.
     pub rigs: Vec<Rig> = []

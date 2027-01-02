@@ -2,18 +2,13 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["fonttools==4.60.1", "skia-pathops==0.9.2", "uharfbuzz==0.51.1"]
 # ///
-"""Makes the fonts for the screens of games in script/fonts, and their metrics in script/runtime/metrics.ts.
+"""Build UI fonts and pair spacing tables.
 
-Run it with: uv run tools/fonts.py
-With a game, as in `uv run tools/fonts.py games/moths`, it makes fonts for the letters of Japanese, Chinese and Korean that the texts of
-that game use, in its folder assets/fonts: one file for each of texts/ja.ts, texts/zh.ts, texts/zh_tw.ts and texts/ko.ts that is there.
-Run it again when these texts change.
-With a name and a font of google/fonts, as in `uv run tools/fonts.py games/moths title "jost/Jost[wght].ttf" 400 700`, it makes a font of any
-kind for that game, for `fontFamily: "title"`. The numbers are the weights for normal and bold, 400 and none when they are left out. A font
-with the name sans, serif or mono takes the place of the engine's in that game, also on the pause screen.
-
-The fonts come from https://github.com/google/fonts, and a file that is not the one listed here is refused. Each becomes small files with
-one weight and the characters below, without hints, ligatures, kerning and letters that are composed of others. `metrics.ts` has the kerning.
+Run uv run tools/fonts.py to refresh the engine fonts under assets/fonts.
+Pass a game directory to subset the fonts for texts/{ja,zh,zh_tw,ko}.blood.
+A name and a Google Fonts file select a custom face, for example
+uv run tools/fonts.py games/moths title "jost/Jost[wght].ttf" 400 700
+Use w.ui.font("title") and w.ui.font("title_bold") to select the two faces.
 """
 import hashlib
 import io
@@ -33,7 +28,7 @@ from fontTools.ttLib.removeOverlaps import removeOverlaps
 from fontTools.varLib import instancer
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT = ROOT / "script/fonts"
+OUT = ROOT / "assets/fonts"
 SOURCE = "https://raw.githubusercontent.com/google/fonts/dbfdcd6cf817c18d0ea706577a40d9c490f2d821/ofl/"
 
 # The name in a style, the folder, the font, its axes beside the weight, and the font checksum.
@@ -146,50 +141,20 @@ def kerning(data, cmap):
     }
 
 
-def numbers(table):
-    return json.dumps(dict(sorted(table.items())), separators=(",", ":"))
-
-
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    families = []
-    for number, (family, folder, name, axes, digest) in enumerate(FAMILIES):
+    tables = []
+    for family, folder, name, axes, digest in FAMILIES:
         source = fetch(folder, name, digest)
         copy_notice(folder, OUT / f"{family}.license.txt")
-        weights = []
-        for k, (weight, value) in enumerate(WEIGHTS):
+        for weight, value in WEIGHTS:
             whole = instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {**axes, "wght": value}, inplace=True)
-            kern = kerning(saved(whole), whole.getBestCmap())
+            tables.append({"em": whole["head"].unitsPerEm, **kerning(saved(whole), whole.getBestCmap())})
             font = small(whole, LETTERS + SIGNS)
             path = OUT / (f"{family}.ttf" if weight == "normal" else f"{family}_bold.ttf")
             font.save(path)
-            cmap = font.getBestCmap()
-            widths = {c: font["hmtx"][g][0] for c, g in cmap.items()}
-            h = font["hhea"]
-            weights.append("\n".join([
-                f'    "{weight}": {{',
-                f'      "number": {number * 2 + k}, "em": {font["head"].unitsPerEm}, "up": {h.ascent}, "down": {-h.descent}, "gap": {h.lineGap},',
-                f'      "widths": {numbers(widths)},',
-                f'      "first": {numbers(kern["first"])},',
-                f'      "second": {numbers(kern["second"])},',
-                f'      "between": {json.dumps(kern["between"], separators=(",", ":"))}',
-                "    }",
-            ]))
-            print(f"{path.name}: {path.stat().st_size // 1024} KB, {len(widths)} characters, {len(kern['between'])} by {max(map(len, kern['between']), default=0)} classes of kerning")
-        families.append(f'  "{family}": {{\n' + ",\n".join(weights) + "\n  }")
-    text = "\n".join([
-        "/** The sizes of the letters in script/fonts, in units of which `em` make up the size of a text. tools/fonts.py writes this file. */",
-        'import type { Fonts } from "./ui.js"',
-        "",
-        "// The scripts read so many numbers from JSON in a fraction of the time that they take as code.",
-        "export const fonts = JSON.parse(`{",
-        ",\n".join(families),
-        "}`) as Fonts",
-        "",
-    ])
-    path = ROOT / "script/runtime/metrics.ts"
-    path.write_text(text)
-    print(f"{path.name}: {len(text) // 1024} KB")
+            print(f"{path.name}: {path.stat().st_size // 1024} KB, {len(font.getBestCmap())} characters")
+    (OUT / "kerning.json").write_text(json.dumps(tables, separators=(",", ":")) + "\n")
 
 
 def sizes_of(font, file, kern=None):
@@ -240,15 +205,11 @@ def for_game(game):
     out = game / "assets/fonts"
     fonts = []
     for language, (folder, name, digest) in LARGE.items():
-        texts = game / "texts" / f"{language}.ts"
+        texts = game / "texts" / f"{language}.blood"
         if not texts.exists():
             continue
         # The marks that go with these letters, and those that a player can type with a keyboard of the language.
         letters = {ord(c) for c in texts.read_text() if ord(c) > 0x7F and ord(c) not in known} | {*range(0x3000, 0x3003), *range(0x3008, 0x3012), 0xFF01, 0xFF08, 0xFF09, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF1F}
-        # The words of the pause screen, and the names of the languages.
-        words = (ROOT / "script/runtime/words.ts").read_text()
-        of_menu = words[words.index("const NAMES"):] + (words[words.index("const ja"):words.index("const ALL")] if language == "ja" else "")
-        letters |= {ord(c) for c in of_menu if ord(c) >= 0x2E80}
         if language == "ja":
             letters |= {*range(0x3041, 0x3097), *range(0x30A1, 0x30FD)}
         source = fetch(folder, name, digest)
@@ -266,7 +227,7 @@ def for_game(game):
     if fonts:
         write_list(out, fonts, lambda x: x.get("language"))
     else:
-        print(f"{game}/texts has none of {', '.join(f'{x}.ts' for x in LARGE)}")
+        print(f"{game}/texts has none of {', '.join(f'{x}.blood' for x in LARGE)}")
 
 
 if len(sys.argv) > 3:

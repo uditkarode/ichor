@@ -695,3 +695,12 @@ fn Ground.goal_near(g: Ground, at: math.Vec3, from: u32) -> u32 {
     } } }
     best
 }
+
+/// For scene inspection and games without pathfinding.
+pub fn Ground.empty() -> Ground {
+    Ground {
+        grid: Grid { side: 1, cell: CELL }, x: 0.0, z: 0.0
+        height: [0.0], room: [0], free_room: [0], blocks: [0], doorway: [false]
+        tight: [0], kind: [0], piece: [0], spots: []
+    }
+}

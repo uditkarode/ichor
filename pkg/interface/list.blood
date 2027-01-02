@@ -1,5 +1,4 @@
-/// Turns a list of numbers, whose records script/runtime/ui.ts explains, into shapes and into which of them are in each tile of
-/// the picture. The shaders and `Interface.paint` draw from that.
+/// Bin a Canvas display list into tiles for the CPU and GPU renderers.
 namespace ichor.interface
 
 /// Pixels along the side of a tile, as in `shaders/core/types.h`.
@@ -87,7 +86,7 @@ pub struct Interface {
     pub covers: Vec<u8>
 }
 
-/// In the order of the numbers in script/runtime/metrics.ts.
+/// The font order in Canvas.load.
 priv const FONTS: [str; 6] = ["sans", "sans_bold", "serif", "serif_bold", "mono", "mono_bold"]
 
 /// Reads the fonts from their folder, and those in `more`, which are numbered after them. Pictures are numbered in their order here.
@@ -304,7 +303,7 @@ priv fn Interface.letter(mut i: Interface, font: u32, size: f32, character: u32,
     i.keep(key, i.fonts[font.to_u64()].cover(character, size, quarter.to_f32() * 0.25))
 }
 
-/// The record header shared with effect() in ui.ts. Each glyph gets its own matrix, never its own font cache entry.
+/// The record header shared with Canvas.brush. Each glyph gets its own matrix, never its own font cache entry.
 @derive(Copy) priv struct Brush {
     fx: u32 = 0
     back: ichor.animation.Matrix = ichor.animation.Matrix {}

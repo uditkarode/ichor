@@ -2,7 +2,7 @@
 /// height is a number for each point, so what stands on it, walks on it and is drawn of it all agree.
 namespace ichor.scene
 
-/// What a game says about its land, as script/runtime/land.ts hands it over. Meters, with x to the east and z to the south.
+/// Terrain definition. Meters, with x to the east and z to the south.
 @derive(std.Json) pub struct LandDef {
     /// How long each side is. Its middle is at 0, 0.
     pub size: f64

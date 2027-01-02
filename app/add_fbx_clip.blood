@@ -51,7 +51,7 @@ fn fbx_clip(engine: str, file: str, args: [str]) -> str needs { ichor.scene.Fbx,
     let folder = std.path.join(game, OWN_CLIPS)
     let out = std.path.join(folder, "$name.gltf")
     let data = std.path.join(folder, "$name.bin")
-    if !std.sys.Fs.exists(std.path.join(game, "game.ts"))? { fail Refused { why: "there is no game in $game" } }
+    if !std.sys.Fs.exists(std.path.join(game, "game.blood"))? { fail Refused { why: "there is no game in $game" } }
     if std.sys.Fs.exists(out)? || std.sys.Fs.exists(data)? { fail Refused { why: "$folder already has $name. Give name= another name" } }
     if clip_taken(engine, library, name)? { fail Refused { why: "the library has $name already. Give name= another name" } }
     let figure = file.clone()

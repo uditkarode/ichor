@@ -1,4 +1,4 @@
-/// Text, boxes and pictures over the picture of a world: from the list that script/runtime/ui.ts makes to what is in each tile of it.
+/// Draw a native Canvas display list in tiles.
 Package {
     name: "ichor_interface"
     deps: [

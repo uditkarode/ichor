@@ -1,0 +1,163 @@
+namespace project
+
+@derive(Copy, Eq) enum Panel { Closed, Paused, Settings, Leaving }
+
+struct Menu {
+    panel: Panel = .Closed
+    focus: u64 = 0
+    page: u64 = 0
+    binding: Option<u64> = .None
+    pad: bool = false
+    drag: str = ""
+    scroll: u64 = 0
+    stick: bool = false
+}
+
+const PAGES: [str; 4] = ["Sound", "Controls", "Graphics", "Game"]
+
+fn confirm(i: ichor.game.Input) -> bool { i.pressed("return") || i.pressed("space") || i.pressed("pad_a") }
+
+fn Menu.items(m: Menu, display: ichor.game.Display) -> Vec<str> {
+    if m.panel == .Paused { return ["Resume", "Settings", "Restart", "Quit"] }
+    if m.panel == .Leaving { return ["Save", "Don’t save", "Back"] }
+    let choices: Vec<str> = []
+    match m.page {
+        0 => choices = ["Master volume", "Music", "Speech", "Effects"]
+        1 => {
+            choices = if m.pad { ["Look speed", "Invert stick", "Controller vibration"] } else { ["Mouse speed", "Invert mouse"] }
+            for label in ACTIONS { choices.push("Bind $label") }
+        }
+        2 => {
+            if display.sizes.len() > 1 { choices.push("Resolution") }
+            choices.push("Upscaling")
+            if display.frames { choices.push("Frame generation") }
+            if display.paints { choices.push("DLSS 5 photo look") }
+            choices.push("Detail")
+            choices.push("Full screen")
+            choices.push("Camera shake")
+        }
+        _ => choices = ["Menu size", "Subtitle size"]
+    }
+    choices.push("Back")
+    choices.push("Reset everything")
+    choices.push("Save")
+    move choices
+}
+
+fn State.back(mut s: State, mut w: ichor.game.World) {
+    match s.menu.panel {
+        .Paused => {
+            s.menu = Menu {}
+            w.cursor(false)
+            w.stage.film.pace = 1.0
+        }
+        .Settings => {
+            let changed = std.json.encode(s.options) != std.json.encode(preferences(w.storage))
+            s.menu.panel = if changed { .Leaving } else { .Paused }
+            s.menu.focus = 0
+        }
+        .Leaving => { s.menu.panel = .Settings; s.menu.focus = 0 }
+        .Closed => {}
+    }
+}
+
+fn Menu.select(mut m: Menu, page: u64) {
+    m.page = page % PAGES.len()
+    m.focus = 0
+    m.scroll = 0
+    m.drag = ""
+}
+
+fn setting_width(ui: ichor.game.Canvas) -> f32 { std.f32.min(1140.0, ui.width - 72.0) }
+fn tab_width(ui: ichor.game.Canvas) -> f32 { std.f32.min(300.0, setting_width(ui) * 0.27) }
+fn rows(ui: ichor.game.Canvas) -> u64 { std.num.max(1u64, (ui.height * 0.68 / 56.0).to_u64()) }
+
+fn State.menu_input(mut s: State, mut w: ichor.game.World) {
+    let i = w.input
+    let back = i.pressed("escape") || i.pressed("pad_menu")
+    if s.menu.binding is .Some(index) {
+        if back { s.menu.binding = .None; return }
+        let keys = if s.menu.pad { i.pad.presses } else { i.raw }
+        if !keys.is_empty() {
+            s.options.rebind(index, s.menu.pad, keys[0])
+            s.menu.binding = .None
+        }
+        return
+    }
+    if back || i.pressed("pad_b") { s.back(mut w); return }
+    let settings = s.menu.panel == .Settings
+    let over = w.ui.hovered()
+    let click = w.ui.clicked
+    if settings {
+        if i.pad_used || !i.pad.presses.is_empty() { s.menu.pad = true }
+        else if !i.raw.is_empty() || w.ui.moved { s.menu.pad = false }
+        if i.pressed("left_bumper") || i.pressed("right_bumper") || i.pressed("tab") {
+            s.menu.select(s.menu.page + if i.pressed("left_bumper") { 3 } else { 1 })
+            return
+        }
+        if click { for k in 0..PAGES.len() { if over == PAGES[k] { s.menu.select(k); return } } }
+    }
+    let items = s.menu.items(w.display)
+    let down = i.pressed("down") || i.pressed("pad_down") || i.wheel > 0.0
+    let up = i.pressed("up") || i.pressed("pad_up") || i.wheel < 0.0
+    let left = i.pressed("left") || i.pressed("pad_left")
+    let right = i.pressed("right") || i.pressed("pad_right")
+    let stick = ichor.game.stick(i.pad.left())
+    let held = std.f32.max(stick.x.abs(), stick.y.abs()) > 0.5
+    if held && !s.menu.stick {
+        if stick.y.abs() > stick.x.abs() { up = stick.y > 0.0; down = !up }
+        else { left = stick.x < 0.0; right = !left }
+    }
+    s.menu.stick = held
+    if up || down { s.menu.focus = (s.menu.focus + if up { items.len() - 1 } else { 1 }) % items.len() }
+    if w.ui.moved || click {
+        if items.find_index(|name| name == over) is .Some(index) { s.menu.focus = index }
+    }
+    s.menu.focus = std.num.min(s.menu.focus, items.len() - 1)
+    if settings && s.menu.focus < items.len() - 3 {
+        let count = rows(w.ui)
+        if s.menu.focus < s.menu.scroll { s.menu.scroll = s.menu.focus }
+        if s.menu.focus >= s.menu.scroll + count { s.menu.scroll = s.menu.focus - count + 1 }
+    }
+    if i.released || !i.down("click") { s.menu.drag = "" }
+    let key = items[s.menu.focus]
+    let sliding = s.menu.drag == key
+    let choose = confirm(i) || (click && key == over)
+    if !choose && !sliding && !(settings && (left || right)) { return }
+    if key == "Back" || key == "Resume" { if choose { s.back(mut w) }; return }
+    if key == "Settings" {
+        s.menu = Menu { panel: .Settings, pad: i.pad_used }
+        return
+    }
+    if key == "Restart" { restart(mut s, mut w); return }
+    if key == "Quit" { w.quit(); return }
+    if key == "Save" {
+        if choose && w.storage.write("settings", s.options) && s.menu.panel == .Leaving { s.menu = Menu { panel: .Paused } }
+        return
+    }
+    if key == "Don’t save" {
+        s.options = preferences(w.storage)
+        s.menu = Menu { panel: .Paused }
+    } else if key == "Reset everything" {
+        if !choose { return }
+        s.options = Preferences {}
+    } else if key.starts_with("Bind ") {
+        if choose {
+            for k in 0..ACTIONS.len() { if key[5..] == ACTIONS[k] { s.menu.binding = .Some(k) } }
+        }
+        return
+    } else {
+        let by: i32 = if left { -1 } else { 1 }
+        let frac: Option<f32> = .None
+        if click || sliding {
+            let end = (w.ui.width + setting_width(w.ui)) * 0.5 - 24.0
+            let x = w.ui.pointer_x
+            if s.options.value(key).ends_with("%") {
+                frac = .Some((x - end + 340.0) / 250.0)
+                s.menu.drag = key.clone()
+            } else if x < end - 140.0 { by = -1 }
+        }
+        s.options.change(key, by, frac, w.display.sizes)
+    }
+    s.apply(mut w)
+}

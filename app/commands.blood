@@ -113,16 +113,16 @@ pub fn commands() -> Vec<Command> { [
     cmd("screens", "what the screens of the game show now as text, with the place and size of each element, and what is wrong with them", "screens", [])
     takes(cmd("click", "presses a button on a screen of the game, or clicks on a thing, someone or a spot in a view with a pointer", "click \"Again\"", []), needed(text("button", "the text of the button, or the name of the thing or the spot")), false)
     takes(cmd("type", "types a text into the input that is chosen on a screen of the game. click with its name chooses one", "type \"Ann\"", []), needed(text("text", "what to type")), false)
-    takes(cmd("replay", "plays a test of the game again, or with mark= what the human did before the moment that they marked. Saves pictures of it, the last one of its end, or a film. For what ichor bots found the test is bots, with the place, the seed and the second that it told", "replay finish pictures=4", {
+    cmd("replay", "Replays recorded input from a mark and saves pictures or a film", "replay mark=1 pictures=4", {
         let out: Vec<Arg> = [
-            num("mark", "the number of a mark, as brief tells it, in place of a test"), num("last", "only so many seconds before the end"), num("pictures", "how many, spread over the time")
+            num("mark", "the number of a mark listed by brief"), num("last", "only so many seconds before the end"), num("pictures", "how many, spread over the time")
             num("at", "seconds after its start, for a picture of that moment"), num("every", "seconds from one picture to the next, from at on"), num("strip", "1 puts all pictures side by side into one file")
-            text("film", "a file such as out/finish.mp4, for a film with sound. It takes about as long as the film is, and needs ffmpeg"), num("seed", "as for try and bots"), num("seconds", "as for bots, when that had it"), text("place", "where the bots played")
-            text("out", "the file, out/TEST.png by default"), num("wide", "the width of the pictures")
+            text("film", "a file such as out/finish.mp4, for a film with sound. It takes about as long as the film is, and needs ffmpeg")
+            text("out", "the file, out/mark-N.png by default"), num("wide", "the width of the pictures")
         ]
         out.append_move(strip_args())
         out
-    }), text("test", "its name"), false)
+    })
     takes(cmd("put", "puts the player of the game somewhere at once: at a spot, before a thing with their eyes on it, or at a point", "put bar.middle", [num("x", "of the point"), num("y", "of the point, 0 by default"), num("z", "of the point")]), text("where", "the spot or the thing"), false)
     cmd("mark", "keeps this moment of the game with all that was done before it, as the M key does for whoever plays in a window. brief lists the marks", "mark", [])
     cmd("strip", "lets the world run on and saves moments of it side by side in one picture, each with its number and its second, to judge a movement by. With of the camera stays beside someone", "strip of=player from=right count=8 every=0.15 press=w", {
@@ -131,7 +131,7 @@ pub fn commands() -> Vec<Command> { [
         out
     })
     cmd("list", "everything that set can change, with its value", "list", [])
-    cmd("set", "changes the camera, the light or the look, and in a game its state, as in set state.fuses=3 safe.open=true", "set sun.height=5 sun.heading=120", set_args())
+    cmd("set", "changes the camera, light or look. Game-specific edits such as state.fuses=3 are delivered in Input.changes for the game to handle", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
     cmd("go", "moves the camera, in meters", "go forward=3 right=-1", [num("forward", "along the view"), num("right", "to the right"), num("up", "straight up")])
     takes(cmd("look", "turns the camera by degrees, or to face a point of the world, or in a game a thing, a character or a spot by its name", "look right=30", [

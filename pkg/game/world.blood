@@ -1,0 +1,201 @@
+/// A world lives for one place. Game state can outlive any number of places.
+namespace ichor.game
+
+pub struct World {
+    pub physics: ichor.motion.Motion
+    pub stage: Stage
+    pub shot: Shot = Shot {}
+    pub place: str = ""
+    pub ui: Canvas = Canvas {}
+    pub input: Input = Input {}
+    pub storage: Storage = Storage {}
+    pub network: Network = Network {}
+    pub dt: f32 = 0.0
+    pub elapsed: f64 = 0.0
+    pub frame: u64 = 0
+    pub seed: u64 = 1
+    pub next: Option<str> = .None
+    pub turn: Option<(f32, f32)> = .None
+    pub error: str = ""
+    /// Set false to control simulation time with simulate(), or to pause physics.
+    pub auto_step: bool = true
+    pub display: Display = Display {}
+    pub settings: Settings = Settings {}
+    pub no_room: bool = false
+}
+
+pub fn World.bare(move physics: ichor.motion.Motion) -> World {
+    World { physics: move physics, stage: Stage.bare() }
+}
+
+/// A graphics-free world for tests and simulations that don't need scene assets.
+pub fn World.empty() -> World fails { ichor.motion.MotionError } {
+    World.bare(ichor.motion.Motion.empty()?)
+}
+
+/// Discard the last tick's presentation requests, retaining reusable buffers.
+fn World.discard(mut w: World) {
+    let old = std.mem.replace(mut w.stage.news, News {})
+    if !old.copies.is_empty() { w.stage.recycle(move old.copies) }
+    if old.paint is .Some(list) { w.ui.recycle(move list) }
+}
+
+/// Deterministic random stream, reset from Game.seed when a place begins.
+pub fn World.bits(mut w: World) -> u64 {
+    w.seed = w.seed.wrapping_add(0x9e3779b97f4a7c15)
+    let x = w.seed
+    x = (x ^ (x >> 32)).wrapping_mul(0xd6e8feb86659fd93)
+    x = (x ^ (x >> 32)).wrapping_mul(0xd6e8feb86659fd93)
+    x ^ (x >> 32)
+}
+
+pub fn World.random(mut w: World) -> f32 { (w.bits() >> 40).to_f32() / 16777216.0 }
+
+priv fn signed_part(x: u64) -> f32 { (x & 0x1fffff).to_f32() / 1048576.0 - 1.0 }
+
+/// Uniformly sample the volume of the unit sphere.
+pub fn World.in_ball(mut w: World) -> math.Vec3 {
+    loop {
+        let x = w.bits()
+        let v = math.Vec3.new(signed_part(x), signed_part(x >> 21), signed_part(x >> 42))
+        if v.dot(v) <= 1.0 { return v }
+    }
+}
+
+pub fn World.face(mut w: World, yaw: f32, pitch: f32) {
+    w.input.yaw = yaw
+    w.input.pitch = pitch
+    w.turn = .Some((yaw, pitch))
+}
+
+pub fn World.enter(mut w: World, place: str) { w.next = .Some(place.clone()) }
+pub fn World.quit(mut w: World) { w.stage.news.quit = true }
+pub fn World.cursor(mut w: World, show: bool) { w.stage.news.mouse_free = .Some(show) }
+pub fn World.log(mut w: World, message: str) { w.stage.news.log.push(message.clone()) }
+
+/// A positioned sound plays in world space. An unpositioned one plays in the listener's ears.
+pub fn World.sound(mut w: World, name: str, loud: f32 = 1.0, pitch: f32 = 1.0, at: Option<math.Vec3> = .None, speech: bool = false) {
+    w.stage.news.sounds.push(Sounding { key: "", name: name.clone(), at: at ?? math.Vec3.ZERO, loud, pitch, speech, local: at is .None })
+}
+
+/// Replace the audible loops. Stable keys keep their playheads while
+/// volume, pitch and position change. Pass an empty vector to stop all.
+pub fn World.loops(mut w: World, move tracks: Vec<Sounding>) {
+    for track in mut tracks { if track.key == "" { track.key = track.name.clone() } }
+    w.stage.news.loops = .Some(move tracks)
+}
+
+pub fn World.music(mut w: World, name: str, loud: f32 = 1.0, fade: f32 = 0.5) {
+    w.stage.news.music = .Some((name.clone(), loud, fade))
+}
+
+pub fn World.vibrate(mut w: World, amount: f32, seconds: f32) {
+    w.stage.news.shake = .Some((std.f32.clamp(amount, 0.0, 1.0), seconds))
+}
+
+pub fn World.simulate(mut w: World, dt: f32) {
+    if dt <= 0.0 { return }
+    try { w.stage.simulate(mut w.physics, dt)? } catch { ichor.motion.MotionError { what } => w.error = what }
+}
+
+pub fn World.put(mut w: World, thing: u64, at: math.Vec3, turn: math.Quat = math.Quat.IDENTITY, teleport: bool = false) {
+    if thing >= w.stage.forms.len() { w.error = "unknown thing $thing"; return }
+    try {
+        w.physics.put(thing, at, turn, teleport)?
+        w.stage.lay(thing, at, turn)
+        w.stage.shift(thing)
+        w.stage.close(w.physics, thing)?
+    } catch { ichor.motion.MotionError { what } => w.error = what }
+}
+
+pub fn World.body(mut w: World, thing: u64, mode: ichor.motion.Mode) {
+    if thing >= w.stage.forms.len() { w.error = "unknown thing $thing"; return }
+    try {
+        w.physics.set_mode(thing, mode)?
+        w.stage.shift(thing)
+        w.stage.close(w.physics, thing)?
+    } catch { ichor.motion.MotionError { what } => w.error = what }
+}
+
+pub fn World.model(mut w: World, thing: u64, name: str) -> bool {
+    if thing >= w.stage.forms.len() { return false }
+    for k in 0..w.stage.forms[thing].len() {
+        if w.stage.shapes[w.stage.forms[thing][k]].name != name { continue }
+        try {
+            if w.physics.form(thing) != k { w.physics.set_form(thing, k)? }
+            w.stage.shift(thing)
+            w.stage.close(w.physics, thing)?
+        } catch { ichor.motion.MotionError { what } => { w.error = what; return false } }
+        return true
+    }
+    false
+}
+
+pub fn World.walk(mut w: World, velocity: math.Vec3, jump: f32 = 0.0) {
+    try {
+        w.physics.walk(mut w.stage.pawn, velocity, jump, w.dt)?
+        w.stage.news.stood = w.stage.news.stood || w.stage.pawn.lost
+    } catch { ichor.motion.MotionError { what } => w.error = what }
+}
+
+pub fn World.stand(mut w: World, at: math.Vec3) {
+    w.stage.pawn.put(at)
+    w.stage.news.stood = true
+}
+
+pub fn World.hold(mut w: World, thing: u64, who: u64) {
+    if thing >= w.stage.forms.len() || who > w.stage.people.len() + 1 { w.error = "invalid thing or holder"; return }
+    w.stage.held.retain({ h => h.0 != thing })
+    if who > 0 { w.stage.held.push((thing, who)) }
+}
+
+pub fn World.lux(mut w: World, at: math.Vec3) -> f32 {
+    try { w.stage.lux(w.physics, at, w.input.yaw)? } catch { ichor.motion.MotionError { what } => { w.error = what; 0.0 } }
+}
+
+/// Apply a named time of day. Changes made after this call take precedence.
+pub fn World.look(mut w: World, preset: str) {
+    let .Some(fields) = ichor.light.look_named(preset) else { w.error = "unknown lighting preset $preset"; return }
+    w.stage.change_light(move fields)
+}
+
+pub fn World.light(mut w: World, name: str, value: f32) {
+    w.stage.change_light([(name.clone(), value)])
+}
+
+/// Character ids are shared by poses, actions, clothing, held items and UI anchors.
+/// Zero releases an item. The player is 1 and other characters start at 2.
+pub const PLAYER: u64 = 1
+
+pub fn Place.actor(mut p: Place, move role: Role) -> u64 {
+    p.filling.people.push(move role)
+    p.filling.people.len() + 1
+}
+
+pub fn World.pose(mut w: World, who: u64, p: Shown) {
+    if who < 2 || who - 2 >= w.stage.people.len() { w.error = "unknown character $who"; return }
+    try { w.stage.pose(mut w.physics, who - 2, p, w.dt)? }
+    catch { ichor.motion.MotionError { what } => w.error = what }
+}
+
+pub fn World.actor(w: World, who: u64) -> Option<Shown> {
+    if who < 2 || who - 2 >= w.stage.people.len() { return .None }
+    .Some(w.stage.people[who - 2])
+}
+
+/// Submit each active gesture or stance with its playback time for this frame.
+pub fn World.act(mut w: World, move action: Move) {
+    if action.thing is .Some(i) && i >= w.stage.forms.len() { w.error = "unknown thing $i"; return }
+    w.stage.news.acts.push(move action)
+}
+pub fn World.aim(mut w: World, pose: Aimer) { w.stage.news.aims.push(pose) }
+pub fn World.wear(mut w: World, who: u64, move clothes: Vec<Wear>) { w.stage.news.wears.push((who, move clothes)) }
+
+/// Sample a rigid model's animation in seconds.
+pub fn World.clip(mut w: World, thing: u64, time: f32) -> bool {
+    if thing >= w.stage.played.len() || w.stage.shape_of(w.physics, thing).reel.is_none() { return false }
+    w.stage.played[thing] = time
+    true
+}
+
+pub fn World.noise(mut w: World, at: math.Vec3) -> f32 { w.stage.noise_at(w.physics, at) }

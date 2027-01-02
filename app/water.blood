@@ -5,12 +5,15 @@ namespace ichor
 priv const STIRS_FROM: f32 = 0.15
 
 /// The player is number 0, the characters follow, and then the things.
-fn Session.stir_water(mut s: Session, people: [ichor.game.Shown]) fails { ichor.motion.MotionError } {
+fn Session.stir_water(mut s: Session) fails { ichor.motion.MotionError } {
     if !s.r.world.has_water() { return }
-    s.r.world.stir(0, s.plays[0].stage.pawn.at)
-    for i in 0..people.len() { s.r.world.stir(i + 1, people[i].at) }
-    for t in 0..s.motion.things() {
-        let w = s.motion.where_is(t)?
+    s.r.world.stir(0, s.world.stage.pawn.at)
+    for i in 0..s.world.stage.people.len() {
+        let p = s.world.stage.people[i]
+        if !p.away { s.r.world.stir(i + 1, p.at) }
+    }
+    for t in 0..s.world.physics.things() {
+        let w = s.world.physics.where_is(t)?
         if w.speed.length() > STIRS_FROM { s.r.world.stir(1000 + t, w.at) }
     }
 }

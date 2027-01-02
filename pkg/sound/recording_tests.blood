@@ -9,8 +9,9 @@ priv fn played(move r: Recording, loud: f32) -> Vec<f32> {
     let all = [move r]
     let out: Vec<f32> = []
     let block: Vec<f32> = std.Vec.filled(BLOCK, 0.0f32)
+    let mono: Vec<f32> = []
     while !m.is_over() {
-        m.play(all, mut block)
+        m.play(all, mut block, mut mono)
         for x in block { out.push(x) }
     }
     out
@@ -70,4 +71,22 @@ test "a file that can't be played says why" {
         assert why("x.wav", wav(std.Vec.filled(9600, 0.0f32))) == "it is silent"
         assert why("x.wav", wav_[0..44]) != "x"
     }
+}
+
+test "direct effects preserve stereo and playback rate across audio blocks" {
+    let r = Recording { name: "pulse", db: 60.0, mean_db: 60.0, channels: 2, samples: [0, 0, 1600, -1600, 0, 0] }
+    let m = Mixer.new(1)
+    m.load([move r])
+    let .Some(maker) = m.maker("pulse", 1.0) else { assert false; return }
+    let id = m.add("pulse", move maker, math.Vec3.ZERO, true)
+    m.set_pitch(id, 0.5)
+    let head = Head { at: math.Vec3.new(100.0, 2.0, -3.0), forward: math.Vec3.Z }
+    assert m.places(head.at).is_empty()
+    let a = Acoustics.new(1)
+    let out: Vec<f32> = []
+    m.render(head, a, mut out, 1)
+    m.render(head, a, mut out, 6)
+    assert out[2] > 0.0 && out[3] == -out[2]
+    assert out[4] > out[2] && out[6] == out[2] && out[8] == 0.0
+    assert !m.has(id)
 }

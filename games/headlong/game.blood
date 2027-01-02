@@ -1,0 +1,56 @@
+/// Headlong uses its own raster surface and print pass.
+namespace project
+
+pub fn game() -> ichor.game.Game<State> {
+    ichor.game.Game<State> {
+        title: "Headlong", light: .Some("raster"), display: .Some(display)
+        state: State {}, places: [home()], rendering: rendering()
+        start: .Some(start), tick, draw: .Some(draw), inspect: .Some(inspect)
+    }
+}
+
+fn rendering() -> ichor.game.Rendering {
+    let names = [
+        "pos", "x", "light", "rain", "clock", "speed", "hot", "pull",
+        "alert", "sulk", "look", "message", "flash", "bleed", "rush", "letter",
+        "act", "tip", "lane", "style", "snap", "bar", "wave", "tier",
+    ]
+    ichor.game.Rendering {
+        parameters: [(name.clone(), 0.0f32) for name in names]
+        textures: [("signs", "signs.png"), ("voice", "voice.png"), ("paint", "paint.png")]
+        captures: [ichor.game.Capture { name: "wet", width: 768, height: 432, mask: 1, eye: vec(0.0, 10.0, 0.0), fov: 72.0 }]
+        raster: ichor.game.Pipeline {
+            surface: "street"
+            passes: [ichor.game.Pass {
+                name: "press", shader: "press", inputs: ["color", "depth", "instance", "world", "paint"], display: true
+            }]
+        }
+    }
+}
+
+fn start(mut g: State, mut w: ichor.game.World) {
+    g.ready(mut w)
+    w.ui.pointed = true
+    w.light("sun.height", 22.0)
+    w.light("sun.heading", 7.0)
+    w.light("outside", 4.0)
+    w.light("clouds", 0.0)
+    w.light("fog", 0.0)
+    w.light("exposure", 0.0)
+    g.scene(mut w)
+    w.stage.film.jumps = true
+}
+
+fn tick(mut g: State, mut w: ichor.game.World) {
+    let before = g.mode
+    g.update(mut w)
+    g.menu_motion(w, before)
+    g.mix(mut w)
+    if g.mode == .Over && w.elapsed > g.results_at { return }
+    if g.mode != .Pause || w.elapsed <= w.dt.to_f64() { g.scene(mut w) }
+}
+
+fn inspect(g: State, w: ichor.game.World) -> str {
+    let p = w.stage.film.eye
+    "{\"mode\":\"${g.mode.name()}\",\"s\":${g.s},\"x\":${g.x},\"dist\":${g.dist},\"speed\":${g.speed},\"score\":${g.score},\"best\":${g.best},\"chain\":${g.chain},\"slings\":${g.slings},\"lock\":${g.lock},\"nerve\":${g.nerve},\"act\":${g.act},\"hot\":${g.hot},\"tti\":${g.tti},\"tier\":${g.tier},\"eye\":[${p.x},${p.y},${p.z}]}"
+}

@@ -19,7 +19,7 @@ const MOST_TRIED: u64 = 3
 const FILES_FROM: str = "https://dl.polyhaven.org/file/ph-assets/"
 const LISTS_FROM: str = "https://api.polyhaven.com"
 const ASKS_AS: str = "asset-fetch/1.0"
-/// Something that fits, as script/runtime/find.ts tells it.
+/// Something that fits, from the asset catalog.
 @derive(std.Json) struct Choice { id: str, size: Option<Vec<f64>>, triangles: u64 = 0, source: Option<ChoiceSource> }
 @derive(std.Json) struct ChoiceSource { title: str, by: str, categories: Vec<str> }
 @derive(std.Json) struct Fits { sure: bool, without: Vec<str>, list: Vec<Choice> }
@@ -27,7 +27,7 @@ const ASKS_AS: str = "asset-fetch/1.0"
 @derive(std.Json) struct FoundThings { want: str, name: str, here: Fits, there: Fits, placeholders: Vec<str>, unread: Vec<str> }
 
 /// Runs `ichor make` and returns its answer. It has the graphics card for pictures.
-fn make(args: [str]) -> str needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+fn make(args: [str]) -> str needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let refused = try { return run_make(args)? } catch {
         Refused { why, valid, example } => Refused { why, valid, example }
         ichor.gpu.GpuError { what, .. } => Refused { why: what }
@@ -39,7 +39,7 @@ fn make(args: [str]) -> str needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script
     refused.answer()
 }
 
-priv fn run_make(args: [str]) -> str needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+priv fn run_make(args: [str]) -> str needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let folders = ichor.game.Folders { engine: std.path.resolve(option(args, "engine") ?? ".")?, game: std.path.resolve(option(args, "game") ?? ".")? }
     let library = library_of(folders.engine, folders.game)?
     let picture = option(args, "picture")
@@ -74,7 +74,7 @@ priv fn Fits.tell(f: Fits, mut j: std.json.Writer, name: str) {
 }
 
 /// Runs `ichor find`: what fits a few words, here and at Poly Haven, without a file of the game that changes.
-fn look_for(args: [str]) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+fn look_for(args: [str]) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
     let words = made_of_words(args)
     let example = "ichor find \"bread oven\""
     if words == "" { fail Refused { why: "find needs a few words about what it is", example } }
@@ -102,20 +102,15 @@ fn look_for(args: [str]) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, ic
 /// The words of a call without its options.
 fn made_of_words(args: [str]) -> str { std.text.join([a.clone() for a in args if !MAKE_OPTIONS.any(|o| a.starts_with("$o="))], " ").trim().clone() }
 
-/// Models of the game and the library by their names, as `ichor.game.add_models` reads them.
-priv fn models_there(folders: ichor.game.Folders, library: str, names: [str]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
-    let j = std.json.Writer.new()
-    j.begin_array()
-    for n in names { j.str(n) }
-    j.end_array()
-    try {
-        // Without a game there is still the library.
-        if std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? { ichor.game.models_named(folders, library, j.finish())? } else { ichor.game.ask_engine(folders, library, "engine_models", j.finish())? }
-    } catch {
-        ichor.game.Wrong { json } => fail refusal_in(json)
-        ichor.game.Broken { why } => fail Refused { why }
-        _ => ?
+/// Preview requests refer to assets by name. Inline definitions are used for material samples.
+priv fn models_there(folders: ichor.game.Folders, library: str, names: [str]) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let models: Vec<str> = []
+    for name in names {
+        let material = std.path.join(folders.game, "assets/$name.material.json")
+        if std.sys.Fs.exists(material)? { models.push(sample_of(name)) }
+        else { models.push("{\"name\":${std.json.encode(name)}}") }
     }
+    "{\"models\":[${std.text.join(models, ",")}]}"
 }
 
 priv fn draw_models_in(folders: ichor.game.Folders, models: str, path: str) -> Vec<str> needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
@@ -124,16 +119,16 @@ priv fn draw_models_in(folders: ichor.game.Folders, models: str, path: str) -> V
     draw_models(dev, folders, models, path)?
 }
 
-/// What `make_thing` did: the answer, the name to use, and what to show, or nothing where the scripts know the model by its name.
+/// What `make_thing` did: the answer, the name to use, and what to show, or nothing where the engine knows the model by its name.
 struct MadeThing { answer: str, name: str, shown: str = "" }
 
 /// Finds or makes one thing. `args` are the words and the options.
-fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThing needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThing needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let like = option(args, "like")
     if like is .Some(w) { if !LIKE_WORDS.any(|x| x == w) { fail Refused { why: "\"$w\" says nothing about how something sounds", valid: [x.clone() for x in LIKE_WORDS], example: MAKE_EXAMPLE } } }
     let words = made_of_words(args)
     if words == "" { fail Refused { why: "make needs a few words about what it is", example: MAKE_EXAMPLE } }
-    if !std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? { fail Refused { why: "there is no game in ${folders.game}", example: MAKE_EXAMPLE } }
+    if !std.sys.Fs.exists(std.path.join(folders.game, "game.blood"))? { fail Refused { why: "there is no game in ${folders.game}", example: MAKE_EXAMPLE } }
     let size = size_in(option(args, "size"))?
     let kind = option(args, "kind") ?? ""
     if kind != "" && kind != "model" && kind != "material" { fail Refused { why: "$kind is no kind of thing to make", valid: ["model", "material"] } }
@@ -251,7 +246,8 @@ fn as_name(id: str) -> str {
 
 /// Whether a new model can be written under a name, which is so where there is none, or one of `placeholders`.
 fn is_free(folders: ichor.game.Folders, name: str, placeholders: [str]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists(std.path.join(folders.game, "assets/$name.ts"))? { return !(std.sys.Fs.exists(std.path.join(folders.game, "assets/$name"))?) }
+    if std.sys.Fs.exists(std.path.join(folders.game, "assets/$name.material.json"))? { return false }
+    if !std.sys.Fs.exists(std.path.join(folders.game, "assets/$name.model.json"))? { return !(std.sys.Fs.exists(std.path.join(folders.game, "assets/$name"))?) }
     placeholders.any(|p| p == name)
 }
 
@@ -265,39 +261,17 @@ priv fn free_name(folders: ichor.game.Folders, name: str, placeholders: [str]) -
     n
 }
 
-/// Writes the script of a model or a material into the game.
-priv fn write_asset(folders: ichor.game.Folders, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Writes a model or material definition into the game.
+priv fn write_asset(folders: ichor.game.Folders, name: str, text: str, kind: str = "model") needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
-    std.sys.Fs.write(std.path.join(folders.game, "assets/$name.ts"), std.bytes.of_str(text))?
-}
-
-/// Asks script/runtime/find.ts what fits. `list` is that of Poly Haven, or an empty text.
-priv fn found_in(folders: ichor.game.Folders, library: str, words: str, want: str, size: Option<math.Vec3>, list: str) -> FoundThings needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
-    let j = std.json.Writer.new()
-    j.begin_object()
-    j.field_str("words", words)
-    j.field_str("want", want)
-    j.key("size")
-    if size is .Some(s) {
-        j.begin_array()
-        for x in [s.x, s.y, s.z] { j.f64(x.to_f64()) }
-        j.end_array()
-    } else { j.null() }
-    j.field_str("list", list)
-    j.end_object()
-    let text = try { ichor.game.ask_with_assets(folders, library, "engine_find", j.finish())? } catch {
-        ichor.game.Wrong { json } => fail refusal_in(json)
-        ichor.game.Broken { why } => fail Refused { why }
-        _ => ?
-    }
-    try { std.json.decode<FoundThings>(text)? } catch { std.json.Bad { .. } => fail Refused { why: "the scripts told something else than what fits" } }
+    std.sys.Fs.write_atomic(std.path.join(folders.game, "assets/$name.$kind.json"), std.bytes.of_str(text))?
 }
 
 /// Takes something of the game or the library. With a name, a model out of parts is copied into the game, where it can be changed.
-priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundThings, name: Option<str>, more: [str]) -> MadeThing needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundThings, name: Option<str>, more: [str]) -> MadeThing needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let c = found.here.list[0]
-    let own = std.sys.Fs.exists(std.path.join(folders.game, "assets/${c.id}.ts"))?
-    let source = std.path.join(folders.engine, "script/library/${c.id}.ts")
+    let own = std.sys.Fs.exists(std.path.join(folders.game, "assets/${c.id}.${found.want}.json"))?
+    let source = std.path.join(folders.engine, "assets/library/${c.id}.json")
     let in_parts = !own && found.want == "model" && std.sys.Fs.exists(source)?
     let as_ = c.id.clone()
     let j = std.json.Writer.new()
@@ -310,8 +284,8 @@ priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundTh
     } }
     j.field_str(found.want, as_)
     j.field_str("from", if own { "the game" } else if found.want == "material" { "the engine" } else if as_ != c.id { "library:${c.id}" } else { "library" })
-    if own { j.field_str("file", "assets/${c.id}.ts") }
-    if as_ != c.id { j.field_str("file", "assets/$as_.ts") }
+    if own { j.field_str("file", "assets/${c.id}.${found.want}.json") }
+    if as_ != c.id { j.field_str("file", "assets/$as_.model.json") }
     if c.size is .Some(s) { j.field_str("size", size_line([x.to_f32() for x in s])) }
     let shown = ""
     if found.want == "model" && !own {
@@ -330,20 +304,16 @@ priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundTh
     MadeThing { answer: j.finish(), name: as_, shown }
 }
 
-priv fn taken(name: str) -> Refused { Refused { why: "assets/$name.ts is there already", example: "name=${name}_2" } }
+priv fn taken(name: str) -> Refused { Refused { why: "assets/$name.model.json is there already", example: "name=${name}_2" } }
 
-priv fn models_of_library(folders: ichor.game.Folders, library: str, name: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
-    try { ichor.game.ask_engine(folders, library, "engine_models", "[${std.json.encode(name)}]")? } catch {
-        ichor.game.Wrong { json } => fail refusal_in(json)
-        ichor.game.Broken { why } => fail Refused { why }
-        _ => ?
-    }
+priv fn models_of_library(folders: ichor.game.Folders, library: str, name: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    models_there(folders, library, [name.clone()])?
 }
 
 /// How many triangles models have. They are put into a scene for that, so a broken file is found too.
 priv fn triangles_in(folders: ichor.game.Folders, models: str) -> u64 needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let s = ichor.scene.Scene.new()
-    let made = try { ichor.game.add_models(mut s, folders, models)? } catch {
+    let made = try { ichor.game.preview(mut s, folders, models)? } catch {
         ichor.game.Wrong { json } => fail refusal_in(json)
         ichor.game.Broken { why } => fail Refused { why }
         _ => ?
@@ -368,33 +338,24 @@ priv fn write_box(folders: ichor.game.Folders, name: str, words: str, s: math.Ve
     let high: fn(f32, f32, u64) -> str = { wide, tall, letters => short(std.f32.min(tall * 0.3, wide * 0.95 / std.num.max(letters, 1).to_f32()).to_f64()) }
     let (front, side) = (high(s.x, s.y, label.len()), high(s.z, s.y, label.len()))
     let half = math.Vec3.new(s.x * 0.5, s.y * 0.5, s.z * 0.5)
-    let text = """
-        import { each, model } from "ichor"
-
-        const ink = { color: "#202428", rough: 0.8 } as const
-
-        export default model({
-          size: ${rounded_size(s)},
-          placeholder: true,
-          parts: [
-            { box: ${rounded_size(s)}, round: 0.004, material: { color: "#8d9296", rough: 0.7 } },
-            each([0, 180], a => ({ parts: [{ text: ${std.json.encode(label)}, height: $front, at: [0, ${short(half.y.to_f64())}, ${short(-half.z.to_f64())}], material: ink }], turn: [a, 0, 0] })),
-            each([90, 270], a => ({ parts: [{ text: ${std.json.encode(label)}, height: $side, at: [0, ${short(half.y.to_f64())}, ${short(-half.x.to_f64())}], material: ink }], turn: [a, 0, 0] })),
-          ],
-        })
-
-        """
+    let parts: Vec<str> = ["{\"box\":${rounded_size(s)},\"round\":0.004,\"material\":{\"color\":\"#8d9296\",\"rough\":0.7}}"]
+    for angle in [0u64, 90, 180, 270] {
+        let tall = if angle % 180 == 0 { front.clone() } else { side.clone() }
+        let z = if angle % 180 == 0 { -half.z } else { -half.x }
+        parts.push("{\"turn\":[$angle,0,0],\"parts\":[{\"text\":${std.json.encode(label)},\"height\":$tall,\"at\":[0,${half.y},$z],\"material\":{\"color\":\"#202428\",\"rough\":0.8}}]}")
+    }
+    let text = "{\n  \"size\": ${rounded_size(s)}, \"placeholder\": true, \"made_of\": \"wood\",\n  \"parts\": [${std.text.join(parts, ",\n    ")}]\n}\n"
     write_asset(folders, name, text)?
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_bool("ok", true)
     j.field_str("model", name)
     j.field_str("from", "a gray box, since nothing fits \"$words\"")
-    j.field_str("file", "assets/$name.ts")
+    j.field_str("file", "assets/$name.model.json")
     j.field_str("size", size_line([s.x, s.y, s.z]))
     if others.len() > 0 { put_names(mut j, "others", others) }
     let instead = if others.len() > 0 { "ichor make \"${others[0].split(" ")[0]}\" name=$name puts the first of `others` in its place, and any other of them by its name" } else { "Other words may find something" }
-    j.field_str("next", "Work goes on with the box. $instead. Or write it out of parts in its file: ichor help Part shows them, and script/library has examples such as safe.ts")
+    j.field_str("next", "Work goes on with the box. $instead. Or write it out of parts in its file: see assets/library/safe.json")
     j.end_object()
     MadeThing { answer: j.finish(), name: name.clone() }
 }

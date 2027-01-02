@@ -211,23 +211,36 @@ pub fn Maker.talk(high: bool, seed: u32) -> Maker {
 }
 
 /// A recording of the mixer, from its beginning to its end. `loud` is 1 for how loud the file is.
-fn Maker.recorded(recording: u64, frames: u64, loud: f32) -> Maker { Maker { kind: .Recorded, recording, level: std.f32.max(loud, 0.0), life: frames, dice: Dice { state: 1 } } }
+fn Maker.recorded(recording: u64, frames: u64, loud: f32) -> Maker { Maker { kind: .Recorded, recording, pitch: 1.0, level: std.f32.max(loud, 0.0), life: frames, dice: Dice { state: 1 } } }
 
-/// Makes the next samples of a sound that may be a recording.
-fn Maker.play(mut m: Maker, recordings: [Recording], mut out: [f32]) {
+/// Advance a recording by a fractional number of source frames. Retain
+/// the fraction across blocks and interpolate across a loop boundary.
+@inline(always) fn Maker.sample(mut m: Maker, r: Recording) -> (f32, f32) {
+    if m.at >= m.life { return (0.0, 0.0) }
+    let frames = r.frames()
+    let at = if m.again { m.at % frames } else { m.at }
+    let (left, right) = r.frame(at)
+    if m.phase != 0.0 {
+        let (l, r_) = if at + 1 < frames { r.frame(at + 1) } else if m.again { r.frame(0) } else { (0.0f32, 0.0f32) }
+        left += (l - left) * m.phase
+        right += (r_ - right) * m.phase
+    }
+    let next = m.phase + m.pitch
+    let step = next.to_u64()
+    m.at += step
+    m.phase = next - step.to_f32()
+    (left * m.level, right * m.level)
+}
+
+/// Spatial sounds have a single source signal. Direct sounds retain stereo.
+fn Maker.play(mut m: Maker, recordings: [Recording], mut out: [f32], mut stereo: [f32]) {
     if m.kind != .Recorded { return m.fill(mut out) }
     let r = recordings[m.recording]
-    let frames = r.frames()
     for i in 0..out.len() {
-        let at = m.at + i
-        if at >= m.life {
-            out[i] = 0.0
-            continue
-        }
-        let (left, right) = r.frame(if m.again { at % frames } else { at })
-        out[i] = (left + right) * 0.5 * m.level
+        let (left, right) = m.sample(r)
+        if stereo.len() == 0 { out[i] = (left + right) * 0.5 }
+        else { out[i] = left; stereo[i] = right }
     }
-    m.at += out.len()
 }
 
 /// The same without an end, from `seconds` after its beginning on.

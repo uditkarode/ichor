@@ -204,7 +204,7 @@ priv fn Drapes.wear_of(d: Drapes, g: ichor.clothes.Garment) -> ichor.clothes.Wea
 /// Why a garment can't be cut for someone.
 priv fn misfit(name: str, f: ichor.clothes.Fault) -> Refused { Refused { why: "$name can't have ${f.at}: ${f.why}", valid: if f.right == "" { [] } else { [f.right.clone()] }, example: "ichor help clothes" } }
 
-/// What can't be cut for those who come to wear it, each as a mistake for the answer of `try`. Figures and garments that can't be read are told by the scripts.
+/// What can't be cut for those who come to wear it, each as a mistake for the answer of `try`. Figure and garment loaders report file errors separately.
 fn misfits(folders: ichor.game.Folders, fittings: [ichor.game.Fitting]) -> Vec<str> needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
     let figures = [std.path.join(folders.engine, f) for f in FIGURES]
     figures.push(std.path.join(folders.game, OWN_FIGURES))
@@ -848,8 +848,8 @@ test "someone goes without what can't be cut for them, which is told when they s
 
         // `ichor try` says the same, with the file of the kind.
         ichor.people.write_plain_body("/game/assets/figures/Ann", "Ann")?
-        let fitting = ichor.game.Fitting { who: "Ann", at: "kinds/ann.ts", figure: "Ann", garments: ["plain_shirt", "tube_skirt", "cape"] }
+        let fitting = ichor.game.Fitting { who: "Ann", at: "ann.blood", figure: "Ann", garments: ["plain_shirt", "tube_skirt", "cape"] }
         let mistakes = misfits(ichor.game.Folders { engine: "/engine", game: "/game" }, [fitting])?
-        assert mistakes.len() == 1 && mistakes[0].starts_with("{\"why\":${std.json.encode(c.unfit[0].why)},\"at\":\"kinds/ann.ts\"")
+        assert mistakes.len() == 1 && mistakes[0].starts_with("{\"why\":${std.json.encode(c.unfit[0].why)},\"at\":\"ann.blood\"")
     }
 }

@@ -50,12 +50,12 @@ should require no network setup, external service or internet access.
 
 ## Writing a server
 
-**No server code should be written in TypeScript.**
+**Server code should be written in Blood.**
 
 Developers should be able to build a standalone Blood server with Ichor's
 multiplayer library as its only Ichor dependency. They should be able to add
 individual Ichor capabilities, such as physics, as needed without requiring
-the full game engine or a TypeScript runtime.
+the full game engine.
 
 Custom servers should be able to inspect a join or reconnect request, consult
 their own authentication system if needed, then approve or reject it. A pending

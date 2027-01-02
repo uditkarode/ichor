@@ -16,7 +16,7 @@ pub fn look_named(name: str) -> Option<Vec<(str, f32)>> {
         _ => return .None
     }
     let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("exposure.fixed", 0.0), ("adapts", 0.5), ("aperture", 4.0), ("shutter", 0.008)]
-    out.append_move(common)
+    for field in move common { if !out.any(|c| c.0 == field.0) { out.push(move field) } }
     .Some(out)
 }
 
@@ -25,24 +25,6 @@ priv const PARTS: [str; 10] = ["clouds", "fog", "rain", "wet", "wind", "exposure
 
 /// What a game can say that a place sounds like, in the order of `Setting` in pkg/sound.
 pub const OUTSIDES: [str; 5] = ["town", "country", "forest", "sea", "none"]
-
-/// The changes that a `Look` of a game makes, as JSON of script/ichor.d.ts. Each field is there once.
-pub fn changes_in(look: str) -> Vec<(str, f32)> {
-    let out: Vec<(str, f32)> = []
-    let .Some(v) = (try std.json.Value.parse(look)).ok() else { return out }
-    let own: Vec<(str, str)> = [(p.clone(), p.clone()) for p in PARTS]
-    for p in own { if v.get_view(p.0) is .Some(n) { out.push((p.1.clone(), (n.as_f64() ?? 0.0).to_f32())) } }
-    if v.get_view("sun") is .Some(sun) {
-        for p in ["height", "heading"] { if sun.get_view(p) is .Some(x) { out.push(("sun.$p", (x.as_f64() ?? 0.0).to_f32())) } }
-    }
-    if v.get_view("outside") is .Some(word) { for i in 0..OUTSIDES.len() { if OUTSIDES[i] == (word.as_str() ?? "") { out.push(("outside", i.to_f32())) } } }
-    if v.get_view("exposed") is .Some(n) { out.push(("exposure.fixed", (n.as_f64() ?? 0.0).to_f32())) }
-    if v.get_view("outside_loud") is .Some(n) { out.push(("outside.loud", (n.as_f64() ?? 1.0).to_f32())) }
-    if v.get_view("from") is .Some(name) {
-        for c in look_named(name.as_str() ?? "") ?? [] { if !out.any(|x| x.0 == c.0) { out.push((c.0.clone(), c.1)) } }
-    }
-    out
-}
 
 /// Whether a look of a game can change the field of that name.
 pub fn is_in_looks(name: str) -> bool { PARTS.any(|p| p == name) || (look_named("night") ?? []).any(|x| x.0 == name) }
@@ -68,14 +50,11 @@ pub fn Sky.put(mut s: Sky, name: str, v: f32) {
     }
 }
 
-test "what a game says about a look counts more than the look that it begins from" {
-    let all = changes_in("{\"from\":\"night\",\"clouds\":0.5,\"sun\":{\"height\":-20}}")
-    let value: fn(str) -> f32 = { name => for c in changes_in("{\"from\":\"night\",\"clouds\":0.5,\"sun\":{\"height\":-20}}") { if c.0 == name { return c.1 } }; 99.0 }
-    assert value("clouds") == 0.5 && value("sun.height") == -20.0 && value("exposure") == -0.9
-    for i in 0..all.len() { for k in 0..i { assert all[i].0 != all[k].0 } }
-    assert changes_in("{\"outside\":\"forest\",\"outside_loud\":0.5}") == [("outside", 2.0f32), ("outside.loud", 0.5f32)]
-    let stated = [c.1 for c in changes_in("{\"from\":\"night\",\"exposed\":0.4}") if c.0 == "exposure.fixed"]
-    assert stated == [0.4f32]
+test "a preset overrides the common defaults without repeating any fields" {
+    let night = look_named("night") ?? []
+    let values = [c.1 for c in night if c.0 == "exposure"]
+    assert values == [-0.9f32]
+    for i in 0..night.len() { for k in 0..i { assert night[i].0 != night[k].0 } }
     let s = Sky {}
     s.put("lamps", 0.5)
     s.put("sun.height", 90.0)

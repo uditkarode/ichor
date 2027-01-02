@@ -1,0 +1,87 @@
+namespace ichor.game
+
+/// The garments that are cut for a figure: all that someone of a kind can come to wear, or a thing that is one. `at` is the file that says so.
+pub struct Fitting { pub who: str, pub at: str, pub figure: str, pub garments: Vec<str> }
+
+@derive(std.Json) pub struct Mark {
+    pub place: str
+    pub storage: Map<str, str> = Map.new()
+    pub ticks: u64
+    pub binary: u64 = 0
+}
+
+pub const MARK_NETWORK_LIMIT: u64 = 67108864
+
+@derive(std.Json) priv struct Frame {
+    input: Input
+    sizes: Vec<u64>
+}
+
+/// Serialize only on demand. Binary messages go into a raw tail so that
+/// they have a fixed cost regardless of their bytes.
+pub fn mark_bytes(mark: Mark, frames: [Input]) -> Vec<u8> {
+    let m = mark.clone()
+    m.ticks = frames.len()
+    m.binary = 0
+    for frame in frames { for e in frame.events { m.binary += e.bytes.len() } }
+    let out = std.bytes.Bytes.new()
+    out.push_str(std.json.encode(m))
+    out.push_byte(10)
+    for k in 0..frames.len() {
+        if k > 0 { out.push_byte(10) }
+        let input = frames[k].clone()
+        let sizes: Vec<u64> = []
+        for e in mut input.events {
+            sizes.push(e.bytes.len())
+            e.bytes = []
+        }
+        out.push_str(std.json.encode(Frame { input: move input, sizes: move sizes }))
+    }
+    for frame in frames { for e in frame.events { out.push_bytes(e.bytes) } }
+    out.into_vec()
+}
+
+pub fn decode_mark(raw: [u8]) -> Option<(Mark, Vec<Input>)> {
+    let i: u64 = 0
+    while i < raw.len && raw[i] != 10 { i += 1 }
+    if i == raw.len { return .None }
+    let m = std.json.decode_bytes<Mark>(raw[0..i]) ?? return .None
+    if m.binary > MARK_NETWORK_LIMIT || m.binary > raw.len - i - 1 { return .None }
+    let at = raw.len - m.binary
+    let text = std.text.from_utf8_slice(raw[i + 1..at]) ?? return .None
+    let frames: Vec<Input> = []
+    if text != "" {
+        for line in text.split("\n") {
+            let f = std.json.decode<Frame>(line) ?? return .None
+            if f.input.events.len() != f.sizes.len() || !f.input.dt.is_finite() || f.input.dt < 0.0 { return .None }
+            for k in 0..f.sizes.len() {
+                let n = f.sizes[k]
+                if n > raw.len - at || !f.input.events[k].bytes.is_empty() { return .None }
+                f.input.events[k].bytes = raw[at..at + n].to_vec()
+                at += n
+            }
+            frames.push(f.input)
+        }
+    }
+    if frames.len() != m.ticks || at != raw.len { return .None }
+    .Some((move m, move frames))
+}
+
+pub fn read_mark(f: Folders, n: u64) -> Option<(Mark, Vec<Input>)> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read(f.out("marks/$n.play")) ?? return .None
+    decode_mark(raw)
+}
+
+/// The numbers of the marks that are there.
+pub fn marks_of(folders: Folders) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = folders.out("marks")
+    if !std.sys.Fs.exists(folder)? { return [] }
+    let out: Vec<u64> = []
+    for e in std.sys.Fs.list(folder)? {
+        let name = e.name
+        let n = if name.ends_with(".play") { std.num.parse_u64(name[0..name.len() - 5]) ?? 0 } else { 0 }
+        if n > 0 { out.push(n) }
+    }
+    out.sort()
+    out
+}

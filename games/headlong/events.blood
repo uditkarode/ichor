@@ -1,0 +1,115 @@
+namespace project
+
+fn State.pop(mut g: State, text: str, points: f64 = 0.0) {
+    g.notice = text.clone()
+    g.points = points
+    g.notice_time = 1.04
+}
+
+fn State.award(mut g: State, mut w: ichor.game.World, text: str, base: f64, nerve: f64, hair: bool) {
+    g.chain += 1
+    g.near += 1
+    if g.chain > g.max_chain { g.max_chain = g.chain }
+    g.chain_time = 5.5
+    let points = round(base * (1.0 + (g.chain - 1).to_f64() * 0.25) / 10.0) * 10.0
+    g.score += points
+    g.nerve = min(100.0, g.nerve + nerve)
+    g.pop(text, points)
+    sound(mut w, "hl_near${std.num.min(7u64, g.chain - 1)}")
+    if hair {
+        g.slow_time = 0.38
+        g.shake = max(g.shake, 0.3)
+    }
+}
+
+fn State.sling(mut g: State, mut w: ichor.game.World, c: Car, tti: f64) {
+    let q: u64 = if tti < 0.42 { 2 } else if tti < 0.7 { 1 } else { 0 }
+    let boost = [3.0f64, 5.0, 7.5]
+    let bonus = [150.0f64, 350.0, 800.0]
+    let nerve = [14.0f64, 22.0, 34.0]
+    let text = ["Slingshot", "Great!", "Perfect!"]
+    let messages = ["wheee", "AGAIN", "I LOVE YOU"]
+    g.slings += 1
+    g.boost = min(13.0, g.boost + boost[q] * c.kind.boost())
+    g.vx += side(g.x - c.x) * 3.2
+    g.cool = 1.1
+    g.lock = 0
+    g.forced = 0
+    g.force = 0.0
+    g.snap = 1.0
+    g.snap_x = c.x
+    g.snap_s = c.s - c.kind.size().half_length
+    g.shake = max(g.shake, 0.2 + q.to_f64() * 0.12)
+    g.fov += 3.0 + q.to_f64() * 4.0
+    let value = bonus[q] * (if c.direction < 0.0 { 1.4 } else { 1.0 }) * c.kind.boost()
+    g.award(mut w, text[q], value, nerve[q], q == 2)
+    sound(mut w, "hl_sling$q")
+    if q == 2 { g.cut = 0.23 }
+    g.msg = messages[q].clone()
+    g.msg_time = 1.1
+}
+
+fn State.flick(mut g: State, mut w: ichor.game.World) {
+    if g.nerve >= 15.0 && g.car(g.other) is .Some(c) {
+        g.nerve -= 15.0
+        g.lock = c.id
+        g.forced = c.id
+        g.other = 0
+        g.pull = max(g.pull, 0.6)
+        g.shake = max(g.shake, 0.15)
+        g.msg = c.kind.message(0.0)
+        g.msg_time = 1.2
+        sound(mut w, "hl_flick")
+    } else { g.denied = 0.27 }
+}
+
+fn State.bell(mut g: State, mut w: ichor.game.World) {
+    g.nerve = 0.0
+    g.free = 3.6
+    g.lock = 0
+    g.forced = 0
+    g.wave = 0.0
+    g.flash = 0.16
+    g.shake = 0.35
+    g.msg = "hey!! rude"
+    g.msg_time = 2.0
+    sound(mut w, "hl_bell")
+}
+
+fn State.crash(mut g: State, mut w: ichor.game.World, by: str, direction: f64) {
+    g.mode = .Crash
+    g.crash_time = 0.0
+    g.by = by.clone()
+    g.side = direction
+    g.shake = 1.4
+    g.flash = 0.75
+    g.hurt = 1.0
+    g.lock = 0
+    g.crash_speed = g.speed * 0.42
+    sound(mut w, "hl_crash")
+    g.msg = "worth it"
+    g.new_best = g.score > g.best
+    if g.new_best {
+        g.best = round(g.score)
+        let _ = w.storage.write("best", g.best)
+    }
+}
+
+fn State.clip(mut g: State, mut w: ichor.game.World, by: str, direction: f64) -> bool {
+    if g.scraped > 0.0 {
+        g.crash(mut w, by, direction)
+        return true
+    }
+    g.scraped = 5.0
+    g.chain = 0
+    g.hurt = 1.0
+    g.shake = 0.8
+    g.speed *= 0.72
+    g.slow_time = 0.25
+    sound(mut w, "hl_scrape", 1.0, -direction * 0.7)
+    g.pop(if by == "door" { "Doored" } else { "Clipped" })
+    g.msg = "again!!"
+    g.msg_time = 1.5
+    g.vx = direction * 3.6
+    false
+}

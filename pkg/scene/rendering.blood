@@ -1,0 +1,25 @@
+/// Compiled image passes, bindings and camera definitions. This is also the
+/// format used in a packed game, where source files are no longer present.
+namespace ichor.scene
+
+@derive(std.Json) pub struct CaptureDef {
+    pub name: str, pub width: u32, pub height: u32, pub every: u32, pub mask: u32
+    pub clip: Vec<f32>, pub view: Vec<f32>
+}
+
+@derive(std.Json) pub struct GameProgram { pub name: str, pub slang: str, pub metal: str }
+@derive(std.Json) pub struct ImageSlot { pub scale: f32, pub words: u64 }
+@derive(std.Json) pub struct ImageInput { pub name: str, pub previous: bool, pub produced: bool, pub slot: u64, pub keep: bool }
+@derive(std.Json) pub struct ImageAsset { pub name: str, pub index: u64 }
+@derive(std.Json) pub struct ImageStep { pub name: str, pub shader: str, pub inputs: Vec<ImageInput>, pub slot: u64, pub keep: bool, pub display: bool, pub compute: bool }
+@derive(std.Json) pub struct ImagePlan {
+    pub programs: Vec<GameProgram> = []
+    pub steps: Vec<ImageStep> = []
+    pub slots: Vec<ImageSlot> = []
+    pub vertex: str = ""
+    pub surface: str = ""
+    pub material: str = ""
+    pub lighting: str = ""
+    pub environment: str = ""
+}
+@derive(std.Json) pub struct GamePlans { pub captures: Vec<CaptureDef> = [], pub assets: Vec<ImageAsset>, pub parameters: Vec<str>, pub raster: ImagePlan, pub traced: ImagePlan }

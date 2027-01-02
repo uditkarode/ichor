@@ -87,7 +87,7 @@ priv fn bone_roles(bones: [BoneLink], file: str) -> (Set<str>, Set<str>) fails {
 
 priv fn casting_of(path: str) -> Casting needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
     let file = fbx_profile_path(path)
-    if !std.sys.Fs.exists(file)? { fail ichor.scene.BadFile { path: file, why: "an FBX character needs figure.json beside the model. See script/new/BODIES.md" } }
+    if !std.sys.Fs.exists(file)? { fail ichor.scene.BadFile { path: file, why: "an FBX character needs figure.json beside the model. See docs/BODIES.md" } }
     let .Some(c) = (try std.json.decode_bytes<Casting>(std.sys.Fs.read(file)?)).ok() else {
         fail ichor.scene.BadFile { path: file, why: "expected a character profile with person, height, eyes, ball, origin, bones and either solid_mesh or solid and step" }
     }

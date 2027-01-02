@@ -20,8 +20,8 @@ Package {
         Dep { name: "ichor_people", caps: [.Fs], allow_ffi: true }
         Dep { name: "ichor_clothes", caps: [.Fs], allow_ffi: true }
         Dep { name: "ichor_sound", allow_ffi: true }
-        Dep { name: "ichor_game", caps: [.Fs, .Process, .Scheduler], allow_ffi: true }
-        Dep { name: "ichor_script", allow_ffi: true }
+        Dep { name: "ichor_game", caps: [.Fs, .Net, .Clock, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "ichor_project", caps: [.Fs, .Clock, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "ichor_start", allow_ffi: true }
         Dep { name: "ichor_metal", allow_ffi: true }
         Dep { name: "ichor_coreaudio", allow_ffi: true }

@@ -90,7 +90,7 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
     .Ok { value: out }
 }
 
-/// Runs one of the tools, or writes the script of a model, and returns what there is to say about it.
+/// Runs one of the tools, or writes a model definition, and returns what there is to say about it.
 fn run_tool(engine: str, command: str, args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let words = [a.clone() for a in args if !a.contains("=")]
     if command == "add" && words.len() > 0 && words[0] == "model" { return add_model(args)? }

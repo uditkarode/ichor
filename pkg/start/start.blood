@@ -18,4 +18,11 @@ pub fn log_to(file: str) -> bool needs { Start } { provide { std.mem.Arena } { S
 pub fn tell(title: str, text: str) -> bool needs { Start } { provide { std.mem.Arena } { Start.tell(std.ffi.CStr.from_str(title) ?? c"ichor", std.ffi.CStr.from_str(text) ?? c"It does not run on this computer.") != 0 } }
 
 /// Ends this program and starts it anew with the same words behind its name. It only returns when that does not work.
-pub fn start_again(program: str, words: [str]) needs { Start } { provide { std.mem.Arena } { let _ = Start.again(std.ffi.CStr.from_str(program) ?? c"", std.ffi.CStr.from_str(std.text.join([w.clone() for w in words], "\n")) ?? c"") } }
+pub fn start_again(program: str, words: [str]) needs { Start } {
+    // Byte lengths keep empty arguments, whitespace and newlines intact.
+    let text = ""
+    for word in words { text.push("${word.len()}:$word,") }
+    provide { std.mem.Arena } {
+        let _ = Start.again(std.ffi.CStr.from_str(program) ?? c"", std.ffi.CStr.from_str(text) ?? c"")
+    }
+}

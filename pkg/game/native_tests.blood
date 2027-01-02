@@ -1,0 +1,162 @@
+/// Native tick boundaries shared by interactive play and headless tools.
+namespace ichor.game
+
+priv struct CallLog {
+    seen: Vec<str> = []
+    atomic: bool = false
+    synced: bool = false
+    resumed: bool = false
+}
+
+priv fn capture_event(mut c: CallLog, mut w: World, move e: ichor.multiplayer.Event) {
+    c.seen.push(e.kind.clone())
+    if e.kind == "ready" {
+        c.synced = w.network.get("a").is_some() && w.input.pressed("f") && w.input.pads[0].down("pad_a")
+    }
+    if e.key == "b" {
+        c.atomic = w.network.get("a").is_none() && w.network.get("b", 7, 4).is_some()
+        c.resumed = w.network.reconnect()
+    }
+}
+
+priv fn capture_tick(mut c: CallLog, mut w: World) {
+    c.seen.push("tick")
+    w.sound("tick")
+    let points = w.batch("test")
+    points.add(math.Vec3.ZERO)
+    w.show(move points)
+}
+
+test "the callback sees the entire commit and reconnect skips the old connection’s queued events" {
+    let g = Game<CallLog> {
+        title: "test", places: [Place { name: "here" }], state: CallLog {}
+        tick: capture_tick, event: .Some(capture_event)
+    }
+    let w = World.empty()?
+    w.network = Network.new("", true)
+    g.begin(mut w)
+    g.advance(mut w, Input {
+        presses: ["f"], pads: [Pad { id: 2, held: ["pad_a"] }]
+        events: [
+            ichor.multiplayer.Event { kind: "sync", peer: 4 }
+            ichor.multiplayer.Event { kind: "state", key: "a", batch: 1 }
+            ichor.multiplayer.Event { kind: "ready", peer: 4, batch: 1 }
+            ichor.multiplayer.Event { kind: "state", key: "b", batch: 2, peer: 7, target: 4 }
+            ichor.multiplayer.Event { kind: "remove", key: "a", batch: 2 }
+            ichor.multiplayer.Event { kind: "message", peer: 7 }
+        ]
+    })
+    assert g.state.seen == ["sync", "ready", "state", "tick"]
+    assert g.state.synced && g.state.atomic && g.state.resumed
+    let sent = w.network.take_outbound()
+    assert sent.len() == 1 && sent[0].request.checkpoint == 2
+    g.advance(mut w, Input { events: [
+        ichor.multiplayer.Event { kind: "sync", peer: 4, key: "resume", batch: 2 }
+        ichor.multiplayer.Event { kind: "ready", peer: 4, batch: 2 }
+    ] })
+    assert w.network.get("b", 7, 4).is_some()
+    assert w.stage.news.sounds.len() == 1 && w.stage.news.copies.len() == 1
+}
+
+test "a replay keeps binary message boundaries, timing, controller state and a private copy of saves" {
+    let live = Storage {}
+    assert live.write("progress", 6u64)
+    let m = Mark { place: "one", storage: live.snapshot(), ticks: 0 }
+    let raw = mark_bytes(m, [
+        Input { dt: 0.02, pointer: .Some((20.5, 101.0)), pad: Pad { id: 3, presses: ["pad_a"] }, events: [
+            ichor.multiplayer.Event { kind: "message", stream: 7, binary: true, bytes: [0, 10, 255], server: 45.25 }
+            ichor.multiplayer.Event { kind: "message", binary: true }
+        ] }
+        Input { events: [ichor.multiplayer.Event { kind: "update", binary: true, bytes: [10, 128] }] }
+    ])
+    let .Some((header, frames)) = decode_mark(raw) else { std.test.fail_msg("cannot read a fresh recording"); return }
+    assert frames.len() == 2 && header.binary == 5
+    assert frames[0].events[0].bytes == [0, 10, 255] && frames[0].events[0].server == 45.25
+    assert frames[0].events[1].bytes.is_empty() && frames[1].events[0].bytes == [10, 128]
+    assert frames[0].pad.pressed("pad_a") && frames[0].pointer == .Some((20.5, 101.0))
+    let replay = Storage.memory(header.storage)
+    assert replay.read<u64>("progress") == .Some(6) && replay.write("progress", 7u64)
+    assert live.read<u64>("progress") == .Some(6)
+    assert decode_mark(raw[..raw.len() - 1]).is_none()
+}
+
+test "save keys survive a fresh launch, including case differences and separators" {
+    provide { std.sys.MemFs } {
+        let s = Storage.open("/user")?
+        assert s.write("A/../slot", 81u64) && s.write("a/../slot", 5u64)
+        assert !s.write("", 1u64) && !s.write("x".repeat(97), 1u64)
+        s.flush()?
+        let loaded = Storage.open("/user")?
+        assert loaded.read<u64>("A/../slot") == .Some(81)
+        assert loaded.read<u64>("a/../slot") == .Some(5)
+        loaded.remove("A/../slot")
+        loaded.flush()?
+        assert Storage.open("/user")?.keys() == ["a/../slot"]
+    }
+}
+
+test "an actor pose changes its collision body and a reset restores both" {
+    let w = World.empty()?
+    let p = Place { name: "test" }
+    let id = p.actor(Role { name: "a", kind: "character", figure: "", at: [1.0, 0.0, 0.0], heading: 0.0 })
+    w.physics.host([1.8f32], 0)?
+    w.stage.fill(mut w.physics, p.filling, [])?
+    let original = w.physics.save()
+    w.pose(id, Shown { at: math.Vec3.Z, placed: true })
+    assert w.error == "" && w.physics.save() != original
+    assert w.actor(id) is .Some(a) && a.at == math.Vec3.Z
+    w.stage.reset(mut w.physics, math.Vec3.ZERO)?
+    assert w.actor(id) is .Some(b) && b.at == math.Vec3.X
+    assert w.physics.save() == original
+}
+
+test "particle fragments and lights can be built directly into a scene" {
+    provide { std.sys.Host, ichor.scene.Fbx } {
+        let p = Place { name: "fx" }
+        p.enable_effects(2)
+        let scene = ichor.scene.Scene.new()
+        let f = Folders { engine: ".", game: "." }
+        let models = p.load_models(mut scene, f)?
+        let w = World.empty()?
+        let _ = w.stage.furnish(mut scene, f, p.filling, models, [])?
+        assert scene.copied.len() == 7 && w.stage.glows.len() == 2
+        w.stage.effects.push(Effect { name: "fire", begun: 0.0, id: 1 })
+        w.stage.clock = 1.0
+        assert !w.stage.lamps_of_effects(w.physics, [])?.is_empty()
+    }
+}
+
+test "hit testing uses the inverse transform while agent bounds stay in physical pixels" {
+    let ui = Canvas {}
+    ui.input(Input { width: 1600, height: 900 })
+    ui.begin(450.0)
+    let area = rect(0.0, 0.0, 100.0, 40.0)
+    ui.brush(area, Brush { matrix: ichor.animation.Matrix { b: 0.5, x: 20.0, y: 10.0 } })
+    let _ = ui.button("angled", area)
+    ui.restore()
+    let b = ui.controls[0].bounds
+    assert b.x == 40.0 && b.y == 20.0 && b.width == 200.0 && b.height == 180.0
+    ui.input(Input { width: 1600, height: 900, pointer: .Some((200.0, 35.0)) })
+    assert ui.hovered() == ""
+    ui.input(Input { width: 1600, height: 900, pointer: .Some((140.0, 110.0)), presses: ["click"] })
+    assert ui.clicked && ui.hovered() == "angled"
+}
+
+test "a render graph orders current dependencies and reserves a separate history pair" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("game/shaders")?
+        std.sys.Fs.write("game/shaders/draw.h", std.bytes.of_str("float4 paint(FRAME, float2 uv) { return float4(1); }"))?
+        let f = Folders { game: "game", engine: "." }
+        let r = Rendering { raster: Pipeline { passes: [
+            Pass { name: "finish", shader: "draw", inputs: ["trail", "previous_trail"], display: true }
+            Pass { name: "trail", shader: "draw", inputs: ["color", "previous_trail"] }
+        ] } }
+        let plans = std.json.decode<ichor.scene.GamePlans>(r.compile(f)?)?
+        let p = plans.raster
+        assert p.steps[0].name == "trail" && p.steps[0].keep && p.slots.len() == 2
+        assert p.steps[1].display && p.steps[1].inputs[1].previous
+        assert p.steps[1].inputs[1].slot == p.steps[0].slot && p.programs.len() == 1
+        r.raster.passes[1].inputs = ["finish"]
+        assert (try r.compile(f)).ok().is_none()
+    }
+}

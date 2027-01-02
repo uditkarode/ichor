@@ -90,70 +90,77 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
     let holds = grabbed
     let pads: Vec<ichor.gpu.Pad> = []
     for i in ichor.gpu.Screen.input(w) {
-        match i {
-            .Key { name, down } if name == STATS_KEY => { s.asks_stats = s.asks_stats || down }
-            .Key { name, down } if name == TUNE_KEY && s.plays.len() > 0 && !s.plays[0].folders.packed => { if down { s.turns_tuning = !s.turns_tuning } }
-            .Key { name, down } if s.plays.len() > 0 => {
-                s.stale = true
-                if s.tunes && !s.plays[0].mouse_free && TUNE_KEYS.any(|k| k == name) {
-                    if down { s.tuning_keys.push(name.clone()) }
-                    continue
-                }
-                // The keys belong to the screens of the game first.
-                if down { s.plays[0].raw.push(name.clone()) }
-                let counts = s.plays[0].devices.counts_as(name)
-                if counts != "" { if down { s.hold(counts, LONG_AGO)? } else { s.let_go(counts) } }
-            }
-            .Key { name, down } => {
-                s.stale = true
-                if name == "escape" { holds = false }
-                if down { s.hold(name, LONG_AGO)? } else { s.let_go(name) }
-            }
-            .Typed { text } => if s.plays.len() > 0 { s.plays[0].typed.push(text) }
-            .Mouse { x, y } => if holds && s.plays.len() > 0 && s.plays[0].mouse_free { s.point(x, y) } else if holds {
-                let much = if s.plays.len() > 0 { s.plays[0].devices.turn } else { math.Vec2.new(1.0, 1.0) }
-                s.turn(x * TURN * much.x, -y * TURN * much.y)
-                s.stale = true
-            }
-            .Button { name, down } => {
-                s.stale = true
-                if !down {
-                    if name == "click" && s.plays.len() > 0 { s.plays[0].released = true }
-                    s.let_go(name)
-                    continue
-                }
-                if holds && s.plays.len() > 0 { s.hold(name, LONG_AGO)? } else if holds && name == "click" {
-                    let at = s.throws_from()
-                    let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))?
-                }
-                holds = true
-            }
-            .Scroll { by } => if s.plays.len() > 0 { s.turn_wheel(by) } else { s.r.speed = std.f32.clamp(s.r.speed * std.f32.exp(by * 0.02), 0.1, 200.0) }
-            .Focus { on } => {
-                // Another program gets the keys that go up from now on. Those of the command `press` end by themselves.
-                if focused && !on {
-                    s.held.retain({ h => h.until < LONG_AGO })
-                    holds = false
-                }
-                focused = on
-            }
-            // Another program in front has it to itself.
-            .Pad { pad } => if focused { pads.push(pad) }
-            .Close => { s.quit = true }
-        }
+        s.follow_input(i, mut holds, mut focused, mut pads)?
     }
-    if s.plays.len() > 0 {
-        if focused { s.plays[0].hands.take(pads) } else { s.plays[0].hands.leave() }
-        if std.mem.replace(mut s.plays[0].hands.shake, .None) is .Some(x) {
-            if s.plays[0].devices.primary_pad is .Some(id) {
-                if pads.any(|p| p.id == id) { ichor.gpu.Screen.rumble(w, id, x.0, x.1) }
-            } else if s.plays[0].hands.now is .Some(p) { ichor.gpu.Screen.rumble(w, p.id, x.0, x.1) }
-        }
-        if std.mem.replace(mut s.plays[0].devices.leaves, false) { holds = false }
-        if std.mem.replace(mut s.plays[0].devices.fills, .None) is .Some(yes) { ichor.gpu.Screen.fill_screen(w, yes) }
-    }
+    if s.plays.len() > 0 { s.plays[0].apply_devices(w, pads, focused, mut holds) }
     if holds != grabbed { ichor.gpu.Screen.grab_mouse(w, holds) }
     holds
+}
+
+priv fn Session.follow_input(mut s: Session, i: ichor.gpu.Input, mut holds: bool, mut focused: bool, mut pads: Vec<ichor.gpu.Pad>)
+    fails { ichor.motion.MotionError } {
+    match i {
+        .Key { name, down } if name == STATS_KEY => { s.asks_stats = s.asks_stats || down }
+        .Key { name, down } if name == TUNE_KEY && s.plays.len() > 0 && !s.plays[0].folders.packed => { if down { s.turns_tuning = !s.turns_tuning } }
+        .Key { name, down } if s.plays.len() > 0 => {
+            s.stale = true
+            if s.tunes && !s.plays[0].mouse_free && TUNE_KEYS.any(|k| k == name) {
+                if down { s.tuning_keys.push(name.clone()) }
+                return
+            }
+            // The keys belong to the screens of the game first.
+            if down { s.plays[0].raw.push(name.clone()) }
+            let counts = s.plays[0].devices.counts_as(name)
+            if counts != "" { if down { s.hold(counts, LONG_AGO)? } else { s.let_go(counts) } }
+        }
+        .Key { name, down } => {
+            s.stale = true
+            if name == "escape" { holds = false }
+            if down { s.hold(name, LONG_AGO)? } else { s.let_go(name) }
+        }
+        .Typed { text } => if s.plays.len() > 0 { s.plays[0].typed.push(text) }
+        .Mouse { x, y } => if holds && s.plays.len() > 0 && s.plays[0].mouse_free { s.point(x, y) } else if holds {
+            let much = if s.plays.len() > 0 { s.plays[0].devices.turn } else { math.Vec2.new(1.0, 1.0) }
+            s.turn(x * TURN * much.x, -y * TURN * much.y)
+            s.stale = true
+        }
+        .Button { name, down } => {
+            s.stale = true
+            if !down {
+                if name == "click" && s.plays.len() > 0 { s.plays[0].released = true }
+                s.let_go(name)
+                return
+            }
+            if holds && s.plays.len() > 0 { s.hold(name, LONG_AGO)? } else if holds && name == "click" {
+                let at = s.throws_from()
+                let _ = s.world.physics.throw("ball", at, s.r.camera.forward.scale(14.0))?
+            }
+            holds = true
+        }
+        .Scroll { by } => if s.plays.len() > 0 { s.turn_wheel(by) } else { s.r.speed = std.f32.clamp(s.r.speed * std.f32.exp(by * 0.02), 0.1, 200.0) }
+        .Focus { on } => {
+            // Another program gets the keys that go up from now on. Those of the command `press` end by themselves.
+            if focused && !on {
+                s.held.retain({ h => h.until < LONG_AGO })
+                holds = false
+            }
+            focused = on
+        }
+        // Another program in front has it to itself.
+        .Pad { pad } => if focused { pads.push(pad) }
+        .Close => { s.quit = true }
+    }
+}
+
+priv fn Play.apply_devices(mut p: Play, w: ichor.gpu.Window, pads: [ichor.gpu.Pad], focused: bool, mut holds: bool)
+    needs { ichor.gpu.Screen } {
+    if std.mem.replace(mut p.devices.leaves, false) { holds = false }
+    if std.mem.replace(mut p.devices.fills, .None) is .Some(yes) { ichor.gpu.Screen.fill_screen(w, yes) }
+    if focused { p.hands.take(pads) } else { p.hands.leave() }
+    let .Some(x) = std.mem.replace(mut p.hands.shake, .None) else { return }
+    if p.devices.primary_pad is .Some(id) {
+        if pads.any(|pad| pad.id == id) { ichor.gpu.Screen.rumble(w, id, x.0, x.1) }
+    } else if p.hands.now is .Some(pad) { ichor.gpu.Screen.rumble(w, pad.id, x.0, x.1) }
 }
 
 priv fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
@@ -175,7 +182,7 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, player_host: str, local: Option<LocalLaunch> = .None) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, player_host: str, local: Option<LocalLaunch> = .None) needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let network = NetworkPipe { executable: player_host.clone() }
     defer network.close()
     scope {
@@ -188,7 +195,7 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
     }
 }
 
-priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, network: NetworkPipe, local: Option<LocalLaunch>) needs { ichor.multiplayer.Native, ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>, network: NetworkPipe, local: Option<LocalLaunch>) needs { ichor.multiplayer.Native, ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)
@@ -217,7 +224,7 @@ priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent
         if s.plays.len() > 0 {
             if local.is_none() { s.follow_files()? }
             if s.emulation.revision != 0 { network.emulate(mut s.emulation) }
-            s.plays[0].network(network, false)
+            s.plays[0].network(network, mut s.world.network, false)
             if std.mem.replace(mut s.plays[0].marking, .None) is .Some(key) { s.keep_mark(key)? }
             for line in std.mem.replace(mut s.plays[0].tells, []) {
                 if local.is_none() { std.sys.Stdio.write_out("$line\n")? }
@@ -256,7 +263,7 @@ priv fn serve_loop(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent
         let seconds = std.f32.min(gone.to_f32(), 0.1)
         // The newest update is selected after any GPU wait, immediately
         // before simulation. A paused game leaves its queue on the worker.
-        if s.playing && s.plays.len() > 0 { s.plays[0].network(network, true) }
+        if s.playing && s.plays.len() > 0 { s.plays[0].network(network, mut s.world.network, true) }
         match window {
             .Some(w) => {
                 if !shown {
@@ -311,7 +318,7 @@ priv fn give_up(path: str, claimed: std.os.Fd) needs { std.sys.Fs } fails { std.
     std.sys.Fs.lock(claimed, .Unlock)?
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError } {
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
     let .Some(line) = read_line(fd)? else { return }

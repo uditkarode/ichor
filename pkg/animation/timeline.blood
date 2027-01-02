@@ -7,7 +7,9 @@ priv fn bezier(t: f64, a: f64, b: f64) -> f64 {
     t * (3.0 * u * (u * a + t * b) + t * t)
 }
 
-priv fn curve(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+/// Evaluate a cubic Bezier easing curve at a normalized time.
+pub fn curve(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    if t <= 0.0 || t >= 1.0 { return unit(t) }
     let (lo, hi) = (0.0f64, 1.0f64)
     for _ in 0..20 {
         let m = (lo + hi) * 0.5
@@ -57,7 +59,7 @@ priv fn color(a: f64, b: f64, k: f64) -> f64 {
     out.to_f64()
 }
 
-/// Each track sent by moving.ts begins with start, duration, delay, repeats, repeat delay, repeat mode,
+/// Each packed animation track begins with start, duration, delay, repeats, repeat delay, repeat mode,
 /// stiffness, damping, mass, velocity, easing, four Bezier coordinates, stagger distance and step,
 /// keyframe count and color flag. Pairs of normalized times and values follow.
 /// Output is a running flag and the value for each track. A negative repeat count means forever.

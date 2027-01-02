@@ -151,7 +151,7 @@ priv fn put_tuned(mut j: std.json.Writer, name: str, t: ichor.scene.Tuned) {
 }
 
 /// The command.
-fn Session.material(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+fn Session.material(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     let name = ""
     if w.plain.len() > 0 {
         name = w.plain[0].clone()
@@ -186,7 +186,7 @@ fn Session.material(mut s: Session, w: Words, mut j: std.json.Writer) needs { ic
 }
 
 /// The panel of someone at a window: a line about the material in the middle of the picture, which their keys change.
-fn Session.show_tuning(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+fn Session.show_tuning(mut s: Session) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     let keys = std.mem.replace(mut s.tuning_keys, [])
     if !s.tunes || s.frames == 0 { return }
     s.tuning_frames += 1
@@ -216,12 +216,13 @@ fn Session.show_tuning(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, s
 }
 
 /// Shows a line above the picture of a game for some seconds, or takes it away when it is empty.
-priv fn Session.tell_line(mut s: Session, line: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
-    try { let _ = s.plays[0].ask(mut s.motion, "engine_note", line)? } catch { ichor.game.Wrong { json } => s.plays[0].tells.push(json), _ => ? }
+priv fn Session.tell_line(mut s: Session, line: str) needs { std.sys.Fs } fails { ichor.motion.MotionError } {
+    s.tuning_line = line.clone()
+    s.plays[0].bare = true
 }
 
 /// Opens or closes the panel.
-fn Session.turn_tuning(mut s: Session) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
+fn Session.turn_tuning(mut s: Session) needs { std.sys.Fs } fails { ichor.motion.MotionError } {
     s.tunes = !s.tunes
     s.tuning_line = ""
     if !s.tunes { s.tell_line("")? }

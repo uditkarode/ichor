@@ -1,63 +1,371 @@
-/// The game boundary accepts metadata plus a raw ArrayBuffer. Only the
-/// live app owns networking. Commands can contain credentials and must
-/// never be included in an input recording.
+/// Requests move between the game and the socket worker as native values.
 namespace ichor.game
 
+@derive(std.Json) pub struct Request {
+    kind: str
+    address: str = ""
+    protocol: str = ""
+    secure: bool = false
+    server_name: str = ""
+    invite: str = ""
+    datagrams: bool = false
+    datagram: bool = false
+    required: bool = false
+    credentials: std.json.Value = .Null
+    renew: bool = false
+    checkpoint: u64 = 0
+    target: u64 = 0
+    key: str = ""
+    data: std.json.Value = .Null
+    binary: bool = false
+    stream: u16 = 0
+    priority: u8 = 1
+    lifetime: f64 = 0.0
+    max_age: f64 = 0.0
+    id: u64 = 0
+}
+
+/// Account for parsed JSON too. A list of tiny values can have very
+/// different memory costs from a string of the same encoded length.
+pub fn footprint(value: std.json.Value) -> u64 {
+    let size: u64 = 64
+    match value {
+        .Str { value: s } => size += s.len()
+        .Number { value: n } => size += n.text.len()
+        .List { items } => for i in 0..items.len() { size += footprint(items[i]) }
+        .Object { keys, values } => for i in 0..keys.len() {
+            size += keys[i].len() + 32 + footprint(values[i])
+        }
+        _ => {}
+    }
+    size
+}
+
+
 pub struct NetworkCommand {
-    pub text: str
-    pub bytes: Vec<u8> = []
-    pub at: f64
-    pub switching: bool = false
+    request: Request
+    bytes: Vec<u8> = []
+    at: f64
+    switching: bool = false
 }
 
-pub fn Game.has_outbound(g: Game) -> bool { !g.outbound.is_empty() }
-
-pub fn Game.switching(g: Game) -> bool { !g.outbound.is_empty() && g.outbound[0].switching }
-
-pub fn Game.take_outbound(mut g: Game) -> Vec<NetworkCommand> {
-    g.queued = 0
-    g.transfer_bytes = 0
-    std.mem.replace(mut g.outbound, [])
+/// Connection options shared by joining and hosting. Only pass an invite
+/// or a server name when joining over TLS.
+pub struct Connection {
+    protocol: str = ""
+    secure: bool = true
+    server_name: str = ""
+    invite: str = ""
+    datagrams: bool = false
+    required: bool = false
+    credentials: std.json.Value = .Null
+    max_age: f64 = 0.0
 }
 
-fn Game.network_send(mut g: Game, what: str, text: str, live: bool) -> ichor.script.Event needs { ichor.script.Js } {
-    if !live { return g.script.answer_text("network unavailable during tests and replay") }
-    let size = g.script.asked_size()
-    let large = what == "multiplayer_transfer"
-    let switching = what == "multiplayer_session"
-    let ordinary = text.len() + if large { 0 } else { size }
-    if ordinary > 262144 || size > 16777216 {
-        return g.script.answer_text("multiplayer request too large")
+@derive(Copy, Eq) pub enum Status { Offline, Connecting, Connected, Disconnected }
+
+pub struct Network {
+    available: bool = false
+    protocol: str = ""
+    status: Status = .Offline
+    peer: u64 = 0
+    hosting: bool = false
+    address: str = ""
+    invite: str = ""
+    peers: Set<u64> = Set.new()
+    states: Map<str, ichor.multiplayer.Event> = Map.new()
+    quality: Option<Quality> = .None
+    mtu: u64 = 0
+    now: f64 = 0.0
+    checkpoint: u64 = 0
+    generation: u64 = 0
+    pub trace: EventTrace = EventTrace {}
+    priv next_transfer: u64 = 1
+    priv outbound: Vec<NetworkCommand> = []
+    priv queued: u64 = 0
+    priv transfer_bytes: u64 = 0
+}
+
+pub fn Network.has_outbound(n: Network) -> bool { !n.outbound.is_empty() }
+
+pub fn Network.switching(n: Network) -> bool { n.has_outbound() && n.outbound[0].switching }
+
+pub fn Network.take_outbound(mut n: Network) -> Vec<NetworkCommand> {
+    n.queued = 0
+    n.transfer_bytes = 0
+    std.mem.replace(mut n.outbound, [])
+}
+
+/// All limits apply before the worker picks up the queue. Connecting to
+/// another server invalidates pending requests for the previous one.
+priv fn Network.submit(mut n: Network, move r: Request, move bytes: Vec<u8>, switching: bool = false) -> bool {
+    if !n.available { return false }
+    let large = r.kind == "transfer"
+    let size = 128 + r.address.len() + r.protocol.len() + r.key.len() + r.server_name.len() + r.invite.len()
+        + footprint(r.data) + footprint(r.credentials) + if large { 0 } else { bytes.len() }
+    if size > 262144 || bytes.len() > 16777216 { return false }
+    if switching { let _ = n.take_outbound() }
+    if n.outbound.len() >= 4096 || n.queued + size > 4194304 || (large && n.transfer_bytes + bytes.len() > 16777216) { return false }
+    n.queued += size
+    if large { n.transfer_bytes += bytes.len() }
+    n.outbound.push(NetworkCommand { request: move r, bytes: move bytes, at: ichor.multiplayer.now(), switching })
+    true
+}
+
+priv fn Network.connect(mut n: Network, address: str, o: Connection, host: bool) -> bool {
+    if o.max_age < 0.0 || !o.max_age.is_finite() { return false }
+    let r = Request {
+        kind: if host { "host" } else { "join" }, address: address.clone()
+        protocol: if o.protocol == "" { n.protocol.clone() } else { o.protocol.clone() }
+        secure: o.secure, server_name: o.server_name.clone(), invite: o.invite.clone(), credentials: o.credentials.clone()
+        datagrams: o.datagrams || o.required, required: o.required, max_age: o.max_age
     }
-    if switching { let _ = g.take_outbound() }
-    if g.outbound.len() >= 4096 || g.queued + ordinary > 4194304 || (large && g.transfer_bytes + size > 16777216) {
-        return g.script.answer_text("full")
+    if !n.submit(move r, [], true) { return false }
+    n.reset()
+    n.address = address.clone()
+    n.status = .Connecting
+    n.hosting = host
+    true
+}
+
+pub fn Network.host(mut n: Network, address: str, options: Connection = Connection {}) -> bool { n.connect(address, options, true) }
+pub fn Network.join(mut n: Network, address: str, options: Connection = Connection {}) -> bool { n.connect(address, options, false) }
+
+priv fn Network.reset(mut n: Network) {
+    n.generation += 1
+    n.peers = Set.new()
+    n.states = Map.new()
+    n.status = .Offline
+    n.peer = 0
+    n.mtu = 0
+    n.checkpoint = 0
+    n.address = ""
+    n.hosting = false
+    n.invite = ""
+    n.quality = .None
+}
+
+pub fn Network.leave(mut n: Network) -> bool {
+    if !n.submit(Request { kind: "leave" }, [], true) { return false }
+    n.reset()
+    true
+}
+
+pub fn Network.reconnect(mut n: Network, credentials: Option<std.json.Value> = .None) -> bool {
+    if n.peer == 0 || n.status == .Connecting { return false }
+    if !n.submit(Request { kind: "reconnect", checkpoint: n.checkpoint, renew: credentials.is_some(), credentials: credentials.clone() ?? .Null }, [], true) { return false }
+    n.generation += 1
+    n.peers = Set.new()
+    n.status = .Connecting
+    n.quality = .None
+    n.mtu = 0
+    true
+}
+
+pub fn Network.interrupt(mut n: Network) -> bool {
+    n.status == .Connected && n.submit(Request { kind: "interrupt" }, [])
+}
+
+pub fn Network.supports(n: Network, feature: u64) -> bool {
+    n.quality is .Some(q) && q.features & feature == feature
+}
+
+pub fn Network.connected(n: Network) -> bool { n.status == .Connected }
+
+/// The payload is moved directly into the queue. The optional tag
+/// identifies this request in any later error event.
+priv fn Network.post(mut n: Network, kind: str, key: str, move m: ichor.multiplayer.Message, tag: u64, datagram: bool, lifetime: f64) -> bool {
+    if !n.connected() || (datagram && !n.supports(ichor.multiplayer.DATAGRAM_STATE)) { return false }
+    if kind == "update" && (n.mtu == 0 || !lifetime.is_finite() || lifetime <= 0.0 || (m.bytes is .Some(b) && b.len() > n.mtu)) { return false }
+    let binary = m.bytes.is_some()
+    let r = Request { kind: kind.clone(), key: key.clone(), target: m.target, stream: m.stream, priority: m.priority, id: tag, data: m.data, binary, datagram, lifetime }
+    n.submit(move r, m.bytes ?? [])
+}
+
+pub fn Network.send(mut n: Network, move message: ichor.multiplayer.Message, tag: u64 = 0) -> bool {
+    n.post("message", "", move message, tag, false, 0.0)
+}
+
+pub fn Network.update(mut n: Network, move message: ichor.multiplayer.Message, lifetime: f64 = 0.1, tag: u64 = 0) -> bool {
+    n.post("update", "", move message, tag, false, lifetime)
+}
+
+pub fn Network.publish(mut n: Network, key: str, move message: ichor.multiplayer.Message, datagram: bool = false) -> bool {
+    n.post("state", key, move message, 0, datagram, 0.0)
+}
+
+pub fn Network.remove(mut n: Network, key: str, target: u64 = 0) -> bool {
+    n.connected() && n.submit(Request { kind: "remove", key: key.clone(), target }, [])
+}
+
+pub fn Network.transfer(mut n: Network, move bytes: Vec<u8>, target: u64 = 0, stream: u16 = 0) -> Option<u64> {
+    if !n.connected() || bytes.is_empty() { return .None }
+    let id = n.next_transfer
+    if !n.submit(Request { kind: "transfer", binary: true, target, stream, id }, move bytes) { return .None }
+    n.next_transfer += 1
+    .Some(id)
+}
+
+pub fn Network.cancel(mut n: Network, id: u64) -> bool {
+    n.connected() && n.submit(Request { kind: "cancel", id }, [])
+}
+
+priv fn record_id(key: str, owner: u64, target: u64) -> str { "$owner:$target:$key" }
+
+pub fn Network.get(n: Network, key: str, owner: u64 = 0, target: u64 = 0) -> Option<view ichor.multiplayer.Event> from n {
+    if !n.connected() { return .None }
+    n.states.get_view(record_id(key, owner, target))
+}
+
+fn state_change(e: ichor.multiplayer.Event) -> bool { e.kind == "state" || e.kind == "remove" }
+
+/// Install a whole commit before calling game code for any of its records.
+/// During catch-up, only the final ready event announces the installed view.
+fn Network.install(mut n: Network, e: ichor.multiplayer.Event) -> bool {
+    match e.kind {
+        "quality" => {
+            n.quality = (try std.json.decode<Quality>(e.data.encode())).ok()
+            n.mtu = if n.quality is .Some(q) { q.stats.mtu } else { 0 }
+            return false
+        }
+        "state" | "remove" => {
+            let id = record_id(e.key, e.peer, e.target)
+            if e.kind == "remove" { let _ = n.states.remove(id) }
+            else { n.states.insert(move id, e.clone()) }
+            n.checkpoint = e.batch
+            return n.connected()
+        }
+        "sync" => {
+            n.status = .Connecting
+            n.peer = e.peer
+            n.peers = Set.new()
+            n.checkpoint = e.batch
+            if e.key != "resume" { n.states = Map.new() }
+        }
+        "ready" => {
+            n.status = .Connected
+            n.peer = e.peer
+            n.address = e.key.clone()
+            n.checkpoint = e.batch
+            n.peers.insert(e.peer)
+        }
+        "join" | "resume" => { n.peers.insert(e.peer); return n.connected() }
+        "disconnect" => { let _ = n.peers.remove(e.peer) }
+        "leave" => {
+            let _ = n.peers.remove(e.peer)
+            if e.batch != 0 { n.checkpoint = e.batch }
+            let gone: Vec<str> = []
+            for id in n.states.keys_view() {
+                if n.states.get_view(id) is .Some(r) && (r.peer == e.peer || r.target == e.peer) { gone.push(id.clone()) }
+            }
+            for id in gone { let _ = n.states.remove(id) }
+        }
+        "transport" => n.mtu = e.sequence
+        "disconnected" => {
+            n.status = .Disconnected
+            n.peer = e.peer
+            if e.peer == 0 { n.hosting = false; n.states = Map.new() }
+            n.peers = Set.new()
+            if n.quality is .Some(q) && q.stats.connected { n.quality = .None }
+            n.mtu = 0
+        }
+        _ => {}
     }
-    g.queued += ordinary
-    if large { g.transfer_bytes += size }
-    g.outbound.push(NetworkCommand {
-        text: text.clone(), bytes: g.script.asked_bytes(), at: std.perf.now_ns().to_f64() / 1.0e9, switching
-    })
-    g.script.answer_text("")
+    true
 }
 
-/// The same length-prefixed binary stream accompanies a live poll or an
-/// entire mark. There is no JSON representation of the payload.
-pub fn Game.receive_bytes(mut g: Game, move incoming: std.bytes.Bytes) {
-    g.incoming = move incoming
-    g.byte_at = 0
+@derive(std.Json) pub struct GameQueueStats {
+    queued: u64 = 0
+    update_bytes: u64 = 0
+    overflow: u64 = 0
+    stale: u64 = 0
+    events: u64 = 0
+    replaced: u64 = 0
+    expired: u64 = 0
+    paused_polls: u64 = 0
+    max_wait: f64 = 0.0
+    command_delay: f64 = 0.0
 }
 
-pub fn Game.incoming_bytes(g: Game) -> [u8] { g.incoming.view_of() }
+@derive(std.Json) pub struct Quality {
+    stats: ichor.multiplayer.Stats
+    streams: Vec<ichor.multiplayer.StreamStats>
+    estimate: Option<ichor.multiplayer.Estimate>
+    progress: ichor.multiplayer.Progress
+    features: u64
+    queue: GameQueueStats
+}
 
-fn Game.network_bytes(mut g: Game) -> ichor.script.Event needs { ichor.script.Js } {
-    if g.incoming.len() - g.byte_at >= 4 {
-        let n = std.bytes.load_u32_le(g.incoming.view_of(), g.byte_at).to_u64()
-        let start = g.byte_at + 4
-        if n <= g.incoming.len() - start {
-            g.byte_at = start + n
-            return g.script.answer_bytes(g.incoming.view_range(start, g.byte_at))
+
+pub fn Network.new(protocol: str, available: bool = false) -> Network {
+    Network { protocol: protocol.clone(), available }
+}
+
+pub fn Network.status_text(n: Network) -> str {
+    match n.status { .Offline => "offline", .Connecting => "connecting", .Connected => "connected", .Disconnected => "disconnected" }
+}
+
+/// A bounded, opt-in record of events actually delivered to the game.
+/// Metadata collection does not copy payloads. Entries are local to this view.
+pub struct EventTrace {
+    pub enabled: bool = false
+    pub bodies: bool = false
+    pub cursor: u64 = 0
+    pub mark: u64 = 0
+    pub bytes: u64 = 0
+    pub dropped: u64 = 0
+    pub reason: str = ""
+    pub entries: Vec<(u64, str)> = []
+}
+
+pub fn hex_bytes(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for b in bytes {
+        let a = (b >> 4).to_u64()
+        let c = (b & 15).to_u64()
+        out.push(digits[a..a + 1])
+        out.push(digits[c..c + 1])
+    }
+    move out
+}
+
+fn EventTrace.note(mut t: EventTrace, e: ichor.multiplayer.Event) {
+    if e.kind == "disconnected" { t.reason = e.key.clone() }
+    if e.kind == "ready" { t.reason = "" }
+    t.cursor += 1
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_u64("cursor", t.cursor)
+    j.field_str("kind", e.kind)
+    j.field_u64("peer", e.peer)
+    j.field_u64("target", e.target)
+    j.field_str("key", e.key)
+    j.field_u64("stream", e.stream.to_u64())
+    j.field_u64("priority", e.priority.to_u64())
+    j.field_u64("sequence", e.sequence)
+    j.field_u64("batch", e.batch)
+    j.field_bool("datagram", e.datagram)
+    j.field_f64("received", e.received)
+    j.field_bool("binary", e.binary)
+    j.field_u64("byteLength", e.bytes.len())
+    if t.bodies {
+        if e.binary {
+            if e.bytes.len() <= 32768 { j.field_str("hex", hex_bytes(e.bytes)) }
+            else { j.field_bool("omitted", true) }
+        } else {
+            let body = e.data.encode()
+            if body.len() <= 65536 { try { j.field_raw("data", body)? } catch { std.json.Bad { .. } => {} } }
+            else { j.field_bool("omitted", true) }
         }
     }
-    g.script.answer_text("missing binary multiplayer input")
+    j.end_object()
+    let text = j.finish()
+    while !t.entries.is_empty() && (t.entries.len() >= 256 || t.bytes + text.len() > 524288) {
+        let old = t.entries.remove(0) ?? break
+        t.bytes -= old.1.len()
+        t.dropped = old.0
+    }
+    t.bytes += text.len()
+    t.entries.push((t.cursor, move text))
 }

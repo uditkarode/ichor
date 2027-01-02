@@ -1,0 +1,130 @@
+namespace project
+
+const ACTIONS: [str; 10] = ["Forward", "Back", "Left", "Right", "Run", "Sneak", "Jump", "Use", "Throw", "Hour"]
+const KEYS: [str; 10] = ["w", "s", "a", "d", "shift", "ctrl", "space", "e", "q", "t"]
+const BUTTONS: [str; 10] = ["pad_up", "pad_down", "pad_left", "pad_right", "left_stick", "pad_b", "pad_a", "pad_x", "right_bumper", "pad_y"]
+
+fn default_keys() -> Vec<str> { [k.clone() for k in KEYS] }
+fn default_buttons() -> Vec<str> { [b.clone() for b in BUTTONS] }
+
+@derive(std.Json) struct Preferences {
+    settings: ichor.game.Settings = ichor.game.Settings {}
+    resolution: str = "auto"
+    detail: str = "auto"
+    size: f32 = 1.0
+    subtitles: f32 = 1.0
+    stick_speed: f32 = 1.0
+    invert_stick: bool = false
+    rumble: bool = true
+    keys: Vec<str> = default_keys()
+    buttons: Vec<str> = default_buttons()
+}
+
+fn preferences(storage: ichor.game.Storage) -> Preferences {
+    let p = storage.read<Preferences>("settings") ?? Preferences {}
+    if p.keys.len() != KEYS.len() || p.buttons.len() != BUTTONS.len() { return Preferences {} }
+    p.size = std.f32.clamp(p.size, 0.7, 1.4)
+    move p
+}
+
+fn display(storage: ichor.game.Storage) -> ichor.game.Startup {
+    let p = preferences(storage)
+    ichor.game.Startup { resolution: p.resolution, detail: p.detail, upscaling: p.settings.upscaling, photo_look: p.settings.photo_look }
+}
+
+fn State.apply(mut s: State, mut w: ichor.game.World) {
+    w.settings = s.options.settings.clone()
+    s.walker.stick_speed = s.options.stick_speed
+    s.walker.invert_stick = s.options.invert_stick
+    w.apply()
+}
+
+fn remap(mut items: Vec<str>, bindings: [str], original: [str]) {
+    for key in mut items {
+        if bindings.find_index(|name| name == key) is .Some(i) { key = original[i].clone() }
+        else if original.any(|name| name == key) { key = "" }
+    }
+}
+
+fn Preferences.bind(p: Preferences, mut input: ichor.game.Input) {
+    remap(mut input.presses, p.keys, KEYS)
+    remap(mut input.held, p.keys, KEYS)
+    remap(mut input.pad.presses, p.buttons, BUTTONS)
+    remap(mut input.pad.held, p.buttons, BUTTONS)
+    for i in 0..4 {
+        if input.pad.down(BUTTONS[i]) { input.held.push(KEYS[i].clone()) }
+    }
+}
+
+fn Preferences.rebind(mut p: Preferences, index: u64, button: bool, name: str) {
+    if button { replace_key(mut p.buttons, index, name) } else { replace_key(mut p.keys, index, name) }
+}
+
+fn replace_key(mut bindings: Vec<str>, index: u64, name: str) {
+    if bindings.find_index(|key| key == name) is .Some(other) { bindings[other] = bindings[index].clone() }
+    bindings[index] = name.clone()
+}
+
+fn cycle(mut key: str, choices: [str], direction: i32) {
+    if choices.is_empty() { return }
+    let i = choices.find_index(|c| c == key) ?? 0
+    let next = if direction < 0 { i + choices.len() - 1 } else { i + 1 }
+    key = choices[next % choices.len()].clone()
+}
+
+fn level(value: f32, step: f32, direction: i32, fraction: Option<f32>, low: f32 = 0.0, high: f32 = 1.0) -> f32 {
+    let n = if fraction is .Some(f) { low + (high - low) * f } else { value + direction.to_f32() * step }
+    std.f32.clamp(std.f32.round(n / step) * step, low, high)
+}
+
+fn Preferences.change(mut p: Preferences, key: str, by: i32, fraction: Option<f32>, sizes: [str]) {
+    match key {
+        "Master volume" => p.settings.volume = level(p.settings.volume, 0.05, by, fraction)
+        "Music" => p.settings.music = level(p.settings.music, 0.05, by, fraction)
+        "Speech" => p.settings.speech = level(p.settings.speech, 0.05, by, fraction)
+        "Effects" => p.settings.effects = level(p.settings.effects, 0.05, by, fraction)
+        "Mouse speed" => p.settings.mouse_speed = level(p.settings.mouse_speed, 0.1, by, fraction, 0.2, 3.0)
+        "Invert mouse" => p.settings.invert_look = !p.settings.invert_look
+        "Look speed" => p.stick_speed = level(p.stick_speed, 0.1, by, fraction, 0.2, 3.0)
+        "Invert stick" => p.invert_stick = !p.invert_stick
+        "Controller vibration" => p.rumble = !p.rumble
+        "Menu size" => p.size = level(p.size, 0.1, by, fraction, 0.7, 1.4)
+        "Subtitle size" => p.subtitles = level(p.subtitles, 0.1, by, fraction, 0.5, 2.0)
+        "Upscaling" => cycle(mut p.settings.upscaling, ["auto", "ultra_performance", "performance", "balanced", "quality", "native"], by)
+        "Resolution" => cycle(mut p.resolution, sizes, by)
+        "Detail" => cycle(mut p.detail, ["auto", "low", "high"], by)
+        "Frame generation" => cycle(mut p.settings.frame_generation, ["auto", "off", "on"], by)
+        "DLSS 5 photo look" => p.settings.photo_look = !p.settings.photo_look
+        "Full screen" => p.settings.full_screen = !p.settings.full_screen
+        "Camera shake" => p.settings.camera_shake = !p.settings.camera_shake
+        _ => {}
+    }
+}
+
+fn toggle(on: bool) -> str { if on { "On" } else { "Off" } }
+fn percent(n: f32) -> str { "${std.f32.round(n * 100.0).to_u64()}%" }
+fn choice(key: str) -> str { if key == "auto" { "Automatic" } else { key.replace("_", " ") } }
+
+fn Preferences.value(p: Preferences, key: str) -> str {
+    match key {
+        "Master volume" => percent(p.settings.volume)
+        "Music" => percent(p.settings.music)
+        "Speech" => percent(p.settings.speech)
+        "Effects" => percent(p.settings.effects)
+        "Mouse speed" => percent(p.settings.mouse_speed)
+        "Invert mouse" => toggle(p.settings.invert_look)
+        "Look speed" => percent(p.stick_speed)
+        "Invert stick" => toggle(p.invert_stick)
+        "Controller vibration" => toggle(p.rumble)
+        "Menu size" => percent(p.size)
+        "Subtitle size" => percent(p.subtitles)
+        "Upscaling" => choice(p.settings.upscaling)
+        "Resolution" => choice(p.resolution)
+        "Detail" => choice(p.detail)
+        "Frame generation" => choice(p.settings.frame_generation)
+        "DLSS 5 photo look" => toggle(p.settings.photo_look)
+        "Full screen" => toggle(p.settings.full_screen)
+        "Camera shake" => toggle(p.settings.camera_shake)
+        _ => ""
+    }
+}

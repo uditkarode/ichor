@@ -1,4 +1,4 @@
-/// The script runtime uses the same byte layout. Fields start at the
+/// Clients and servers share this byte layout. Fields start at the
 /// current bit, least significant bit first. Final high bits are zero.
 namespace ichor.multiplayer
 

@@ -1,7 +1,7 @@
 /// The sounds that games ask for by name.
 namespace ichor.sound
 
-/// Each name with its decibels a meter away, over the loudest eighth of a second, as `script/runtime/sounds.ts` has them, and
+/// Each name with its decibels a meter away, over the loudest eighth of a second, and
 /// how much louder than 0 dB its parts in this file are together.
 pub const NAMED: [(str, f32, f32); 37] = [
     ("steps", 45.0, 0.0), ("door", 56.0, -1.0), ("lock", 45.0, 3.2), ("knock", 62.0, -1.0), ("thud", 58.0, -2.5), ("wood", 58.0, 0.5)
@@ -26,7 +26,7 @@ priv const FOURTH: f32 = 4200.0
 /// from even the thing is.
 @derive(Copy) priv struct Body { hz: f32, ratios: [f32; 8] = PLATE, fade: f32, dull: f32 = 4000.0, touch: f32 = 0.1, slope: f32 = 0.5, odd: f32 = 0.03 }
 
-/// The sound of a name in script/runtime/sounds.ts. `loud` is 1 for its level there, and `seed` makes each one a little
+/// Make a built-in sound by name. `loud` is 1 for its level there, and `seed` makes each one a little
 /// different.
 pub fn Maker.named(name: str, loud: f32, seed: u32) -> Option<Maker> {
     if name == "steps" { return .Some(Maker.steps(.Stone, loud, seed)) }

@@ -14,7 +14,7 @@ In these tests, the light is traced at half the width and height, and then the p
 
 ## How to run it
 
-For a standalone multiplayer server, see the [Blood server guide](pkg/multiplayer/README.md). The built-in host supports plain TCP and TLS 1.3 with optional UDP and DTLS updates. The [network workload](pkg/netbench/README.md) exercises delivery, visibility and reconnects without the renderer. Blood fetches and statically links AWS-LC when building the host or the engine. [Client controls and multiplayer](script/README.md#multiplayer) cover local play and live connections.
+For a standalone multiplayer server, see the [Blood server guide](pkg/multiplayer/README.md). The built-in host supports plain TCP and TLS 1.3 with optional UDP and DTLS updates. The [network workload](pkg/netbench/README.md) exercises delivery, visibility and reconnects without the renderer. Blood fetches and statically links AWS-LC when building the host or the engine. [Native game controls and multiplayer](pkg/game/README.md#multiplayer) cover local play and live connections.
 
 You need:
 
@@ -40,7 +40,7 @@ The numbers in `shaders/core/threads.h` belong to the pictures that `tools/fabri
 
 ### Rasterization
 
-Choose `light=raster` when starting `open`, `play`, `serve` or a packed Vulkan game. After building the engine and fetching the game assets, run one of these commands. Replace `FOLDER` with the path to the folder containing `game.ts`.
+Choose `light=raster` when starting `open`, `play`, `serve` or a packed Vulkan game. After building the engine and fetching the game assets, run one of these commands. Replace `FOLDER` with the path to the folder containing `game.blood`.
 
 ```sh
 build/ichor play game=FOLDER light=raster
@@ -103,27 +103,16 @@ Ichor creates Vulkan pipelines one at a time because concurrent compilation on N
 
 ### On Windows
 
-You build the Windows version on a Mac or on Linux. Install CMake, Ninja, Perl and NASM. The first link builds the pinned AWS-LC release for MinGW and caches it under `build/windows/awslc-5.19.0`. Download [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the compiler, and give the script its folder:
+Build a Windows player for a specific game on macOS or Linux. Install CMake, Ninja, Perl, NASM, `slangc` and [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases). Build the launcher first. From the engine root, run the following commands with an absolute path to llvm-mingw.
 
 ```sh
-tools/windows/fetch_dlss.sh     # downloads DLSS, DLSS 5 and Open Image Denoise, 0.8 GB
-MINGW=llvm-mingw sh tools/windows/build.sh
+# Optional, for NVIDIA upscaling and Open Image Denoise
+tools/windows/fetch_dlss.sh
+MINGW=/path/to/llvm-mingw sh tools/windows/build.sh games/moths
+bin/ichor pack game=games/moths for=windows
 ```
 
-Without the first line, the game uses the denoiser of Ichor.
-
-This makes `build/windows`. Copy these into it:
-
-- `shaders`, `script`, `games` and `assets`
-- your `build/spirv` folder from Linux, into `build`. Without it, you need `slangc` on Windows
-
-To play games, it also needs the TypeScript compiler for Windows:
-
-```sh
-sh tools/fetch_tsrs.sh windows build/windows/build/tsrs
-```
-
-Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play game=games/parcels`. It has been tested on Windows and in Proton. The commands of `ichor do` and `ichor mcp` do not work on Windows yet, but `run=` can start with a list of commands from a file.
+The script reuses the local game's staged sources and builds `games/moths/out/native/windows/ichor.exe`. Windows dependencies are cached in `build/windows/`. Rerun the script after changing game or engine sources. Distribute the folder or zip produced by `pack`. The Windows player can run commands supplied by `run=FILE`. The live `do` and `mcp` commands require Unix sockets on a supported host.
 
 ### The café
 
@@ -149,11 +138,7 @@ build/ichor do set look=dusk
 
 Both need the pictures of the threads: `uv run tools/fabrics.py`.
 
-`./build/ichor play game=games/cloth` is a cloth and a round lamp. The left mouse button pinches the cloth and drags it, the wheel takes the hand nearer or farther, and the right button turns the view. `F` changes the fabric, `C` the color, and `R` drops the cloth anew.
-
-`./build/ichor play game=games/wardrobe` opens with the player in a green wool varsity jacket and charcoal jeans on the left. Still's static `varsity_jacket` model stands on the right. The player's patterns are in `games/wardrobe/assets/clothes`. Install the figure `games/wardrobe/assets/figures/bare_man` separately. Wardrobe links to Still's model files. If `games/still/assets/varsity_jacket.glb` is missing, `games/still/fetch.sh` downloads the Still asset pack.
-
-Move the mouse or right stick to orbit. Scroll to zoom. `Q` and `E` lower and raise the view, as does holding the right mouse button and moving vertically. `V` switches between a close view and full length. `R` returns to the front. The camera follows as you walk. `1`, `2` and `3` select whole outfits, `J`, `T` and `K` toggle individual pieces, and `C` changes the shirt color.
+Use `ichor help bodies` for figures and clips, and `ichor help patterns` for garments. The [native clothing guide](docs/BODIES.md#characters-and-clothing-in-a-native-game) shows how to register a figure, dress it and move fabric with a hand.
 
 For visual checks, add `dlss5=0 without=dlss5` to `play` or `serve`. This disables DLSS 5 and skips loading its Proton helper on Linux. Ordinary DLSS upscaling remains available.
 
@@ -239,14 +224,14 @@ Each worn point keeps its place relative to a triangle of the body in the fittin
 Before drawing, the card checks speeds and pattern edges. A nonfinite speed or an edge longer than 2.5 times its length in the pattern (counting at least 5 mm) restores that whole sheet to its last good frame at rest. `recoveries` counts such restores. Like the contact counts, it reaches the processor a few frames later.
 
 ```sh
-# With Wardrobe running, ask about the player.
+# With a clothed figure in the running game, inspect its outfit.
 ./build/ichor do wears 0
 # Time the sheets pass and measure loose cloth, including its distance from a point.
 ./build/ichor do cloths seconds=1 x=0 y=0.77 z=-1.85
 
 # Run separately from the game. Turn the body in the library garments through 180 degrees in one second.
-./build/trials worn figure=games/wardrobe/assets/figures/bare_man/bare_man.gltf \
-    garments=jeans,tee,jacket keep=games/wardrobe/out/drapes live=1 distance=1 \
+./build/trials worn figure=PATH_TO_FIGURE.gltf \
+    garments=jeans,tee,jacket keep=out/drapes live=1 distance=1 \
     around=180 seconds=2.25 out=out/turn.film
 ./build/trials check only=drawn
 ./build/trials check only=snag
@@ -293,166 +278,54 @@ uv run tools/check_round.py /tmp/round silk --samples 120 --frames 4
 
 ## Make a game
 
-Games can supply [native shaders and image passes](docs/game-rendering.md). The script runtime validates dependencies and plans storage. The renderer binds scene inputs and runs the passes before the interface.
-
-In Ichor, you can tell an AI agent what game you want. It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
-
-Run the commands under "How to run it" first. Choose a game and replace `FOLDER` with the path to its folder. If it has a `fetch.sh`, run that script to download the game's assets before playing.
+A game is a native Blood package with a `game.blood` entry point. The [native game guide](pkg/game/README.md) covers callbacks, controls, rendering, physics, multiplayer, audio and saves. For shader hooks and image passes, see [rendering a game](docs/game-rendering.md).
 
 ```sh
-tools/fetch_tsrs.sh                      # downloads the TypeScript compiler, 25 MB
-bin/ichor play game=FOLDER
+bin/ichor new games/example
+bin/ichor check game=games/example
+bin/ichor try game=games/example
+bin/ichor run game=games/example frames=120 held=w
+bin/ichor play game=games/example
 ```
 
-Here are some games made with Ichor.
+Use the assets from [How to run it](#how-to-run-it) that your game needs. Check an existing game’s `fetch.sh` for additional downloads. The examples in this checkout are [Headlong](games/headlong) with a custom raster pipeline, [Moths](games/moths) with 20,000 animated instances, and [Still](games/still) with a detailed alley, interactive screens and saved preferences.
 
-- `games/still`: a back alley where time has stopped and only you can move. It is short, and shows how real a place can look in Ichor.
-- `games/basement`: you look for fuses in the dark, and something in there can hear you run
-- `games/parcels`: you bring parcels to people in the street, and you have 3 minutes
-- `games/moths`: 20,000 moths fly around a lamp
-- `games/after_closing`: you steal a diamond from a museum at night, seen from above
-- `games/after_hours`: another museum at night, with paintings, statues, cameras and guards.
-- `games/paint_yard`: you hold a yard against drones and people with paint guns
-- `games/lake_cabin`: you look for a lantern at a lake while the sun goes down
-- `games/good_dog`: you throw a stick for your dog, and it barks at a stranger
-- `games/corner_shop`: a small shop that shows how to build a house on a street
+### How a project builds
 
-AI agents made all of these games with the commands below. The agents of the first two had never used Ichor before, and the delivery game took 13 minutes.
+`blood build ichor.main --release -o build/ichor` builds the development launcher. Its default `project` member doubles as the starter. `bin/ichor` locates the engine and resolves project paths from the caller's directory. It can also build a missing launcher.
 
-To make your own game, open this folder in an AI agent like Claude Code and say what the game is about. The agent reads [AGENTS.md](AGENTS.md) first, which tells it where to start. Your game can be in any folder, because `bin/ichor` works from everywhere.
+Blood requires members inside the workspace. `app/native.blood` stages the engine and the selected package under `GAME/out/native/src/` and links them into `GAME/out/native/SYSTEM/ichor`. `game.blood` exports `project.game()` and `project.State`. The starter supplies `package.blood`. If omitted, the launcher supplies the same dependencies. It skips hidden entries, separate packages and top-level `assets`, `shaders`, `build` and `out` directories when collecting project source.
 
-If something looks wrong while you play, press `m` at that moment, and then tell the agent what is wrong. Ichor saves what you did, so the agent can play those seconds again and look at them.
+The launcher compares source contents, removes obsolete staged files, and invalidates builds before changing the staged workspace. A per-game lock serializes local compilation. `check` checks the whole package, `test` runs Blood tests, and `try` runs tests, links the player and opens each place headlessly. `build` prints the path to the linked player. Keep `out/` out of version control. A change to launcher code itself requires rebuilding `build/ichor`.
 
-If a game is slow, press `F3` while you play. Ichor then writes a file that tells how long each step of a frame takes and how much memory it uses. It is in the folder `out/stats` of the game.
+### Development and inspection
 
-To change how a material looks, press `F4` while you play and look at it. Its name shows at the top. The up and down arrows change how rough it is, left and right how much it shines, and `-` and `=` how bright it is. `f` goes through the fabrics, such as denim or wool. Backspace undoes all of that, and `F4` closes the line. Ichor saves the changes in the file `materials.json` of the game. A packed game uses them too, but it has no `F4`.
+Run `bin/ichor help` for the [starter instructions](project/AGENTS.md) and `bin/ichor help World.` for public declarations. From a project folder you can omit `game=` when using `bin/ichor`. Native builds run trusted project code with the player’s process privileges.
 
-On a computer with little graphics memory, like many laptops, games start with smaller textures and simpler light. Games can request a detail level through `game.display`. You can also start the game with `detail=high` or `detail=low`.
-
-### What a game can have
-
-- **Places:** rooms, houses with roofs and windows, streets, or land with hills, lakes, paths and plants. A game can have many places, and the player can travel between them
-- **Light and weather:** day, night, rain and fog, and the time of day can change while you play. Lamps and flashlights work, and guards see less in the dark
-- **People and animals:** they walk around, follow you, talk and sit. They can see and hear the player
-- **Ways to move:** cars, vans and mopeds that the player and others drive, ladders and ropes to climb, and lakes and pools to swim and dive in, where light things float
-- **Cameras:** through the eyes of the player, from behind, from the side or from above
-- **Stories:** talks where the player picks an answer, and short films with their own cameras
-- **Hands:** the player can see their own arms and body, aim and reload. People can wear hats, masks and bags
-- **Cloth:** curtains, flags, blankets and tablecloths that fall, fold, get caught and let light through in their color. A hand, a thing or the mouse can take hold of them. Try it with `./build/ichor play game=games/cloth`
-- **Clothes:** people can wear trousers, shirts and jackets of real cloth, in any color, and change them while you play. A jacket can also lie on a chair until someone puts it on. They need a body without clothes: `ichor help clothes` tells how
-- **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
-- **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
-- **Storage and snapshots** — games choose what to persist. The optional `ichor/standard` library supplies checkpoints, device preferences and a pause screen.
-- **Sound:** steps, doors, voices and music. You can also add your own sound files
-
-`ichor help` tells the agent how to use each of these.
-
-### What the agent works with
-
-A game is a folder of TypeScript files. Each file is one thing: a kind of object, a character, a place, a screen, a model or a test. This is a door:
-
-```ts
-import { kind } from "ichor"
-
-export default kind({
-  model: "oak_door",
-  state: { open: false },
-  hint: ({ self }) => (self.open ? "Close the door" : "Open the door"),
-  pose: ({ self }) => ({ turn: self.open ? 95 : 0, seconds: 0.7 }),
-  on: {
-    use({ self }) { self.open = !self.open },
-  },
-})
-```
-
-This is a key that the player can pick up:
-
-```ts
-import { kind } from "ichor"
-
-export default kind({ model: "key", carry: true })
-```
-
-This is a place with a room, and a table with the key on it. The table has no rules, so it does not need a file. A place can use any model by its name:
-
-```ts
-import { place, put, room } from "ichor"
-
-export default place({
-  look: "night",
-  areas: { office: room("4x3 m", { walls: "plaster", floor: "oak", light: 200 }) },
-  things: {
-    table: put("table", { in: "office", against: "north" }),
-    key: put("key", { on: "table" }),
-  },
-  start: "office.south",
-})
-```
-
-The agent uses these commands. Each one prints one line of JSON.
-
-| Command | What it does |
-|---|---|
-| `ichor new games/my_game` | Makes a new game |
-| `ichor help door` | Explains a word that games can use. `ichor help models` lists all models, and `ichor help scenes` lists the streets to build on |
-| `ichor brief game=FOLDER` | Tells what is in the game and what is broken |
-| `ichor plan game=FOLDER` | Draws a map of a level from above, with the names of all things and rooms |
-| `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests |
-| `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
-| `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
-| `ichor check clothes FILE` | Tells everything that is wrong with the pattern of a garment, with lines |
-| `ichor check gltf FILE` | Checks a `.gltf` or `.glb` against the glTF specification. Reports issue codes, severity and locations as JSON |
-| `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
-| `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
-| `ichor add character FILE game=FOLDER name=NAME` | Adds a person from a glTF, GLB or VRM file, or an animal with `moves=animal`. It tells what the file has to say beside its shape |
-| `ichor check body FILE` | Tells what a model of a person still needs for that, and changes nothing |
-| `ichor add model FILE game=FOLDER` | Lists the materials, parts, movements and pictures of a model file in `assets`, and writes a file for you to say what they are |
-| `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
-| `ichor play game=FOLDER` | Opens the game in a window |
-| `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
-| `ichor do put office.middle` | Puts the player somewhere, to look at that place |
-| `ichor do cost` | Tells how long a frame takes, and which rules and steps take the most time |
-| `ichor do stats` | Lists all steps of a frame with their times, and the memory of the graphics card |
-| `ichor do replay TEST film=FILE.mp4` | Makes a film of a test, with sound. Needs [ffmpeg](https://ffmpeg.org) |
-
-When a file changes, the running game changes too. You do not have to start it again.
+- Use `ichor test test=WORD` to run a subset. `ichor run input=FILE` consumes an array of [Input](pkg/game/input.blood) objects and prints the game's inspected state. `ichor bots` uses the game's optional input policy or generates repeatable input.
+- Use `ichor serve game=FOLDER` with `ichor do game`, `ichor do screens` and `ichor do shot out=out/now.png`. Assets and shaders can reload while playing. Relaunch after editing Blood. The MCP `reload` tool rebuilds before restarting its own display.
+- Press `m` in a development player, unless the game changed `mark_key`, or run `ichor do mark`. `ichor brief` lists marks. `ichor run mark=N` replays the recorded inputs without a window. `ichor do replay mark=N pictures=4` saves pictures.
+- `F3` writes frame timing and memory measurements under `out/stats`. `F4` adjusts materials and saves changes to `materials.json`. Use the arrow keys for roughness and shine, `-` and `=` for brightness, `f` for fabric and Backspace to undo. The packaged player reads these settings.
+- Set `detail=low` or `detail=high` to override automatic choices for textures and lighting. Games can choose startup settings in their `display` callback.
 
 ### Models made for other engines
 
 You can use models that were made for Unity, Unreal, Godot or Blender:
 
 1. Put a `.glb`, `.gltf` or `.fbx` file into the game's `assets` folder. Keep any external textures in that folder at their original relative paths. FBX files can also carry their own textures. For `.obj` and `.blend`, export a `.glb` from Blender first.
-2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.glb` there. `ichor help models` lists the names and sizes.
+2. Put it in a place by the name of the file. `p.put("seat", "chair", math.Vec3.new(2.0, 0.0, 1.0))` loads `assets/chair.glb`. `ichor help models` lists the names and sizes.
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
 - **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which. Each lies where the file says, with `KHR_texture_transform` or without, and `scale` makes bumps steeper or flatter. All pictures of a material have to be on the same UV map. Pictures for occlusion are not used, since Ichor works out itself how much light gets to each place.
 - **Colors at the corners of a mesh:** they are multiplied with the color of the material, and their alpha with how much of it is there. If they mean something else in your file, say `vertex_colors: false`.
-- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`. What else is in `extras` does nothing. Both `ichor try` and `ichor add model` list it under `unread`, so that you find a word that is misspelt.
+- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. See `pkg/game/models.blood` for the material fields. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`. What else is in `extras` does nothing. Both `ichor try` and `ichor add model` list it under `unread`, so that you find a word that is misspelt.
 - **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
-- **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
-- **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement. [BODIES.md](script/new/BODIES.md) tells how to make a body in Blender.
+- **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `w.clip(thing, time)` sets the animation time.
+- **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement. [BODIES.md](docs/BODIES.md) tells how to make a body in Blender.
 
 Ichor reads Draco-compressed indexed triangle lists and both `EXT_meshopt_compression` and `KHR_meshopt_compression`. For Draco, export triangles instead of strips. Convert KTX2 textures to PNG or JPEG before importing.
 
 Use `ichor check gltf FILE` to diagnose a file before importing it. The validator reads embedded data and local buffers and images under the model's folder. It reports a JSON pointer or a byte offset for each issue. Errors and incomplete checks return a nonzero exit status. Warnings alone pass. The check covers the file structure and ordinary accessors. Loading the model checks the compressed streams and Ichor-specific requirements.
-
-A test plays the game like a person would, but much faster and without a picture:
-
-```ts
-import { test } from "ichor"
-
-export default test({
-  place: "home",
-  play({ bot, player, expect }) {
-    bot.take("key")
-    expect(player.has("key"), "the player has the key")
-  },
-})
-```
-
-A test can take 20 seconds. If it takes longer, it fails and says how far it got. Put `timeout: 60` in its file to give it more time. Only the time that the computer spends on this test counts, so other programs do not make it fail. `ichor try` plays many tests at the same time.
-
-If a game needs something that is too slow for TypeScript, like 20,000 moths around a lamp, the agent can write that part in Rust. It is a file in the game's folder, so the engine stays the same. `games/moths` is an example. This needs [Rust](https://rustup.rs) with the `wasm32-unknown-unknown` target.
 
 ### Give your game to other people
 
@@ -468,17 +341,17 @@ Send the zip file to someone. They unpack it and double click the game. They do 
 | System | What they get | What else you need to make it |
 |---|---|---|
 | `mac` | An app, for Macs with an M1 chip or newer | A Mac |
-| `windows` | A folder with an `.exe` file | `build/windows/ichor.exe` (see "On Windows" above) and `slangc` |
-| `linux` | A folder with one program | On a Mac: `build/ichor` from a Linux computer, saved as `build/linux/ichor`, and `slangc` |
+| `windows` | A folder with an `.exe` file | The per-game executable from [On Windows](#on-windows) and `slangc` |
+| `linux` | A folder with one program | A Linux build of that game under `out/native/linux/ichor` and `slangc` |
 
 The files are in `out/pack` in the folder of your game. Use `out=` to choose another folder.
 
 - **Checks:** `pack` runs `ichor try` first, and stops if your game has mistakes. Use `anyway=1` to make the package anyway.
-- **Size:** only the models, pictures, people and sounds that your game uses go into the package. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
+- **Size:** the package includes referenced scene resources and the game’s UI images, fonts and recordings. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
 - **Links:** if a file is a link, `pack` takes the file it points to. That file has to be in your game or in `assets/`. If it is somewhere else, `pack` stops and says which one it is.
 - **Clothes:** it takes a few seconds to work out how an outfit lies on a body. `pack` does that for what everyone wears at the start, and takes along the outfits that people had on while you tried your game. All others are worked out while someone plays, and people go on in what they wear until then.
-- **Icon:** save a square picture as `icon.png` next to `game.ts`. Without one, the icon is the first letter of the title.
-- `pack` writes available credits to `CREDITS.txt`. You can put them in `credits.txt` next to `game.ts`, set `credit` in a model, material or scene script, or include `source` and `license` in a figure or garment file. For license names listed in `licenses/sources.json`, such as `CC BY 4.0`, the credits include links where available. Credits and license names do not affect which files go into the package.
+- **Icon:** save a square picture as `icon.png` next to `game.blood`. Without one, the icon is the first letter of the title.
+- `pack` writes available credits to `CREDITS.txt`. You can put them in `credits.txt` next to `game.blood` or include `source` and `license` in a figure or garment file. For license names listed in `licenses/sources.json`, such as `CC BY 4.0`, the credits include links where available. Credits and license names do not affect which files go into the package.
 - **DLSS:** if you ran the scripts that download DLSS, DLSS 5 and Open Image Denoise, `pack` puts them into the package, and the game uses them on RTX cards. On Linux, DLSS 5 comes with Proton, which makes the zip about 0.6 GB bigger. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Use `dlss=0` to leave all of it out. The game then uses the denoiser of Ichor.
 
 The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. Games can choose another size at launch through `game.display`. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the game’s storage. You find that folder here:
@@ -489,23 +362,13 @@ The first time that someone starts the game, it measures how fast the graphics c
 
 On Linux, sound goes through PipeWire or PulseAudio, or through ALSA when neither runs. A game on a computer without sound still runs, and its `log.txt` tells why there is no sound.
 
-GitHub can also do this for you. Open the "Actions" tab of the repository, choose "Release a game", click "Run workflow" and type the name of the game's folder, such as `still`. GitHub then downloads the models, makes the zip files for Windows and Linux, and puts them into a new release. The first time takes long, because it has to make the models of the game. If your own game needs something that is not in the repository, write the commands that download it in a file called `fetch.sh` next to `game.ts`.
+GitHub can also do this for you. Open the "Actions" tab of the repository, choose "Release a game", click "Run workflow" and type the name of the game's folder, such as `still`. GitHub then downloads the models, makes the zip files for Windows and Linux, and puts them into a new release. The first time takes long, because it has to make the models of the game. If your own game needs something that is not in the repository, write the commands that download it in a file called `fetch.sh` next to `game.blood`.
 
 Macs and Windows warn people about programs that they do not know. On a Mac, open System Settings, then Privacy & Security, and click "Open Anyway". On Windows, click "More info" and then "Run anyway".
 
 ### Keys in a game
 
-| Key | Gamepad | What it does |
-|---|---|---|
-| `w` `a` `s` `d` | Left stick | Walk |
-| Mouse | Right stick | Look around. Click the window first to use the mouse |
-| `e` | X, or Square | Use the thing in front of you |
-| `q` | Right bumper | Throw what you hold |
-| `shift` | Press the left stick | Run |
-| `control` | B, or Circle | Sneak |
-| `space` | A, or Cross | Jump |
-| `escape` | Menu, or Options | Pause |
-| `m` | | Mark a moment for the agent |
+The game chooses its own controls. `ichor.game.Walker` implements first-person movement with WASD, mouse, Shift, Ctrl or C, and Space. It also accepts a gamepad’s sticks and buttons. See [input.blood](pkg/game/input.blood) for the fields, mappings and dead zone, and [Headlong](games/headlong/README.md) for a different control scheme.
 
 You can plug a gamepad in and out while the game runs. On Linux and Mac, those of the Xbox, PlayStation and Switch work. On Windows, only those work that Windows takes for one of the Xbox.
 
@@ -548,8 +411,8 @@ build/ichor do help                                # list all commands
 | `bin` | `bin/ichor` runs the program from any folder |
 | `pkg/render` | The code that draws each frame |
 | `games` | Example games |
-| `script` | What games are made with. See [script/README.md](script/README.md) |
-| `pkg/game`, `pkg/script` | Load games and run their code |
+| `project` | Starter game, package manifest and authoring instructions |
+| `pkg/game` | [Native game API](pkg/game/README.md), scene preparation, simulation and player services |
 | `pkg/multiplayer`, `pkg/host` | Standalone Blood networking library and dedicated server |
 | `pkg/light` | Works out how bright a place is without a graphics card, for the tests of games |
 | `pkg/interface` | Letters and boxes over the picture, for the screens of games |

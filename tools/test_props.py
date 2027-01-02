@@ -640,9 +640,9 @@ class Fetched(Case):
 
 
 class Things(Case):
-    """The lists of what a place can take away, script/bases/*_things.ts."""
+    """The lists of what a place can take away, assets/bases/*_things.jsonl."""
 
-    ROW = '  ["chair", "chair_1", 1, 2, 0.5, 0.5, 0, 0.9, 90, ["cup", 1, 2, 0.1, 0.1, 0.4, 0.5, 0]],'
+    ROW = '  ["chair", "chair_1", 1, 2, 0.5, 0.5, 0, 0.9, 90, ["cup", 1, 2, 0.1, 0.1, 0.4, 0.5, 0]]'
 
     def scene(self, *nodes):
         g = Gltf("test")
@@ -654,8 +654,8 @@ class Things(Case):
         (table,) = base_things.things_of(g, "x.gltf")
         self.assertEqual((table["object"], [w["object"] for w in table["with"]]), ("table", ["tray", "cup"]))
         text = base_things.text_of("x", [table])
-        base_things.check(text, "x_things.ts", {"table", "tray", "cup"})
-        self.assertIn('  ["table", "table", 0.5, 0.5, 1, 1, 0, 1, 0, ["tray", 0.5, 0.5, 1, 1, 0, 1, 0], ["cup", ', text)
+        base_things.check(text, "x_things.jsonl", {"table", "tray", "cup"})
+        self.assertIn('["table", "table", 0.5, 0.5, 1, 1, 0, 1, 0, ["tray", 0.5, 0.5, 1, 1, 0, 1, 0], ["cup", ', text)
 
     def test_a_scene_that_says_too_little(self):
         for node, *words in (
@@ -667,22 +667,22 @@ class Things(Case):
                 base_things.things_of(self.scene(node), "x.gltf")
 
     def test_what_is_wrong_in_a_list(self):
-        base_things.check(self.ROW, "x.ts", {"chair_1", "cup"})
+        base_things.check(self.ROW, "x.jsonl", {"chair_1", "cup"})
         for text, *words in (
-            (self.ROW.replace('["chair"', '["sofa"'), '"sofa" is no word for what the node line 1 of x.ts is'),
-            (self.ROW.replace('["chair"', '["item"'), "x.ts:1: item is nothing that a place can take away"),
-            (self.ROW.replace("0.9, 90,", "0.9,"), "x.ts:1:", "is no object. It needs its name and the numbers x, z, wide, deep, low, high, turn"),
-            (self.ROW.replace("0.5, 0.5, 0, 0.9", "0.5, -0.5, 0, 0.9"), "x.ts:1: chair_1 has a size below 0"),
-            (self.ROW.replace('"cup"', '"mug"'), "x.ts:1: the scene has no object mug"),
-            (self.ROW.replace("90, [", "90, [["), "x.ts:1:"),
-            ("export const things = []", "x.ts: there is nothing in it"),
+            (self.ROW.replace('["chair"', '["sofa"'), '"sofa" is no word for what the node line 1 of x.jsonl is'),
+            (self.ROW.replace('["chair"', '["item"'), "x.jsonl:1: item is nothing that a place can take away"),
+            (self.ROW.replace("0.9, 90,", "0.9,"), "x.jsonl:1:", "is no object. It needs its name and the numbers x, z, wide, deep, low, high, turn"),
+            (self.ROW.replace("0.5, 0.5, 0, 0.9", "0.5, -0.5, 0, 0.9"), "x.jsonl:1: chair_1 has a size below 0"),
+            (self.ROW.replace('"cup"', '"mug"'), "x.jsonl:1: the scene has no object mug"),
+            (self.ROW.replace("90, [", "90, [["), "x.jsonl:1:"),
+            ("", "x.jsonl: there is nothing in it"),
         ):
             with self.subTest(text), self.refused(*words):
-                base_things.check(text, "x.ts", {"chair_1", "cup"})
+                base_things.check(text, "x.jsonl", {"chair_1", "cup"})
 
     def test_the_lists_in_the_repository(self):
-        lists = sorted((base_things.ROOT / "script/bases").glob("*_things.ts"))
-        self.assertEqual([p.name for p in lists], ["bistro_things.ts", "honore_things.ts"])
+        lists = sorted((base_things.ROOT / "assets/bases").glob("*_things.jsonl"))
+        self.assertEqual([p.name for p in lists], ["bistro_things.jsonl", "honore_things.jsonl"])
         for path in lists:
             base_things.check(path.read_text(), path.name)
 

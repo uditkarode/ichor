@@ -122,7 +122,7 @@ pub fn Font.width_of(f: Font, text: str, size: f32) -> f32 {
 }
 
 test "areas in both directions, discs and letters are where they should be" { provide { std.sys.Host } {
-    let font = Font.new(std.sys.Fs.read("script/fonts/sans.ttf")?)?
+    let font = Font.new(std.sys.Fs.read("assets/fonts/sans.ttf")?)?
     let red = 0xff0000u32
     let png = draw(font, 40, 20, [
         Part { color: red, area: [2.0, 2.0, 6.0, 2.0, 6.0, 6.0, 2.0, 6.0] }

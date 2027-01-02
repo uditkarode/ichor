@@ -137,20 +137,17 @@ fn garments_in(f: ichor.game.Filling, cloths: [ichor.game.Cloth]) -> Vec<str> {
     out
 }
 
-/// What the place of a game names, in the form of script/runtime/handover.ts.
-@derive(std.Json) priv struct NamedModel { name: str, file: Option<str>, off: Option<str> }
-@derive(std.Json) priv struct NamedBy { models: Vec<NamedModel> }
-
-/// Adds all that a place reads.
-priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
-    let base = try { std.json.decode<ichor.game.Base>(made.base)? } catch { std.json.Bad { .. } => fail Refused { why: "the engine's scripts told a scene that can't be read" } }
-    let named = try { std.json.decode<NamedBy>(made.filling)? } catch { std.json.Bad { .. } => fail Refused { why: "the engine's scripts told models that can't be read" } }
-    let filling = try { ichor.game.filling_in(made.filling)? } catch { ichor.game.Wrong { json } => fail refusal_in(json) }
+/// Add the scene and the assets resolved while building this place.
+priv fn Cargo.add_place(mut c: Cargo, place: ichor.game.Place, made: Made) needs { ichor.scene.Fbx, std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
+    let base = place.base
+    let filling = place.filling
     let own = "assets/people"
     if base.file(c.folders) is .Some(file) { c.add_model(file, "scene")? }
     if base.scene is .Some(scene) && !base.own { own = std.path.join(std.path.parent(scene) ?? ".", "people") }
-    for m in named.models {
-        if m.file is .Some(file) {
+    for m in place.models {
+        if ichor.game.asset_path(c.folders, m.name)? is .Some(def) { c.add(def, "models") }
+        if m.file != "" {
+            let file = m.file
             let path = std.path.join(c.folders.game, "assets/$file")
             c.add_model(path, "models")?
         } else {
@@ -279,7 +276,7 @@ priv fn copy_some(from_: str, to: str, ends: [str]) -> u64 needs { std.sys.Fs } 
 priv fn own_system() -> str { if std.os.target() is .MacOs { "mac" } else if std.os.target() is .Windows { "windows" } else { "linux" } }
 
 /// Makes the package and tells about it.
-fn pack(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
+fn pack(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
     try { pack_game(args)? } catch {
         Refused { why, valid, example } => Refused { why, valid, example }.answer()
         ichor.game.Wrong { json } => json
@@ -302,8 +299,6 @@ struct Order {
     dlss: Option<bool>
     /// The most pixels that a picture has on a side.
     limit: u32
-    /// What `ichor try` said.
-    tried: str
 }
 
 /// Reject bad launch settings before trying the game or copying any files.
@@ -331,16 +326,16 @@ fn pack_defaults(args: [str], system: str) -> Vec<str> fails { Refused } {
 }
 
 /// An explicit choice at pack time replaces the game's choice for this package only.
-fn game_defaults(g: ichor.game.Game, system: str, mut options: Vec<str>) fails { Refused, ichor.game.Wrong } {
-    if option(options, "light") is .None && g.light()? is .Some(light) {
+fn game_defaults(g: ichor.game.Game<project.State>, system: str, mut options: Vec<str>) fails { Refused, ichor.game.Wrong } {
+    if option(options, "light") is .None && g.light is .Some(light) {
         let _ = light_of(light, system)?
         options.push("light=$light")
     }
-    if option(options, "place") is .Some(place) { let _ = g.place_named(.Some(place))? }
+    if option(options, "place") is .Some(place) { let _ = g.index(.Some(place))? }
 }
 
 /// Reads the options, and tries the game.
-fn order_of(args: [str]) -> Order needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
+fn order_of(args: [str]) -> Order needs { ichor.scene.Fbx, std.os.Libc, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
     let system = option(args, "for") ?? own_system()
     let options = pack_defaults(args, system)?
     if !SYSTEMS.any(|s| s == system) { fail Refused { why: "there are no packages for \"$system\"", valid: [s.clone() for s in SYSTEMS], example: PACK_EXAMPLE } }
@@ -350,11 +345,9 @@ fn order_of(args: [str]) -> Order needs { ichor.scene.Fbx, std.os.Libc, ichor.sc
     if limit < 64.0 || limit > 16384.0 { fail Refused { why: "textures goes from 64 to 16384 pixels", example: "$PACK_EXAMPLE textures=1024" } }
     let engine = std.path.resolve(option(args, "engine") ?? ".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: std.path.resolve(option(args, "game") ?? ".")? }
-    if !std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? { fail Refused { why: "there is no game in ${folders.game}", example: PACK_EXAMPLE } }
-    let tried = about_game("try", ["game=${folders.game}", "engine=$engine"])?
-    if is_refusal(tried) && !anyway { fail ichor.game.Wrong { json: "{\"ok\":false,\"error\":\"ichor try finds mistakes, so players would too. Mend them, or pack it all the same with anyway=1\",\"try\":$tried}" } }
+    if !std.sys.Fs.exists(std.path.join(folders.game, "game.blood"))? { fail Refused { why: "there is no game in ${folders.game}", example: PACK_EXAMPLE } }
     let dlss: Option<bool> = if option(args, "dlss") is .Some(x) { .Some(x != "0") } else { .None }
-    Order { system, folders, options, anyway, dlss, limit: limit.to_u32(), tried }
+    Order { system, folders, options, anyway, dlss, limit: limit.to_u32() }
 }
 
 /// The works to credit for files that come with the engine.
@@ -368,39 +361,54 @@ fn Cargo.works(c: Cargo, more: [str]) -> Vec<u64> {
     used
 }
 
-priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
-    let Order { system, folders, options, anyway, dlss, limit, tried } = order_of(args)?
+priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+    let Order { system, folders, options, anyway, dlss, limit } = order_of(args)?
     let engine = folders.engine.clone()
     // The program and what it loads besides, which other systems have in a folder of their own.
     let is_own = system == own_system()
     let built = if is_own { engine.clone() } else { std.path.join(engine, "build/$system") }
-    let program = if is_own { std.sys.Process.self_path()? } else { std.path.join(built, if system == "windows" { "ichor.exe" } else { "ichor" }) }
-    if !std.sys.Fs.exists(program)? { fail Refused { why: "$program is missing. ${if system == "windows" { "tools/windows/build.sh makes it" } else { "Build the engine on Linux, and copy build/ichor from there" }}" } }
+    // A generic engine executable cannot substitute for a linked game.
+    let program = if is_own { std.sys.Process.self_path()? } else { folders.out("native/$system/${if system == "windows" { "ichor.exe" } else { "ichor" }}") }
+    if !std.sys.Fs.exists(program)? { fail Refused { why: "missing game executable $program. Build this game on $system and copy its executable here" } }
 
-    if !is_own && !anyway { if newer_than(std.sys.Fs.stat(program)?.modified.ns, engine, ["app", "pkg", "shaders"])? is .Some(f) { fail Refused { why: "$program is older than $f, so it may ask for shaders that the package does not have. Build it again, or pack it all the same with anyway=1" } } }
+    if !is_own && !anyway {
+        let when = std.sys.Fs.stat(program)?.modified.ns
+        // Compare against the staged package as well. A game can live
+        // outside the checkout and its directory can include build output.
+        let updated = folders.out("native/changed")
+        if std.sys.Fs.exists(updated)? && std.sys.Fs.stat(updated)?.modified.ns > when {
+            fail Refused { why: "the game changed after $program was built. Rebuild the $system game before packing" }
+        }
+        let stale = newer_than(when, engine, ["shaders"])? ?? newer_than(when, folders.out("native/src"), ["app", "pkg", "project"])? ?? ""
+        if stale != "" { fail Refused { why: "$program is older than $stale. Rebuild the $system game before packing" } }
+    }
 
     let (networks, missing) = networks_for(system, built, dlss)?
 
-    let library = library_of(engine, folders.game)?
     let cargo = Cargo { folders: folders.clone(), sources: sources_of(engine) }
-    let g = ichor.game.Game.open(folders, library, .None)?
-    defer g.close()
+    let g = project.game()
+    let _ = g.index(.None)?
     game_defaults(g, system, mut options)?
-    for place in g.places()? {
-        let made = make_place(mut g, folders, library, place)?
-        cargo.add_place(made)?
+    for i in 0..g.places.len() {
+        let made = make_place(mut g.places[i], folders)?
+        cargo.add_place(g.places[i], made)?
         cargo.add_drapes(mut made.closet)?
+        if !anyway {
+            let game = project.game()
+            let _ = Simulation {}.run(mut game, i, folders, move made.stage, move made.motion)?
+        }
     }
-    let script_credits = std.json.decode<str>(g.tell("engine_credits", "", library)?) ?? ""
 
     let words_at = std.path.join(folders.game, "credits.txt")
     let own_words = std.sys.Fs.read_text(words_at) ?? ""
-    if script_credits != "" { own_words.push("\n$script_credits") }
     let tuned = std.path.join(folders.game, TUNED_FILE)
     if std.sys.Fs.exists(tuned)? { cargo.add(tuned, "scene") }
     let assets = std.path.join(folders.game, "assets")
     if std.sys.Fs.exists(assets)? {
-        for e in std.sys.Fs.list(assets)? { if e.name.ends_with(".png") { cargo.add(std.path.join(assets, e.name), "pictures") } }
+        for e in std.sys.Fs.list(assets)? {
+            if e.name.ends_with(".png") { cargo.add(std.path.join(assets, e.name), "pictures") }
+            if e.name.ends_with(".material.json") { cargo.add(std.path.join(assets, e.name), "materials") }
+        }
         for f in ichor.game.sound_files(assets)? { cargo.add(std.path.join(assets, f), "sounds") }
     }
     let fonts = ichor.game.game_fonts(folders)?
@@ -409,9 +417,9 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     cargo.follow_links()?
 
     // What the engine brings along, by the names of `licenses/sources.json`.
-    let from_engine: Vec<str> = [PROGRAM.clone(), "shaders", "build/script"]
+    let from_engine: Vec<str> = [PROGRAM.clone(), "shaders"]
     if system == "windows" { from_engine.push("$PROGRAM for windows") }
-    for e in std.sys.Fs.list(std.path.join(engine, "script/fonts"))? { if e.name.ends_with(".ttf") { from_engine.push("script/fonts/${e.name}") } }
+    for e in std.sys.Fs.list(std.path.join(engine, "assets/fonts"))? { if e.name.ends_with(".ttf") { from_engine.push("assets/fonts/${e.name}") } }
     for n in networks { from_engine.push("build/$n") }
     if system == "linux" && networks.contains("dlss5") { from_engine.push("build/dlss5/proton") }
     let used = cargo.works(from_engine)
@@ -424,7 +432,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     let data = std.path.join(work, "data")
     std.sys.Fs.make_dir_all(data)?
     errdefer remove_quietly(work)
-    let p = ichor.game.pack_scripts(folders, library, data)?
+    let p = ichor.game.Pack { title: g.title.clone(), name: "", rendering: g.rendering.compile(folders)? }
     if option(args, "server") is .Some(binary) {
         let _ = std.sys.Fs.copy_file(std.path.resolve(binary)?, std.path.join(work, "player-server"))?
         p.player_host = true
@@ -455,7 +463,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
 
     // The engine: shaders, letters, and on RTX cards NVIDIA's and Intel's networks.
     let _ = copy_some(std.path.join(engine, "shaders"), std.path.join(data, "shaders"), [".h", ".bin", if system == "mac" { ".metal" } else { ".slang" }])?
-    let _ = copy_some(std.path.join(engine, "script/fonts"), std.path.join(data, "script/fonts"), [".ttf"])?
+    let _ = copy_some(std.path.join(engine, "assets/fonts"), std.path.join(data, "assets/fonts"), [".ttf", "kerning.json"])?
     if system != "mac" {
         for f in shaders_for_cards(p.rendering)? { copy_to(std.path.join(engine, "${ichor.vulkan.CACHE}/$f"), std.path.join(data, "${ichor.vulkan.CACHE}/$f"))? }
     } else if p.rendering != "" {
@@ -504,7 +512,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, icho
     for x in largest[0..std.num.min(largest.len(), 6)] { j.field_f64(x.1, megabytes(x.0)) }
     j.end_object()
     let notes: Vec<str> = []
-    if is_refusal(tried) { notes.push("ichor try finds mistakes in this game") }
+    if anyway { notes.push("packaged without requiring a passing game test suite") }
     if networks.contains("dlss") { notes.push(NVIDIA_ASKS.clone()) }
     if networks.contains("dlss5") { notes.push(NO_SDK.clone()) }
     if missing.len() > 0 { notes.push("RTX cards get a better picture with ${names_of(missing)}, which the package is without. ${fetches(system, built)}") }
@@ -563,7 +571,7 @@ fn newer_than(when: i64, engine: str, folders: [str]) -> Option<str> needs { std
         for e in std.sys.Fs.list(std.path.join(engine, at))? {
             let path = "$at/${e.name}"
             if e.kind is .Dir { if !e.name.starts_with(".") { open.push(path) } }
-            else if !path.contains("tests") && [".blood", ".c", ".h", ".slang"].any(|x| path.ends_with(x)) && std.sys.Fs.stat(std.path.join(engine, path))?.modified.ns > when { return .Some(path) }
+            else if (native_source(path) || path.ends_with(".slang")) && std.sys.Fs.stat(std.path.join(engine, path))?.modified.ns > when { return .Some(path) }
         }
     }
     .None
@@ -637,7 +645,7 @@ priv fn add_networks(system: str, built: str, data: str, networks: [str]) needs 
     }
 }
 
-/// The bundle contains a fixed native path. Nothing in game scripts can select it.
+/// The bundle contains a fixed native path. The launch path is independent of gameplay.
 fn host_path(base: str, system: str) -> str {
     let name = if system == "windows" { "ichor-host.exe" } else { "ichor-host" }
     std.path.join(std.path.join(base, if system == "mac" { "Helpers" } else { "libexec" }), name)

@@ -27,7 +27,7 @@ fn poly_haven(folders: ichor.game.Folders, want: str) -> str needs { std.sys.Fs,
     try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => fail Refused { why: "$path is no text. Delete it, and it is fetched again" }, _ => ? }
 }
 
-/// Fetches the files of one thing into a folder of its own, checks them, and writes the script that names them.
+/// Fetches the files of one thing into a folder of its own, checks them, and writes the definition that names them.
 fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str], like: Option<str>, wide_: Option<str>, placeholders: [str]) -> MadeThing needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     if !is_free(folders, name, placeholders)? { fail taken(name) }
     if want == "material" && like is .None { fail Refused { why: "${c.id} needs to say how it sounds: with `like`", valid: [x.clone() for x in LIKE_WORDS], example: "ichor make \"${c.id}\" like=stone" } }
@@ -58,14 +58,14 @@ fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, siz
     if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
     std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
     std.sys.Fs.rename(stage, folder)?
-    write_asset(folders, name, made.script)?
+    write_asset(folders, name, made.definition, want)?
 
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_bool("ok", true)
     j.field_str(want, name)
     j.field_str("from", c.id)
-    j.field_str("file", "assets/$name.ts")
+    j.field_str("file", "assets/$name.$want.json")
     if want == "material" { j.field_str("wide", "${short(wide.to_f64())} m") } else {
         j.field_str("size", size_line([made.size.x, made.size.y, made.size.z]))
         j.key("triangles")
@@ -145,8 +145,8 @@ fn files_of_material(v: std.json.Value, detail: str) -> Option<(Vec<(str, Remote
     .Some((out, more))
 }
 
-/// What was found out about files, and the script that names them.
-priv struct CheckedThing { script: str, shown: str, size: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, triangles: u64 = 0 }
+/// What was found out about files, and the definition that names them.
+priv struct CheckedThing { definition: str, shown: str, size: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, triangles: u64 = 0 }
 
 priv fn credit_line(c: Choice) -> str {
     let id = c.id["polyhaven:".len()..].clone()
@@ -176,20 +176,9 @@ priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: st
     let s = ichor.scene.Scene.new()
     let size = s.add_model_file(name, ichor.scene.FileModel { file: path, turn: FRONT_AT })?.size
     if wanted is .Some(w) { size = size.scale(std.f32.min(w.x / size.x, std.f32.min(w.y / size.y, w.z / size.z))) }
-    let made_of = if like is .Some(w) { "\n          made_of: \"$w\"," } else { "" }
-    let script = """
-        import { model } from "ichor"
-
-        export default model({
-          size: ${rounded_size(size)},
-          file: "$name/$file",
-          turn: ${short(FRONT_AT.to_f64())},$made_of
-          credit: ${std.json.encode(credit_line(c))},
-        })
-
-        """
+    let definition = "{\"size\":${rounded_size(size)},\"file\":${std.json.encode("$name/$file")},\"turn\":$FRONT_AT,\"made_of\":${std.json.encode(like ?? "")},\"credit\":${std.json.encode(credit_line(c))}}"
     let shown = "{\"models\":[{\"name\":${std.json.encode(name)},\"size\":${rounded_size(size)},\"file\":\"$name/$file\",\"turn\":$FRONT_AT}]}"
-    CheckedThing { script, shown, size, triangles }
+    CheckedThing { definition, shown, size, triangles }
 }
 /// The front of a glTF file looks to +z, as its standard says.
 priv const FRONT_AT: f32 = 180.0
@@ -201,21 +190,9 @@ priv fn checked_material(c: Choice, name: str, wide: f32, stage: str, like: str)
     let shine = average(picture_in(std.path.join(stage, "shine.jpg"))?, false)
     let hex = "#${hex_of(color.x)}${hex_of(color.y)}${hex_of(color.z)}"
     let rough = short((std.f32.round(shine.y * 100.0) / 100.0).to_f64())
-    let script = """
-        import { material } from "ichor"
-
-        export default material({
-          pictures: "$name",
-          wide: ${short(wide.to_f64())},
-          color: "$hex",
-          rough: $rough,
-          like: "$like",
-          credit: ${std.json.encode(credit_line(c))},
-        })
-
-        """
     let made = "{\"name\":${std.json.encode(name)},\"pictures\":${std.json.encode(name)},\"wide\":$wide,\"color\":\"$hex\",\"rough\":$rough,\"like\":\"$like\"}"
-    CheckedThing { script, shown: "{\"materials\":[$made],\"models\":[${sample_of(name)}]}" }
+    let definition = "${made[..made.len() - 1]},\"credit\":${std.json.encode(credit_line(c))}}"
+    CheckedThing { definition, shown: "{\"materials\":[$made],\"models\":[${sample_of(name)}]}" }
 }
 
 /// A wall, a floor and a ball of a material, as a model to look at.

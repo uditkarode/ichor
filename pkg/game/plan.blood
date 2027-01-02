@@ -4,26 +4,55 @@ namespace ichor.game
 priv const PLAN_WIDE: u32 = 1400
 priv const PLAN_HIGH: u32 = 1000
 
-/// Draws a place as it is at its first moment into the PNG file `out` and returns what it shows as JSON. `areas` are those
-/// to show alone.
-pub fn plan(folders: Folders, library: str, place: Option<str>, areas: Vec<str>, out: str) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
-    let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
-    defer g.close()
-    let text = try {
-        let set = g.set(g.place_named(place)?, library)?
-        g.call(mut set.stage, mut set.motion, "engine_plan", "{\"wide\":$PLAN_WIDE,\"high\":$PLAN_HIGH,\"areas\":${std.json.encode(areas)}}")?
-    } catch { Wrong { json } => return json, _ => ? }
-    let parts: Vec<ichor.interface.Part> = try { decode(part_of(text, "parts")?, "a plan")? } catch { Wrong { json } => return json }
-    let answer = try { part_of(text, "answer")? } catch { Wrong { json } => return json }
-    let font = try { ichor.interface.Font.new(std.sys.Fs.read(std.path.join(folders.engine, "script/fonts/sans.ttf"))?)? } catch { ichor.interface.BadFont { why } => fail Broken { why: "script/fonts/sans.ttf: $why" }, _ => ? }
-    let png = try { ichor.interface.draw(font, PLAN_WIDE, PLAN_HIGH, parts)? } catch { _ => fail Broken { why: "the plan can't be written as a PNG file" } }
+/// Project the declared floor plan and labeled placements into a single map.
+pub fn plan_of(p: Place, folders: Folders, out: str) -> str needs { std.sys.Fs } fails { Broken, Wrong, std.sys.IoError } {
+    p.check_layout()?
+    let start = vec(p.base.start, 0)
+    let points: Vec<(str, math.Vec3)> = [("start", start)]
+    for t in p.filling.things { if !t.spare { points.push((t.name.clone(), vec(t.at, 0))) } }
+    for role in p.filling.people { if !role.spare { points.push((role.name.clone(), vec(role.at, 0))) } }
+    let room = math.Vec3.new(3.0, 0.0, 3.0)
+    let low = start.sub(room)
+    let high = start.add(room)
+    for point in points { low = low.min(point.1); high = high.max(point.1) }
+    let walls: Vec<Vec<math.Vec3>> = []
+    for b in p.base.boxes {
+        let at = vec(b.block.at, 0)
+        let half = vec(b.block.half, 0)
+        let turn = rotation(b.block.turn.to_f32())
+        let corners: Vec<math.Vec3> = []
+        for side in [(-1.0f32, -1.0f32), (1.0f32, -1.0f32), (1.0f32, 1.0f32), (-1.0f32, 1.0f32)] {
+            let point = at.add(turn.mul_vec3(math.Vec3.new(side.0 * half.x, 0.0, side.1 * half.z)))
+            low = low.min(point)
+            high = high.max(point)
+            corners.push(point)
+        }
+        walls.push(move corners)
+    }
+    let scale = std.f32.min(1160.0 / (high.x - low.x), 910.0 / (high.z - low.z))
+    let font = try { ichor.interface.Font.new(std.sys.Fs.read(std.path.join(folders.engine, "assets/fonts/sans.ttf"))?)? }
+        catch { ichor.interface.BadFont { why } => fail Broken { why }, _ => ? }
+    let parts: Vec<ichor.interface.Part> = []
+    for wall in walls {
+        let area: Vec<f32> = []
+        for point in wall { area.push(45.0 + scale * (point.x - low.x)); area.push(45.0 + scale * (point.z - low.z)) }
+        parts.push(ichor.interface.Part { color: 0xd4dbe1, area: move area })
+    }
+    let labels: Vec<str> = []
+    for (name, point) in points {
+        let x = 45.0 + scale * (point.x - low.x)
+        let y = 45.0 + scale * (point.z - low.z)
+        let color = if name == "start" { 0xcf492fu32 } else { 0x123450u32 }
+        parts.push(ichor.interface.Part { disc: [x, y, 5.0], color })
+        let pen = x + 8.0
+        let letters: Vec<f32> = []
+        for code in name.chars() { letters.push(code.to_f32()); letters.push(pen); pen += 16.0 * font.wide(code) }
+        parts.push(ichor.interface.Part { letters, color, size: 16.0, line: y + 4.0 })
+        labels.push("{\"name\":${std.json.encode(name)},\"at\":[${point.x},${point.y},${point.z}]}")
+    }
+    let png = try { ichor.interface.draw(font, PLAN_WIDE, PLAN_HIGH, parts)? }
+        catch { _ => fail Broken { why: "the plan can't be written as a PNG file" } }
     std.sys.Fs.make_dir_all(std.path.parent(out) ?? ".")?
     std.sys.Fs.write(out, png)?
-    "{\"picture\":${std.json.encode(out)},${answer[1..]}"
-}
-
-priv fn part_of(text: str, name: str) -> str fails { Wrong } {
-    let v = try { std.json.Value.parse_bytes(std.bytes.of_str(text))? } catch { std.json.Bad { .. } => fail odd("a plan") }
-    let .Some(part) = v.get_view(name) else { fail odd("a plan") }
-    part.encode()
+    "{\"picture\":${std.json.encode(out)},\"place\":${std.json.encode(p.name)},\"points\":[${std.text.join(labels, ",")}]}"
 }

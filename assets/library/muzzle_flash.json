@@ -1,0 +1,8 @@
+{
+  "size": [0.16,0.16,0.26],
+  "words": "muzzle flash, flash of a shot",
+  "parts": [
+    {"ball":[0.026,0.026,0.26],"at":[0,0.067,0],"material":{"color":"#fff1c4","glow":90000}},
+    {"parts":[{"parts":[{"ball":[0.009,0.08,0.012],"at":[0,0,0],"material":{"color":"#ffc76a","glow":50000}}],"at":[0,0.08,0.05],"turn":[0,0,0]},{"parts":[{"ball":[0.009,0.08,0.012],"at":[0,0,0],"material":{"color":"#ffc76a","glow":50000}}],"at":[0,0.08,0.05],"turn":[0,0,72]},{"parts":[{"ball":[0.009,0.08,0.012],"at":[0,0,0],"material":{"color":"#ffc76a","glow":50000}}],"at":[0,0.08,0.05],"turn":[0,0,144]},{"parts":[{"ball":[0.009,0.08,0.012],"at":[0,0,0],"material":{"color":"#ffc76a","glow":50000}}],"at":[0,0.08,0.05],"turn":[0,0,216]},{"parts":[{"ball":[0.009,0.08,0.012],"at":[0,0,0],"material":{"color":"#ffc76a","glow":50000}}],"at":[0,0.08,0.05],"turn":[0,0,288]}]}
+  ]
+}

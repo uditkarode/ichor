@@ -6,7 +6,7 @@ namespace ichor
 
 /// How one sort of pieces flies. Pairs are the least and the most of something.
 priv struct Flight {
-    /// Models by their names in script/runtime/effects.ts, of which each piece has one. Those that glow have none, but `heat`: from 1
+    /// Models by their names in Place.enable_effects, of which each piece has one. Those that glow have none, but `heat`: from 1
     /// for white to 0 for dark red, at first and at last.
     molds: Vec<str> = []
     heat: Option<(f32, f32)> = .None
@@ -67,7 +67,7 @@ priv const LOOKS_EVERY: f32 = 1.0 / 30.0
 priv const MOST_PIECES: u64 = 600
 /// How long the way of a spark is that one picture shows, in seconds.
 priv const TRAIL: f32 = 0.016
-/// What effects.ts has before the names of its models, and the thing that copies of these belong to.
+/// Reserved prefix and instance group for particle meshes.
 priv const PIECE_OF: str = "piece of effect: "
 priv const NO_THING: u64 = 0xffff_ffff
 /// Numbers of a copy, as `ichor.render.World.show_copies` takes them.
@@ -221,9 +221,9 @@ priv fn due(e: ichor.game.Effect, f: Flight, share: f32, now: f64) -> f32 {
 /// Lets a piece come out of an effect at `place`.
 priv fn Effects.launch(mut all: Effects, e: ichor.game.Effect, place: ichor.scene.Place, f: Flight, n: u64, k: u64, born: f64) {
     let d = Dice.new(e.id, n, k)
-    let size = e.size.to_f32()
+    let size = e.size
     let large = size / usual_size(e.name)
-    let toward = if e.thing is .Some(_) { place.turn.mul_vec3(e.way()) } else { e.way() }
+    let toward = if e.thing is .Some(_) { place.turn.mul_vec3(e.toward) } else { e.toward }
     let way = toward.scale(1.0 - f.spread * 0.55).add(d.way().scale(f.spread)).normalize_or_zero()
     let off = d.way().scale(f.from_ * size * std.f32.sqrt(d.roll()))
     let speed = way.scale(d.between(f.speed) * std.f32.sqrt(large))
@@ -259,7 +259,7 @@ priv fn Effects.move_on(mut all: Effects, st: ichor.game.Stage, m: ichor.motion.
         }
         for n in 0..all.outlets[i].flights.len() {
             let f = all.outlets[i].flights[n].clone()
-            let share = std.f32.clamp(e.size.to_f32() / usual_size(e.name), 0.3, 2.5)
+            let share = std.f32.clamp(e.size / usual_size(e.name), 0.3, 2.5)
             let wanted = due(e, f, share, now).to_u64()
             // After a long time that nobody saw, those that are gone by now are left out.
             let gone = due(e, f, share, now - f.lasts.1.to_f64())
@@ -332,9 +332,9 @@ priv fn Effects.plumes_of(mut all: Effects, st: ichor.game.Stage, m: ichor.motio
     for e in st.effects {
         if !["dust", "smoke", "steam", "fire"].any(|n| n == e.name) { continue }
         let place = st.effect_place(m, e, held)?
-        let toward = if e.thing is .Some(_) { place.turn.mul_vec3(e.way()) } else { e.way() }
-        let size = e.size.to_f32()
-        let own: Option<math.Vec3> = if e.color is .Some(c) { ichor.scene.read_color(c) } else { .None }
+        let toward = if e.thing is .Some(_) { place.turn.mul_vec3(e.toward) } else { e.toward }
+        let size = e.size
+        let own = e.color
         let since = (st.clock - e.begun).to_f32()
         let ended: Option<f32> = if e.until is .Some(t) { if st.clock >= t { .Some((st.clock - t).to_f32()) } else { .None } } else { .None }
         let free = OPEN
@@ -371,14 +371,14 @@ priv fn Effects.plumes_of(mut all: Effects, st: ichor.game.Stage, m: ichor.motio
 /// Shows the effects of the game as they are now, after everyone who has something in their hands was placed.
 fn Session.show_effects(mut s: Session) fails { ichor.motion.MotionError } {
     let held: Vec<(u64, ichor.scene.Place)> = []
-    for g in s.plays[0].grasps { held.push((g.thing, ichor.scene.Place { at: g.at.at.sub(g.at.turn.mul_vec3(s.plays[0].stage.shape_of(s.motion, g.thing).middle)), turn: g.at.turn })) }
+    for g in s.plays[0].grasps { held.push((g.thing, ichor.scene.Place { at: g.at.at.sub(g.at.turn.mul_vec3(s.world.stage.shape_of(s.world.physics, g.thing).middle)), turn: g.at.turn })) }
     let all = std.mem.replace(mut s.plays[0].effects, Effects {})
-    let (copies, sparks) = all.move_on(s.plays[0].stage, s.motion, held)?
-    s.r.world.show_glowing(sparks, all.plumes_of(s.plays[0].stage, s.motion, held)?)
+    let (copies, sparks) = all.move_on(s.world.stage, s.world.physics, held)?
+    s.r.world.show_glowing(sparks, all.plumes_of(s.world.stage, s.world.physics, held)?)
     s.plays[0].effects = all
     for x in copies { s.r.world.show_copies(NO_THING, x.0, x.1) }
-    let lamps = s.plays[0].stage.lamps_of_effects(s.motion, held)?
-    for g in s.plays[0].stage.glows { for x in g {
+    let lamps = s.world.stage.lamps_of_effects(s.world.physics, held)?
+    for g in s.world.stage.glows { for x in g {
         let place = x.1
         let shown = false
         for l in lamps { if l.0 == x.0 {

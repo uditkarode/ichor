@@ -30,7 +30,7 @@ priv fn model_files(folder: str, without: [str]) -> Vec<str> needs { std.sys.Fs 
     out
 }
 
-/// Writes what each model file is like, for the scripts: its file, its width, height and depth, why it can't be read, its clips, and what
+/// Writes what each model file is like, for asset tools: its file, its width, height and depth, why it can't be read, its clips, and what
 /// it leaves open. What was measured once is kept in out/ for as long as the file stays the same.
 pub fn put_model_files(mut j: std.json.Writer, game: str) needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
     let folder = std.path.join(game, "assets")

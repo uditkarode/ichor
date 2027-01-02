@@ -1,4 +1,4 @@
-/// The models of a game, as its scripts describe them.
+/// Declarative model assets and their physical shapes.
 namespace ichor.game
 
 /// A model as the physics need it. `solids` are its pieces when it is not one, and `likes` what each of its materials sounds like.
@@ -114,57 +114,21 @@ priv fn way_in(v: std.json.Value, name: str) -> Option<math.Vec3> {
     }
 }
 
-/// Materials that come with models.
-@derive(std.Json) priv struct Dressed { materials: Vec<Surface> = [] }
-
-/// Adds the models of a place to a scene: those out of parts, those from files of the game, and those of the library.
-/// `text` is what `Game.ask_filling` returned.
-pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
-    let out: Vec<ichor.scene.Model> = []
-    let .Some(v) = (try std.json.Value.parse(text)).ok() else { fail odd("models") }
-    let .Some(all) = v.get_view("models") else { fail odd("models") }
-    try { name_materials(mut s, folders, decode<Dressed>(text, "materials")?.materials)? } catch {
-        ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode(why)},\"at\":${std.json.encode(path)}}]}" }
-        _ => ?
-    }
-    for i in 0..all.len() {
-        let .Some(m) = all.at_view(i) else { continue }
-        let name = word_in(m, "name") ?? ""
-        let size = place_in(m, "size") ?? math.Vec3.ONE
-        if word_in(m, "off") is .Some(lit) {
-            for k in 0..out.len() { if out[k].name == lit && s.glows(out[k]) { out.append_move([s.without_glow(out[k], name)]) } }
-            continue
-        }
-        let made = try {
-            let parts = if m.get_view("parts") is .Some(list) { parts_in(list)? } else { [] }
-            let x = if m.get_view("cloth") is .Some(_) { ichor.scene.cloth_model(name, size) }
-            else if parts.len() > 0 { s.add_model(name, size, parts)? }
-            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, file_model(folders, file, .Some(size), number_in(m, "turn") ?? 0.0, m)?)? }
-            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? (fail ichor.scene.BadFile { path: "assets/$name.ts", why: "there is no model of this name: neither a file of the game, nor of the library, nor in assets/props" }) }
-            if m.get_view("wheels") is .Some(list) { x.need_wheels(hubs_in(list))? }
-            if m.get_view("vessel") is .Some(.Bool { value: true }) { x.vessel = true }
-            if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list)?)?) } }
-            x.weight = number_in(m, "weight")
-            if dynamic_model(m) {
-                if x.pieces.len() != 1 { fail ichor.scene.BadFile { path: "", why: "a dynamic mesh needs a single piece" } }
-                s.dynamic_meshes.push((name.clone(), x.pieces[0].0))
-            }
-            x.made_of = word_in(m, "made_of") ?? ""
-            x
-        } catch {
-            ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode("the model $name: $why")},\"at\":${std.json.encode(if path == "" { name } else { path })}}]}" }
-            _ => ?
-        }
-        out.append_move([made])
-    }
-    out
-}
-
-/// What the game states about the file of a model, as script/runtime/handover.ts has it.
 @derive(std.Json) priv struct Stated { said: Vec<ichor.scene.Said> = [], hidden: Vec<str> = [], clips: Vec<str> = [] }
-priv fn file_model(folders: Folders, file: str, size: Option<math.Vec3>, turn: f32, m: std.json.Value) -> ichor.scene.FileModel fails { Wrong } {
-    let .Some(x) = (try std.json.decode<Stated>(m.encode())).ok() else { fail odd("models") }
-    ichor.scene.FileModel { file: std.path.join(folders.game, "assets/$file"), size, turn, said: at_home(folders, x.said), hidden: x.hidden.clone(), clips: x.clips.clone() }
+
+fn asset_definition(name: str, v: std.json.Value) -> Model fails { ichor.scene.BadFile } {
+    let x = std.json.decode<Stated>(v.encode()) ?? fail ichor.scene.BadFile { path: name.clone(), why: "invalid model materials or clips" }
+    let m = Model {
+        name: name.clone(), size: place_in(v, "size"), file: word_in(v, "file") ?? "", turn: number_in(v, "turn") ?? 0.0
+        parts: if v.get_view("parts") is .Some(list) { parts_in(list)? } else { [] }
+        made_of: word_in(v, "made_of") ?? "", weight: number_in(v, "weight")
+        hidden: x.hidden, said: x.said, clips: x.clips, dynamic: dynamic_model(v)
+        vessel: v.get_view("vessel") is .Some(.Bool { value: true })
+    }
+    if v.get_view("drives") is .Some(drives) {
+        if drives.get_view("wheels") is .Some(list) { m.wheels = hubs_in(list) }
+    }
+    move m
 }
 
 /// The path of a file in the assets/ of a game, or nothing for none.
@@ -175,7 +139,7 @@ fn at_home(folders: Folders, said: [ichor.scene.Said]) -> Vec<ichor.scene.Said> 
     [ichor.scene.Said { pictures: ichor.scene.Pictures { color: in_assets(folders, x.pictures.color), normal: in_assets(folders, x.pictures.normal), rough: in_assets(folders, x.pictures.rough), metal: in_assets(folders, x.pictures.metal), packed: in_assets(folders, x.pictures.packed), glow: in_assets(folders, x.pictures.glow), opacity: in_assets(folders, x.pictures.opacity), stones: in_assets(folders, x.pictures.stones) }, ..x.clone() } for x in said]
 }
 
-/// The wheels that a model has, as script/runtime/vehicles.ts tells them.
+/// Wheel sizes and positions for vehicle models.
 priv fn hubs_in(list: std.json.Value) -> Vec<ichor.scene.Hub> {
     let out: Vec<ichor.scene.Hub> = []
     for i in 0..list.len() { if list.at_view(i) is .Some(w) { if place_in(w, "at") is .Some(at) { out.push(ichor.scene.Hub { at, radius: number_in(w, "radius") ?? 0.0, wide: number_in(w, "wide") ?? 0.0 }) } } }

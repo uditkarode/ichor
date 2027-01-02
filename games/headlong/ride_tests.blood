@@ -1,0 +1,131 @@
+namespace project
+
+/// Step the actual controls and traffic without drawing a street.
+fn drive(mut g: State, mut w: ichor.game.World, frames: u64, key: str = "", ring: bool = false) {
+    for i in 0..frames {
+        let input = ichor.game.Input {}
+        if key != "" {
+            input.held.push(key.clone())
+            if i == 0 && !w.input.down(key) { input.presses.push(key.clone()) }
+        }
+        if ring {
+            input.held.push("space")
+            if i == 0 && !w.input.down("space") { input.presses.push("space") }
+        }
+        w.dt = input.dt
+        w.elapsed += w.dt.to_f64()
+        w.input = move input
+        g.update(mut w)
+    }
+}
+
+test "flick switches target and retry keeps the high score after impact" {
+    let g = State {}
+    let w = ichor.game.World.empty()?
+    g.ready(mut w)
+    drive(mut g, mut w, 162, "return")
+    assert g.dist > 26.0 && g.dist < 28.0 && g.lock == 0
+    drive(mut g, mut w, 90)
+    let marked = g.other
+    assert g.lock != 0 && marked != 0 && g.nerve == 34.0
+    drive(mut g, mut w, 6, "space")
+    assert g.lock == marked && g.nerve == 19.0
+    drive(mut g, mut w, 6, "p")
+    drive(mut g, mut w, 1, "pad_x")
+    for _ in 0..840 {
+        if g.mode == .Over { break }
+        drive(mut g, mut w, 1)
+    }
+    assert g.mode == .Over && g.by == "sedan"
+    let final_score = g.score
+    drive(mut g, mut w, 66)
+    assert final_score == g.score && g.best >= round(g.score)
+    drive(mut g, mut w, 1, "r")
+    assert g.mode == .Ride && g.dist < 3.0 && g.best == (w.storage.read<f64>("best") ?? 0.0)
+}
+
+test "break late, ring the bell and ride into Blue hour" {
+    let g = State {}
+    let w = ichor.game.World.empty()?
+    g.ready(mut w)
+    drive(mut g, mut w, 402, "return")
+    assert g.hot > 0.0 && g.tti < 0.8
+    drive(mut g, mut w, 24, if g.x < 3.0 { "d" } else { "a" })
+    drive(mut g, mut w, 87)
+    assert g.slings == 1 && g.score > 800.0 && g.top > 14.0
+    let bell = false
+    // Follow the dashed line, move to the centre before the vans and
+    // choose the clear side when somebody runs a red light.
+    for _ in 0..2100 {
+        if g.mode != .Ride || g.dist >= 610.0 { break }
+        let goal = if g.dist < 320.0 { 3.27f64 } else { 0.0 }
+        if g.crossing is .Some(x) && x.junction - g.s < 40.0 && x.junction > g.s - 3.0 {
+            let front = x.x + x.direction * x.v * (x.junction - g.s) / g.speed
+            if abs(front) < 4.0 { goal = if front > 0.0 { -3.27 } else { 3.27 } }
+        }
+        let dx = g.x - goal + 0.26 * g.vx + 0.125 * g.steer + g.force * 0.028
+        let key = if dx > 0.06 { "a" } else if dx < -0.06 { "d" } else { "" }
+        drive(mut g, mut w, 2, key, g.nerve >= 100.0)
+        if g.wave < 1.0 && g.free > 0.0 && g.nerve == 0.0 { bell = true }
+    }
+    assert bell
+    assert g.max_chain > 1 && g.cleared > 0
+    assert g.mode == .Ride && g.dist >= 600.0 && g.act == 1
+}
+
+test "camera stays on the bike across a street change" {
+    let game_ = game()
+    let w = ichor.game.World.empty()?
+    game_.begin(mut w)
+    game_.advance(mut w, ichor.game.Input { presses: ["return"] })
+    let last = w.stage.film.eye
+    for _ in 0..228 {
+        game_.advance(mut w, ichor.game.Input {})
+        let eye = w.stage.film.eye
+        let bike = mount(game_.state.s, game_.state.x)
+        let offset = ichor.game.rotation(-bike.yaw.to_f32()).mul_vec3(eye.sub(bike.at))
+        assert offset.x.abs() < 0.15 && offset.z.abs() < 0.1 && offset.y > 0.35 && offset.y < 0.47
+        assert eye.z < last.z && last.z - eye.z < 0.3
+        last = eye
+    }
+    assert game_.state.s > 60.0 && game_.state.city.origin == 60.0
+}
+
+fn click(mut g: ichor.game.Game<State>, mut w: ichor.game.World, name: str) needs { std.test.Asserts } {
+    let target = w.ui.controls.find_index(|x| x.name == name)
+    let .Some(i) = target else { std.test.fail_msg("no button '$name'"); return }
+    let r = w.ui.controls[i].bounds
+    g.advance(mut w, ichor.game.Input { presses: ["click"], pointer: .Some((r.x + r.width / 2.0, r.y + r.height / 2.0)) })
+}
+
+test "menus apply saved graphics and pause and resume the ride" {
+    let g = game()
+    let w = ichor.game.World.empty()?
+    g.begin(mut w)
+    assert g.state.tier == 2 && display(w.storage).upscaling == "native"
+    for (name, quality) in [("best", "performance"), ("fast", "balanced"), ("balanced", "native")] {
+        click(mut g, mut w, "Graphics: $name")
+        assert w.settings.upscaling == quality && display(w.storage).upscaling == quality
+    }
+    g.advance(mut w, ichor.game.Input { presses: ["down"] })
+    g.advance(mut w, ichor.game.Input { presses: ["return"] })
+    assert g.state.mode == .How
+    click(mut g, mut w, "Got it")
+    assert g.state.mode == .Menu
+    click(mut g, mut w, "Fullscreen: off")
+    assert w.settings.full_screen && (w.storage.read<bool>("fullscreen") ?? false)
+    click(mut g, mut w, "Ride")
+    for _ in 0..60 { g.advance(mut w, ichor.game.Input {}) }
+    g.advance(mut w, ichor.game.Input { presses: ["escape"] })
+    let distance = g.state.dist
+    g.advance(mut w, ichor.game.Input { dt: 1.0 })
+    assert g.state.mode == .Pause && g.state.dist == distance
+    click(mut g, mut w, "Fullscreen: on")
+    assert !w.settings.full_screen && !(w.storage.read<bool>("fullscreen") ?? true)
+    click(mut g, mut w, "Keep riding")
+    for _ in 0..60 { g.advance(mut w, ichor.game.Input { held: ["s"] }) }
+    assert g.state.dist > distance && g.state.speed < 8.0
+    g.advance(mut w, ichor.game.Input { presses: ["pad_menu"] })
+    click(mut g, mut w, "Main menu")
+    assert g.state.mode == .Menu && g.state.dist == 0.0
+}

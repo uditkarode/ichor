@@ -25,7 +25,11 @@ fn Maker.driving(name: str, level: f32, seed: u32) -> Option<Maker> {
 }
 
 /// How high a motor turns, where 1 is for one that idles.
-pub fn Maker.set_pitch(mut m: Maker, pitch: f32) { if m.is_driving() { m.voice = std.f32.clamp(pitch, 0.2, 9.0) } }
+pub fn Maker.set_pitch(mut m: Maker, pitch: f32) {
+    if !std.f32.is_finite(pitch) { return }
+    if m.is_driving() { m.voice = std.f32.clamp(pitch, 0.2, 9.0) }
+    if m.is_recorded() { m.pitch = std.f32.clamp(pitch, 0.125, 8.0) }
+}
 
 /// Changes the pitch of a sound that goes on.
 pub fn Mixer.set_pitch(mut m: Mixer, id: u64, pitch: f32) { for v in mut m.voices { if v.id == id { v.maker.set_pitch(pitch) } } }

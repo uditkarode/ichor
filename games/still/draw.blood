@@ -1,0 +1,139 @@
+namespace project
+
+const INK: u32 = 0xf1efecff
+const LIGHT: u32 = 0xdcd7cfff
+const DARK: u32 = 0x161514ff
+const LINE: u32 = 0xffffff30
+const PAPER: u32 = 0xfff6e6ff
+
+fn title(mut ui: ichor.game.Canvas, label: str, x: f32, y: f32, size: f32, color: u32 = INK) {
+    ui.text(label, x, y, ichor.game.Text { size, color, align: .Center })
+}
+
+fn draw(s: State, mut w: ichor.game.World) {
+    w.ui.begin(1080.0 / s.options.size)
+    if s.won { end(mut w.ui); return }
+    hud(s, mut w.ui, w.input.pad_used)
+    if s.menu.panel != .Closed {
+        panel(s, mut w.ui, w.display)
+        w.ui.cursor()
+    }
+}
+
+fn end(mut ui: ichor.game.Canvas) {
+    let x = ui.width * 0.5
+    let y = ui.height * 0.5
+    ui.box(ichor.game.rect(0.0, 0.0, ui.width, ui.height), PAPER)
+    title(mut ui, "Time moves again.", x, y - 26.0, 54.0, 0x2a2620ff)
+    let r = ichor.game.rect(x - 78.0, y + 22.0, 156.0, 62.0)
+    let _ = ui.button("Again", r)
+    ui.box(r, if ui.pointed && ui.over(r) { 0x2a262018 } else { 0 }, 0.0, 2.0, 0x2a2620ff)
+    title(mut ui, "Again", x, y + 62.0, 26.0, 0x2a2620ff)
+    ui.cursor()
+}
+
+fn hud(s: State, mut ui: ichor.game.Canvas, pad: bool) {
+    let x = ui.width * 0.5
+    let y = ui.height * 0.5
+    ui.box(ichor.game.rect(x - 3.0, y - 3.0, 6.0, 6.0), 0xffffffc0, 3.0, 1.0, 0x00000080)
+    if s.time < 9.0 {
+        let first = "Time has stopped. Only you can move."
+        let size = std.f32.min(32.0, 32.0 * (ui.width - 80.0) / ui.measure(first, ichor.game.Text { size: 32.0 }))
+        let r = ui.measure(first, ichor.game.Text { size }) * 0.5 + 34.0
+        ui.box(ichor.game.rect(x - r, ui.height - 194.0, 2.0 * r, 104.0), 0x00000080)
+        title(mut ui, first, x, ui.height - 150.0, size, 0xffffffff)
+        title(mut ui, "Go to the painted door.", x, ui.height - 110.0, 23.0, 0xffffffe0)
+    }
+    let key = if pad { s.options.buttons[9] } else { s.options.keys[9] }
+    let info = "${std.text.ascii_upper_str(key)}   ${HOURS[s.hour]}"
+    let style = ichor.game.Text { size: 20.0, align: .Right, color: 0xffffffe0 }
+    let width = ui.measure(info, style) + 28.0
+    ui.box(ichor.game.rect(ui.width - 30.0 - width, ui.height - 62.0, width, 36.0), 0x00000080)
+    ui.text(info, ui.width - 44.0, ui.height - 37.0, style)
+    if s.near {
+        let use_key = if pad { s.options.buttons[7] } else { s.options.keys[7] }
+        title(mut ui, "${std.text.ascii_upper_str(use_key)}   Touch the light", x, y + 95.0, 26.0, 0xffffffff)
+    }
+    if s.opened >= 0.0 {
+        let white = std.f32.min(1.0, (s.time - s.opened) / 2.6)
+        ui.box(ichor.game.rect(0.0, 0.0, ui.width, ui.height), ichor.game.opacity(PAPER, white * white))
+    }
+}
+
+fn button(mut ui: ichor.game.Canvas, name: str, r: ichor.game.Rect, focused: bool, on: bool = false) {
+    let _ = ui.button(name, r)
+    ui.box(r, if focused { LIGHT } else if on { 0xffffff26 } else { 0 })
+    title(mut ui, name, r.x + 0.5 * r.width, r.y + r.height * 0.5 + 8.0, 24.0, if focused { DARK } else { INK })
+}
+
+fn panel(s: State, mut ui: ichor.game.Canvas, display: ichor.game.Display) {
+    let x = ui.width * 0.5
+    let y = ui.height * 0.15
+    ui.box(ichor.game.rect(0.0, 0.0, ui.width, ui.height), 0x000000dc)
+    let items = s.menu.items(display)
+    if s.menu.panel == .Settings {
+        title(mut ui, "Settings", x, y, 46.0)
+        options(s, mut ui, items, display)
+        return
+    }
+    title(mut ui, if s.menu.panel == .Leaving { "Save changes?" } else { "Paused" }, x, y, 46.0)
+    let top = ui.height * 0.31
+    ui.box(ichor.game.rect(x - 210.0, top, 420.0, 56.0 * items.len().to_f32()), 0x000000b0, 0.0, 1.0, LINE)
+    for i in 0..items.len() {
+        button(mut ui, items[i], ichor.game.rect(x - 210.0, top + 56.0 * i.to_f32(), 420.0, 56.0), s.menu.focus == i)
+    }
+}
+
+fn options(s: State, mut ui: ichor.game.Canvas, items: [str], display: ichor.game.Display) {
+    let width = setting_width(ui)
+    let tabs = tab_width(ui)
+    let top = ui.height * 0.2
+    let x = (ui.width - width) * 0.5
+    ui.box(ichor.game.rect(x, top, tabs, 224.0), 0x000000b0, 0.0, 1.0, LINE)
+    for i in 0..PAGES.len() {
+        let area = ichor.game.rect(x, top + 56.0 * i.to_f32(), tabs, 56.0)
+        button(mut ui, PAGES[i], area, ui.pointed && ui.over(area), s.menu.page == i)
+    }
+    let left = x + tabs + 28.0
+    let right = x + width
+    let last = std.num.min(items.len() - 3, s.menu.scroll + rows(ui))
+    for k in s.menu.scroll..last {
+        let y = top + (k - s.menu.scroll).to_f32() * 56.0
+        let area = ichor.game.rect(left, y, right - left, 56.0)
+        let key = items[k]
+        let _ = ui.button(key, area)
+        ui.box(area, if s.menu.focus == k { 0xffffff30 } else { 0x000000b0 }, 0.0, 1.0, LINE)
+        let label = if key.starts_with("Bind ") { key[5..].clone() } else { key.clone() }
+        let value = s.options.value(key)
+        if key.starts_with("Bind ") {
+            for i in 0..ACTIONS.len() {
+                if label == ACTIONS[i] {
+                    value = if s.menu.binding == .Some(i) { if s.menu.pad { "Press a button" } else { "Press a key" } }
+                        else { std.text.ascii_upper_str(if s.menu.pad { s.options.buttons[i] } else { s.options.keys[i] }) }
+                }
+            }
+        } else if value.ends_with("%") && area.width > 600.0 {
+            let percent = std.num.parse_f32(value[..value.len() - 1]) ?? 0.0
+            let amount = match key {
+                "Mouse speed" | "Look speed" => (percent - 20.0) / 280.0
+                "Menu size" => (percent - 70.0) / 70.0
+                "Subtitle size" => (percent - 50.0) / 150.0
+                _ => percent / 100.0
+            }
+            ui.box(ichor.game.rect(right - 364.0, y + 26.0, 250.0, 4.0), LINE, 2.0)
+            ui.box(ichor.game.rect(right - 364.0, y + 26.0, 250.0 * amount, 4.0), LIGHT, 2.0)
+            ui.box(ichor.game.rect(right - 372.0 + 250.0 * amount, y + 20.0, 16.0, 16.0), INK, 8.0)
+        } else if !value.ends_with("%") { value = "‹   $value   ›" }
+        let size = std.f32.min(22.0, area.width / 24.0)
+        ui.text(label, left + 24.0, y + 36.0, ichor.game.Text { size, color: INK })
+        ui.text(value, right - 24.0, y + 36.0, ichor.game.Text { size: size - 2.0, color: INK, align: .Right })
+    }
+    if s.menu.page == 2 && (s.options.resolution != display.startup.resolution || s.options.detail != display.startup.detail) {
+        ui.text("This will change the next time you start the game.", left, ui.height * 0.86, ichor.game.Text { size: 18.0 })
+    }
+    let y = ui.height * 0.9
+    let at = items.len() - 3
+    button(mut ui, "Back", ichor.game.rect(x, y, 110.0, 48.0), s.menu.focus == at)
+    button(mut ui, "Reset everything", ichor.game.rect(right - 370.0, y, 240.0, 48.0), s.menu.focus == at + 1)
+    button(mut ui, "Save", ichor.game.rect(right - 112.0, y, 112.0, 48.0), s.menu.focus == at + 2)
+}

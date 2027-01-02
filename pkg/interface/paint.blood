@@ -267,7 +267,7 @@ pub fn Interface.png(mut i: Interface, list: [f64], behind: u32) -> Vec<u8> fail
     image.png_encode(image.Image { w: d.width, h: d.height, pixels: bytes })?
 }
 
-priv const FONT_FOLDER: str = "script/fonts"
+priv const FONT_FOLDER: str = "assets/fonts"
 
 /// The pixels of a list over black, as red, green and blue in hexadecimal.
 priv fn pixels_of(mut i: Interface, list: [f64]) -> Vec<str> fails { BadList } {

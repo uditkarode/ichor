@@ -1,0 +1,208 @@
+/// A place is constructed once. Any number of placements can share one model.
+namespace ichor.game
+
+/// A model can use geometry built by Blood, a model file in assets/, or a
+/// library name. Only files use the asset reader. Turns here are degrees.
+pub struct Model {
+    pub name: str
+    pub file: str = ""
+    pub size: Option<math.Vec3> = .None
+    pub turn: f32 = 0.0
+    pub parts: Vec<ichor.scene.ModelPart> = []
+    pub said: Vec<ichor.scene.Said> = []
+    pub hidden: Vec<str> = []
+    pub clips: Vec<str> = []
+    pub weight: Option<f32> = .None
+    pub made_of: str = ""
+    pub dynamic: bool = false
+    pub vessel: bool = false
+    pub wheels: Vec<ichor.scene.Hub> = []
+}
+
+pub struct Place {
+    pub name: str
+    pub base: Base = Base {}
+    pub models: Vec<Model> = []
+    pub filling: Filling = Filling {}
+    pub cloths: Vec<Weave> = []
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub look: str = ""
+    pub navigation: bool = true
+}
+
+/// A flat base without plants. Supply Base.land directly for hills and water.
+pub fn flat(size: f64 = 40.0) -> Base {
+    Base { land: .Some(ichor.scene.LandDef { size, ground: "grass", seed: 1.0, rough: 0.0, beyond: "flat", shapes: [] }) }
+}
+
+pub fn Place.start(mut p: Place, at: math.Vec3, yaw: f32 = 0.0, pitch: f32 = 0.0) {
+    p.base.start = numbers(at)
+    p.yaw = yaw
+    p.pitch = pitch
+}
+
+pub fn Place.define(mut p: Place, move model: Model, copies: bool = false) {
+    if copies { p.filling.copied.push(model.name.clone()) }
+    p.models.push(move model)
+}
+
+/// Returns the same index used for physics queries throughout this place.
+/// The origin is at the middle of the model's bottom face.
+pub fn Place.put(mut p: Place, name: str, model: str, at: math.Vec3, body: ichor.motion.Mode = .Still, turn: math.Quat = math.Quat.IDENTITY) -> u64 {
+    let slot = p.filling.things.len()
+    let kind = match body { .Loose => "loose", .Thin => "thin", _ => "still" }
+    p.filling.things.push(Placement {
+        name: name.clone(), kind: model.clone(), model: model.clone(), at: numbers(at), body: kind.clone()
+        spare: body == .Gone, forms: [model.clone()]
+        turn: [turn.x.to_f64(), turn.y.to_f64(), turn.z.to_f64(), turn.w.to_f64()]
+    })
+    slot
+}
+
+/// An asset name is relative to assets/. A game definition takes precedence over the library.
+pub fn asset_path(f: Folders, name: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if name == "" || name.contains("/") || name.contains("\\") || name == ".." { return .None }
+    for (folder, suffix) in [(std.path.join(f.game, "assets"), ".model.json"), (std.path.join(f.engine, "assets/library"), ".json")] {
+        let path = std.path.join(folder, "$name$suffix")
+        if std.sys.Fs.exists(path)? { return .Some(path) }
+    }
+    .None
+}
+
+pub fn model_asset(f: Folders, name: str) -> Model needs { std.sys.Fs } fails { Wrong, std.sys.IoError } {
+    let defined = std.sys.Fs.exists(std.path.join(f.game, "assets/$name.model.json"))?
+    if !defined {
+        for ext in ["glb", "gltf", "fbx"] {
+            let path = "$name.$ext"
+            if std.sys.Fs.exists(std.path.join(f.game, "assets/$path"))? {
+                return Model { name: name.clone(), file: path }
+            }
+        }
+    }
+    let x = Model { name: name.clone() }
+    if asset_path(f, name)? is .Some(path) {
+        let v = std.json.Value.parse(read(path)?) ?? fail invalid("invalid model in $path")
+        x = try { asset_definition(name, v)? } catch { ichor.scene.BadFile { why, .. } => fail invalid("$path: $why") }
+    }
+    move x
+}
+
+priv fn Piece.valid(p: Piece) -> bool { p.at.len() == 3 && p.half.len() == 3 }
+
+/// The file format stores vectors as arrays. Validate before the map,
+/// renderer or physics can index an incomplete position.
+fn Place.check_layout(p: Place) fails { Wrong } {
+    let b = p.base
+    if b.start.len() != 3 || b.spots.len() % 3 != 0 { fail invalid("invalid start or navigation position in ${p.name}") }
+    if b.cuts.any(|x| !x.valid()) || b.doorways.any(|x| !x.valid()) || b.boxes.any(|x| !x.block.valid()) ||
+        b.gone.any(|x| !x.block.valid()) || b.roofs.any(|r| r.at.len() != 3 || r.half.len() != 2) ||
+        b.lamps.any(|x| x.at.len() != 3) { fail invalid("invalid geometry in ${p.name}") }
+    if b.cloth_boxes is .Some(boxes) && boxes.any(|x| x.at.len() != 3 || x.size.len() != 3) {
+        fail invalid("invalid cloth contact box in ${p.name}")
+    }
+    for t in p.filling.things {
+        if t.at.len() != 3 || t.turn.len() != 4 { fail invalid("invalid position or rotation of ${t.name}") }
+    }
+    for role in p.filling.people {
+        if role.at.len() != 3 || role.tall <= 0.0 { fail invalid("invalid position or height of ${role.name}") }
+    }
+}
+
+pub fn Place.prepare(mut p: Place, folders: Folders) needs { std.sys.Fs } fails { Wrong, std.sys.IoError } {
+    p.check_layout()?
+    for surface in move material_assets(folders)? {
+        if !p.base.materials.any(|x| x.name == surface.name) { p.base.materials.push(move surface) }
+    }
+    let names: Set<str> = Set.new()
+    let objects: Set<str> = Set.new()
+    for m in p.models {
+        if m.name.trim() == "" || names.contains(m.name) { fail invalid("expected a unique model name in ${p.name}, got '${m.name}'") }
+        names.insert(m.name.clone())
+    }
+    let needed = p.filling.copied.clone()
+    for t in p.filling.things {
+        if t.name == "" || objects.contains(t.name) { fail invalid("expected a unique thing name in ${p.name}, got '${t.name}'") }
+        objects.insert(t.name.clone())
+        if t.forms.is_empty() || t.forms[0] != t.model { fail invalid("invalid placement of ${t.name}") }
+        for name in t.forms { needed.push(name.clone()) }
+    }
+    for role in p.filling.people {
+        if role.name == "" || objects.contains(role.name) { fail invalid("expected a unique character name in ${p.name}, got '${role.name}'") }
+        objects.insert(role.name.clone())
+    }
+    if p.filling.glows is .Some(g) { needed.push(g.model.clone()) }
+    for name in needed {
+        if names.contains(name) { continue }
+        p.models.push(model_asset(folders, name)?)
+        names.insert(name.clone())
+    }
+}
+
+fn Model.load(def: Model, mut s: ichor.scene.Scene, folders: Folders, cloths: [Weave]) -> ichor.scene.Model
+    needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let name = def.name
+    let made = if weave_of(cloths, name) is .Some(w) {
+        ichor.scene.cloth_model(name, def.size ?? math.Vec3.new(w.size.x, w.size.y, 0.01))
+    } else if def.file != "" {
+        s.add_model_file(name, ichor.scene.FileModel {
+            file: std.path.join(folders.game, "assets/${def.file}"), size: def.size, turn: def.turn
+            said: at_home(folders, def.said), hidden: def.hidden.clone(), clips: def.clips.clone()
+        })?
+    } else if !def.parts.is_empty() {
+        s.add_model(name, def.size ?? math.Vec3.ONE, def.parts)?
+    } else {
+        s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)?
+            ?? fail ichor.scene.BadFile { path: name.clone(), why: "missing model in the game and the Ichor library" }
+    }
+    if def.file != "" && !def.parts.is_empty() { made.add(s.add_model("$name parts", def.size ?? made.size, def.parts)?) }
+    if !def.wheels.is_empty() { made.need_wheels(def.wheels)? }
+    if def.dynamic {
+        if made.pieces.len() != 1 { fail ichor.scene.BadFile { path: name.clone(), why: "a dynamic mesh needs a single piece" } }
+        s.dynamic_meshes.push((name.clone(), made.pieces[0].0))
+    }
+    made.vessel = def.vessel
+    made.weight = def.weight
+    made.made_of = def.made_of.clone()
+    move made
+}
+
+pub fn Place.load_models(p: Place, mut s: ichor.scene.Scene, folders: Folders) -> Vec<ichor.scene.Model>
+    needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let out: Vec<ichor.scene.Model> = []
+    for m in p.models { out.push(m.load(mut s, folders, p.cloths)?) }
+    move out
+}
+
+pub fn material_assets(f: Folders) -> Vec<Surface> needs { std.sys.Fs } fails { std.sys.IoError, Wrong } {
+    let folder = std.path.join(f.game, "assets")
+    let suffix = ".material.json"
+    if !std.sys.Fs.exists(folder)? { return [] }
+    let out: Vec<Surface> = []
+    let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(suffix)]
+    names.sort()
+    for file in names {
+        let surface = decode<Surface>(read(std.path.join(folder, file))?, file)?
+        surface.name = file[..file.len() - suffix.len()].clone()
+        out.push(move surface)
+    }
+    move out
+}
+
+@derive(std.Json) priv struct Preview { models: Vec<std.json.Value>, materials: Vec<Surface> = [] }
+
+/// Use the same model resolver in the studio and in live play.
+pub fn preview(mut scene: ichor.scene.Scene, f: Folders, text: str) -> Vec<ichor.scene.Model>
+    needs { ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, std.sys.IoError, ichor.scene.BadFile } {
+    let request = decode<Preview>(text, "preview")?
+    let p = Place { name: "studio" }
+    let surfaces = material_assets(f)?
+    for m in request.materials { if !surfaces.any(|x| x.name == m.name) { surfaces.push(m.clone()) } }
+    name_materials(mut scene, f, surfaces)?
+    for item in request.models {
+        let name = if item.get_view("name") is .Some(x) { x.as_str() ?? "" } else { "" }
+        let model = if item.get_view("parts").is_some() || item.get_view("file").is_some() { asset_definition(name, item)? } else { model_asset(f, name)? }
+        p.models.push(move model)
+    }
+    p.load_models(mut scene, f)?
+}

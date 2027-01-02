@@ -1,6 +1,4 @@
-/// A single worker owns the optional local host and client. It never
-/// calls QuickJS and never holds a queue lock across socket operations,
-/// name resolution, TLS setup or serialization.
+/// A single worker owns the optional local host and client. Queue locks are released before name resolution, socket operations and serialization.
 namespace ichor
 
 struct NetworkPipe {
@@ -64,7 +62,7 @@ fn NetworkPipe.run(p: NetworkPipe)
 /// Move a frame of commands only once the preceding one has been picked
 /// up. Otherwise the bounded game queue remains full and reports pressure
 /// directly to senders. Session switches preempt stale work in both queues.
-fn NetworkPipe.exchange(p: NetworkPipe, mut game: ichor.game.Game, mut inbox: Vec<ichor.multiplayer.Event>,
+fn NetworkPipe.exchange(p: NetworkPipe, mut game: ichor.game.Network, mut inbox: Vec<ichor.multiplayer.Event>,
     reset: bool, live: bool, receive: bool) -> bool {
     let switching = game.switching()
     if reset || switching { inbox.clear(); game.invite = "" }

@@ -1,0 +1,173 @@
+namespace project
+
+const DEGREES: f64 = 57.29577951308232
+const MOUNT: f64 = 1.195
+
+@derive(Copy) struct Mount {
+    at: math.Vec3
+    yaw: f64
+    pitch: f64
+    turn: math.Quat
+}
+
+fn mount(s: f64, x: f64) -> Mount {
+    let yaw = heading(s)
+    let pitch = incline(s, yaw)
+    Mount { at: point(s, x, MOUNT), yaw, pitch, turn: ichor.game.rotation(yaw.to_f32(), pitch.to_f32()) }
+}
+
+fn Mount.local(m: Mount, right: f64, up: f64, ahead: f64) -> math.Vec3 {
+    m.at.add(m.turn.mul_vec3(vec(right, up, -ahead)))
+}
+
+fn State.vehicle(g: State, mut batch: Vec<ichor.game.Copied>, kind: Kind, x: f64, z: f64,
+                 angle: f64, spin: f64, brake: f64 = 0.0, blink: f64 = 0.0) {
+    let ds = z - g.s
+    if ds < -19.0 || ds > 246.0 { return }
+    let size = kind.size()
+    let at = point(z, x, 0.014)
+    let direction = heading(z)
+    let pitch = incline(z, direction)
+    let yaw = angle - direction
+    let turn = ichor.game.rotation(-yaw.to_f32(), (pitch * cos(angle)).to_f32())
+    let i = kind.index()
+    let offset = turn.mul_vec3(pivot(VEHICLES[i]))
+    let lamps = yaw + (if brake > 0.33 { 16.0 } else { 0.0 }) + (if blink != 0.0 && sin(g.clock * 11.0) > 0.0 { blink * 32.0 } else { 0.0 })
+    batch[i].instance(at.add(offset), turn, math.Vec3.ONE, ichor.game.Appearance {
+        tag: 20 + i.to_u32(), data: [at.x, at.y, at.z, lamps.to_f32()]
+    })
+    if ds > 90.0 || (g.tier == 0 && ds > 40.0) { return }
+    let sn = sin(yaw)
+    let cs = cos(yaw)
+    let r = size.radius
+    let wheel = ichor.game.rotation(-yaw.to_f32(), spin.to_f32())
+    let scale = vec(0.33, r, r)
+    let shift = wheel.mul_vec3(pivot("wheel").mul(scale))
+    for wz in size.axles {
+        for sign_ in SIDES {
+            let dx = sign_ * (size.half_width - 0.15)
+            let dz = -dx * sn + wz * cs
+            let pos = at.add(vec(dx * cs + wz * sn, r - dz * pitch, dz)).add(shift)
+            batch[6].instance(pos, wheel, scale, ichor.game.Appearance { tag: 26 })
+        }
+    }
+}
+
+fn State.vehicles(g: State, mut batch: Vec<ichor.game.Copied>) {
+    for c in g.cars {
+        let angle = if c.direction < 0.0 { std.f64.PI } else { 0.0 }
+        g.vehicle(mut batch, c.kind, c.x, c.s, angle + c.yaw, c.spin, c.brake, c.blink)
+    }
+    for p in g.parked {
+        let angle = if p.side < 0.0 { std.f64.PI } else { 0.0 }
+        g.vehicle(mut batch, p.kind, p.x, p.s, angle, 0.0)
+        if p.open > 0.0 {
+            let size = p.kind.size()
+            batch[7].instance(
+                point(p.s + 0.55 * p.side, p.side * (7.72 - size.half_width), 0.0),
+                ichor.game.rotation((heading(p.s) + angle + p.open * 1.25).to_f32()),
+                vec(1.0, size.height / 1.45, 1.0), ichor.game.Appearance { tag: 27 }
+            )
+        }
+    }
+    if g.crossing is .Some(c) {
+        g.vehicle(mut batch, c.kind, c.x, c.junction, -c.direction * std.f64.PI / 2.0, -g.clock * c.v / 0.35)
+    }
+    if g.train_s - g.s < 150.0 && g.train_x < 170.0 {
+        let at = point(g.train_s, g.train_x, 0.0).add(pivot("train"))
+        batch[8].instance(at, math.Quat.IDENTITY, math.Vec3.ONE, ichor.game.Appearance { tag: 17 })
+    }
+}
+
+fn noise(t: f64, a: f64) -> f64 { sin(t * a * 31.0) * 0.5 + sin(t * a * 47.0 + 1.3) * 0.5 }
+
+fn State.camera(g: State, mut w: ichor.game.World, mut batch: Vec<ichor.game.Copied>) {
+    let t = g.clock
+    let shake = g.shake + g.speed / 25.0 * 0.03 + (if g.edge { 0.05 } else { 0.0 }) + g.train_near * 0.05
+    let ped = sin(g.bob) * (1.0 - g.braking * 0.8)
+    let m = mount(g.s, g.x)
+    let eye = m.local(
+        -sin(g.lean) * 0.28 + ped * 0.012,
+        1.6 - MOUNT + abs(ped) * 0.01 + noise(t, 0.8) * shake * 0.05,
+        g.braking * 0.05
+    )
+    let yaw = g.vx * 0.01 - clamp(-curvature(g.s + 25.0) * 9.0, -0.06, 0.06)
+    let down = 0.135 - noise(t, 0.7) * shake * 0.022 + g.braking * 0.035
+    let roll = g.lean * 0.62 + noise(t, 0.6) * shake * 0.02
+    let bike = m.local(0.0, noise(t, 1.0) * shake * 0.012, 0.655)
+    let tilt = 0.0f64
+    let bar = -g.bar - g.pull * noise(t, 1.1) * 0.018 - noise(t, 0.9) * shake * 0.04
+    let bank = g.lean * 0.9 + ped * 0.012
+    if g.mode.menu() {
+        eye = m.local(sin(t * 0.11) * 1.1 - 0.2, 1.75 - MOUNT + sin(t * 0.17) * 0.35, 0.0)
+        down = -0.045 - sin(t * 0.13) * 0.012
+        yaw = 0.05 - sin(t * 0.09) * 0.05
+        roll = sin(t * 0.11 + 0.6) * 0.018
+    } else if g.mode.crashed() {
+        let k = g.crash_time
+        let a = min(k / 1.15, 1.0)
+        let e = smooth(a)
+        let y = if a < 1.0 { 1.6 + 2.6 * a - 4.0 * a * a } else { 0.2 + abs(sin((k - 1.15) * 7.0)) * 0.12 * exp(-(k - 1.15) * 3.5) }
+        eye = m.local(g.side * k * 1.1 * exp(-k * 0.25), max(0.2, y) - MOUNT, a * 1.6)
+        down = 0.135 + sin(a * std.f64.PI) * 0.9 - e * 0.24
+        yaw = g.side * e * 0.35
+        roll = -g.side * e * 1.25
+        bike = m.local(-g.side * k * 0.5, max(0.45 - MOUNT, k * 1.5 - 3.4 * k * k), 0.6 + k * 1.1)
+        tilt = -k * 3.0 * exp(-k * 0.5)
+        bar = -k * 1.2
+        bank = g.side * k * 1.5 * exp(-k * 0.4)
+    }
+    if !g.mode.menu() {
+        for i in 9u64..MOVING.len() {
+            let rotation = m.yaw + (if i == 11 && !g.mode.crashed() { 0.0 } else { bar })
+            let turn = ichor.game.rotation(rotation.to_f32(), (m.pitch + tilt).to_f32(), bank.to_f32())
+            let at = bike.add(turn.mul_vec3(pivot(MOVING[i])))
+            batch[i].instance(at, turn, math.Vec3.ONE, ichor.game.Appearance { layers: 2, tag: if i == 10 { 31 } else { 30 } })
+        }
+    }
+    yaw += m.yaw
+    down -= m.pitch
+    w.stage.film = ichor.game.Film {
+        directed: true, eye, ear: eye, yaw: yaw.to_f32(), pitch: -down.to_f32()
+        roll: roll.to_f32(), fov_y: (g.fov / DEGREES).to_f32()
+    }
+    let ground = m.at.y - MOUNT.to_f32()
+    g.shader(mut w.stage.shader_values, eye, ground, yaw, down, roll)
+}
+
+/// Same order as the declarations in rendering(). The last seven
+/// values set the reflected camera for the wet road.
+fn State.shader(g: State, mut values: Vec<f32>, eye: math.Vec3, ground: f32, yaw: f64, down: f64, roll: f64) {
+    let target = g.car(g.lock)
+    let message = 0.0f32
+    for i in 0..MESSAGES.len() { if g.msg == MESSAGES[i] { message = i.to_f32(); break } }
+    let tip = if target is .Some(c) { c.s - c.kind.size().half_length } else { -1.0 }
+    let lane = if target is .Some(c) { c.x } else { 0.0 }
+    let bleed = if g.mode.crashed() { 2.2 } else { clamp((g.pull - 0.42) * 0.85, 0.0, 0.5) + g.hurt * 0.55 }
+    let rush = if g.mode.menu() { 0.0 } else { clamp((g.speed - 13.0) / 12.0) + (if g.slow < 0.8 { 0.6 } else { 0.0 }) }
+    let data: [f32; 31] = [
+        g.s.to_f32(), g.x.to_f32(), cycle(g.light, 4.0).to_f32(), rain(g.light).to_f32(),
+        g.clock.to_f32(), g.speed.to_f32(), g.hot.to_f32(), g.pull.to_f32(),
+        if g.pull > 0.72 || g.mode.crashed() { 1.0 } else { 0.0 },
+        if g.free > 0.0 && g.time > 3.6 { 1.0 } else { 0.0 },
+        if target is .Some(_) { clamp((lane - g.x) * 0.6, -1.0, 1.0).to_f32() } else { 0.0 },
+        message, g.flash.to_f32(), bleed.to_f32(), rush.to_f32(),
+        if g.act < 0 { -500.0 } else { g.letter.to_f32() }, (g.act % 4).to_f32(),
+        if g.snap > 0.0 { g.snap_s.to_f32() } else { tip.to_f32() },
+        if g.snap > 0.0 { g.snap_x.to_f32() } else { lane.to_f32() },
+        if target is .Some(c) { c.kind.style() } else { 0.0 },
+        g.snap.to_f32(), g.bar.to_f32(), g.wave.to_f32(), g.tier.to_f32(),
+        eye.x, 2.0 * ground - eye.y, eye.z, (yaw * DEGREES).to_f32(), (-down * DEGREES).to_f32(), (-roll * DEGREES).to_f32(), g.fov.to_f32(),
+    ]
+    values.clear()
+    for item in data { values.push(item) }
+}
+
+fn State.scene(mut g: State, mut w: ichor.game.World) {
+    g.street(mut w)
+    let batch: Vec<ichor.game.Copied> = []
+    for name in MOVING { batch.push(w.batch(name, 0, true)) }
+    g.vehicles(mut batch)
+    g.camera(mut w, mut batch)
+    for item in move batch { w.show(move item) }
+}

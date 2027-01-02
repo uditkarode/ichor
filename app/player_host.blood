@@ -5,13 +5,13 @@ namespace ichor
 
 struct PlayerHost {
     process: std.sys.IoChild
-    pending: Option<Request>
+    pending: Option<ichor.game.Request>
     started: f64 = ichor.multiplayer.now()
     line: std.bytes.Bytes = std.bytes.Bytes.new()
     invite: str = ""
 }
 
-fn PlayerHost.launch(path: str, o: ichor.multiplayer.HostOptions, r: Request) -> PlayerHost
+fn PlayerHost.launch(path: str, o: ichor.multiplayer.HostOptions, r: ichor.game.Request) -> PlayerHost
     needs { std.sys.Process } fails { ichor.multiplayer.Error } {
     let line = "${std.json.encode(o)}\n"
     if line.len() > 2048 { fail ichor.multiplayer.Error { why: "player host settings too large" } }
@@ -29,7 +29,7 @@ fn PlayerHost.launch(path: str, o: ichor.multiplayer.HostOptions, r: Request) ->
     PlayerHost { process: move child, pending: .Some(r.clone()) }
 }
 
-fn PlayerHost.poll(mut h: PlayerHost) -> Option<(Request, u16)>
+fn PlayerHost.poll(mut h: PlayerHost) -> Option<(ichor.game.Request, u16)>
     fails { ichor.multiplayer.Error } {
     let broken = ichor.multiplayer.Error { why: "player server exited" }
     if (h.process.try_wait() ?? fail broken).is_some() { fail broken }

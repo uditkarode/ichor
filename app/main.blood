@@ -26,18 +26,24 @@ const USAGE: str = """
     ichor local game=FOLDER [clients=alice,bob] [mode=window|headless] [run=SCENARIO]
         Launches independent multiplayer clients. See ichor local help for machine-readable commands.
     ichor play game=FOLDER [place=NAME] [server=PROGRAM] ...
-        Opens a place of a game in a window, with the options of open. Files of the game that change are read again while it
-        runs. With serve instead of play there is no window.
+        Opens a place of a game in a window, with the options of open. Asset and shader changes reload while it
+        runs. Restart after editing Blood code. With serve instead of play there is no window.
         server=PROGRAM selects a trusted Blood server for multiplayer hosting while playing. See pkg/multiplayer/README.md.
         The picture has the size of the screen, unless there is a size=. How much of that is rendered follows the speed of
         the graphics card, or upscale=, or what the player chose in the settings of the game.
         detail=low has small textures and simpler light, for computers that are slow or have little memory, and detail=high
         has all of it. Without either it goes by the settings of the game and by the graphics card.
-        Games default to light=steady unless game.ts sets light. Other scenes default to light=paths. Both trace rays.
+        Games default to light=steady unless game() sets light. Other scenes default to light=paths. Both trace rays.
         On Vulkan, open, play and serve also take light=raster for indexed triangles and shadow maps without ray tracing.
         It starts at native resolution with detail=low. Use upscale=1.5 or upscale=2 to draw fewer pixels.
-    ichor new FOLDER | try | plan | run CODE | brief | help WORD, each with game=FOLDER
-        Begin a game, check and test it, ask it something, and read about it. script/README.md tells more.
+    ichor new FOLDER | help [NAME]
+        Create a Blood package or read its authoring guide. help NAME searches engine declarations and asset lists.
+    ichor check | test [test=NAME], each with game=FOLDER
+        Check the package or run focused tests without linking a player.
+    ichor build | try | plan | brief | done DESCRIPTION, each with game=FOLDER
+        Compile a game, test it, draw a map, list places and marks, or test and log a change.
+    ichor run game=FOLDER [place=NAME] [frames=N] [seed=N] [held=KEY,...] [press=KEY,...] [input=FILE] | mark=N
+        Run without a window. Supply a JSON array of Input values or replay a recorded mark.
     ichor make "WORDS" game=FOLDER [size=WxHxD] [name=NAME] [kind=model|material] [from=library|polyhaven|box] [picture=PATH]
         Finds a model or a material by a few words, such as "old leather armchair" or "mossy stone floor": in the game, in the
         library, and among those that Poly Haven gives away, which it fetches with curl. Where nothing fits it writes a box
@@ -47,11 +53,8 @@ const USAGE: str = """
         Validates a .gltf or .glb and reports issues as JSON, with codes and locations in the file.
     ichor check clothes FILE
         Checks NAME.garment.json. For a skinned FBX, lists the object, material, piece number, triangle count and bounds of each surface.
-    ichor bots game=FOLDER [place=NAME] [runs=N] [seconds=60] [seed=1]
-        Lets players play a game by themselves, each with a seed of its own, and tells what they ran into: rules that fail,
-        spots that nobody gets out of, falls out of the world, moments after which the goal can't be reached any more, and
-        what nobody ever came to or used. Those who know the way to the goal have it from the tests. It tells how the game
-        feels too, beside known games: speeds, the longest time without anything that happens, and how often players lose.
+    ichor bots game=FOLDER [place=NAME] [runs=1] [seconds=10] [seed=1]
+        Run the game’s bot policy, or a repeatable mix of inputs, and inspect each final state.
     ichor pack game=FOLDER [for=mac|windows|linux] [out=FOLDER] [server=PROGRAM] [textures=2048] [dlss=1] [anyway=0]
                 [light=steady|paths|raster] [detail=low|high] [place=NAME] [size=WxH] [upscale=2] [budget=MILLISECONDS]
                 [sound=1] [volume=1] [focus=1] [without=FEATURE,...]
@@ -64,7 +67,7 @@ const USAGE: str = """
         fetched, and NVIDIA has rules for that, which the answer tells. dlss=0 leaves them out.
     ichor add character FILE name=NAME [game=.] [height=METERS] [moves=animal]
         A skinned FBX person goes into assets/figures/NAME with its textures. It needs figure.json beside the FBX with
-        measurements, joint bindings and either a skinned solid_mesh or solid segments for clothes. See script/new/BODIES.md.
+        measurements, joint bindings and either a skinned solid_mesh or solid segments for clothes. See docs/BODIES.md.
         Makes a figure for a game out of a model of a person in a glTF, GLB or VRM file, which all clips of the library then
         fit. What the file does not say itself, such as which node is the left hand and which material is skin, is in
         MODEL.body.json beside it. When that is missing, this writes it with empty fields and tells what goes into each. The
@@ -89,7 +92,7 @@ const USAGE: str = """
         part of the clip it is, in seconds, hangs='{"left": true, "right": [[0, 1.5], [2, 3]]}'.
         The answer tells when its feet are on the ground and how much they slide, and has a picture of it in steps.
     ichor add model FILE [game=.] [name=NAME]
-        Writes the script of an FBX, GLB or glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
+        Writes a .model.json definition for an FBX, GLB or glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
         material is and how it sounds, which clips play and which nodes nobody shall see. The answer lists all materials,
         nodes, clips and pictures that the file has, and what has to be stated before the model can be shown.
     ichor do [name=main] COMMAND ...
@@ -170,20 +173,23 @@ fn quote_arg(a: str) -> str {
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Signals } {
     let args = std.os.args()
+    if needs_game(args) && packed_game().is_none() {
+        return provide { ichor.start.Start } { launch_game(args) }
+    }
     // The supervisor watches signals before any worker threads start.
     if args.len() > 0 && args[0] == "local" && packed_game().is_none() {
         return provide { ichor.multiplayer.Native } { local_session(args[1..]) }
     }
     if std.os.target() is .MacOs {
-        provide { std.tasks.PoolTasks, ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, ichor.multiplayer.Native } { report(args) }
+        provide { std.tasks.PoolTasks, ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.start.Start, ichor.scene.Fbx, ichor.multiplayer.Native } { report(args) }
     } else if std.os.target() is .Windows {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, ichor.multiplayer.Native } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.sound.Decoder, ichor.start.Start, ichor.scene.Fbx, ichor.multiplayer.Native } { report(args) } }
     } else {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Files, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, ichor.multiplayer.Native } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Files, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.sound.Decoder, ichor.start.Start, ichor.scene.Fbx, ichor.multiplayer.Native } { report(args) } }
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+priv fn report(args: [str]) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     // A game that runs asks for this, also a packed one.
     let drapes = args.len() == 2 && args[0] == "drape"
     if !drapes { if packed_game() is .Some(folder) { return start_packed(folder, args) } }
@@ -213,7 +219,7 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str], local: Option<LocalLaunch> = .None) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str], local: Option<LocalLaunch> = .None) -> u8 needs { ichor.scene.Fbx, std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     if local.is_none() && args.len == 2 && command == LOCAL_CLIENT {
         let launch = std.json.decode<LocalLaunch>(args[1]) ?? fail Refused { why: "invalid local client settings" }
@@ -227,14 +233,6 @@ priv fn start(args: [str], local: Option<LocalLaunch> = .None) -> u8 needs { ich
         let answer = about_game(command, args[1..])?
         say(answer)?
         return if is_refusal(answer) { 1 } else { 0 }
-    }
-    // A process that `try` or `bots` started gives it a hand.
-    if command == "part" {
-        try {
-            let part = ichor.game.read_part(if args.len() > 1 { args[1] } else { "" })?
-            ichor.game.do_part(part, library_of(part.engine, part.game)?)?
-        } catch { ichor.game.Broken { why } => fail Refused { why }, _ => ? }
-        return 0
     }
     if command == "pack" {
         let answer = pack(args[1..])
@@ -267,7 +265,7 @@ priv fn start(args: [str], local: Option<LocalLaunch> = .None) -> u8 needs { ich
         for a in args[1..] { if !a.starts_with("name=") && !a.starts_with("folder=") && !a.starts_with("game=") { given.push(a.clone()) } }
         let game = if option(args, "game") is .Some(g) { std.path.resolve(g)? } else { "" }
         if game != "" { given.push("game=$game") }
-        serve_tools(Display { path, args: given, folder: option(args, "folder") ?? "", log: "$path.log", game })?
+        serve_tools(Display { path, args: given, folder: std.path.resolve(option(args, "folder") ?? ".")?, log: "$path.log", game })?
         return 0
     }
     let opens = command == "open" || command == "play"
@@ -283,11 +281,10 @@ priv fn start(args: [str], local: Option<LocalLaunch> = .None) -> u8 needs { ich
         let game = std.path.resolve(folder)?
         let user = if local is .Some(client) { client.folder.clone() }
             else { std.path.join(game, if opens { "out/player" } else { "out/agent" }) }
-        let prepared = local is .Some(client) && client.prepared
-        ichor.game.Folders { engine: std.path.resolve(".")?, game: game.clone(), user: move user, helps: prepared }
+        ichor.game.Folders { engine: std.path.resolve(".")?, game: game.clone(), user: move user }
     } else { ichor.game.Folders { engine: "", game: "" } }
     let opening: Option<Opening> = if folders.game == "" { .None } else { .Some(open_game(folders, option(args, "place"))?) }
-    let startup = if opening is .Some(o) { o.startup.clone() } else { Startup {} }
+    let startup = if opening is .Some(o) { o.startup.clone() } else { ichor.game.Startup {} }
     let screen: Option<(u32, u32)> = if plays { ichor.gpu.Screen.screen_size() } else { .None }
     let chosen: Option<(u32, u32)> = if plays && option(args, "size") is .None { size_chosen(startup) } else { .None }
     let (width, height) = if option(args, "size") is .Some(x) { size_of(x)? } else { chosen ?? screen ?? (1920u32, 1080u32) }
@@ -310,7 +307,7 @@ priv fn start(args: [str], local: Option<LocalLaunch> = .None) -> u8 needs { ich
     let scene = option(args, "scene") ?? STREET
     if plays && option(args, "game") is .None { fail Refused { why: "Choose a game folder with $PLAY_EXAMPLE" } }
     // A game names its own places, which may need no street.
-    let needed = if folders.game == "" { scene } else { "script/ichor.d.ts" }
+    let needed = if folders.game == "" { scene } else { "assets/fonts/sans.ttf" }
     if !std.sys.Fs.exists(needed)? { fail Refused { why: "The file $needed is missing in ${std.path.resolve(".")?}. Start ichor from its own folder, or give ichor mcp that folder with folder=" } }
     let without = without_parts(args)?
     if light == "raster" {

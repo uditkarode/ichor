@@ -1,0 +1,276 @@
+namespace project
+
+const SCENERY: [str; 14] = [
+    "block", "pole", "signal", "trunk", "leaf", "bench", "tank",
+    "bin", "hydrant", "ped", "awn", "bridge", "wires", "sign",
+]
+
+struct City {
+    origin: f64 = -999.0
+    parked: Vec<Parked> = []
+    next: Option<Section> = .None
+}
+
+struct Section {
+    origin: f64
+    block: i64
+    groups: Vec<ichor.game.Copied> = []
+    parked: Vec<Parked> = []
+}
+
+fn section(mut w: ichor.game.World, origin: f64) -> Section {
+    let next = Section { origin, block: (origin / 60.0).to_i64() - 1 }
+    for name in SCENERY { next.groups.push(w.batch(name, 0, true)) }
+    move next
+}
+
+fn Section.prepare(mut next: Section) -> bool {
+    if next.block > (next.origin / 60.0).to_i64() + 5 { return false }
+    next.buildings(next.block)
+    next.block += 1
+    true
+}
+
+/// Prepare one block per frame. The road and the scenery switch together,
+/// keeping open doors and collisions from the overlapping part of the city.
+fn State.street(mut g: State, mut w: ichor.game.World) {
+    let origin = std.f64.floor(g.s / 60.0) * 60.0
+    if origin == g.city.origin {
+        if g.parked.is_empty() { g.parked = g.city.parked.clone() }
+        if std.mem.replace(mut g.city.next, .None) is .Some(pending) {
+            let next = move pending
+            let _ = next.prepare()
+            g.city.next = .Some(move next)
+        }
+        return
+    }
+    let (points, normals) = asphalt(origin)
+    w.deform("roadway", points, normals)
+    let road = w.batch("roadway", 0, true)
+    road.instance(vec(0.0, 0.0, -origin), math.Quat.IDENTITY, math.Vec3.ONE, ichor.game.Appearance { tag: 10, layers: 2 })
+    w.show(move road)
+    let next = std.mem.replace(mut g.city.next, .None) ?? section(mut w, origin)
+    if next.origin != origin { next = section(mut w, origin) }
+    while next.prepare() {}
+    let old = std.mem.replace(mut g.parked, [])
+    for p in next.parked {
+        let kept = p
+        for car in old { if car.s == p.s && car.side == p.side { kept = car; break } }
+        g.parked.push(kept)
+    }
+    g.city.parked = move next.parked
+    g.city.origin = origin
+    for batch in move next.groups { w.show(move batch) }
+    g.city.next = .Some(section(mut w, origin + 60.0))
+}
+
+@derive(Copy) enum Prop {
+    Building, Walk, Trim, Pole, Signal, Trunk, Leaf, Bench, Tank, Bin, Hydrant, Ped, Awn, Bridge, Wires, Sign
+}
+
+fn Prop.slot(p: Prop) -> u64 {
+    match p {
+        .Building | .Walk | .Trim => 0
+        .Pole => 1, .Signal => 2, .Trunk => 3, .Leaf => 4, .Bench => 5, .Tank => 6
+        .Bin => 7, .Hydrant => 8, .Ped => 9, .Awn => 10, .Bridge => 11, .Wires => 12, .Sign => 13
+    }
+}
+
+fn Prop.tag(p: Prop) -> u32 {
+    match p { .Building => 11, .Walk => 12, .Trim => 13, .Sign => 14, .Leaf => 15, .Ped => 16, _ => 17 }
+}
+
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+const SIDES: [f64; 2] = [-1.0, 1.0]
+
+fn Section.add(mut b: Section, prop: Prop, x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64,
+               ry: f64 = 0.0, data: [f32; 4] = WHITE, rx: f64 = 0.0) {
+    let depth = -z - b.origin
+    if depth < -60.0 || depth > 360.0 { return }
+    if depth > 205.0 {
+        match prop { .Trim | .Ped | .Bin | .Bench | .Hydrant | .Wires => return, _ => {} }
+    }
+    let tag = prop.tag()
+    let shader = data
+    if tag == 11 { shader[2] = (12.0 + road_y(-z)).to_f32() }
+    let slot = prop.slot()
+    let lift = if tag == 12 || tag == 13 { y - sy / 2.0 } else { y }
+    let scale = vec(sx, sy, sz)
+    let turn = ichor.game.rotation((heading(-z) - ry).to_f32(), rx.to_f32())
+    let offset = turn.mul_vec3(pivot(SCENERY[slot]).mul(scale))
+    let at = point(-z, x, lift).add(offset)
+    b.groups[slot].instance(at, turn, scale, ichor.game.Appearance { tag, data: shader })
+}
+
+fn tint(color: u32) -> [f32; 4] {
+    let channel: fn(u32) -> f32 = { c => std.f32.pow((c & 255).to_f32() / 255.0, 2.2) }
+    [channel(color >> 16), channel(color >> 8), channel(color), 0.0]
+}
+
+fn Dice.palette(mut r: Dice, colors: [u32]) -> [f32; 4] { tint(colors[r.pick(colors.len())]) }
+
+fn Dice.wall(mut r: Dice, style: u64) -> [f32; 4] {
+    match style {
+        0 => r.palette([0x7c3f2c, 0x8c5136, 0x5e3328, 0xa0694a, 0x6c4a3b, 0x9a8468])
+        1 => r.palette([0xa89a82, 0x8f8776, 0xb9a88c, 0x7e7a74])
+        2 => tint(0x3c4650)
+        _ => r.palette([0x77736b, 0x8e8a82, 0x5d6166])
+    }
+}
+
+fn Section.row(mut b: Section, mut r: Dice, dir: f64, start: f64, end: f64, x: f64, depth: f64,
+               low: f64, high: f64, narrow: f64, wide: f64, front: bool) {
+    let s = start
+    while s < end - 0.5 {
+        let width = r.range(narrow, wide)
+        if end - s - width < narrow * 0.7 { width = end - s }
+        let z = -(s + (s + width)) / 2.0
+        let height = low + (high - low) * std.f64.pow(r.roll(), 1.7)
+        let styles = [0u64, 0, 0, 1, 1, 3]
+        let style = if height > 42.0 { if r.roll() > 0.35 { 2u64 } else { 3 } } else { styles[r.pick(6)] }
+        let color = r.wall(style)
+        let seed = r.roll()
+        let shop = front && r.roll() > 0.12
+        let cx = dir * (x + depth / 2.0)
+        let data = [seed.to_f32(), style.to_f32(), 1.0, if shop { 1.0 } else { 0.0 }]
+        b.add(.Building, cx, 0.0, z, depth, height, width - 0.02, 0.0, data)
+        if front {
+            let trim = [color[0] * 1.25 + 0.01, color[1] * 1.25 + 0.01, color[2] * 1.25 + 0.01, 0.0]
+            b.add(.Trim, dir * (x + depth / 2.0 - 0.28), height - 0.2, z, depth + 0.3, 0.5, width + 0.1, 0.0, trim)
+            if style < 2 { b.add(.Trim, dir * (x - 0.12), height - 1.25, z, 0.5, 0.22, width, 0.0, trim) }
+            if shop { b.add(.Trim, dir * (x - 0.1), 4.72, z, 0.5, 0.28, width, 0.0, trim) }
+            if style == 1 && height > 20.0 {
+                b.add(.Trim, dir * (x - 0.06), 4.7 + round((height - 6.0) / 3.4 * 0.6) * 3.4, z, 0.36, 0.3, width, 0.0, trim)
+            }
+            if height > 27.0 && r.roll() > 0.35 {
+                b.add(.Building, cx + dir * 2.0, height - 0.5, z, depth - 5.0, r.range(5.0, 14.0), width * 0.68, 0.0, [data[0], data[1], 1.0, 0.0])
+            } else if r.roll() > 0.5 {
+                b.add(.Tank, dir * (x + 4.0), height, z + r.range(-3.0, 3.0), 1.0, 1.0, 1.0)
+            }
+            if style < 2 {
+                let base = if shop { 4.7f64 } else { 0.0 }
+                let columns = max(1.0, round(width / (if style == 1 { 2.9 } else { 2.3 })))
+                let floors = max(1.0, round((height - 1.3 - base) / 3.4))
+                let fh = (height - 1.3 - base) / floors
+                let count = 1 + r.pick(5)
+                for _ in 0..count {
+                    let column = r.pick(columns.to_u64()).to_f64()
+                    let floor = r.pick(floors.to_u64()).to_f64()
+                    let y = base + floor * fh + fh * (if style == 1 { 0.13 } else { 0.19 }) + 0.25
+                    b.add(.Trim, dir * (x - 0.18), y, -(s + (column + 0.5) * width / columns), 0.55, 0.44, 0.72, 0.0, [0.3, 0.3, 0.29, 0.0])
+                }
+            }
+            if style == 0 && height > 15.0 && r.roll() > 0.45 {
+                b.fire_escape(dir, x, z + r.range(-width * 0.2, width * 0.2), height)
+            }
+            b.signs(mut r, dir, x, z, height, width, shop)
+        }
+        s += width
+    }
+}
+
+fn Section.fire_escape(mut b: Section, dir: f64, x: f64, z: f64, height: f64) {
+    let iron: [f32; 4] = [0.012, 0.012, 0.014, 0.0]
+    let rail = dir * (x - 1.08)
+    let y = 7.9f64
+    while y < height - 4.0 {
+        b.add(.Trim, dir * (x - 0.55), y, z, 1.1, 0.07, 3.4, 0.0, iron)
+        b.add(.Trim, rail, y + 1.0, z, 0.05, 0.05, 3.4, 0.0, iron)
+        b.add(.Trim, rail, y + 0.55, z, 0.03, 0.03, 3.4, 0.0, iron)
+        for o in [-1.68f64, 0.0, 1.68] { b.add(.Trim, rail, y + 0.5, z + o, 0.04, 1.0, 0.04, 0.0, iron) }
+        b.add(.Trim, dir * (x - 0.6), y + 1.7, z, 0.5, 0.06, 4.1, 0.0, iron, 0.97)
+        y += 3.4
+    }
+}
+
+fn Section.signs(mut b: Section, mut r: Dice, dir: f64, x: f64, z: f64, height: f64, width: f64, shop: bool) {
+    if shop {
+        let w = min(width * 0.72, 6.4)
+        b.add(.Sign, dir * (x - 0.17), 4.08, z, w, w / 7.6, 1.0, -dir * std.f64.PI / 2.0, FASCIA[r.pick(FASCIA.len())])
+        if r.roll() > 0.4 {
+            let color = r.palette([0x7a1a16, 0x14432f, 0x1c3557, 0x8a5a12, 0x3a1f3d])
+            b.add(.Awn, dir * (x + 0.05), 0.0, z + r.range(-1.0, 1.0), 1.0, 1.0, min(width * 0.55, 5.5), if dir > 0.0 { 0.0 } else { std.f64.PI }, color)
+        }
+    }
+    if r.roll() > 0.48 {
+        let uv = VERT[r.pick(VERT.len())]
+        let y = r.range(7.6, 9.5)
+        if r.roll() > 0.82 { let _ = r.roll() }
+        let back: [f32; 4] = [0.01, 0.01, 0.012, 0.0]
+        b.add(.Sign, dir * (x - 0.95), y, z, 1.25, 4.5, 1.0, 0.0, uv)
+        b.add(.Trim, dir * (x - 0.95), y, z - 0.09, 1.32, 4.6, 0.14, 0.0, back)
+        for d in SIDES { b.add(.Trim, dir * (x - 0.2), y + d * 1.6, z - 0.08, 0.5, 0.06, 0.06, 0.0, back) }
+    }
+    if height < 21.0 && r.roll() > 0.6 {
+        b.add(.Sign, dir * (x + 3.5), height + 2.9, z, 7.6, 4.0, 1.0, -dir * 0.55, BOARDS[r.pick(BOARDS.len())])
+        b.add(.Trim, dir * (x + 3.6), height + 0.6, z - 0.3, 0.2, 1.4, 0.2, 0.0, [0.02, 0.02, 0.02, 0.0])
+    }
+}
+
+fn Section.buildings(mut b: Section, index: i64) {
+    // Consume the same random draws for off-screen details. That keeps
+    // the overlapping blocks and their parked cars identical on a switch.
+    let r = scenery_seed((index * 7 + 1009).to_u32())
+    let s = index.to_f64() * 60.0
+    let k = (index % 3 + 3) % 3
+    let start = if k == 0 { s + 9.0 } else { s }
+    let end = if k == 2 { s + 51.0 } else { s + 60.0 }
+    for dir in SIDES {
+        b.add(.Walk, dir * 11.5, 0.08, -(start + end) / 2.0, 5.0, 0.16, end - start, 0.0, [1.0, 1.0, 1.0, 0.0])
+        b.row(mut r, dir, start, end, 13.5, 19.0, 13.0, 46.0, 10.0, 18.0, true)
+        b.row(mut r, dir, start, end, 38.0, 22.0, 26.0, 85.0, 20.0, 32.0, false)
+        b.row(mut r, dir, start, end, 72.0, 34.0, 40.0, 170.0, 30.0, 60.0, false)
+    }
+    for offset in [15.0f64, 45.0] {
+        for dir in SIDES {
+            b.add(.Pole, dir * 9.0, 0.1, -(s + offset), 1.0, 1.0, 1.0, if dir > 0.0 { 0.0 } else { std.f64.PI })
+        }
+    }
+    for dir in SIDES {
+        for offset in [5.0f64, 25.0, 35.0, 55.0] {
+            let at = s + offset + r.range(-1.5, 1.5)
+            if at < start + 3.0 || at > end - 3.0 || r.roll() < 0.25 { continue }
+            let h = r.range(0.85, 1.25)
+            let yaw = r.roll() * 6.28
+            let _ = r.roll()
+            b.add(.Trunk, dir * 10.1, 0.16, -at, h, h, h, yaw)
+            b.add(.Leaf, dir * 10.1, 0.16, -at, h, h, h, yaw, [1.0, 1.0, 1.0, 0.0])
+        }
+    }
+    for dir in SIDES {
+        if r.roll() > 0.5 { b.add(.Bench, dir * 12.4, 0.16, -(s + r.range(14.0, 46.0)), 1.0, 1.0, 1.0, if dir > 0.0 { 0.0 } else { std.f64.PI }) }
+        if r.roll() > 0.4 { b.add(.Bin, dir * 9.6, 0.16, -(s + r.range(18.0, 42.0)), 1.0, 1.0, 1.0) }
+        if r.roll() > 0.5 { b.add(.Hydrant, dir * 9.5, 0.16, -(s + r.range(12.0, 48.0)), 1.0, 1.0, 1.0) }
+    }
+    for _ in 0..9 {
+        let dir = side(r.roll() - 0.5)
+        let color = r.palette([0x1a1d24, 0x5a2a20, 0x2c3a2e, 0x7a6a50, 0x8a1f24, 0x22304a, 0xb08a3a, 0x3a3a3c])
+        let h = r.range(0.93, 1.08)
+        let x = dir * r.range(10.9, 12.7)
+        let yaw = if r.roll() > 0.5 { 0.0f64 } else { std.f64.PI }
+        color[3] = if r.roll() > 0.5 { 1.0 } else { 0.0 }
+        let _ = r.roll()
+        let _ = r.roll()
+        b.add(.Ped, x, 0.16, -(s + 30.0), h, h, h, yaw, color)
+    }
+    if k == 0 {
+        b.add(.Signal, 9.4, 0.1, -(s + 13.9), 1.0, 1.0, 1.0)
+        if (index / 3 % 3 + 3) % 3 == 2 { b.add(.Bridge, 0.0, 0.0, -s, 1.0, 1.0, 1.0) }
+    } else if r.roll() > 0.35 {
+        for offset in [20.0f64, 27.0] { b.add(.Wires, 0.0, r.range(0.0, 0.8), -(s + offset), 1.0, 1.0, 1.0) }
+    }
+    let kinds = [Kind.Sedan, Kind.Sedan, Kind.Suv, Kind.Van, Kind.Sport, Kind.Suv, Kind.Sedan]
+    for dir in SIDES {
+        let at = start + r.range(8.0, 12.0)
+        while at < end - 9.0 {
+            if r.roll() > 0.26 {
+                let kind = kinds[r.pick(kinds.len())]
+                let x = dir * (7.72 + r.range(-0.06, 0.06))
+                let _ = r.roll()
+                let _ = r.roll()
+                b.parked.push(Parked { s: at, side: dir, kind, x, chance: r.roll() })
+            }
+            at += r.range(5.9, 8.0)
+        }
+    }
+}

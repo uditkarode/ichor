@@ -930,7 +930,7 @@ class Model:
 
 
 def with_wheels(parts, wheels, of):
-    """Says which triangles belong to which wheel. `wheels` has them in the order of script/runtime/vehicles.ts: front left, front
+    """Says which triangles belong to which wheel. `wheels` has them in the engine order, front left, front
     right, back left and back right, or front and back. Each has the names of its nodes, or of its materials, and which of their
     triangles are its own: all for None, those on one side of the model for "left", "right", "front" and "back", or runs of them
     with the first and last number of each."""

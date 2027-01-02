@@ -1,0 +1,142 @@
+/// The input the game sees on a single update. Coordinates are in pixels,
+/// orientation in radians, sticks in [-1, 1] and triggers in [0, 1].
+namespace ichor.game
+
+@derive(std.Json) pub struct Pad {
+    pub id: u32 = 0
+    pub make: str = ""
+    pub presses: Vec<str> = []
+    pub held: Vec<str> = []
+    pub left_x: f32 = 0.0
+    pub left_y: f32 = 0.0
+    pub right_x: f32 = 0.0
+    pub right_y: f32 = 0.0
+    pub left_pull: f32 = 0.0
+    pub right_pull: f32 = 0.0
+}
+
+pub fn Pad.pressed(p: Pad, name: str) -> bool { p.presses.contains(name) }
+pub fn Pad.down(p: Pad, name: str) -> bool { p.held.contains(name) }
+pub fn Pad.left(p: Pad) -> math.Vec2 { math.Vec2.new(p.left_x, p.left_y) }
+pub fn Pad.right(p: Pad) -> math.Vec2 { math.Vec2.new(p.right_x, p.right_y) }
+
+@derive(std.Json) pub struct Input {
+    pub dt: f32 = 0.016666668
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub presses: Vec<str> = []
+    pub held: Vec<str> = []
+    pub raw: Vec<str> = []
+    pub typed: str = ""
+    pub mouse_x: f32 = 0.0
+    pub mouse_y: f32 = 0.0
+    pub wheel: f32 = 0.0
+    pub pointer: Option<(f32, f32)> = .None
+    pub released: bool = false
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    /// The most recently active pad, including simulated presses from the agent interface.
+    pub pad: Pad = Pad {}
+    /// Each physical pad separately, including idle controllers.
+    pub pads: Vec<Pad> = []
+    pub pad_used: bool = false
+    /// Optional agent edits, replayed with the same input.
+    pub changes: Vec<(str, str)> = []
+    pub put: Vec<f32> = []
+    pub cutscene: str = ""
+    pub network_now: f64 = 0.0
+    pub events: Vec<ichor.multiplayer.Event> = []
+}
+
+pub fn Input.pressed(i: Input, name: str) -> bool { i.presses.contains(name) || i.pad.pressed(name) }
+pub fn Input.down(i: Input, name: str) -> bool { i.held.contains(name) || i.pad.down(name) }
+pub fn Input.axis(i: Input, positive: str, negative: str) -> f32 {
+    (if i.down(positive) { 1.0f32 } else { 0.0 }) - (if i.down(negative) { 1.0f32 } else { 0.0 })
+}
+
+@derive(std.Json) pub struct Startup {
+    pub resolution: str = "auto"
+    pub detail: str = "auto"
+    pub upscaling: str = "auto"
+    pub photo_look: bool = true
+}
+
+/// Runtime changes requested by the game. Call World.apply after editing.
+@derive(std.Json) pub struct Settings {
+    pub mouse_speed: f32 = 1.0
+    pub invert_look: bool = false
+    pub volume: f32 = 1.0
+    pub music: f32 = 1.0
+    pub speech: f32 = 1.0
+    pub effects: f32 = 1.0
+    pub camera_shake: bool = true
+    pub primary_pad: Option<u32> = .None
+    pub keys: Vec<(str, str)> = []
+    pub upscaling: str = "auto"
+    pub frame_generation: str = "auto"
+    pub photo_look: bool = true
+    pub full_screen: bool = false
+}
+
+pub struct Display {
+    pub upscaler: str = ""
+    pub frames: bool = false
+    pub paints: bool = false
+    pub sizes: Vec<str> = []
+    pub startup: Startup = Startup {}
+}
+
+pub fn World.apply(mut w: World) { w.stage.news.devices = .Some(w.settings.clone()) }
+
+/// Radial dead zone. Input.pad still exposes the unscaled values.
+pub fn stick(raw: math.Vec2, rest: f32 = 0.16, full: f32 = 0.96) -> math.Vec2 {
+    let length = raw.length()
+    if length <= rest || length == 0.0 { return math.Vec2.ZERO }
+    let amount = (length - rest) / std.f32.max(0.0001, full - rest)
+    raw.scale(std.f32.min(1.0, amount) / length)
+}
+
+/// Optional first-person controls. Keep an instance in game state to use
+/// the standard keyboard and controller bindings, or call World.walk directly.
+pub struct Walker {
+    pub walk: f32 = 1.6
+    pub run: f32 = 4.0
+    pub sneak: f32 = 0.9
+    pub height: f32 = 1.64
+    pub stick_speed: f32 = 1.0
+    pub invert_stick: bool = false
+    pub running: bool = false
+    pub crouching: bool = false
+}
+
+pub fn Walker.step(mut c: Walker, mut w: World) {
+    let turn = stick(w.input.pad.right())
+    let yaw = w.input.yaw
+    let pitch = w.input.pitch
+    if turn.x != 0.0 || turn.y != 0.0 {
+        let slow = if w.input.down("left_trigger") { 0.55f32 } else { 1.0 }
+        let rate = w.dt * c.stick_speed * slow * (0.3 + 0.7 * turn.dot(turn))
+        yaw += turn.x * 3.6651914 * rate
+        pitch = std.f32.clamp(pitch + turn.y * 2.0943952 * rate * if c.invert_stick { -1.0 } else { 1.0 }, -1.5, 1.5)
+        w.face(yaw, pitch)
+    }
+    let left = stick(w.input.pad.left())
+    if w.input.pressed("pad_b") { c.crouching = !c.crouching; c.running = false }
+    if w.input.pressed("left_stick") { c.running = !c.running; c.crouching = false }
+    if left.length() < 0.3 && !w.input.down("left_stick") { c.running = false }
+    let jump = w.input.pressed("space") || w.input.pressed("pad_a")
+    if jump { c.crouching = false }
+    let ahead = std.f32.clamp(w.input.axis("w", "s") + left.y, -1.0, 1.0)
+    let side = std.f32.clamp(w.input.axis("d", "a") + left.x, -1.0, 1.0)
+    let fast = ahead > 0.0 && (w.input.down("shift") || c.running)
+    let low = w.input.down("ctrl") || w.input.down("c") || c.crouching
+    let speed = if low { c.sneak } else if fast { c.run } else if ahead < 0.0 { 0.8 * c.walk } else { c.walk }
+    let forward = way_along(yaw, 0.0)
+    let right = math.Vec3.new(-forward.z, 0.0, forward.x)
+    let direction = forward.scale(ahead).add(right.scale(side))
+    w.stage.low = low
+    w.stage.pawn.dives = low
+    let eyes = if low { c.height * (1.05 / 1.64) } else { c.height }
+    w.stage.eyes += (eyes - w.stage.eyes) * (1.0 - std.f32.exp(-10.0 * w.dt))
+    w.walk(direction.scale(speed / std.f32.max(1.0, direction.length())), if jump { ichor.motion.JUMP } else { 0.0 })
+}

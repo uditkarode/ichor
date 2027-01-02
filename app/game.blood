@@ -1,7 +1,7 @@
 /// The commands of `ichor` that are about games.
 namespace ichor
 
-/// Models and figures that are there without the scripts of a game, as JSON. The figures of the game itself come last.
+/// Models and figures that are there without a game definition, as JSON. The figures of the game itself come last.
 fn library_of(engine: str, game: str) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, std.sys.Fs } fails { Refused, std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
@@ -39,7 +39,7 @@ fn library_of(engine: str, game: str) -> str needs { ichor.scene.Fbx, ichor.soun
 
 /// The models in the list that tools/props.py writes, with the size of each: `cup | 0.12 x 0.1 x 0.08 | CC0 | who made it`. Lines that begin
 /// with # say what the list is.
-priv fn listed_in(text: str) -> Vec<(str, Vec<f32>)> fails { Refused } {
+fn listed_in(text: str) -> Vec<(str, Vec<f32>)> fails { Refused } {
     let out: Vec<(str, Vec<f32>)> = []
     for line in text.split("\n") {
         if line.trim() == "" || line.starts_with("#") { continue }
@@ -256,85 +256,145 @@ const OWN_CLIPS: str = "assets/clips"
 const CLOTHES: str = "assets/clothes"
 
 /// What the commands about games take.
-const GAME_OPTIONS: [str; 11] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "timeout", "replay", "mark", "out"]
-/// The commands about games.
+const GAME_OPTIONS: [str; 13] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "frames", "input", "mark", "out", "press", "held"]
 const GAME_COMMANDS: [str; 11] = ["new", "add", "check", "brief", "help", "find", "plan", "try", "bots", "run", "done"]
 
 priv fn is_option(a: str) -> bool { GAME_OPTIONS.any(|o| a.starts_with("$o=")) }
 
-/// What a command has beside its options, as one text: the word for `help`, or the code for `run`.
+/// Collect positional arguments such as a help topic or a journal entry.
 priv fn rest_of(args: [str]) -> str { std.text.join([a.clone() for a in args if !is_option(a)], " ") }
 
 priv fn whole(x: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.path.resolve(x)? }
 
-/// Runs a command about a game and returns its answer.
-fn about_game(command: str, args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
+/// Most commands are served by the executable linked to this game.
+fn about_game(command: str, args: [str]) -> str needs { ichor.scene.Fbx, std.os.Libc, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
     if command == "find" { return look_for(args)? }
     if command == "check" && !args.any(|a| a == "body") { return check_file(args)? }
     if command == "add" || command == "check" { return run_tool(option(args, "engine") ?? ".", command, args)? }
     let rest = rest_of(args)
-    if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=FOLDER" } }
-    let .Some(seed) = (try std.num.parse_u64(option(args, "seed") ?? "1")).ok() else { fail Refused { why: "seed needs a whole number, and not \"${option(args, "seed") ?? ""}\"", example: "seed=2" } }
-    let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed, mark: whole_number(args, "mark", 1000000)?, timeout: whole_number(args, "timeout", 120)? }
-    if command != "run" && aim.timeout is .Some(n) { fail Refused { why: "timeout is an option of run. A test has its own, in its file", example: "timeout: $n," } }
     let engine = whole(option(args, "engine") ?? ".")?
+    if command == "new" { return begin_game(engine, rest)? }
     let folders = ichor.game.Folders { engine: engine.clone(), game: whole(option(args, "game") ?? ".")? }
-    let library = library_of(engine, folders.game)?
+    if command == "help" { return native_help(folders, rest)? }
+    if !std.sys.Fs.exists(std.path.join(folders.game, "game.blood"))? { fail Refused { why: "no game.blood in ${folders.game}", example: PLAY_EXAMPLE } }
+    if rest != "" && command != "done" { fail Refused { why: "unexpected argument $rest", valid: [x.clone() for x in GAME_OPTIONS] } }
     try {
-        match command {
-            "new" => begin_game(engine, rest)?
-            "help" => ichor.game.help(folders, library, rest)?
-            "brief" => ichor.game.brief(folders, library)?
-            "plan" => ichor.game.plan(folders, library, aim.place, [a.clone() for a in rest.split(" ") if a != ""], option(args, "out") ?? folders.out("plan.png"))?
-            "run" => {
-                if option(args, "replay") is .Some(file) { return ichor.game.call_again(folders, library, file)? }
-                if rest == "" { fail Refused { why: "run needs a piece of code", example: "ichor run 'return world.thing(\"door\").at'" } }
-                ichor.game.trial(folders, library, aim, rest)?
-            }
-            "try" => {
-                aim.help = .Some(help()?)
-                let answer = attempt_with_clothes(folders, library, aim)?
-                // What only looked at a part is not what the last whole check found.
-                if aim.place is .None && aim.tests is .None { std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))? }
-                answer
-            }
-            "bots" => ichor.game.play_alone(folders, library, aim.place, ichor.game.Crew { runs: whole_number(args, "runs", 1000)?, seconds: whole_number(args, "seconds", 3600)? ?? 60, seed: aim.seed, help: .Some(help()?) })?
-            "done" => {
-                if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=${quote(folders.game)}" } }
-                if aim.mark is .Some(n) { if !std.sys.Fs.exists(folders.out("marks/$n.play"))? { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } } }
-                aim.help = .Some(help()?)
-                let answer = attempt_with_clothes(folders, library, aim)?
-                std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))?
-                if is_refusal(answer) { return answer }
-                let path = std.path.join(folders.game, "journal.md")
-                let before = std.sys.Fs.read_text(path) ?? ""
-                std.sys.Fs.write(path, std.bytes.of_str("$before- $rest\n"))?
-                // What was wrong at that moment is right now.
-                if aim.mark is .Some(n) { for end in ["play", "json", "png"] { if std.sys.Fs.exists(folders.out("marks/$n.$end"))? { std.sys.Fs.remove(folders.out("marks/$n.$end"))? } } }
-                answer
-            }
-            _ => fail Refused { why: "there is no command $command", valid: [c.clone() for c in GAME_COMMANDS] }
+        let g = project.game()
+        let sim = simulation(command, args, folders)?
+        let which: Option<str> = if sim.mark is .Some(m) { .Some(m.place.clone()) } else { option(args, "place") }
+        let index = g.index(which)?
+        if command == "brief" {
+            let names = [p.name.clone() for p in g.places]
+            let marks = ichor.game.marks_of(folders)?
+            return "{\"ok\":true,\"title\":${std.json.encode(g.title)},\"places\":${std.json.encode(names)},\"marks\":${std.json.encode(marks)}}"
         }
+        if command == "plan" {
+            return ichor.game.plan_of(g.places[index], folders, option(args, "out") ?? folders.out("plan.png"))?
+        }
+        let _ = g.rendering.compile(folders)?
+        let runs = if command == "bots" { whole_number(args, "runs", 1000)? ?? 1 } else { 1u64 }
+        let seed = std.num.parse_u64(option(args, "seed") ?? "1") ?? fail Refused { why: "seed must be a whole number" }
+        let check = command == "try" || command == "done"
+        let results: Vec<str> = []
+        for i in 0..g.places.len() {
+            if i != index && ((!check && command != "bots") || which.is_some()) { continue }
+            for run in 0..runs {
+                if !results.is_empty() { g = project.game() }
+                if option(args, "seed").is_some() || command == "bots" { g.seed = seed.wrapping_add(run) }
+                let made = make_place(mut g.places[i], folders)?
+                results.push(sim.run(mut g, i, folders, move made.stage, move made.motion)?)
+            }
+        }
+        let answer = "{\"ok\":true,\"runs\":[${std.text.join(results, ",")}]}"
+        if check && which.is_none() && option(args, "test").is_none() {
+            std.sys.Fs.make_dir_all(folders.out(""))?
+            std.sys.Fs.write_atomic(folders.out("try.json"), std.bytes.of_str(answer))?
+        }
+        if command == "done" {
+            if rest == "" { fail Refused { why: "done needs a description" } }
+            let path = std.path.join(folders.game, "journal.md")
+            let before = std.sys.Fs.read_text(path) ?? ""
+            std.sys.Fs.write_atomic(path, std.bytes.of_str("$before- $rest\n"))?
+        }
+        move answer
     } catch {
         ichor.game.Broken { why } => fail Refused { why }
         ichor.game.Wrong { json } => json
+        ichor.scene.BadFile { path, why } => fail Refused { why: "$path: $why" }
+        std.Malformed { .. } => fail Refused { why: "a game asset is malformed" }
         _ => ?
     }
 }
 
-/// Checks a game, and whether its clothes can be cut for those who come to wear them.
-priv fn attempt_with_clothes(folders: ichor.game.Folders, library: str, aim: ichor.game.Aim) -> str needs { ichor.scene.Fbx, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { ichor.game.Broken, std.sys.IoError, ichor.motion.MotionError } {
-    let (answer, fittings) = ichor.game.attempt_fitting(folders, library, aim)?
-    let mistakes = misfits(folders, fittings)?
-    if mistakes.len() == 0 { return answer }
-    let all = std.text.join(mistakes, ",")
-    if answer.contains("\"failed\":[") { answer.replace("\"failed\":[", "\"failed\":[$all,") } else { answer.replace("{\"ok\":true,", "{\"ok\":false,\"failed\":[$all],") }
-}
-
-/// Half of the cores play tests, so that the rest of the computer goes on.
-priv fn help() -> ichor.game.Help needs { std.os.Libc, std.sys.Process } fails { std.sys.IoError } {
-    let cores = std.os.cpu_count()
-    ichor.game.Help { program: std.sys.Process.self_path()?, most: std.num.max(cores / 2, 1) - 1 }
+priv fn native_help(f: ichor.game.Folders, topic: str) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let engine = f.engine
+    let file = std.path.join(engine, "project/AGENTS.md")
+    if topic == "" { return (std.sys.Fs.read_text(file) ?? "ichor new FOLDER then ichor try game=FOLDER").replace("LAUNCHER", "ichor") }
+    for name in ["models", "materials"] {
+        if topic == name || topic.starts_with("$name ") { return catalog_help(f, name, topic[name.len()..].trim())? }
+    }
+    if topic == "native" || topic == "patterns" || topic == "bodies" || topic == "rendering" || topic == "multiplayer" {
+        let path = match topic {
+            "native" => "pkg/game/README.md"
+            "patterns" => "docs/patterns.md"
+            "bodies" => "docs/BODIES.md"
+            "multiplayer" => "pkg/multiplayer/README.md"
+            _ => "docs/game-rendering.md"
+        }
+        return std.sys.Fs.read_text(std.path.join(engine, path)) ?? fail Refused { why: "cannot read $path" }
+    }
+    if topic == "sounds" {
+        let j = std.json.Writer.new()
+        j.begin_object()
+        j.key("built_in")
+        j.begin_object()
+        for n in ichor.sound.NAMED { j.field_f64(n.0, n.1.to_f64()) }
+        j.end_object()
+        ichor.game.put_sounds(mut j, f.game)?
+        j.end_object()
+        return j.finish()
+    }
+    if ["figures", "people", "animals", "clips", "garments", "files"].any(|k| k == topic) {
+        let library = std.json.Value.parse(library_of(engine, f.game)?) ?? fail Refused { why: "bad asset catalog" }
+        if library.get_view(topic) is .Some(data) { return data.encode() }
+        return "{}"
+    }
+    let out: Vec<str> = []
+    let term = std.text.ascii_lower_str(topic)
+    for folder in ["pkg/game", "pkg/motion", "pkg/multiplayer", "pkg/animation"] {
+        let dir = std.path.join(engine, folder)
+        for e in std.sys.Fs.list(dir)? {
+            if !e.name.ends_with(".blood") || e.name.ends_with("_tests.blood") { continue }
+            let source = std.sys.Fs.read_text(std.path.join(dir, e.name)) ?? ""
+            let notes = ""
+            let lines = source.split("\n")
+            for i in 0..lines.len() {
+                let line = lines[i]
+                if line.starts_with("/// ") { notes.push("${line[4..]}\n"); continue }
+                if (line.starts_with("pub ") || line.contains(") pub ")) && std.text.ascii_lower_str(line).contains(term) {
+                    let entry = "$folder/${e.name}  $line"
+                    // Show the public shape of a type in the same lookup as its methods.
+                    let variants = line.contains("pub enum ")
+                    if line.ends_with("{") && (variants || line.contains("pub struct ")) {
+                        for field in lines[i + 1..] {
+                            if field.starts_with("}") { break }
+                            if variants || field.trim().starts_with("pub ") || field.trim().starts_with("/// ") {
+                                entry.push("\n$field")
+                            }
+                        }
+                        entry.push("\n}")
+                    }
+                    if notes != "" { entry.push("\n${notes.trim()}") }
+                    out.push(move entry)
+                }
+                notes = ""
+            }
+        }
+    }
+    if out.is_empty() { fail Refused { why: "no native declaration contains '$topic'. Run ichor help for the guide" } }
+    out.sort()
+    std.text.join(out, "\n")
 }
 
 priv fn whole_number(args: [str], name: str, most: u64) -> Option<u64> fails { Refused } {
@@ -344,27 +404,33 @@ priv fn whole_number(args: [str], name: str, most: u64) -> Option<u64> fails { R
     .Some(n)
 }
 
-/// Begins a game in a new folder: a room with a box in it, and a test that opens the box.
+/// Create a self-contained starter package from the same source as the default player.
 priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    if folder == "" { fail Refused { why: "new needs the folder for the game", example: "ichor new games/night_at_the_cafe" } }
+    if folder == "" { fail Refused { why: "new needs the folder for the game", example: "ichor new games/my_game" } }
     let folder = std.path.resolve(folder)?
     if std.sys.Fs.exists(folder)? { fail Refused { why: "$folder is there already" } }
     let name = std.path.file_name(folder) ?? folder
     let title = name.replace("_", " ")
     // A game inside the engine's folder gets a path that is right on every computer.
     let launcher = if folder.starts_with("$engine/") { "${"../".repeat(folder.split("/").len() - engine.split("/").len())}bin/ichor" } else { "$engine/bin/ichor" }
-    for f in ["game.ts", "AGENTS.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
+    for f in ["game.blood", "package.blood", "AGENTS.md", "gitignore"] {
         let to = std.path.join(folder, if f == "gitignore" { ".gitignore" } else { f })
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? folder)?
-        let text = try { std.sys.Fs.read_text(std.path.join(engine, "script/new/$f"))? } catch { std.Malformed { .. } => "", _ => ? }
-        std.sys.Fs.write(to, std.bytes.of_str(text.replace("TITLE", title).replace("LAUNCHER", launcher)))?
+        let text = try { std.sys.Fs.read_text(std.path.join(engine, "project/$f"))? } catch { std.Malformed { .. } => "", _ => ? }
+        let content = match f {
+            "game.blood" => text.replace("\"New game\"", std.json.encode(title).replace("$$", "$$$$"))
+            "AGENTS.md" => text.replace("LAUNCHER", launcher)
+            _ => text
+        }
+        std.sys.Fs.write(to, std.bytes.of_str(content))?
     }
-    "{\"ok\":true,\"game\":${std.json.encode(folder)},\"next\":\"ichor try game=$folder\"}"
+    let next = "ichor try game=${quote(folder)}"
+    "{\"ok\":true,\"game\":${std.json.encode(folder)},\"next\":${std.json.encode(next)}}"
 }
 
 test "a new game can be in a folder that is nearer to the root than the engine" { provide { std.sys.MemFs } {
-    for f in ["game.ts", "AGENTS.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
-        let path = "/home/me/tools/ichor/script/new/$f"
+    for f in ["game.blood", "package.blood", "AGENTS.md", "gitignore"] {
+        let path = "/home/me/tools/ichor/project/$f"
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
         std.sys.Fs.write(path, std.bytes.of_str("Run LAUNCHER"))?
     }

@@ -5,9 +5,9 @@
 """Lists what stands in the scenes of the bases and can be taken away by a place: lamp posts, trees, tables and so on.
 
 Run it with: uv run tools/base_things.py write honore
-It reads assets/honore/honore.gltf and writes script/bases/honore_things.ts. The nodes of the scene say in their `extras` what they are,
+It reads assets/honore/honore.gltf and writes assets/bases/honore_things.jsonl. The nodes of the scene say in their `extras` what they are,
 with `is`, and what they stand on, with `on`. Run it again when the scene changes.
-With `uv run tools/base_things.py check` it reads all lists in script/bases, and refuses what it does not know in them. When a scene is
+With `uv run tools/base_things.py check` it reads all lists in assets/bases, and refuses what it does not know in them. When a scene is
 there, it has to have everything that its list names.
 """
 import json
@@ -22,7 +22,7 @@ import facts
 ROOT = Path(__file__).resolve().parent.parent
 # What a place cannot take away by itself.
 STAYS = ("fixed", "item")
-# The numbers of an object after its name, as `SceneObject` in script/runtime/scenery.ts has them.
+# The numbers of an object after its name, in each JSON line.
 NUMBERS = ("x", "z", "wide", "deep", "low", "high", "turn")
 
 
@@ -73,23 +73,16 @@ def text_of(name, things):
     def row(b):
         return f'"{b["object"]}", {", ".join(f"{round(float(b[k]), 2) + 0:g}" for k in NUMBERS[:-1])}, {round(b["turn"]) % 360}'
 
-    lines = "\n".join(f'  ["{t["kind"]}", {row(t)}{"".join(", [" + row(w) + "]" for w in t["with"])}],' for t in things)
-    return f"""import type {{ SceneThing }} from "../runtime/scenery.js"
-
-/** What stands in assets/{name}/{name}.gltf by itself. tools/base_things.py writes this file. */
-export const things: readonly SceneThing[] = [
-{lines}
-]
-"""
+    return "".join(f'["{t["kind"]}", {row(t)}{"".join(", [" + row(w) + "]" for w in t["with"])}]\n' for t in things)
 
 
 def rows_of(text, file):
     """The rows of a list."""
     out = []
     for number, line in enumerate(text.splitlines(), 1):
-        if line.startswith("  ["):
+        if line.strip():
             try:
-                out.append((number, json.loads(line.strip().removesuffix(","))))
+                out.append((number, json.loads(line)))
             except json.JSONDecodeError as e:
                 facts.refuse(f"{file}:{number}: {e}")
     if not out:
@@ -120,7 +113,7 @@ def objects_of(g):
 
 def main(what, *names):
     if what == "check" and not names:
-        for path in sorted((ROOT / "script/bases").glob("*_things.ts")):
+        for path in sorted((ROOT / "assets/bases").glob("*_things.jsonl")):
             name = path.stem.removesuffix("_things")
             scene = ROOT / f"assets/{name}/{name}.gltf"
             check(path.read_text(), path.name, objects_of(json.loads(scene.read_text())) if scene.exists() else None)
@@ -131,7 +124,7 @@ def main(what, *names):
             if not path.exists():
                 facts.refuse(f"there is no {path}. Build it first")
             things = things_of(json.loads(path.read_text()), path.name)
-            out = ROOT / f"script/bases/{name}_things.ts"
+            out = ROOT / f"assets/bases/{name}_things.jsonl"
             out.write_text(text_of(name, things))
             check(out.read_text(), out.name, objects_of(json.loads(path.read_text())))
             print(f"{len(things)} things in {out}")

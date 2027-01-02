@@ -1,17 +1,15 @@
-/// Boxes of the screens that follow something in the world: where each of them is in a picture. The records are those of
-/// `paint` in script/runtime/ui.ts.
+/// Project canvas anchors onto the current camera and account for occlusion.
 namespace ichor.game
 
 /// What a picture is taken with, and its size in pixels.
 @derive(Copy) pub struct Lens { pub eye: math.Vec3, pub forward: math.Vec3, pub fov_y: f32, pub width: f32, pub height: f32 }
 
-/// In the order of SEEN in script/runtime/host.ts.
 @derive(Copy, Eq, std.arena.Ordinal) pub enum Seen { Shows, Edge, Walls, Out, Gone }
 
 /// Where a mark is: how far its records move, and where its arrows point, in radians clockwise from up.
 @derive(Copy, Eq) pub struct Sight { pub seen: Seen, pub x: f32 = 0.0, pub y: f32 = 0.0, pub turn: f32 = 0.0 }
 
-/// The numbers that each mark has, as MARK_NUMBERS in script/runtime/ui.ts.
+/// Length of an anchor header emitted by Canvas.mark.
 const MARK_NUMBERS: u64 = 10
 
 /// Meters from the eyes to the top of a head.
@@ -20,12 +18,12 @@ const SKULL: f32 = 0.14
 pub fn Sight.is_drawn(s: Sight) -> bool { s.seen == .Shows || s.seen == .Edge }
 
 /// The top of someone's head, as it is `drawn` or as rules count it, which is the same with and without a picture. `who` is as in
-/// `host.hold`.
+/// `World.hold`.
 priv fn Stage.head_of(st: Stage, who: u64, drawn: bool) -> Option<math.Vec3> {
     if who == 0 { return .None }
     if drawn && who <= st.heads.len() { return .Some(st.heads[who - 1]) }
     if who == 1 { return .Some(st.pawn.at.add(math.Vec3.new(0.0, st.eyes + SKULL, 0.0))) }
-    if who - 2 < st.tops.len() { .Some(st.tops[who - 2]) } else { .None }
+    if who - 2 < st.people.len() && !st.people[who - 2].away { .Some(st.people[who - 2].top()) } else { .None }
 }
 
 /// The top of the head of a character for the rules.

@@ -1,0 +1,208 @@
+/// A local test can only ask for data visible to the selected game.
+namespace ichor
+
+priv fn local_peer(peers: std.json.Value, name: str) -> u64 fails { Refused } {
+    if name == "" { return 0 }
+    if peers.get_view(name) is .Some(id) && id.as_u64() is .Some(peer) { return peer }
+    fail Refused { why: "unknown client $name" }
+}
+
+priv fn accepted(n: ichor.game.Network, ok: bool) -> str fails { Refused } {
+    if !ok { fail Refused { why: "client refused the command in state ${n.status_text()}" } }
+    "{\"ok\":true,\"cursor\":${n.trace.cursor}}"
+}
+
+priv fn local_field(root: std.json.Value, path: str) -> Option<std.json.Value> {
+    if path == "" { return .Some(root.clone()) }
+    let v: view std.json.Value = root
+    for part in path.split(".") {
+        if v.is_array() {
+            let index = std.num.parse_u64(part) ?? return .None
+            v = v.at_view(index) ?? return .None
+        } else { v = v.get_view(part) ?? return .None }
+    }
+    .Some(v.to_owned())
+}
+
+priv fn local_value(text: str) -> std.json.Value fails { Refused } {
+    std.json.decode<std.json.Value>(text) ?? fail Refused { why: "expected JSON from the game" }
+}
+
+priv fn local_payload(e: ichor.multiplayer.Event) -> std.json.Value fails { Refused } {
+    if !e.binary { return e.data.clone() }
+    if e.bytes.len() > 262144 { fail Refused { why: "binary observation exceeds 256 KiB" } }
+    local_value("{\"hex\":${std.json.encode(ichor.game.hex_bytes(e.bytes))}}")?
+}
+
+@derive(std.Json) struct LocalSummary {
+    ok: bool = true
+    status: str
+    peer: u64
+    peers: Vec<u64>
+    hosting: bool
+    mtu: u64
+    datagrams: bool
+    cursor: u64
+    droppedThrough: u64
+    reason: str
+}
+
+priv fn local_summary(n: ichor.game.Network) -> str {
+    let peers = n.peers.items_view().to_vec()
+    peers.sort()
+    std.json.encode(LocalSummary {
+        status: n.status_text(), peer: n.peer, peers: move peers, hosting: n.hosting, mtu: n.mtu, datagrams: n.mtu > 0
+        cursor: n.trace.cursor, droppedThrough: n.trace.dropped, reason: n.trace.reason.clone()
+    })
+}
+
+@derive(std.Json) struct LocalRecord {
+    owner: u64
+    target: u64
+    key: str
+    binary: bool
+    value: std.json.Value
+}
+
+priv fn local_records(n: ichor.game.Network) -> std.json.Value fails { Refused } {
+    let records: Vec<LocalRecord> = []
+    let size: u64 = 0
+    for e in n.states.values_view() {
+        let value = local_payload(e)?
+        size += value.encode().len() + e.key.len() + 48
+        if size > LOCAL_REPLY { fail Refused { why: "select a single record, states exceed 2 MiB" } }
+        records.push(LocalRecord { owner: e.peer, target: e.target, key: e.key.clone(), binary: e.binary, value: move value })
+    }
+    records.sort_by { a, b =>
+        if a.owner != b.owner { a.owner.cmp(b.owner) }
+        else if a.target != b.target { a.target.cmp(b.target) }
+        else { a.key.cmp(b.key) }
+    }
+    local_value(std.json.encode(records))?
+}
+
+priv fn local_events(t: ichor.game.EventTrace, step: std.json.Value, peers: std.json.Value, path: str)
+    -> Option<std.json.Value> fails { Refused } {
+    let after = if step.get_view("after") is .Some(a) { a.as_u64() ?? t.mark } else { t.mark }
+    let negative = step.get_view("exists") is .Some(exists) && exists.as_bool() == .Some(false)
+    if after < t.dropped && (step.get_view("after").is_some() || t.mark > 0 || negative) {
+        fail Refused { why: "event cursor expired, dropped through ${t.dropped}" }
+    }
+    let .Some(filter) = step.get_view("event") else {
+        let items: Vec<std.json.Value> = []
+        for entry in t.entries { if entry.0 > after { items.push(local_value(entry.1)?) } }
+        return .Some(.List { items: items.items })
+    }
+    if !t.bodies && (path == "data" || path.starts_with("data.") || path == "hex" ||
+            filter.get_view("hex").is_some() || filter.get_view("data").is_some()) {
+        fail Refused { why: "use capture=1 to inspect event bodies" }
+    }
+    let .Object { keys, values } = filter else { fail Refused { why: "expected an event filter" } }
+    let tests: Vec<(str, std.json.Value)> = []
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if !["cursor", "kind", "peer", "target", "key", "stream", "priority", "sequence", "batch",
+            "datagram", "received", "binary", "byteLength", "hex", "data", "omitted"].any(|k| k == key) {
+            fail Refused { why: "unknown event field $key" }
+        }
+        if values[i].is_array() || values[i].is_object() { fail Refused { why: "use path and equals to test a structured field" } }
+        let value = if (key == "peer" || key == "target") && values[i].as_str_view() is .Some(name) {
+            local_value(std.json.encode(local_peer(peers, name)?))?
+        } else { values[i].clone() }
+        tests.push((key.clone(), move value))
+    }
+    let i = t.entries.len()
+    while i > 0 {
+        i -= 1
+        let e = t.entries[i]
+        if e.0 <= after { break }
+        let record = local_value(e.1)?
+        if tests.all(|pair| record.get_view(pair.0) is .Some(item) && same_observation(item, pair.1)) {
+            return local_field(record, path)
+        }
+    }
+    .None
+}
+
+priv fn observed(n: ichor.game.Network, move found: Option<std.json.Value>, available: bool = true, binary: Option<bool> = .None) -> str {
+    let body = if found is .Some(item) { ",\"value\":${item.encode()}" } else { "" }
+    let raw = if binary is .Some(flag) { ",\"binary\":$flag" } else { "" }
+    "{\"ok\":true,\"cursor\":${n.trace.cursor},\"available\":$available,\"found\":${found.is_some()}$raw$body}"
+}
+
+priv fn Session.local_read(s: Session, step: std.json.Value, peers: std.json.Value, op: str) -> str fails { Refused } {
+    let n = s.world.network
+    let path = local_text(step, "path")
+    if step.get_view("record") is .Some(key) {
+        let owner = local_peer(peers, local_text(step, "owner"))?
+        let target = local_peer(peers, local_text(step, "target"))?
+        if n.get(key.as_str_view() ?? "", owner, target) is .Some(record) {
+            return observed(n, local_field(local_payload(record)?, path), true, .Some(record.binary))
+        }
+        return observed(n, .None, n.connected())
+    }
+    if step.get_view("event").is_some() || path == "events" {
+        return observed(n, local_events(n.trace, step, peers, path)?)
+    }
+    if path == "states" || (op == "compare" && path == "") {
+        if !n.connected() { return observed(n, .None, false) }
+        return observed(n, .Some(local_records(n)?))
+    }
+    let parts = path.splitn(".", 2)
+    let name = if parts.is_empty() { "" } else { parts[0].clone() }
+    let sub = if parts.len() > 1 { parts[1].clone() } else { "" }
+    if name == "game" {
+        return observed(n, local_field(local_value(s.plays[0].game.describe(s.world))?, sub))
+    }
+    if ["queue", "stats", "progress", "streams"].any(|item| item == name) {
+        let .Some(q) = n.quality else { return observed(n, .None) }
+        return observed(n, local_field(local_value(local_quality(q, name))?, sub))
+    }
+    let info = local_value(local_summary(n))?
+    if name != "" && info.get_view(name).is_none() { fail Refused { why: "unknown observation path $path" } }
+    observed(n, local_field(info, path))
+}
+
+fn Session.local_action(mut s: Session, request: std.json.Value) -> str fails { Refused } {
+    if request.get_view("connect") is .Some(connect) {
+        let c = std.json.decode<LocalConnect>(connect.encode()) ?? fail Refused { why: "invalid connection settings" }
+        let options = ichor.game.Connection { secure: c.secure, protocol: c.protocol, datagrams: c.datagrams, invite: c.invite, credentials: c.credentials }
+        let ok = if c.hosting { s.world.network.host(c.address, options) } else { s.world.network.join(c.address, options) }
+        return accepted(s.world.network, ok)?
+    }
+    let step = request.get_view("action") ?? fail Refused { why: "missing local action" }
+    let op = local_text(step, "op")
+    let peers = request.get("peers") ?? .Null
+    if op == "status" { return local_summary(s.world.network) }
+    let ok = match op {
+        "mark" => { s.world.network.trace.mark = s.world.network.trace.cursor; true }
+        "interrupt" => s.world.network.interrupt()
+        "reconnect" => s.world.network.reconnect()
+        "send" | "update" | "publish" | "remove" => {
+            let target = local_peer(peers, local_text(step, "target"))?
+            let stream = if step.get_view("stream") is .Some(v) { v.as_u64() ?? 0 } else { 0 }
+            if stream > 65535 { fail Refused { why: "stream exceeds 65535" } }
+            let message = ichor.multiplayer.Message { target, stream: stream.to_u16(), data: step.get("data") ?? .Null }
+            if op == "send" { s.world.network.send(move message) }
+            else if op == "update" { s.world.network.update(move message) }
+            else {
+                let key = local_text(step, "key")
+                if key == "" { fail Refused { why: "expected a nonempty key" } }
+                let datagram = step.get_view("datagram") is .Some(d) && d.as_bool() == .Some(true)
+                if op == "remove" { s.world.network.remove(key, target) }
+                else { s.world.network.publish(key, move message, datagram) }
+            }
+        }
+        _ => return s.local_read(step, peers, op)?
+    }
+    accepted(s.world.network, ok)?
+}
+
+priv fn local_quality(q: ichor.game.Quality, name: str) -> str {
+    match name {
+    "queue" => std.json.encode(q.queue)
+    "stats" => std.json.encode(q.stats)
+    "progress" => std.json.encode(q.progress)
+    _ => std.json.encode(q.streams)
+}
+}

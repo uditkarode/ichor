@@ -1,0 +1,203 @@
+/// Compile the selected project into the player. Blood requires every
+/// member to live inside its workspace. Each game owns its generated
+/// workspace and lock, so two games can run or build independently.
+namespace ichor
+
+priv struct NativeBuild {
+    root: str
+    base: str
+    sources: Set<str> = Set.new()
+    changed: bool
+}
+
+priv fn NativeBuild.invalidate(mut b: NativeBuild) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if b.changed { return }
+    // The workspace is shared by local and cross builds of this game.
+    // Clear every success flag before the first write, even if building
+    // stops at a type error or the only change was deleting a source.
+    for system in SYSTEMS {
+        let marker = std.path.join(b.base, "$system/built")
+        if std.sys.Fs.exists(marker)? { std.sys.Fs.remove(marker)? }
+    }
+    std.sys.Fs.write_atomic(std.path.join(b.base, "changed"), [])?
+    b.changed = true
+}
+
+priv fn NativeBuild.put(mut b: NativeBuild, relative: str, move bytes: Vec<u8>)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let to = std.path.join(b.root, relative)
+    b.sources.insert(to.clone())
+    if std.sys.Fs.exists(to)? && std.sys.Fs.read(to)? == bytes { return }
+    b.invalidate()?
+    std.sys.Fs.make_dir_all(std.path.parent(to) ?? b.root)?
+    std.sys.Fs.write_atomic(to, bytes)?
+}
+
+fn native_source(name: str) -> bool {
+    name.ends_with(".blood") || name.ends_with(".c") || name.ends_with(".h") || name.ends_with(".cpp") ||
+        name.ends_with(".hpp") || name.ends_with(".cc") || name.ends_with(".m") || name.ends_with(".mm")
+}
+
+priv fn NativeBuild.copy_tree(mut b: NativeBuild, folder: str, relative: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    for entry in std.sys.Fs.list(folder)? {
+        let name = entry.name
+        if name.starts_with(".") { continue }
+        let path = std.path.join(folder, name)
+        let dest = "$relative/$name"
+        if entry.kind is .Dir {
+            if relative == "project" && ["out", "assets", "shaders", "build"].any(|d| d == name) { continue }
+            if relative.starts_with("project/") || relative == "project" {
+                if std.sys.Fs.exists(std.path.join(path, "package.blood"))? { continue }
+            }
+            b.copy_tree(path, dest)?
+        } else if native_source(name) {
+            if !(entry.kind is .File) { fail Refused { why: "expected a regular source file at $path" } }
+            if dest == "app/target.blood" {
+                b.put(dest, std.bytes.of_str("namespace ichor\nconst PLAYER_LINKED: bool = true\n"))?
+            } else { b.put(dest, std.sys.Fs.read(path)?)? }
+        }
+    }
+}
+
+/// Only remove generated sources. A deleted file must disappear from
+/// the build even when the previous compile was interrupted.
+priv fn NativeBuild.prune(mut b: NativeBuild, folder: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, e.name)
+        if e.kind is .Dir { b.prune(path)? }
+        else if e.kind is .File && native_source(e.name) && !b.sources.contains(path) {
+            b.invalidate()?
+            std.sys.Fs.remove(path)?
+        }
+    }
+}
+
+priv fn run_blood(root: str, move args: Vec<str>) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Refused } {
+    let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? ""
+    let name = if std.os.target() is .Windows { "blood.exe" } else { "blood" }
+    let compiler = std.sys.which("blood", .BinaryOnly) ?? std.path.join(home, ".blood/bin/$name")
+    let command = std.sys.command(compiler)
+    command.cwd = root.clone()
+    command.args = move args
+    let output = try { std.sys.Process.run_status(command)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Refused { why: "put the Blood toolchain on PATH to build this game" }
+        _ => ?
+    }
+    let text = "${output.stdout}${output.stderr}".trim().clone()
+    if output.status != (.Code { code: 0 }) {
+        fail Refused { why: if text == "" { "Blood ended without producing a game" } else { text } }
+    }
+    move text
+}
+
+priv fn native_program(args: [str]) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let engine = std.path.resolve(option(args, "engine") ?? ".")?
+    let game = std.path.resolve(option(args, "game") ?? ".")?
+    if !std.sys.Fs.exists(std.path.join(game, "game.blood"))? {
+        fail Refused { why: "no game.blood in $game", example: PLAY_EXAMPLE }
+    }
+    let base = std.path.join(game, "out/native")
+    let target = std.path.join(base, own_system())
+    let exe = std.path.join(target, if std.os.target() is .Windows { "ichor.exe" } else { "ichor" })
+    std.sys.Fs.make_dir_all(target)?
+    let lock = std.sys.Fs.open(std.path.join(base, "build.lock"), .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let ready = std.path.join(target, "built")
+    let b = NativeBuild { root: std.path.join(base, "src"), base: base.clone(), changed: false }
+    for file in ["workspace.blood", "package.lock"] {
+        b.put(file, std.sys.Fs.read(std.path.join(engine, file))?)?
+    }
+    for folder in ["pkg", "app"] { b.copy_tree(std.path.join(engine, folder), folder)? }
+    b.copy_tree(game, "project")?
+    if !std.sys.Fs.exists(std.path.join(game, "package.blood"))? {
+        b.put("project/package.blood", std.sys.Fs.read(std.path.join(engine, "project/package.blood"))?)?
+    }
+    b.prune(b.root.clone())?
+    let verb = args[0]
+    let rebuild = b.changed || !std.sys.Fs.exists(ready)? || !std.sys.Fs.exists(exe)?
+    // Blood builds the definitions reachable from main. Check the entire
+    // package on changes so an unused, broken definition cannot slip by.
+    if verb == "check" || rebuild {
+        let _ = run_blood(b.root, ["check", "project"])?
+        if verb == "check" { return "" }
+    }
+    if verb == "test" || verb == "try" || verb == "done" || (verb == "pack" && option(args, "anyway") != .Some("1")) {
+        let tests: Vec<str> = ["test", "project", "--release"]
+        if option(args, "test") is .Some(pattern) { tests.push("-k"); tests.push(pattern.clone()) }
+        let result = run_blood(b.root, move tests)?
+        if result != "" { std.sys.Stdio.eprintln(result) }
+        if verb == "test" { return "" }
+    }
+    if rebuild {
+        let next = std.path.join(target, if std.os.target() is .Windows { "next.exe" } else { "next" })
+        let _ = run_blood(b.root, ["build", "ichor.main", "--release", "-o", next.clone()])?
+        std.sys.Fs.rename(next, exe)?
+        std.sys.Fs.write_atomic(ready, [])?
+    }
+    move exe
+}
+
+fn needs_game(args: [str]) -> bool {
+    if PLAYER_LINKED || args.is_empty() { return false }
+    let verb = args[0]
+    if verb == "check" { return args[1..].all(|a| a.starts_with("game=") || a.starts_with("engine=")) }
+    if ["build", "test", "brief", "plan", "try", "bots", "run", "done", "pack"].any(|v| v == verb) { return true }
+    ["open", "play", "serve", "local"].any(|v| v == verb) && option(args, "game").is_some()
+}
+
+/// Keep the launcher out of the way of interrupt signals, stdin and
+/// child lifetimes. Windows needs a child handle to propagate exit codes.
+fn launch_game(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, ichor.start.Start } {
+    let reason = try {
+        let program = native_program(args)?
+        if program == "" { say("{\"ok\":true}")?; return 0 }
+        if args[0] == "build" { say("{\"ok\":true,\"executable\":${std.json.encode(program)}}")?; return 0 }
+        if std.os.target() is .Windows {
+            let command = std.sys.command(program)
+            command.args = args.to_vec()
+            let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+                stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true
+            })?
+            return match child.wait()? { .Code { code } => code, _ => 1 }
+        }
+        ichor.start.start_again(program, args)
+        "cannot run $program"
+    } catch {
+        Refused { why, .. } => why
+        std.sys.IoError { path, kind } => "$path: $kind"
+    }
+    let _ = try say(Refused { why: reason }.answer())
+    1
+}
+
+test "a deleted source invalidates every target even if the next operation is only a check" { provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("out")?
+    let b = NativeBuild { base: "out", root: "out/src", changed: false }
+    b.put("project/game.blood", [1])?
+    b.put("project/old.blood", [2])?
+    for target in SYSTEMS {
+        std.sys.Fs.make_dir_all("out/$target")?
+        std.sys.Fs.write("out/$target/built", [])?
+    }
+    let next = NativeBuild { base: "out", root: "out/src", changed: false }
+    next.put("project/game.blood", [1])?
+    assert !next.changed
+    next.prune("out/src")?
+    assert next.changed && std.sys.Fs.exists("out/src/project/game.blood")?
+    assert !std.sys.Fs.exists("out/src/project/old.blood")?
+    for target in SYSTEMS { assert !std.sys.Fs.exists("out/$target/built")? }
+} }
+
+test "game checks and file validators use different commands" {
+    if !PLAYER_LINKED {
+        assert needs_game(["check", "engine=.", "game=elsewhere"])
+        assert !needs_game(["check", "gltf", "model.glb"])
+        assert !needs_game(["check", "body", "figure.fbx"])
+        assert !needs_game(["help", "native"])
+    }
+}

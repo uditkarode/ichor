@@ -1,0 +1,94 @@
+/// Test and inspect native game code without a window, sockets or user saves.
+namespace ichor
+
+struct Simulation {
+    steps: u64 = 1
+    inputs: Vec<ichor.game.Input> = []
+    press: Vec<str> = []
+    held: Vec<str> = []
+    bot: bool = false
+    mark: Option<ichor.game.Mark> = .None
+}
+
+fn simulation(command: str, args: [str], folders: ichor.game.Folders) -> Simulation
+    needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let sim = Simulation { bot: command == "bots" }
+    if command == "run" && whole_number(args, "mark", 1000000)? is .Some(n) {
+        for key in ["place", "input", "held", "press", "frames", "seed"] {
+            if option(args, key).is_some() { fail Refused { why: "mark supplies its own $key" } }
+        }
+        let .Some((mark, frames)) = ichor.game.read_mark(folders, n) else { fail Refused { why: "missing or damaged mark $n" } }
+        sim.steps = frames.len()
+        sim.inputs = move frames
+        sim.mark = .Some(move mark)
+        return move sim
+    }
+    if option(args, "press") is .Some(keys) { sim.press = keys.split(",") }
+    if option(args, "held") is .Some(keys) { sim.held = keys.split(",") }
+    if option(args, "input") is .Some(file) {
+        sim.inputs = std.json.decode_bytes<Vec<ichor.game.Input>>(std.sys.Fs.read(file)?) ?? fail Refused { why: "expected an array of Input values in $file" }
+        sim.steps = sim.inputs.len()
+    } else if sim.bot {
+        sim.steps = 60 * (whole_number(args, "seconds", 3600)? ?? 10)
+    } else { sim.steps = whole_number(args, "frames", 3600000)? ?? 1 }
+    move sim
+}
+
+priv fn Simulation.input(sim: Simulation, g: ichor.game.Game<project.State>, w: ichor.game.World, k: u64) -> ichor.game.Input {
+    let i = ichor.game.Input { yaw: w.input.yaw, pitch: w.input.pitch, width: w.input.width, height: w.input.height }
+    if !sim.inputs.is_empty() { i = sim.inputs[k].clone() }
+    else if sim.bot {
+        if g.bot is .Some(bot) { i = bot(g.state, w, g.seed).clone() }
+        else {
+            // Default to a repeatable mix of digital inputs. A game can
+            // supply its own policy for goals, navigation or other controls.
+            let keys = ["w", "s", "a", "d", "space", "e", "shift", "click"]
+            i.held.push(keys[(k / 30 + g.seed % 4) % 4].clone())
+            if k % 15 == 0 { i.presses.push(keys[(k / 15 + g.seed % keys.len()) % keys.len()].clone()) }
+        }
+    }
+    if k == 0 && !sim.press.is_empty() { i.presses = sim.press.clone() }
+    if !sim.held.is_empty() { i.held = sim.held.clone() }
+    move i
+}
+
+/// Run the same initial step during packaging, reusing the place already
+/// loaded for asset collection. Nothing here can open a socket or a user save.
+fn Simulation.run(sim: Simulation, mut g: ichor.game.Game<project.State>, index: u64, folders: ichor.game.Folders,
+    move stage: ichor.game.Stage, move physics: ichor.motion.Motion) -> str
+    needs { ichor.scene.Fbx, std.sys.Fs, std.tasks.Tasks }
+    fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let w = ichor.game.World { physics: move physics, stage: move stage, ui: ichor.game.Canvas.load(folders)? }
+    if sim.mark is .Some(mark) { w.storage = ichor.game.Storage.memory(mark.storage.clone()) }
+    w.network.available = sim.mark.is_some() || !sim.inputs.is_empty()
+    w.display.startup = g.startup(w.storage)
+    w.settings.upscaling = w.display.startup.upscaling.clone()
+    w.settings.photo_look = w.display.startup.photo_look
+    if !sim.inputs.is_empty() {
+        w.input.width = sim.inputs[0].width
+        w.input.height = sim.inputs[0].height
+    }
+    w.input.dt = 0.0
+    g.begin(mut w, index)
+    let k: u64 = 0
+    loop {
+        if w.error != "" { fail Refused { why: "${w.place}, frame $k: ${w.error}" } }
+        if w.stage.news.quit || k == sim.steps { break }
+        let input = sim.input(g, w, k)
+        if input.dt < 0.0 || !input.dt.is_finite() { fail Refused { why: "invalid duration for frame $k" } }
+        g.advance(mut w, move input)
+        k += 1
+        if w.network.has_outbound() { let _ = w.network.take_outbound() }
+        if w.error == "" && !w.stage.news.quit && w.next is .Some(place) {
+            let next = g.index(.Some(place.clone()))?
+            let fresh = make_place(mut g.places[next], folders)?
+            w.stage = move fresh.stage
+            w.physics = move fresh.motion
+            w.input = ichor.game.Input { dt: 0.0, width: w.input.width, height: w.input.height }
+            g.begin(mut w, next)
+        }
+    }
+    let state = g.describe(w)
+    if (try std.json.Value.parse(state)).ok().is_none() { fail Refused { why: "inspect must return JSON" } }
+    "{\"place\":${std.json.encode(w.place)},\"frames\":$k,\"state\":$state}"
+}

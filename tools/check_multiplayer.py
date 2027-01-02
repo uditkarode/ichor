@@ -1,4 +1,4 @@
-"""Check the public local runner against a real, minimal script client."""
+"""Check the public local runner against a minimal native Blood client."""
 
 import json
 import os
@@ -10,30 +10,46 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "build" / ("ichor.exe" if os.name == "nt" else "ichor")
 GAME = """\
-import { game, storage } from "ichor"
-export default game({
-  title: "local-test", first: "empty", keys: { touch: "f" },
-  state: { ready: 0, privateUpdates: 0, stored: 0, pressed: false },
-  network({ event, world }) {
-    if (event.kind === "ready") {
-      world.state.ready++
-      storage.write("peer", event.peer)
+namespace project
+
+@derive(std.Json) pub struct State {
+    ready: u64 = 0
+    privateUpdates: u64 = 0
+    stored: u64 = 0
+    pressed: bool = false
+    received: bool = false
+    visible: bool = false
+}
+
+pub fn game() -> ichor.game.Game<State> {
+    ichor.game.Game<State> {
+        title: "local-test", state: State {}, tick, event: .Some(event), inspect: .Some(inspect)
+        places: [ichor.game.Place { name: "empty", base: ichor.game.flat(), navigation: false }]
     }
-    if (event.kind === "state" && event.target) world.state.privateUpdates++
-  },
-})
-"""
-PLACE = """\
-import { place, storage } from "ichor"
-export default place({
-  start: { at: [0, 0, 0] }, things: {},
-  on: { press({ key, world }) {
-    if (key === "touch") {
-      world.state.stored = Number(storage.read("peer"))
-      world.state.pressed = true
+}
+
+fn event(mut s: State, mut w: ichor.game.World, move e: ichor.multiplayer.Event) {
+    if e.kind == "ready" {
+        s.ready += 1
+        let _ = w.storage.write("peer", e.peer)
     }
-  } },
-})
+    if e.kind == "message" && e.stream == 5 && e.binary && e.bytes == [0, 255, 10] { s.received = true }
+    if e.kind == "state" && e.target != 0 {
+        s.privateUpdates += 1
+        if w.network.get(e.key, e.peer, e.target) is .Some(r) {
+            s.visible = r.batch == e.batch && e.target == w.network.peer
+        }
+    }
+}
+
+fn tick(mut s: State, mut w: ichor.game.World) {
+    if w.input.pressed("f") {
+        s.stored = w.storage.read<u64>("peer") ?? 0
+        s.pressed = w.network.send(ichor.multiplayer.Message { stream: 5, bytes: .Some([0, 255, 10]) })
+    }
+}
+
+fn inspect(s: State, w: ichor.game.World) -> str { std.json.encode(s) }
 """
 
 
@@ -67,9 +83,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ichor-check-") as folder:
         root = Path(folder)
         client = root / "client"
-        (client / "places").mkdir(parents=True)
-        (client / "game.ts").write_text(GAME)
-        (client / "places/empty.ts").write_text(PLACE)
+        client.mkdir()
+        (client / "game.blood").write_text(GAME)
+        # Let the first build take as long as the local toolchain needs.
+        subprocess.run([str(ENGINE), "build", f"game={client}"], cwd=ROOT, check=True)
         private = dict(owner="alice", target="bob", record="one")
         publish = dict(op="publish", client="alice", target="bob", key="one", datagram=True)
         steps = [
@@ -77,9 +94,11 @@ def main():
             dict(op="do", client="alice", command="press f seconds=0.1"),
             dict(op="wait", client="alice", path="game.pressed", equals=True),
             dict(op="inspect", client="alice", path="game.stored"),
+            dict(op="wait", client="bob", path="game.received", equals=True),
             dict(op="check", client="bob", path="game.stored", equals=0),
             dict(publish, data={"a": 1, "b": True}),
             dict(op="wait", client="bob", **private, equals={"b": True, "a": 1}),
+            dict(op="check", client="bob", path="game.visible", equals=True),
             dict(op="mark", client="bob"),
             dict(publish, data=2),
             dict(op="wait", client="bob", event=dict(kind="state", peer="alice", key="one", datagram=True),
@@ -121,7 +140,7 @@ def main():
         last = results[-1]
         assert last["step"] == 3 and last["client"] == "bob" and not last["ok"]
         assert not last["observed"]["available"] and "timed out" in last["why"]
-        print("Passed local input, storage, visibility, recovery, comparison and failure cleanup checks.")
+        print("Passed native messaging, local input, storage, visibility, recovery, comparison and failure cleanup checks.")
 
 
 if __name__ == "__main__":

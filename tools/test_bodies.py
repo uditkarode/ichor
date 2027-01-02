@@ -792,13 +792,8 @@ class Clips(Case):
 
     def test_the_taken_names_are_those_of_the_engine(self):
         root, words = add_clip.ROOT, json.loads((add_clip.ROOT / "tools/labels/moves/taken.json").read_text())
-        text = re.sub(r"/\*.*?\*/", "", (root / "script/ichor.d.ts").read_text(), flags=re.DOTALL)
-        kinds = {k: re.findall(r'"(\w+)"', re.search(rf"export type {k} =(.*?)\n  export ", text, re.DOTALL)[1]) for k in ("Gesture", "Stance")}
-        self.assertEqual((words["act"], words["stance"]), (kinds["Gesture"], kinds["Stance"]))
         every = {n for names in words.values() for n in names}
-        rules, deeds, play = ((root / f).read_text() for f in ("script/runtime/moves.ts", "pkg/people/acts.blood", "app/play.blood"))
-        table = lambda name: set(re.findall(r"(\w+): ", re.search(rf"const {name}.*? = \{{(.*?)\n\}}", rules, re.DOTALL)[1]))
-        self.assertEqual((table("REACHES") | table("GESTURES")) - every, set())
+        deeds, play = ((root / f).read_text() for f in ("pkg/people/acts.blood", "app/play.blood"))
         self.assertEqual({n for n in re.findall(r'\("(\w+)", \.', deeds)} - every, set())
         self.assertIn(re.search(r'RELOADS: str = "(\w+)"', play)[1], every)
 

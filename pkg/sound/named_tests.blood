@@ -124,22 +124,3 @@ test "heavy things are dark and small ones are bright" {
 test "no other name has a sound" {
     assert Maker.named("nothing", 1.0, 1) is .None
 }
-
-test "scripts and the engine have the same sounds with the same levels" {
-    provide { std.sys.SystemFs } {
-        let count: u64 = 0
-        for line in std.sys.Fs.read_text("script/runtime/sounds.ts")?.lines() {
-            if !line.starts_with("  ") { continue }
-            for part in line.split(",") {
-                let pair = part.split(":")
-                if pair.len() < 2 { continue }
-                let db = std.num.parse_f64(pair[1].trim())?
-                let found = false
-                for n in NAMED { if n.0 == pair[0].trim() && n.1.to_f64() == db { found = true } }
-                assert found
-                count += 1
-            }
-        }
-        assert count == NAMED.len()
-    }
-}

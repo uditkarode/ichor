@@ -241,7 +241,7 @@ priv fn LocalGroup.listen(mut g: LocalGroup, o: LocalOptions, program: str, prot
         let settings = ichor.multiplayer.HostOptions {
             address: address.clone(), protocol: protocol.clone(), secure: o.secure, datagrams: o.datagrams
         }
-        let r = Request { kind: "host", address: address.clone(), secure: o.secure }
+        let r = ichor.game.Request { kind: "host", address: address.clone(), secure: o.secure }
         let server = try { PlayerHost.launch(selected, settings, r)? }
             catch { ichor.multiplayer.Error { why } => fail Refused { why } }
         errdefer server.close()

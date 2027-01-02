@@ -1,22 +1,23 @@
 # Rendering a game
 
-A game can change how surfaces are shaded and run GPU passes over the picture before the interface. TypeScript describes the passes and changes numbers as the game runs. The GPU executes native Slang or Metal. Games that leave out `rendering` use the usual renderer.
+Declare `ichor.game.Rendering` in your [native game](../pkg/game/README.md). The game supplies typed parameters, camera views and pipelines. The GPU runs Slang or Metal. Omit the `rendering` field to use the engine defaults. See [Headlong](../games/headlong/game.blood) for a working custom raster pipeline.
 
 ## A small example
 
-In `game.ts`, give `game` a `rendering` field. A larger game can put the same definition in `rendering.ts` and import it.
+Set `rendering: style()` in `ichor.game.Game<State>`. The two backends below use the same passes.
 
-```ts
-import { game, rendering } from "ichor"
-
-const style = rendering({
-  parameters: { amount: 0.7 },
-  passes: [
-    { name: "finish", shader: "finish", inputs: ["color", "depth"], output: "display" }
-  ]
-})
-
-export default game({ title: "Home", first: "home", rendering: style })
+```blood
+fn style() -> ichor.game.Rendering {
+    let pipeline = ichor.game.Pipeline {
+        passes: [ichor.game.Pass {
+            name: "finish", shader: "finish", inputs: ["color", "depth"], display: true
+        }]
+    }
+    ichor.game.Rendering {
+        parameters: [("amount", 0.7)]
+        raster: pipeline.clone(), traced: move pipeline
+    }
+}
 ```
 
 Create `shaders/finish.h` in the game. This example fades distant objects toward a tint.
@@ -30,66 +31,65 @@ float4 paint(FRAME, float2 uv) {
 }
 ```
 
-A rule can call `world.render.set("amount", 0.25)`. Changes apply on the next picture, survive a snapshot restore, and require no shader compilation. Declare up to 64 finite float values. All names start with a letter and use ASCII letters, digits and underscores.
+Set `w.stage.shader_values[0] = 0.25` to change `amount` without recompiling. The first entries follow the declaration order. Declare up to 64 finite values. Names begin with a letter and use ASCII letters, digits and underscores.
 
-The game can also drive a perspective camera with `world.camera.frame({ eye: [0, 2, 5], turn: 0, down: 10, roll: 2, fov: 55 })`. The angles and vertical field of view are in degrees. Zero turn faces north. Pass `null` to release the camera. Pointer rays and screen projections follow the roll.
-
-`world.camera.project([x, y, z])` returns layout pixels from the top left or `null` outside the frame. `world.camera.ray(x, y)` returns a world-space origin `from` and a unit direction `way`. Use the same coordinates as `world.uiSize`. Both use the camera before shake.
+Use `w.stage.film` for the main camera. Set `directed` to true, then set `eye`, `yaw`, `pitch`, `roll` and `fov_y`. Angles are in radians. Zero yaw faces north, along −Z. `film.project(point, width, height)` returns an optional screen position, and `film.ray(point, width, height)` returns a unit direction from the camera. Use the same dimensions for drawing and input. Reset `directed` to false to hand camera positioning back to the player.
 
 ## Meshes and instances
 
-An asset can generate triangles in TypeScript. For example, put this in `assets/panel.ts`.
+Define procedural geometry with `ichor.scene.Shape.Triangles`. Each triangle uses three indices. Provide normals and UVs for every vertex. Duplicate vertices at hard edges and UV seams.
 
-```ts
-import { mesh, model } from "ichor"
-
-export default model({
-  size: [2, 2, 0.1], made_of: "wood",
-  parts: [mesh({
-    positions: [[-1,0,0], [1,0,0], [1,2,0], [-1,2,0]],
-    indices: [0,1,2, 2,3,0],
-    uvs: [[0,1], [1,1], [1,0], [0,0]],
-    material: "#dfc799", dynamic: true
-  })]
-})
+```blood
+fn panel() -> ichor.game.Model {
+    let vertices: Vec<math.Vec3> = [
+        math.Vec3.new(-1.0, 0.0, 0.0), math.Vec3.new(1.0, 0.0, 0.0)
+        math.Vec3.new(1.0, 2.0, 0.0), math.Vec3.new(-1.0, 2.0, 0.0)
+    ]
+    let uv: Vec<math.Vec2> = [math.Vec2.Y, math.Vec2.ONE, math.Vec2.X, math.Vec2.ZERO]
+    let shape = ichor.scene.Shape.Triangles(move vertices, [math.Vec3.Z for _ in 0..4], move uv, [0, 1, 2, 2, 3, 0])
+    ichor.game.Model {
+        name: "panel", size: .Some(math.Vec3.new(2.0, 2.0, 0.1)), made_of: "wood"
+        parts: [ichor.scene.ModelPart { shape: move shape, finish: ichor.scene.Finish.read("#dfc799") }]
+    }
+}
 ```
 
-Each group of three indices defines a triangle. Omit `normals` to average the face normals at shared vertices. Duplicate vertices at hard edges or UV seams. Supply the appearance through the usual material and texture system. For example, a road generator supplies the road shape, UVs and an asphalt material.
+Register the model with `p.define(panel(), true)` when building a place. The second argument enables instancing. For a library model add its name to `p.filling.copied`. To change geometry at run time set `dynamic: true` on a single-piece model. Call `w.deform("panel", points, normals)` with its original vertex count and one normal per point. Keep vertices within the original bounds. All uses share the changed mesh. Topology, UVs and collision stay fixed.
 
-Static meshes can share a model with other parts. A dynamic mesh occupies its own model. Call `world.render.updateMesh("panel", [[-1,0,0], [1,0,0], [0.8,2,0], [-0.8,2,0]])` to change positions across all uses of the model. The optional third argument gives new normals. Keep vertices inside the original bounds. Indices, UVs, collision and the vertex count stay fixed.
-
-For many copies, declare `shows: ["panel"]` on a kind and call this in a rule.
-
-```ts
-self.show(copies([
-  { at: [-2,0,-5], rotation: [0,30,0], scale: [1,2,1], renderTag: 7 },
-  { at: [2,0,-5], shaderData: [0.1,0.6,0.9,1], layers: 2 }
-]), { model: "panel" })
+```blood
+fn panels(mut w: ichor.game.World) {
+    let b = w.batch("panel", 0, true)
+    b.instance(math.Vec3.new(-2.0, 0.0, -5.0), ichor.game.rotation(0.52),
+        math.Vec3.new(1.0, 2.0, 1.0), ichor.game.Appearance { tag: 7 })
+    b.instance(math.Vec3.new(2.0, 0.0, -5.0), math.Quat.IDENTITY,
+        math.Vec3.ONE, ichor.game.Appearance { data: [0.1, 0.6, 0.9, 1.0], layers: 2 })
+    w.show(move b)
+}
 ```
 
-Import `copies` from `"ichor"`. A new batch replaces the previous batch for that model. An empty batch clears it. `copies(list, previousBatch)` can reuse a buffer of the same length. Each copy is visual and has no separate physics body.
+Batches persist by model name and numeric group until replaced. An empty batch clears a group. `w.batch` recycles its storage. For compact uniform-scale instances use `b.add(at, turn, scale)`. Visual instances have no separate physics bodies.
 
 ## Transforms and shader data
 
-A kind can return `{ parent: "stand", local: [0,1,0], rotation: [10,20,0], pivot: [0,0,0], scale: 0.5 }` from `pose`. The parent supplies the origin and axes. Without a parent the placement supplies them. Angles are in degrees, given as X, Y, Z and composed in YXZ order. Local negative Z points forward. `thing.toWorld(point)` and `thing.toLocal(point)` convert between spaces. Scale affects the drawing and child transforms. The physics body retains its declared size.
-
-Both a pose and a copy accept `renderTag`, `layers` and `shaderData`. Tags and layers are unsigned 24-bit integers. The defaults are tag zero, layer mask one, and four zero floats. In a shader use `game_tag(F, instance)` and `game_data(F, instance)`. In an image pass request the `instance` input and get the index with `instance_at(F, uv)`. Sky returns zero for both helpers.
+Use `w.put` for an individual thing’s position and rotation. `ichor.game.rotation(yaw, pitch, roll)` takes radians. `w.appearance(thing, scale, style)` changes its visual scale and supplies `ichor.game.Appearance`. The physics body retains its declared size. Both `appearance` and `instance` support `tag`, `layers` and `data`. Tags and layers are unsigned 24-bit integers. The defaults are tag zero, layer mask one and four zero floats. In a shader use `game_tag(F, instance)` and `game_data(F, instance)`. In an image pass request `instance` and get the index with `instance_at(F, uv)`. Sky returns zero for both helpers.
 
 ## Camera textures
 
-Declare up to four views in the rendering definition. This camera looks back along positive Z and updates every second frame.
+Declare up to four views. This camera looks back along positive Z and updates every second frame.
 
-```ts
-const style = rendering({
-  captures: {
-    rear: { size: [512,256], eye: [0,1,0], turn: 180, down: 0, fov: 60,
-            every: 2, mask: 1, clip: [0,0,1,0] }
-  },
-  material: "monitor"
-})
+```blood
+fn monitor() -> ichor.game.Rendering {
+    ichor.game.Rendering {
+        captures: [ichor.game.Capture {
+            name: "rear", width: 512, height: 256, eye: math.Vec3.Y, yaw: 180.0
+            every: 2, mask: 1, clip: [0.0, 0.0, 1.0, 0.0]
+        }]
+        raster: ichor.game.Pipeline { material: "monitor" }
+    }
+}
 ```
 
-Tag a display surface with `pose: () => ({ renderTag: 7, layers: 2 })`. In `shaders/monitor.h` sample the texture using its UVs.
+Assign the display surface `ichor.game.Appearance { tag: 7, layers: 2 }`. In `shaders/monitor.h` sample the texture using its UVs.
 
 ```cpp
 void game_material(FRAME, uint instance, uint material, float3 p, float2 uv,
@@ -100,7 +100,7 @@ void game_material(FRAME, uint instance, uint material, float3 p, float2 uv,
 }
 ```
 
-The sample is linear RGBA16F before display processing. Image passes can also read `F.capture_rear` directly. Use `world.render.camera("rear", { eye, turn, down, fov })` to move the view or pass `null` to restore its initial pose. For a mirror, the game supplies the reflected camera and matching UVs.
+The sample is linear RGBA16F before display processing. Image passes can also read `F.capture_rear` directly. The capture values follow the declared parameters in `w.stage.shader_values`. Each camera uses seven consecutive floats in the order eye X, Y, Z, yaw, pitch, roll and vertical field of view. Capture angles use degrees with positive pitch pointing down. For a mirror, the game supplies the reflected camera and matching UVs.
 
 The mask selects objects with at least one matching layer bit. The default includes all layers. The optional clip plane keeps points where `dot(plane.xyz, point) + plane.w >= 0`. Each dimension can be 1 to 4096 pixels. Start small and increase `every` to reduce work.
 
@@ -114,7 +114,7 @@ These shaders have the same trust as engine shaders. Run only games whose native
 
 ## Inputs and passes
 
-The `passes` list describes dependencies. An input names a built-in, a PNG texture, another pass, or the previous output of a pass. Declare exactly one `output: "display"` when using passes. The renderer works backwards from that output and schedules producers before consumers. It rejects cycles within a frame and unused passes. All passes run before the interface and frame interpolation.
+The `passes` list describes dependencies. An input names a built-in, a PNG texture, another pass, or the previous output of a pass. Declare exactly one `display: true` when using passes. The renderer works backwards from that output and schedules producers before consumers. It rejects cycles within a frame and unused passes. All passes run before the interface and frame interpolation.
 
 | Input | Access in an image pass |
 | --- | --- |
@@ -129,19 +129,21 @@ The `passes` list describes dependencies. An input names a built-in, a PNG textu
 
 Use `tex_clamp(F.in_name, uv)` for a filtered sample, `tex_read(F.in_name, pixel)` for an integer texel, and `tex_size(F.in_name)` for its dimensions. UV runs from the top left to the bottom right. `F.size` is the output size, `F.scene_size` the resolution used for visibility, and `F.time` the renderer clock in seconds. `F.eye` and `normalize(camera_ray(F, uv))` give the ray origin and direction. The position reconstruction uses the camera axes without subpixel jitter.
 
-Map a texture with `textures: { palette: "ramp.png" }` on the rendering definition. Put the PNG in `assets/`. Declare `"palette"` as an input to read `F.in_palette`. Scene hooks can access the same texture as `F.asset_palette`. The engine reuses its uploaded game pictures.
+Map a texture with `textures: [("palette", "ramp.png")]` on the rendering definition. Put the PNG in `assets/`. Declare `"palette"` as an input to read `F.in_palette`. Scene hooks can access the same texture as `F.asset_palette`. The engine reuses its uploaded game pictures.
 
-A plan can replace the shared hooks and passes for just one rendering mode. For example, set `raster: { passes: [...] }` for a depth-based effect and `traced: { passes: [...] }` for one that also needs normals. An empty replacement uses the engine defaults for that mode. Parameters and texture names are shared.
+The `raster` and `traced` fields are independent `ichor.game.Pipeline` values. Use tracing for passes that need normals or motion. An empty pipeline uses the engine defaults for that mode. Parameters, captures and texture names are shared.
 
 ## Compute and history
 
-```ts
-const style = rendering({
-  passes: [
-    { name: "signal", shader: "signal", inputs: ["color"], scale: 0.5, compute: true },
-    { name: "finish", shader: "finish", inputs: ["signal", "previous_signal"], output: "display" }
-  ]
-})
+```blood
+fn history() -> ichor.game.Pipeline {
+    ichor.game.Pipeline {
+        passes: [
+            ichor.game.Pass { name: "signal", shader: "signal", inputs: ["color"], scale: 0.5, compute: true }
+            ichor.game.Pass { name: "finish", shader: "finish", inputs: ["signal", "previous_signal"], display: true }
+        ]
+    }
+}
 ```
 
 In `shaders/signal.h` a compute pass writes its output directly. The engine dispatches an 8 by 8 grid of threads per group and calls the function only for pixels within the target. Use separate passes for operations that require results from other groups.
@@ -203,7 +205,7 @@ float3 game_vertex(FRAME, uint instance, uint material, uint vertex, float3 p) {
 
 `material` runs after material textures and before lighting. Keep normals normalized and roughness positive. `lighting` gets combined light. Raster calls it during forward shading before emission and fog. Tracing calls it after reconstruction and lens filtering, before rain, bloom blending and tone mapping. The traced guides describe the front surface. The hook has no per-lamp shadow or visibility guarantee. `environment` affects the visible sky. It leaves the illumination used by the light solver intact.
 
-Use `raster: { surface: "ink" }` for a game that supplies its own surface colors. `game_surface` returns linear RGB before the main camera's display processing. It receives a normalized, camera-facing geometric vertex normal and the base color with its texture and brightness. It also runs for camera textures, where `F.capture_view != 0u`. Instance tags, clipping, cutout alpha, material blend opacity, depth, picking, the sky and post-processing still work.
+Use `raster: ichor.game.Pipeline { surface: "ink" }` for a game that supplies its own surface colors. `game_surface` returns linear RGB before the main camera's display processing. It receives a normalized, camera-facing geometric vertex normal and the base color with its texture and brightness. It also runs for camera textures, where `F.capture_view != 0u`. Instance tags, clipping, cutout alpha, material blend opacity, depth, picking, the sky and post-processing still work.
 
 This choice applies to the whole raster plan. It skips the engine's surface lighting, shadow passes, normal and specular textures, emission, glass and water shading, and fog. Omit `material` and `lighting` in that plan. Use those hooks instead when combining custom code with built-in lighting.
 
@@ -211,4 +213,4 @@ This choice applies to the whole raster plan. It skips the engine's surface ligh
 
 ## Checking a game
 
-`ichor try` checks the TypeScript, graph, file references and includes. The native compiler runs when opening the renderer. `ichor serve` reloads shader changes. Use `ichor do shot` to see the result. Game passes appear as `game/NAME` in the timed steps. `ichor pack` includes the plan and shader sources. Vulkan packages also compile the required shader variants. A Metal package still needs Apple hardware to compile and run its shaders.
+`ichor try` runs Blood tests and checks the graph, file references and includes. The native compiler runs when opening the renderer. `ichor serve` reloads shader changes. Use `ichor do shot` to see the result. Game passes appear as `game/NAME` in the timed steps. `ichor pack` includes the plan and shader sources. Vulkan packages also compile the required shader variants. A Metal package still needs Apple hardware to compile and run its shaders.

@@ -1,0 +1,272 @@
+/// Typed shader declarations. The two pipelines share textures, uniforms
+/// and capture cameras. Each resolves its own pass dependencies once at load.
+namespace ichor.game
+
+pub struct Rendering {
+    pub parameters: Vec<(str, f32)> = []
+    pub textures: Vec<(str, str)> = []
+    pub captures: Vec<Capture> = []
+    pub raster: Pipeline = Pipeline {}
+    pub traced: Pipeline = Pipeline {}
+}
+
+pub struct Pipeline {
+    pub vertex: str = ""
+    pub surface: str = ""
+    pub material: str = ""
+    pub lighting: str = ""
+    pub environment: str = ""
+    pub passes: Vec<Pass> = []
+}
+
+pub struct Pass {
+    pub name: str
+    pub shader: str
+    pub inputs: Vec<str> = []
+    pub display: bool = false
+    pub compute: bool = false
+    pub scale: f32 = 1.0
+    pub words: u64 = 0
+}
+
+/// Camera angles here are degrees. A positive pitch points down.
+pub struct Capture {
+    pub name: str
+    pub width: u32
+    pub height: u32
+    pub eye: math.Vec3
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub roll: f32 = 0.0
+    pub fov: f32 = 60.0
+    pub every: u32 = 1
+    pub mask: u32 = 0xffffff
+    pub clip: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+fn Capture.camera(c: Capture) -> Vec<f32> { [c.eye.x, c.eye.y, c.eye.z, c.yaw, c.pitch, c.roll, c.fov] }
+
+/// The per-frame buffer is in declaration order, followed by seven floats per capture.
+fn Rendering.values(r: Rendering) -> Vec<f32> {
+    let v: Vec<f32> = [p.1 for p in r.parameters]
+    for c in r.captures { v.append_move(c.camera()) }
+    move v
+}
+
+priv fn identifier(name: str) -> bool {
+    if name == "" { return false }
+    let first = true
+    for b in std.bytes.of_str(name) {
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        if !letter && (first || (b != '_' && (b < '0' || b > '9'))) { return false }
+        first = false
+    }
+    true
+}
+
+priv fn shader_source(folder: str, name: str, mut stack: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Wrong } {
+    if stack.contains(name) { fail invalid("recursive shader include $name") }
+    let path = std.path.join(folder, name)
+    if !std.sys.Fs.exists(path)? { fail invalid("missing shaders/$name") }
+    let text = read(path)?
+    let out = "#line 1 \"shaders/$name\"\n"
+    stack.push(name.clone())
+    let number: u64 = 1
+    for line in text.split("\n") {
+        number += 1
+        let trimmed = line.trim()
+        if trimmed.starts_with("#") && trimmed[1..].trim().starts_with("include") {
+            let parts = trimmed[1..].trim()[7..].trim().split("\"")
+            if parts.len() != 3 || parts[0] != "" || (!parts[2].trim().starts_with("//") && parts[2].trim() != "")
+                || !parts[1].ends_with(".h") || !identifier(parts[1][0..parts[1].len() - 2]) {
+                fail invalid("$name line ${number - 1} must include a local header")
+            }
+            out.push(shader_source(folder, parts[1], mut stack)?)
+            out.push("\n#line $number \"shaders/$name\"")
+        } else { out.push(line) }
+        out.push("\n")
+    }
+    let _ = stack.pop() ?? ""
+    move out
+}
+
+priv fn shader_for(folder: str, name: str, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Wrong } {
+    let stack: Vec<str> = []
+    for file in ["$name.$language", "$name.h"] {
+        if std.sys.Fs.exists(std.path.join(folder, file))? { return shader_source(folder, file, mut stack)? }
+    }
+    ""
+}
+
+priv fn program(mut plan: ichor.scene.ImagePlan, folder: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, Wrong } {
+    if !identifier(name) { fail invalid("invalid shader name '$name'") }
+    if plan.programs.any(|p| p.name == name) { return }
+    let slang = shader_for(folder, name, "slang")?
+    let metal = shader_for(folder, name, "metal")?
+    if slang == "" && metal == "" { fail invalid("missing shaders/$name (.h, .slang or .metal)") }
+    plan.programs.push(ichor.scene.GameProgram { name: name.clone(), slang, metal })
+}
+
+priv fn tracing(name: str) -> bool { ["normal", "motion", "hdr", "albedo"].any(|x| x == name) }
+priv fn builtin(name: str) -> bool { tracing(name) || ["color", "depth", "world", "instance", "material"].any(|x| x == name) }
+priv fn origin(name: str) -> str { if name.starts_with("previous_") { name[9..].clone() } else { name.clone() } }
+
+priv struct Graph {
+    order: Vec<u64> = []
+    history: Set<str> = Set.new()
+    visiting: Set<u64> = Set.new()
+}
+
+priv fn Graph.visit(mut g: Graph, passes: [Pass], i: u64, raster: bool, textures: [str]) fails { Wrong } {
+    if g.order.contains(i) { return }
+    let p = passes[i]
+    if !g.visiting.insert(i) { fail invalid("cycle through ${p.name}") }
+    let used: Set<str> = Set.new()
+    for input in p.inputs {
+        if !used.insert(input.clone()) { fail invalid("${p.name} repeats $input") }
+        if raster && tracing(input) { fail invalid("${p.name} reads $input which needs tracing") }
+        if builtin(input) || textures.any(|x| x == input) { continue }
+        let source = origin(input)
+        let .Some(k) = passes.find_index(|x| x.name == source) else { fail invalid("${p.name} reads unknown input $input") }
+        if input.starts_with("previous_") { let _ = g.history.insert(move source) }
+        else { g.visit(passes, k, raster, textures)? }
+    }
+    let _ = g.visiting.remove(i)
+    g.order.push(i)
+}
+
+priv fn Pipeline.graph(p: Pipeline, raster: bool, textures: [str]) -> Graph fails { Wrong } {
+    let names: Set<str> = Set.new()
+    let outputs: Vec<u64> = []
+    for i in 0..p.passes.len() {
+        let pass = p.passes[i]
+        let name = pass.name
+        if !identifier(name) || name.starts_with("previous_") || builtin(name) || textures.any(|x| x == name) || !names.insert(name.clone()) {
+            fail invalid("invalid, duplicate or reserved pass name $name")
+        }
+        if !(pass.scale > 0.0 && pass.scale <= 1.0) || (pass.display && pass.scale != 1.0) { fail invalid("invalid resolution scale for $name") }
+        if pass.words > 0 && (!pass.compute || pass.display) { fail invalid("$name needs an intermediate compute pass for buffer output") }
+        if pass.inputs.len() > 128 { fail invalid("too many inputs for $name") }
+        if pass.display { outputs.push(i) }
+    }
+    let g = Graph {}
+    if p.passes.is_empty() { return g }
+    if outputs.len() != 1 { fail invalid("mark one pass with display = true") }
+    g.visit(p.passes, outputs[0], raster, textures)?
+    let h: u64 = 0
+    while h < g.history.len() {
+        let name = g.history.items_view()[h].clone()
+        if p.passes.find_index(|s| s.name == name) is .Some(i) { g.visit(p.passes, i, raster, textures)? }
+        h += 1
+    }
+    for i in 0..p.passes.len() { if !g.order.contains(i) { fail invalid("${p.passes[i].name} never contributes to the display") } }
+    move g
+}
+
+/// A temporary can be reused after its last reader. History always owns
+/// two consecutive images so one frame can read the other.
+priv fn Pipeline.compile(p: Pipeline, folder: str, raster: bool, textures: [str]) -> ichor.scene.ImagePlan
+    needs { std.sys.Fs } fails { Wrong, std.sys.IoError } {
+    if !raster && (p.surface != "" || p.vertex != "") { fail invalid("surface and vertex hooks require rasterization") }
+    if p.surface != "" && (p.material != "" || p.lighting != "") { fail invalid("a surface hook replaces material and lighting") }
+    let graph = p.graph(raster, textures)?
+    let plan = ichor.scene.ImagePlan {
+        vertex: p.vertex.clone(), surface: p.surface.clone(), material: p.material.clone()
+        lighting: p.lighting.clone(), environment: p.environment.clone()
+    }
+    let until: Vec<u64> = []
+    let output = ""
+    for i in 0..graph.order.len() {
+        let pass = p.passes[graph.order[i]]
+        program(mut plan, folder, pass.shader)?
+        let keep = graph.history.contains(pass.name)
+        let direct = pass.display && !keep && i + 1 == graph.order.len() && (raster || !pass.inputs.contains("color"))
+        if pass.display && !direct { output = pass.name.clone() }
+        let index: u64 = 0
+        if !direct {
+            let last = i
+            for j in i + 1..graph.order.len() {
+                if p.passes[graph.order[j]].inputs.contains(pass.name) { last = j }
+            }
+            if keep || pass.display { last = graph.order.len() }
+            index = plan.slots.len()
+            if !keep {
+                for j in 0..plan.slots.len() {
+                    let slot = plan.slots[j]
+                    if slot.scale == pass.scale && slot.words == pass.words && until[j] < i { index = j; break }
+                }
+            }
+            if index == plan.slots.len() {
+                let count = if keep { 2u64 } else { 1 }
+                for _ in 0..count {
+                    plan.slots.push(ichor.scene.ImageSlot { scale: pass.scale, words: pass.words })
+                    until.push(last)
+                }
+            } else { until[index] = last }
+        }
+        plan.steps.push(ichor.scene.ImageStep {
+            name: pass.name.clone(), shader: pass.shader.clone(), slot: index, keep, display: direct, compute: pass.compute, inputs: []
+        })
+    }
+    if output != "" {
+        plan.steps.push(ichor.scene.ImageStep { name: "display", inputs: [], shader: "", slot: 0, keep: false, display: true, compute: false })
+    }
+    for i in 0..plan.steps.len() {
+        let names: Vec<str> = if i == graph.order.len() { [output.clone()] } else { p.passes[graph.order[i]].inputs.clone() }
+        for name in names {
+            let source = origin(name)
+            let input = ichor.scene.ImageInput { name: name.clone(), previous: name.starts_with("previous_"), produced: false, slot: 0, keep: false }
+            for step in plan.steps {
+                if step.shader == "" || step.name != source { continue }
+                input.produced = true
+                input.slot = step.slot
+                input.keep = step.keep
+                break
+            }
+            plan.steps[i].inputs.push(move input)
+        }
+    }
+    for name in [p.vertex.clone(), p.surface.clone(), p.material.clone(), p.lighting.clone(), p.environment.clone()] {
+        if name != "" { program(mut plan, folder, name)? }
+    }
+    if plan.programs.any(|x| x.slang == "") && plan.programs.any(|x| x.metal == "") { fail invalid("no backend has all the required shaders") }
+    move plan
+}
+
+/// Packaged games carry the resolved plan so they never need a source tree.
+pub fn Rendering.compile(r: Rendering, f: Folders) -> str needs { std.sys.Fs } fails { Broken, Wrong, std.sys.IoError } {
+    if f.packed { return read_pack(f.engine)?.rendering }
+    if r.parameters.len() > 64 || r.captures.len() > 4 { fail invalid("at most 64 parameters and four capture cameras") }
+    let folder = std.path.join(f.game, "shaders")
+    let parameters: Vec<str> = []
+    for pair in r.parameters {
+        if !identifier(pair.0) || parameters.contains(pair.0) || !pair.1.is_finite() { fail invalid("invalid or duplicate rendering parameter ${pair.0}") }
+        parameters.push(pair.0.clone())
+    }
+    let assets: Vec<ichor.scene.ImageAsset> = []
+    let textures: Vec<str> = []
+    if !r.textures.is_empty() {
+        let files = picture_names(f)?
+        for (name, file) in r.textures {
+            if !identifier(name) || builtin(name) || name.starts_with("previous_") || textures.contains(name) { fail invalid("invalid or duplicate texture $name") }
+            let .Some(index) = files.find_index(|x| x == file) else { fail invalid("missing assets/$file") }
+            assets.push(ichor.scene.ImageAsset { name: name.clone(), index })
+            textures.push(name.clone())
+        }
+    }
+    let captures: Vec<ichor.scene.CaptureDef> = []
+    for c in r.captures {
+        let camera = c.camera()
+        if !identifier(c.name) || captures.any(|v| v.name == c.name) || c.width < 1 || c.height < 1 || c.width > 4096 || c.height > 4096
+            || c.every < 1 || c.every > 65535 || c.mask > 0xffffff || c.pitch.abs() >= 90.0 || c.fov <= 0.0 || c.fov >= 180.0
+            || c.clip.any(|x| !x.is_finite()) || camera.any(|x| !x.is_finite()) { fail invalid("invalid capture ${c.name}") }
+        captures.push(ichor.scene.CaptureDef {
+            name: c.name.clone(), width: c.width, height: c.height, every: c.every, mask: c.mask
+            clip: [x for x in c.clip], view: move camera
+        })
+    }
+    let raster = r.raster.compile(folder, true, textures)?
+    let traced = r.traced.compile(folder, false, textures)?
+    if raster.programs.is_empty() && traced.programs.is_empty() && captures.is_empty() && assets.is_empty() && parameters.is_empty() { return "" }
+    std.json.encode(ichor.scene.GamePlans { captures, assets, parameters, raster, traced })
+}

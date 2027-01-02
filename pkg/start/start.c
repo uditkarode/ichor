@@ -25,7 +25,7 @@ int ichor_start_tell(const char *title, const char *text) {
     return MessageBoxW(NULL, words, name, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND) != 0;
 }
 
-int ichor_start_again(const char *program, char *words) {
+int ichor_start_again(const char *program, const char *words) {
     static wchar_t name[LONGEST];
     // The new process gets the same line of words as this one.
     (void)words;
@@ -44,8 +44,6 @@ int ichor_start_again(const char *program, char *words) {
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #endif
-
-enum { MOST_WORDS = 16 };
 
 int ichor_start_enter(const char *folder) { return chdir(folder) == 0; }
 
@@ -91,15 +89,31 @@ int ichor_start_tell(const char *title, const char *text) {
 }
 #endif
 
-int ichor_start_again(const char *program, char *words) {
-    char *list[MOST_WORDS + 2] = { (char *)program };
-    int count = 1;
-    for (char *at = words; *at && count <= MOST_WORDS;) {
-        list[count++] = at;
-        at += strcspn(at, "\n");
-        if (*at) *at++ = 0;
+int ichor_start_again(const char *program, const char *words) {
+    // start_again passes a sequence of netstrings. Make a writable copy
+    // before replacing each comma with the terminator execv needs.
+    size_t bytes = strlen(words);
+    char *copy = strdup(words);
+    char **list = calloc(bytes / 3 + 2, sizeof *list);
+    if (copy && list) {
+        size_t count = 1;
+        list[0] = (char *)program;
+        char *at = copy, *end = copy + bytes;
+        while (at < end) {
+            char *colon;
+            unsigned long n = strtoul(at, &colon, 10);
+            if (colon == at || *colon != ':' || n >= (size_t)(end - colon - 1)) goto error;
+            at = colon + 1;
+            if (at[n] != ',') goto error;
+            list[count++] = at;
+            at[n] = 0;
+            at += n + 1;
+        }
+        execv(program, list);
     }
-    execv(program, list);
+error:
+    free(list);
+    free(copy);
     return 0;
 }
 #endif

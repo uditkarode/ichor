@@ -57,7 +57,7 @@ priv fn shores_of(l: ichor.scene.Land) -> Vec<ichor.sound.Shore> {
 
 /// Ways out that are followed for the ears of a character. They are the same ones each time.
 priv const WAYS: u64 = 48
-/// Below this nothing covers a sound: see `COVERS` in script/runtime/world.ts.
+/// Sound levels below this threshold are inaudible.
 priv const QUIET: f32 = 36.0
 
 /// The decibels, dB(A), of wind, rain, water and what else goes on around a point. Rays find what of it gets there.

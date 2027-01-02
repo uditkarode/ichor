@@ -32,7 +32,7 @@ jobs:
       - name: Look for the game
         run: |
           case $GAME in *[!A-Za-z0-9_-]*) echo "::error::\"$GAME\" is not the name of a folder in games"; exit 1 ;; esac
-          [ -f "games/$GAME/game.ts" ] || { echo "::error::There is no game in games/$GAME. There are: $(ls games | tr '\n' ' ')"; exit 1; }
+          [ -f "games/$GAME/game.blood" ] || { echo "::error::There is no game in games/$GAME. There are: $(ls games | tr '\n' ' ')"; exit 1; }
 
       - name: Make room on the disk
         run: |
@@ -55,8 +55,6 @@ jobs:
           get slang https://github.com/shader-slang/slang/releases/download/v2026.24.2/slang-2026.24.2-linux-x86_64.tar.gz 3f44ec49175057f46ec4391d632c0ee32088e44c84b621694f744684cf39bafc 0 &
           get mingw https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be 1 &
           get uv https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 1 &
-          sh tools/fetch_tsrs.sh &
-          rustup target add wasm32-unknown-unknown &
           for job in $(jobs -p); do wait "$job"; done
           printf '%s\n' "$HOME/tools/blood" "$HOME/tools/slang/bin" "$HOME/tools/uv" >> "$GITHUB_PATH"
 
@@ -73,7 +71,6 @@ jobs:
       - name: Build the engine
         run: |
           blood build ichor.main --release -o build/ichor
-          MINGW=$HOME/tools/mingw sh tools/windows/build.sh
 
       - name: Look for models from an earlier run
         id: models
@@ -111,6 +108,7 @@ jobs:
         run: |
           rm -rf assets/cache
           git checkout -q -- assets games
+          MINGW=$HOME/tools/mingw sh tools/windows/build.sh "games/$GAME"
           mkdir -p out/release
           for system in linux windows; do
             ./build/ichor pack "game=games/$GAME" "for=$system" dlss=1 "out=$PWD/out/pack" | tee "out/$system.json"
@@ -128,6 +126,6 @@ jobs:
 
           **Linux:** unpack \`$GAME-linux.zip\` and open \`$title\`. It needs a Wayland desktop.
 
-          You need a graphics card with ray tracing.
+          You need a Vulkan graphics driver. Games that use ray-traced lighting also require hardware ray tracing.
           END
           gh release create "$GAME-$GITHUB_RUN_NUMBER" out/release/*.zip --target "$GITHUB_SHA" --title "$title" --notes-file out/notes.md

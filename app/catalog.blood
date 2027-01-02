@@ -1,0 +1,313 @@
+/// Text matching for local assets and the optional Poly Haven catalogue.
+namespace ichor
+
+priv const PHRASES: [(str, str); 60] = [
+    ("trash can", "bin"), ("garbage can", "bin"), ("litter bin", "bin"), ("waste basket", "bin")
+    ("wastepaper basket", "bin"), ("arm chair", "armchair"), ("easy chair", "armchair"), ("street lamp", "streetlamp")
+    ("street light", "streetlamp"), ("lamp post", "streetlamp"), ("flash light", "flashlight"), ("key card", "keycard")
+    ("key pad", "keypad"), ("note book", "notebook"), ("book shelf", "bookshelf"), ("book case", "bookshelf")
+    ("bookcase", "bookshelf"), ("filing cabinet", "filecabinet"), ("file cabinet", "filecabinet"), ("night stand", "nightstand")
+    ("bedside table", "nightstand"), ("cash register", "cashregister"), ("display case", "vitrine"), ("glass case", "vitrine")
+    ("show case", "vitrine"), ("showcase", "vitrine"), ("display cabinet", "vitrine"), ("glass cabinet", "vitrine")
+    ("pad lock", "padlock"), ("fuse box", "fusebox"), ("breaker box", "fusebox"), ("electrical panel", "fusebox")
+    ("wine glass", "wineglass"), ("glass of wine", "wineglass"), ("glass of red wine", "wineglass red"), ("fire place", "fireplace")
+    ("house plant", "plant"), ("first aid kit", "medkit"), ("med kit", "medkit"), ("vending machine", "vendingmachine")
+    ("washing machine", "washer"), ("traffic cone", "trafficcone"), ("gas can", "jerrycan"), ("jerry can", "jerrycan")
+    ("tool box", "toolbox"), ("mail box", "mailbox"), ("post box", "mailbox"), ("letter box", "mailbox")
+    ("sauce pan", "pan"), ("tea pot", "teapot"), ("fire hydrant", "hydrant"), ("gold bar", "ingot")
+    ("candle holder", "candleholder"), ("candle stick", "candleholder"), ("music box", "musicbox"), ("tree stump", "stump")
+    ("tv", "television"), ("paving stone", "paving"), ("floor board", "plank"), ("floor tile", "tile")
+]
+priv const MATERIAL_NAMES: [(str, str); 17] = [
+    ("oak", "oak wood, light wood, wood floor"), ("walnut", "walnut wood, dark wood, dark wood floor"), ("pine", "pine wood, bright wood"), ("steel", "brushed steel, brushed metal")
+    ("brass", "brass metal, gold metal"), ("iron", "cast iron, black metal"), ("paper", "white paper"), ("leather", "brown leather")
+    ("plaster", "old plaster, plaster wall, stained wall"), ("brick", "brick wall, red brick"), ("concrete", "concrete wall, concrete floor, gray concrete"), ("tiles", "white tiles, tile floor, bathroom tiles, kitchen tiles")
+    ("glass", "clear glass"), ("rubber", "black rubber"), ("cloth", "gray cloth"), ("plastic", "smooth plastic")
+    ("paint", "painted wall, white paint, clean wall")
+]
+priv fn synonym(s: str) -> str {
+    match s {
+        "trashcan" | "dustbin" | "garbage" | "rubbish" | "waste" => "bin"
+        "couch" | "settee" => "sofa"
+        "carpet" => "rug"
+        "telly" => "television"
+        "strongbox" | "vault" => "safe"
+        "light" => "lamp"
+        "crate" | "case" | "parcel" | "package" | "carton" | "cardboard" => "box"
+        "wardrobe" | "closet" => "cupboard"
+        "shelf" | "shelving" | "rack" => "bookshelf"
+        "painting" => "picture"
+        "cup" => "mug"
+        "phone" => "telephone"
+        "refrigerator" => "fridge"
+        "rock" | "boulder" => "stone"
+        "pc" => "computer"
+        "screen" | "display" => "monitor"
+        "signboard" => "sign"
+        "sack" => "bag"
+        "luggage" => "suitcase"
+        "wire" => "cable"
+        "tap" => "faucet"
+        "cooker" | "oven" => "stove"
+        "planter" => "pot"
+        "pistol" | "handgun" | "revolver" => "gun"
+        "cask" | "keg" => "barrel"
+        "coffer" => "chest"
+        "candelabra" | "candelabrum" | "candlestick" => "candleholder"
+        "board" => "plank"
+        "soil" | "earth" | "mud" => "dirt"
+        "sidewalk" | "paving" => "pavement"
+        "cobble" => "cobblestone"
+        "stucco" => "plaster"
+        "fabric" | "textile" => "cloth"
+        "lawn" => "grass"
+        "trail" => "path"
+        "gem" => "jewel"
+        "money" | "banknote" => "cash"
+        _ => s.clone()
+    }
+}
+priv fn is_empty(s: str) -> bool {
+    match s { "a" | "an" | "the" | "some" | "of" | "with" | "for" | "in" | "on" | "at" | "from" | "to" | "that" | "which" | "and" | "or" | "is" | "my" | "his" | "her" | "very" | "single" | "one" | "small" | "big" | "large" | "nice" | "good" | "old-looking" | "kind" | "type" | "model" | "texture" | "material" | "surface" | "free" => true, _ => false }
+}
+priv fn is_describes(s: str) -> bool {
+    match s { "of" | "with" | "for" | "in" | "on" | "at" | "from" | "that" | "which" | "and" | "to" | "near" | "under" => true, _ => false }
+}
+priv fn is_made_of(s: str) -> bool {
+    match s { "wood" | "metal" | "steel" | "iron" | "brass" | "gold" | "silver" | "glass" | "paper" | "leather" | "plastic" | "stone" | "rock" | "brick" | "concrete" | "cloth" | "rubber" | "wall" | "floor" => true, _ => false }
+}
+priv fn is_looks(s: str) -> bool {
+    match s { "red" | "green" | "blue" | "white" | "black" | "dark" | "low" | "high" | "used" | "old" | "new" | "open" | "closed" | "half" | "full" => true, _ => false }
+}
+priv fn is_containers(s: str) -> bool {
+    match s { "box" | "bag" | "basket" | "bucket" | "bookshelf" | "cart" | "wagon" | "tray" | "barrel" | "chest" | "rack" | "cupboard" | "bin" | "suitcase" | "truck" | "table" => true, _ => false }
+}
+priv fn is_surfaces(s: str) -> bool {
+    match s { "floor" | "wall" | "ground" | "texture" | "material" | "surface" | "tile" | "tiles" | "flooring" | "roof" | "roofing" | "pavement" | "paving" | "cladding" | "wallpaper" | "bricks" | "planks" | "road" | "asphalt" | "gravel" | "sand" | "soil" | "grass" | "bark" | "plaster" | "concrete" | "fabric" => true, _ => false }
+}
+
+priv fn stem(word: str) -> str {
+    let n = word.len()
+    if n > 4 && word.ends_with("ies") { return "${word[..n - 3]}y" }
+    if ["sses", "shes", "ches", "xes"].any(|x| word.ends_with(x)) { return word[..n - 2].clone() }
+    if n > 3 && word.ends_with("s") && !["ss", "us", "is"].any(|x| word.ends_with(x)) { return word[..n - 1].clone() }
+    match word {
+        "wooden" => "wood"
+        "golden" => "gold"
+        "muddy" => "mud"
+        "mossy" | "rocky" | "dirty" | "sandy" | "rusty" | "dusty" | "grassy" | "snowy" | "leafy" | "rainy" => word[..n - 1].clone()
+        _ => word.clone()
+    }
+}
+
+priv struct CatalogQuery {
+    raw: Vec<str> = []
+    all: Vec<str> = []
+    plain: Vec<str> = []
+    head: str = ""
+    holds: str = ""
+    last: str = ""
+}
+
+priv fn terms(text: str) -> CatalogQuery {
+    let t = " ${as_name(text).replace("_", " ")} "
+    for (pair, replacement) in PHRASES {
+        if t.contains(pair) { t = t.replace(" $pair ", " $replacement ").replace(" ${pair}s ", " $replacement ") }
+    }
+    let q = CatalogQuery {}
+    let stopped = false
+    let contents = false
+    for w in t.split(" ") {
+        if w == "" || std.bytes.of_str(w)[0] < 'a' { continue }
+        if !stopped && !q.raw.is_empty() && is_describes(w) { stopped = true; contents = w == "of" }
+        if !stopped { q.last = w.clone() }
+        if is_empty(w) { continue }
+        let plain = stem(w)
+        let name = synonym(plain)
+        if !stopped {
+            q.raw.push(w.clone())
+            if !is_looks(w) || q.head == "" { q.head = name.clone() }
+        }
+        if contents { q.holds = name.clone() }
+        if !q.all.contains(name) { q.all.push(move name) }
+        q.plain.push(move plain)
+    }
+    move q
+}
+
+priv struct CatalogMatch { item: Choice, score: f64, sure: bool, missing: Vec<str> }
+
+priv fn dimensions(size: [f64]) -> Vec<f64> {
+    let v = size.to_vec()
+    v.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    move v
+}
+
+priv fn consider(mut matches: Vec<CatalogMatch>, q: CatalogQuery, surface: bool, size: Option<math.Vec3>, move item: Choice, name: str, tags: [str], bonus: f64 = 0.0) {
+    let all: Set<str> = Set.new()
+    let extra: Set<str> = Set.new()
+    let ends = false
+    let close = false
+    let plain = false
+    let exact = false
+    let score = bonus
+    let first = true
+    for part in name.split(",") {
+        let a = terms(part)
+        if a.all.is_empty() { continue }
+        let whole = a.all.all(|x| q.all.contains(x))
+        if whole && a.all.len() == q.all.len() { exact = true }
+        let nouns: u64 = 0
+        for x in a.all {
+            all.insert(x.clone())
+            if !is_looks(x) { nouns += 1 }
+            if first && !q.all.contains(x) { score -= 0.12 }
+        }
+        if a.head == q.head || (whole && nouns > 1) || (first && q.holds == a.head && !is_containers(q.head)) { ends = true }
+        if q.all.contains(a.head) && !is_made_of(a.head) { close = true }
+        if a.plain.any(|x| q.plain.contains(x)) { plain = true }
+        first = false
+    }
+    for tag in tags { for word in terms(tag).all { extra.insert(word.clone()) } }
+    let missing = [w.clone() for w in q.all if !all.contains(w) && !extra.contains(w)]
+    if surface {
+        if missing.len() == q.all.len() { return }
+        for w in q.all { if all.contains(w) { score += 1.0 } else if extra.contains(w) { score += 0.8 } }
+    } else {
+        if ends { score += 3.0 } else if all.contains(q.head) { score += 1.2 } else if extra.contains(q.head) { score += 1.0 } else if close { score += 0.6 } else { return }
+        for w in q.all { if w != q.head { if all.contains(w) { score += 1.0 } else if extra.contains(w) { score += 0.7 } } }
+        if exact { score += 0.25 }
+        if plain { score += 0.3 }
+    }
+    if size is .Some(wanted) && item.size is .Some(have) && have.len() == 3 {
+        let x = dimensions([wanted.x.to_f64(), wanted.y.to_f64(), wanted.z.to_f64()])
+        let y = dimensions(have)
+        let cost = 0.0
+        for k in 0..3 { cost += std.f64.ln(x[k] / std.f64.max(y[k], 0.001)).abs() }
+        score -= 0.4 * std.f64.min(4.0, cost)
+    }
+    if item.triangles > 100000 { score -= 0.4 }
+    let sure = if surface { missing.len() * 2 < q.all.len() } else { ends }
+    matches.push(CatalogMatch { item: move item, score, sure, missing })
+}
+
+priv fn best(move items: Vec<CatalogMatch>, q: CatalogQuery) -> Fits {
+    items.sort_by { a, b =>
+        if a.sure != b.sure { if a.sure { Ordering.Less } else { Ordering.Greater } }
+        else if a.score > b.score { Ordering.Less }
+        else if a.score < b.score { Ordering.Greater }
+        else { a.item.id.cmp(b.item.id) }
+    }
+    let sure = !items.is_empty() && items[0].sure
+    let without = if items.is_empty() { q.all.clone() } else { items[0].missing.clone() }
+    Fits { sure, without, list: [items[i].item.clone() for i in 0..std.num.min(items.len(), 6)] }
+}
+
+@derive(std.Json) priv struct CatalogEntry {
+    name: str = "", words: str = "", size: Option<Vec<f64>> = .None
+    placeholder: bool = false
+    authors: Map<str, str> = Map.new()
+    tags: Vec<str> = [], categories: Vec<str> = [], category: str = ""
+    dimensions: Vec<f64> = []
+    polycount: u64 = 0
+}
+
+@derive(std.Json) priv struct Props { models: Map<str, Vec<f64>> = Map.new() }
+
+fn found_in(folders: ichor.game.Folders, library: str, words: str, kind: str, size: Option<math.Vec3>, list: str) -> FoundThings needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let q = terms(words)
+    let surface = kind == "material" || (kind == "" && is_surfaces(q.last))
+    let here: Vec<CatalogMatch> = []
+    let there: Vec<CatalogMatch> = []
+    let seen: Set<str> = Set.new()
+    let placeholders: Vec<str> = []
+    let unread: Vec<str> = []
+    let exact = words.trim().replace(" ", "_")
+    for own in [true, false] {
+        let folder = if own { std.path.join(folders.game, "assets") } else { std.path.join(folders.engine, "assets/library") }
+        if !std.sys.Fs.exists(folder)? { continue }
+        for e in std.sys.Fs.list(folder)? {
+            let material = e.name.ends_with(".material.json")
+            let suffix = if !own { ".json" } else if material { ".material.json" } else { ".model.json" }
+            if !e.name.ends_with(suffix) { continue }
+            let id = e.name[..e.name.len() - suffix.len()].clone()
+            let .Some(asset) = (try std.json.decode_bytes<CatalogEntry>(std.sys.Fs.read(std.path.join(folder, e.name))?)).ok() else {
+                unread.push("assets/${e.name}")
+                continue
+            }
+            if asset.placeholder { placeholders.push(id.clone()) }
+            if material != surface || !seen.insert(id.clone()) { continue }
+            let choice = Choice { id: id.clone(), size: asset.size, source: .None }
+            if exact == id { here.push(CatalogMatch { item: move choice, score: 1.0e9, sure: true, missing: [] }) }
+            else { consider(mut here, q, surface, size, move choice, "$id,${asset.words}", [], if own { 0.5 } else { 0.0 }) }
+        }
+    }
+    if surface {
+        for (id, names) in MATERIAL_NAMES {
+            if seen.contains(id) { continue }
+            consider(mut here, q, true, size, Choice { id: id.clone(), size: .None, source: .None }, "$id,$names", [])
+        }
+    } else {
+        let props = std.json.decode<Props>(library) ?? Props {}
+        for id in props.models.keys_view() {
+            if !seen.contains(id) { consider(mut here, q, false, size, Choice { id: id.clone(), size: props.models.lookup(id), source: .None }, id, []) }
+        }
+    }
+    if list != "" {
+        let remote = std.json.decode<Map<str, CatalogEntry>>(list) ?? fail Refused { why: "invalid asset catalogue" }
+        for id in remote.keys_view() {
+            if !is_name(std.text.ascii_lower_str(id)) { continue }
+            let .Some(e) = remote.get_view(id) else { continue }
+            let tags = e.tags.clone()
+            for name in e.categories { if !name.starts_with("collection") { tags.push(name.clone()) } }
+            if e.category != "" { tags.push(e.category.clone()) }
+            let d = e.dimensions
+            let measures: Option<Vec<f64>> = if surface && d.len() >= 2 { .Some([d[0] / 1000.0, 0.0, d[1] / 1000.0]) }
+                else if d.len() >= 3 { .Some([d[0] / 1000.0, d[2] / 1000.0, d[1] / 1000.0]) } else { .None }
+            let source = ChoiceSource { title: e.name.clone(), by: std.text.join(e.authors.keys_view().to_vec(), " and "), categories: e.categories.clone() }
+            let item = Choice { id: "polyhaven:$id", size: measures, triangles: e.polycount, source: .Some(move source) }
+            if id == words { there.push(CatalogMatch { item: move item, score: 1.0e9, sure: true, missing: [] }) }
+            else { consider(mut there, q, surface, size, move item, e.name, tags) }
+        }
+    }
+    let start = q.raw.len() - std.num.min(q.raw.len(), 3)
+    let name = if q.raw.is_empty() { "thing" } else { std.text.join(q.raw[start..].to_vec(), "_") }
+    FoundThings {
+        want: if surface { "material" } else { "model" }, name, placeholders, unread
+        here: best(move here, q), there: best(move there, q)
+    }
+}
+
+/// Describe local assets without fetching anything or compiling a game.
+fn catalog_help(f: ichor.game.Folders, topic: str, filter: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let surfaces = topic == "materials"
+    let items: Map<str, str> = Map.new()
+    if surfaces {
+        for (name, terms) in MATERIAL_NAMES { items.insert(name.clone(), terms.clone()) }
+    } else {
+        let list = std.path.join(f.engine, "assets/props/list.txt")
+        if std.sys.Fs.exists(list)? {
+            for item in listed_in(std.sys.Fs.read_text(list) ?? "")? { items.insert(item.0.clone(), std.json.encode(item.1)) }
+        }
+    }
+    for own in [false, true] {
+        if !own && surfaces { continue }
+        let folder = if own { std.path.join(f.game, "assets") } else { std.path.join(f.engine, "assets/library") }
+        if !std.sys.Fs.exists(folder)? { continue }
+        let suffix = if !own { ".json" } else if surfaces { ".material.json" } else { ".model.json" }
+        for e in std.sys.Fs.list(folder)? {
+            if !e.name.ends_with(suffix) { continue }
+            let id = e.name[..e.name.len() - suffix.len()].clone()
+            let .Some(asset) = (try std.json.decode_bytes<CatalogEntry>(std.sys.Fs.read(std.path.join(folder, e.name))?)).ok() else { continue }
+            let size = if asset.size is .Some(v) { std.json.encode(v) } else { "" }
+            items.insert(id, "$size ${asset.words}".trim().clone())
+        }
+    }
+    let lines: Vec<str> = []
+    for id in items.keys_view() {
+        let text = "$id  ${items.lookup(id) ?? ""}".trim().clone()
+        if filter == "" || std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(filter)) { lines.push(move text) }
+    }
+    lines.sort()
+    std.text.join(lines, "\n")
+}

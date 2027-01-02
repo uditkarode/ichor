@@ -11,10 +11,10 @@ fn Session.tend_clothes(mut s: Session) needs { ichor.scene.Fbx, ichor.gpu.Gpu, 
     if s.plays.len() == 0 { return }
     let told: Vec<str> = []
     let at = [s.people.all[w.who].now.at for w in s.plays[0].closet.wearers]
-    s.plays[0].closet.shelter(mut s.r.world, s.motion, at)
+    s.plays[0].closet.shelter(mut s.r.world, s.world.physics, at)
     // Restore the cloths together with their updated ownership, even on error.
-    let cloths = std.mem.replace(mut s.plays[0].stage.cloths, [])
-    defer s.plays[0].stage.cloths = move cloths
+    let cloths = std.mem.replace(mut s.world.stage.cloths, [])
+    defer s.world.stage.cloths = move cloths
     s.plays[0].closet.tend(mut s.r, s.playing, cloths, mut told)?
     for n in 0..s.plays[0].closet.loose.len() {
         let worn = s.plays[0].closet.has_on(n)

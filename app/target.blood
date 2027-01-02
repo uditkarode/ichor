@@ -1,0 +1,4 @@
+namespace ichor
+
+/// The workspace in a game's out/native folder sets this to true.
+const PLAYER_LINKED: bool = false

@@ -23,7 +23,7 @@ pub fn Actor.bones(a: Actor, c: Cast) -> (Vec<ichor.scene.Place>, Vec<ichor.scen
     (a.worn.bones(s), if a.worn_before.poses.len() > 0 { a.worn_before.bones(s) } else { a.worn.bones(s) })
 }
 
-/// Where a part of their body is that can hold something, by the names in script/runtime/cloth.ts, or nothing for animals and before they were shown.
+/// Where a part of their body is that can hold something, by bone name, or nothing for animals and before they were shown.
 /// Hands use the figure's grip point or hold between their fingers.
 pub fn Actor.part(a: Actor, c: Cast, name: str) -> Option<ichor.scene.Place> {
     let k = c.kinds[a.kind]

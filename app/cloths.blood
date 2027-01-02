@@ -1,5 +1,4 @@
-/// Cloth of a game on the graphics card. It hears what the scripts say of it, what holds it and where that is, and tells them where it lies.
-/// pkg/game/cloths.blood has what the scripts said.
+/// Cloth simulation, grip constraints and readback from the graphics card.
 namespace ichor
 
 /// Cloth with a side of a triangle that is more than so many times as long as it is on the cloth has flown apart. No light on it is worth a look then.
@@ -10,7 +9,7 @@ priv const LOOKED_IN: u64 = 8
 /// What the graphics card heard last of a cloth.
 struct HeardCloth { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, ready: u64 = 0, looked: u64 = 0, fault: str = "" }
 
-/// A grip that has hold of cloth: its number in the scripts and on the graphics card.
+/// A grip that has hold of cloth: its number in game code and on the graphics card.
 @derive(Copy) struct Clasped { id: u64, grip: u32 }
 
 priv fn vec_of(n: [f64]) -> math.Vec3 { math.Vec3.new(n[0].to_f32(), n[1].to_f32(), n[2].to_f32()) }
@@ -33,17 +32,17 @@ priv fn ClothPoses.read(mut p: ClothPoses, frame: u64, late: u64) -> Option<Vec<
     poses
 }
 
-/// Scripts, reaching hands and new grips all see the same completed step.
+/// Game code, reaching hands and new grips all see the same completed step.
 fn Session.read_cloths(mut s: Session) needs { ichor.gpu.Gpu } {
     if s.r.world.sheets.len() == 0 || s.plays[0].draped.len() == 0 { return }
     let frame = s.r.world.sheets[0].next_frame()
     let .Some(poses) = s.plays[0].stood.read(frame, s.r.world.sheets[0].frames_late()) else { return }
-    s.plays[0].stage.postures = move poses
+    s.world.stage.postures = move poses
     for i in 0..s.plays[0].draped.len() {
-        if frame < s.plays[0].draped[i].ready || s.plays[0].draped[i].laid != s.plays[0].stage.cloths[i].laid { continue }
-        let sheet = s.plays[0].stage.cloths[i].sheet
+        if frame < s.plays[0].draped[i].ready || s.plays[0].draped[i].laid != s.world.stage.cloths[i].laid { continue }
+        let sheet = s.world.stage.cloths[i].sheet
         if s.r.world.sheets[0].points(sheet) is .Some(now) {
-            s.plays[0].stage.cloths[i].now = move now
+            s.world.stage.cloths[i].now = move now
             s.look_over(i, if s.looks_on { 1 } else { LOOKED_IN })
         }
     }
@@ -52,25 +51,25 @@ fn Session.read_cloths(mut s: Session) needs { ichor.gpu.Gpu } {
 /// Hands the cloth to the graphics card after the people and things have moved.
 fn Session.move_cloths(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { return }
-    let count = s.plays[0].stage.cloths.len()
-    if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: [r.closed for r in c.rows] } for c in s.plays[0].stage.cloths] }
-    // Script grip numbers can repeat after loading, but the old holds belong
+    let count = s.world.stage.cloths.len()
+    if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: [r.closed for r in c.rows] } for c in s.world.stage.cloths] }
+    // Game grip numbers can repeat after loading, but the old holds belong
     // to the sheets before they were laid down again.
-    if std.mem.replace(mut s.plays[0].stage.cloth_reset, false) {
+    if std.mem.replace(mut s.world.stage.cloth_reset, false) {
         for x in s.plays[0].clasped { s.r.world.sheets[0].let_go(x.grip) }
         s.plays[0].clasped.clear()
     }
-    s.plays[0].stage.cloth_measured = true
+    s.world.stage.cloth_measured = true
     if count > 0 { s.note_postures()? }
     for i in 0..count {
         s.hang_again(i)?
         s.dress_cloth(i)?
-        s.r.world.sheets[0].shelter(s.plays[0].stage.cloths[i].sheet, s.plays[0].stage.cloths[i].windy(s.motion))
+        s.r.world.sheets[0].shelter(s.world.stage.cloths[i].sheet, s.world.stage.cloths[i].windy(s.world.physics))
     }
     s.clasp()?
     for i in 0..count {
-        let sheet = s.plays[0].stage.cloths[i].sheet
-        s.plays[0].stage.cloths[i].rests = !s.r.world.sheets[0].awake(sheet)
+        let sheet = s.world.stage.cloths[i].sheet
+        s.world.stage.cloths[i].rests = !s.r.world.sheets[0].awake(sheet)
         if s.r.world.sheets[0].next_frame() >= s.plays[0].draped[i].ready { s.fasten_cloth(i) }
     }
 }
@@ -112,7 +111,7 @@ priv fn Session.look_over(mut s: Session, i: u64, every: u64) {
     if s.plays[0].draped[i].fault != "" { return }
     let from_ = s.plays[0].draped[i].looked % every
     s.plays[0].draped[i].looked += 1
-    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let c: view ichor.game.Cloth = s.world.stage.cloths[i]
     let fault = if c.drawn_out(from_, every) is .Some(r) { if r.share > WHOLE { c.fault(r, s.frames) } else { "" } } else { "" }
     s.plays[0].draped[i].fault = fault
 }
@@ -125,15 +124,15 @@ fn Session.torn_cloth(s: Session) -> Option<str> {
 }
 
 /// Whether cloth waits that has to fall before the place shows. The first picture brings it and all that it falls on to the graphics card.
-fn Session.cloth_waits(s: Session) -> bool { s.plays.len() > 0 && s.r.world.sheets.len() > 0 && s.plays[0].draped.len() == 0 && s.plays[0].stage.cloths.any(|c| c.weave.settled > 0.0) }
+fn Session.cloth_waits(s: Session) -> bool { s.plays.len() > 0 && s.r.world.sheets.len() > 0 && s.plays[0].draped.len() == 0 && s.world.stage.cloths.any(|c| c.weave.settled > 0.0) }
 
 /// Lets the cloth fall that waits for it, and draws the picture anew. Cloth without `settled` falls along with it.
 fn Session.settle_cloth(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let longest: f32 = 0.0
-    for c in s.plays[0].stage.cloths { longest = std.f32.max(longest, c.weave.settled) }
+    for c in s.world.stage.cloths { longest = std.f32.max(longest, c.weave.settled) }
     s.r.settle_cloth(longest)?
-    for i in 0..s.plays[0].stage.cloths.len() {
-        s.plays[0].stage.cloths[i].now = s.r.world.sheets[0].newest_points(s.plays[0].stage.cloths[i].sheet)
+    for i in 0..s.world.stage.cloths.len() {
+        s.world.stage.cloths[i].now = s.r.world.sheets[0].newest_points(s.world.stage.cloths[i].sheet)
         s.look_over(i, 1)
     }
     s.gpu_ms = s.r.draw(seconds)?
@@ -141,31 +140,31 @@ fn Session.settle_cloth(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fa
 
 /// Hangs a cloth that was laid down anew at those who had hold of it by then, as in a saved game.
 priv fn Session.hang_again(mut s: Session, i: u64) fails { ichor.motion.MotionError } {
-    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let c: view ichor.game.Cloth = s.world.stage.cloths[i]
     // A saved shape already includes the folds at the hands.
     if c.worn || c.now.len() > 0 || c.laid == s.plays[0].draped[i].laid { return }
     let held: Vec<(ichor.game.GarmentPlace, math.Vec3)> = []
-    for g in s.plays[0].stage.cloth_grips {
+    for g in s.world.stage.cloth_grips {
         if g.cloth != c.thing || !g.holds || g.stays() || g.eye.len() == 3 || s.plays[0].clasped.any(|x| x.id == g.id) { continue }
         if s.holder_of(g)? is .Some(to) {
             let patch = grip_points(c, g, .Some(to)).0
             if patch.points.len() > 0 { held.push((move patch, to.translation)) }
         }
     }
-    if held.len() > 0 { s.plays[0].stage.cloths[i].hang_at(held) }
+    if held.len() > 0 { s.world.stage.cloths[i].hang_at(held) }
 }
 
 /// Lays a cloth down where it was put, and shows it as its pose says.
 priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    if s.plays[0].stage.cloths[i].worn {
+    if s.world.stage.cloths[i].worn {
         // The closet moves it, and it was laid down before that.
-        s.plays[0].draped[i].laid = s.plays[0].stage.cloths[i].laid
+        s.plays[0].draped[i].laid = s.world.stage.cloths[i].laid
         s.plays[0].draped[i].away = false
         return
     }
-    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let c: view ichor.game.Cloth = s.world.stage.cloths[i]
     let d: view HeardCloth = s.plays[0].draped[i]
-    let (sheet, material, laid, away) = (c.sheet, c.material.to_u64(), c.laid, s.motion.mode(c.thing) == .Gone)
+    let (sheet, material, laid, away) = (c.sheet, c.material.to_u64(), c.laid, s.world.physics.mode(c.thing) == .Gone)
     let anew: Option<Vec<math.Vec3>> = if d.laid != laid { .Some(if c.now.len() > 0 { c.now.clone() } else { c.begins() }) } else { .None }
     // The materials of a garment are those of its closet.
     let looks: Option<ichor.scene.Material> = if c.weave.garment == "" && (d.fabric != c.fabric || d.color != c.color) { .Some(ichor.scene.cloth_material(ichor.scene.fabric_number(c.fabric), c.color)) } else { .None }
@@ -193,7 +192,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
 
 /// Opens what the pose of a cloth wants open, and closes what it wants closed as far as the two halves are together. What sprang open closes in the same way.
 priv fn Session.fasten_cloth(mut s: Session, i: u64) {
-    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let c: view ichor.game.Cloth = s.world.stage.cloths[i]
     if c.rows.len() == 0 { return }
     let sheet = c.sheet
     let shut = [c.reaches(k) for k in 0..c.rows.len()]
@@ -202,16 +201,16 @@ priv fn Session.fasten_cloth(mut s: Session, i: u64) {
         s.r.world.sheets[0].fasten(sheet, k.to_u32(), shut[k])
         s.plays[0].draped[i].closed[k] = shut[k]
     }
-    s.plays[0].stage.cloths[i].shut = shut
+    s.world.stage.cloths[i].shut = shut
 }
 
 /// Lets grips take hold that are near enough to their place on the cloth, moves the others with what holds them, and ends those that let go or that the cloth
 /// was pulled out of.
 priv fn Session.clasp(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.motion.MotionError } {
-    for x in s.plays[0].clasped { if !s.r.world.sheets[0].holds(x.grip) { s.plays[0].stage.cloth_slips.push(x.id) } }
-    let slipped = s.plays[0].stage.cloth_slips.clone()
-    s.plays[0].stage.cloth_grips.retain({ g => !slipped.contains(g.id) })
-    let grips = s.plays[0].stage.cloth_grips.clone()
+    for x in s.plays[0].clasped { if !s.r.world.sheets[0].holds(x.grip) { s.world.stage.cloth_slips.push(x.id) } }
+    let slipped = s.world.stage.cloth_slips.clone()
+    s.world.stage.cloth_grips.retain({ g => !slipped.contains(g.id) })
+    let grips = s.world.stage.cloth_grips.clone()
     let before = std.mem.replace(mut s.plays[0].clasped, [])
     for x in before { if grips.any(|g| g.id == x.id) { s.plays[0].clasped.push(x) } else { s.r.world.sheets[0].let_go(x.grip) } }
     let grasps: Vec<ichor.game.Grasp> = []
@@ -226,7 +225,10 @@ priv fn Session.clasp(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.moti
             if off is .Some(meters) { grasps.push(ichor.game.Grasp { id: g.id, holds: grip is .Some, off: meters }) }
         }
     }
-    s.plays[0].stage.cloth_grasps = grasps
+    for g in mut s.world.stage.cloth_grips {
+        g.holds = grasps.any(|x| x.id == g.id && x.holds)
+    }
+    s.world.stage.cloth_grasps = grasps
 }
 
 /// An animation can reach for the fabric at the hand itself. The normal
@@ -244,8 +246,8 @@ priv fn Session.take_hold(mut s: Session, g: ichor.game.ClothGrip, to: Option<ma
         let .Some(place) = to else { return (.None, .None) }
         return (s.r.world.sheets[0].grip(ichor.cloth.Grip { hold: .Ray { from_: vec_of(g.eye), way: vec_of(g.way) }, place, strength }), .Some(0.0))
     }
-    let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { return (.None, .None) }
-    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let .Some(i) = s.world.stage.cloths.find_index(|c| c.thing == g.cloth) else { return (.None, .None) }
+    let c: view ichor.game.Cloth = s.world.stage.cloths[i]
     let (patch, beside) = grip_points(c, g, to)
     if patch.points.len() == 0 { return (.None, .None) }
     let off = beside
@@ -263,13 +265,13 @@ priv fn Session.take_hold(mut s: Session, g: ichor.game.ClothGrip, to: Option<ma
 fn Session.hand_targets(s: Session, who: u64) -> [ichor.people.HandTarget; 2] {
     let targets: [ichor.people.HandTarget; 2] = [.Free, .Free]
     if s.plays.len() == 0 { return targets }
-    for g in s.plays[0].stage.cloth_grips {
+    for g in s.world.stage.cloth_grips {
         if g.reach <= 0.0 || g.person != .Some(who) { continue }
         let hand: u64 = if g.bone == "left_hand" { 0 } else { 1 }
         if g.holds { targets[hand] = .Hold; continue }
         if !(targets[hand] is .Free) { continue }
-        let .Some(i) = s.plays[0].stage.cloths.find_index(|c| c.thing == g.cloth) else { continue }
-        let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+        let .Some(i) = s.world.stage.cloths.find_index(|c| c.thing == g.cloth) else { continue }
+        let c: view ichor.game.Cloth = s.world.stage.cloths[i]
         let shift = if g.shift.len() == 3 { vec_of(g.shift) } else { math.Vec3.ZERO }
         // An unmarked grip searches the whole garment. A named area
         // limits which of its folds the fingers can catch.
@@ -294,10 +296,10 @@ priv fn Session.holder_of(s: Session, g: ichor.game.ClothGrip) -> Option<math.Tr
     if g.at.len() == 3 { return .Some(math.Transform.from_translation(vec_of(g.at))) }
     let shift = if g.shift.len() == 3 { vec_of(g.shift) } else { math.Vec3.ZERO }
     if g.thing is .Some(thing) {
-        let middle = s.plays[0].stage.shape_of(s.motion, thing).middle
+        let middle = s.world.stage.shape_of(s.world.physics, thing).middle
         let off = math.Vec3.new(shift.x, shift.y, -shift.z)
         for x in s.plays[0].grasps { if x.thing == thing { return .Some(math.Transform.from_rotation_translation(x.at.turn, x.at.at.add(x.at.turn.mul_vec3(off)))) } }
-        let w = s.motion.where_is(thing)?
+        let w = s.world.physics.where_is(thing)?
         return .Some(math.Transform.from_rotation_translation(w.turn, w.at.add(w.turn.mul_vec3(middle.add(off)))))
     }
     let .Some(who) = g.person else { return .None }
@@ -315,8 +317,8 @@ priv fn Session.body_grip(s: Session, who: u64, bone: str, shift: math.Vec3) -> 
 }
 
 /// Lets the world run on for some seconds and tells how each cloth lies then, with the mean milliseconds of each step of the graphics card meanwhile.
-fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
-    if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { fail Refused { why: "no cloth is in this place", example: "model: { cloth: [1.4, 1.4], fabric: \"silk\" } in kinds/NAME.ts" } }
+fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { fail Refused { why: "no cloth is in this place", example: "add a Weave to Place.cloths" } }
     let frames = std.num.max(s.frames_in(w.number("seconds", 1.0)?)?, 1)
     let times = FrameTimes {}
     for _ in 0..frames { s.timed_frame(mut times)? }
@@ -334,7 +336,7 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
     let probe = math.Vec3.new(w.number("x", 0.0)?, w.number("y", 0.0)?, w.number("z", 0.0)?)
     j.key("cloths")
     j.begin_array()
-    for c in s.plays[0].stage.cloths {
+    for c in s.world.stage.cloths {
         let corners: Vec<[u32; 3]> = [[c.triangles[i * 3], c.triangles[i * 3 + 1], c.triangles[i * 3 + 2]] for i in 0..c.triangles.len() / 3]
         j.begin_object()
         j.field_str("name", c.weave.name)

@@ -88,13 +88,14 @@ pub fn Hearing.footstep(mut h: Hearing, name: str, at: math.Vec3, surface: ichor
     let _ = h.mixer.add("steps of $name", ichor.sound.Maker.footstep(surface, speed, seed), at)
 }
 
-/// Makes a sound of script/runtime/sounds.ts or a file of the game at `at`. `loud` is 1 for its level there, and `speech` tells which setting counts for it.
-pub fn Hearing.play(mut h: Hearing, m: ichor.motion.Motion, name: str, at: math.Vec3, loud: f32, speech: bool) {
+/// Plays a synthesized sound or a recording at `at`. `loud` is 1 for its level there, and `speech` tells which setting counts for it.
+pub fn Hearing.play(mut h: Hearing, m: ichor.motion.Motion, name: str, at: math.Vec3, loud: f32, speech: bool, pitch: f32 = 1.0, local: bool = false) {
     if !h.on || h.mixer.voices.len() >= MOST_SOUNDS { return }
     let made: Option<ichor.sound.Maker> = if name == "steps" { if surface_at(m, at) is .Some(of) { .Some(ichor.sound.Maker.steps(of, loud, h.mixer.seed())) } else { .None } } else { h.mixer.maker(name, loud) }
     let .Some(maker) = made else { return }
-    let id = h.mixer.add(name, move maker, at)
+    let id = h.mixer.add(name, move maker, at, local)
     if speech { h.mixer.is_speech(id) }
+    if pitch != 1.0 { h.mixer.set_pitch(id, pitch) }
 }
 
 /// What the ground below `at` is made of, where a foot that is there can reach any.

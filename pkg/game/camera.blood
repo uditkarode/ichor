@@ -15,11 +15,3 @@ pub fn Shoulder.room(s: Shoulder, m: ichor.motion.Motion, head: math.Vec3, forwa
     let from_ = head.lerp(beside, std.f32.max(m.clear_past(head, beside, LENS_ROOM, s.past) - 0.05, 0.0))
     (from_, m.clear_past(from_, from_.sub(forward.scale(s.back)), LENS_ROOM, s.past) * s.back)
 }
-
-/// What `engine_begin` told about the camera, or none when it is in the player's eyes.
-pub fn Shoulder.told(answer: str) -> Option<Shoulder> {
-    let .Some(v) = (try std.json.Value.parse(answer)).ok() else { return .None }
-    let .Some(list) = v.get_view("behind") else { return .None }
-    let n: Vec<f32> = [if list.at_view(i) is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 } for i in 0..3u64 if list.len() == 3]
-    if n.len() == 3 { .Some(Shoulder { back: n[0], right: n[1], up: n[2] }) } else { .None }
-}

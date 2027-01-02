@@ -1,11 +1,51 @@
 /// The fonts that a game brings itself. `assets/fonts/fonts.json` lists them in the order in which the engine numbers them, and
-/// tools/fonts.py writes it. The sizes of their letters in it are for the scripts.
+/// tools/fonts.py writes it. The TrueType files supply advances and the optional tables here supply kerning.
 namespace ichor.game
 
 /// The folder in that of a game.
 pub const FONTS: str = "assets/fonts"
 
-@derive(std.Json) pub struct FontFile { pub file: str = "" }
+@derive(std.Json) pub struct FontFile {
+    pub file: str = ""
+    em: f32 = 0.0
+    first: Map<str, u64> = Map.new()
+    second: Map<str, u64> = Map.new()
+    between: Vec<Vec<i32>> = []
+}
+
+/// Dense codepoint-to-class lookups keep kerning out of the text allocator.
+/// The font reader supports TrueType format 4, hence the 16-bit range.
+struct Kerning {
+    rows: Vec<u16> = []
+    columns: Vec<u16> = []
+    values: Vec<Vec<i32>> = []
+    unit: f32 = 0.0
+}
+
+priv fn classes(index: Map<str, u64>) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for key in index.keys_view() {
+        let c = std.num.parse_u64(key) ?? continue
+        let value = index.lookup(key) ?? continue
+        if c > 65535 || value >= 65535 { continue }
+        while out.len() <= c { out.push(0) }
+        out[c] = (value + 1).to_u16()
+    }
+    move out
+}
+
+fn FontFile.kerning(move f: FontFile) -> Kerning {
+    if f.em <= 0.0 || f.between.is_empty() { return Kerning {} }
+    Kerning { rows: classes(f.first), columns: classes(f.second), values: move f.between, unit: 1.0 / f.em }
+}
+
+fn Kerning.adjust(k: Kerning, before: u32, current: u32) -> f32 {
+    if before.to_u64() >= k.rows.len() || current.to_u64() >= k.columns.len() { return 0.0 }
+    let r = k.rows[before.to_u64()].to_u64()
+    let c = k.columns[current.to_u64()].to_u64()
+    if r == 0 || c == 0 || r > k.values.len() || c > k.values[r - 1].len() { return 0.0 }
+    k.values[r - 1][c - 1].to_f32() * k.unit
+}
 /// `name` is what styles call it, or the language whose letters it has when `language` says so. `font` is its title, and `license` the optional
 /// file with the text of its license.
 @derive(std.Json) pub struct GameFont { pub name: str = "", pub language: bool = false, pub font: str = "", pub license: str = "", pub normal: Option<FontFile> = .None, pub bold: Option<FontFile> = .None }

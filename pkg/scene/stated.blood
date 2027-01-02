@@ -1,5 +1,4 @@
-/// What a game states about a model file where the file leaves it open: `FileMaterials`, and the fields of `ModelDef` and `BaseDef` in
-/// script/ichor.d.ts that are about files. A name, a word or a picture that there is none of is refused with those that there are.
+/// Game-supplied material overrides and node selections for imported models.
 namespace ichor.scene
 
 /// Pictures by what they are for, as whole paths. Where one is empty, the material keeps what its file has.

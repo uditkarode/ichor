@@ -2,13 +2,6 @@
 /// changes to input, audio and graphics only affect the running session.
 namespace ichor
 
-@derive(std.Json) struct Startup {
-    resolution: str = "auto"
-    detail: str = "auto"
-    upscaling: str = "auto"
-    photo_look: bool = true
-}
-
 pub struct Devices {
     /// How much of the mouse's way counts, to the right and up.
     pub turn: math.Vec2 = math.Vec2 { x: 1.0, y: 1.0 }
@@ -26,9 +19,11 @@ pub struct Devices {
     priv scale: f32 = 2.0
     /// Changes since the last frame include device values, thumbnail requests, the
     /// full screen, and the mouse, which goes back to the system.
-    priv fresh: Option<str> = .None
+    priv fresh: Option<ichor.game.Settings> = .None
     priv thumbnail: Option<str> = .None
-    priv small: Option<Vec<str>> = .None
+    priv slots: Vec<str> = []
+    priv removed: Vec<str> = []
+    refresh: bool = false
     pub fills: Option<bool> = .None
     pub leaves: bool = false
     quits: bool = false
@@ -37,13 +32,14 @@ pub struct Devices {
     pictured: Vec<str> = []
     priv filled: bool = false
     /// What is chosen for the traced size, for made-up pictures and for DLSS 5.
-    priv upscaling: str = ""
+    priv upscaling: str = "auto"
+    priv working: str = "auto"
     priv generation: str = "auto"
     priv photo_look: bool = true
     /// Whether the graphics card has DLSS 5, and whether it makes up frames: see `Session.makes_frames`.
     priv paints: bool = false
     priv frames: bool = false
-    priv startup: Startup = Startup {}
+    priv startup: ichor.game.Startup = ichor.game.Startup {}
     /// Available display sizes.
     priv sizes: Vec<str> = []
 }
@@ -54,7 +50,7 @@ priv fn scale_of(choice: str) -> Option<f32> {
 }
 /// The scale that a game opens with, for someone who chose one of these or none: `usual`, or a coarser one. A finer one comes with the
 /// first frame, when the engine can go back to the usual one if the graphics card has no room for it.
-fn opening_scale(startup: Startup, usual: f32) -> f32 {
+fn opening_scale(startup: ichor.game.Startup, usual: f32) -> f32 {
     std.f32.max(scale_of(startup.upscaling) ?? usual, usual)
 }
 
@@ -76,7 +72,7 @@ test "the display offers the sizes that fit on the screen" {
     assert sizes_for(.Some((1366, 768))) == ["1280x720", "1366x768"]
 }
 
-fn size_chosen(startup: Startup) -> Option<(u32, u32)> { (try size_of(startup.resolution)).ok() }
+fn size_chosen(startup: ichor.game.Startup) -> Option<(u32, u32)> { (try size_of(startup.resolution)).ok() }
 
 /// The longest side of a picture on a surface, with little detail.
 const LOW_TEXTURES: u32 = 1024
@@ -84,7 +80,7 @@ const LOW_TEXTURES: u32 = 1024
 priv const LITTLE_MEMORY: u64 = 6442450944
 
 /// Whether a game opens with little detail: by what someone chose, and otherwise by the graphics card.
-fn wants_low(startup: Startup, dev: ichor.gpu.Device) -> bool needs { ichor.gpu.Gpu } { low_for(startup.detail, ichor.gpu.Gpu.info(dev).shares_memory && !(std.os.target() is .MacOs), ichor.gpu.Gpu.memory(dev).most) }
+fn wants_low(startup: ichor.game.Startup, dev: ichor.gpu.Device) -> bool needs { ichor.gpu.Gpu } { low_for(startup.detail, ichor.gpu.Gpu.info(dev).shares_memory && !(std.os.target() is .MacOs), ichor.gpu.Gpu.memory(dev).most) }
 priv fn low_for(choice: str, shares: bool, memory: u64) -> bool { choice == "low" || (choice != "high" && (shares || (memory > 0 && memory < LITTLE_MEMORY))) }
 test "little detail is for those who chose it, and for cards with little memory" {
     let gigabyte: u64 = 1073741824
@@ -93,16 +89,12 @@ test "little detail is for those who chose it, and for cards with little memory"
     assert !low_for("auto", false, 12 * gigabyte) && !low_for("auto", false, 0)
 }
 
-priv fn text_in(v: std.json.Value, name: str) -> str { if v.get_view(name) is .Some(x) { x.as_str() ?? "" } else { "" } }
-priv fn share_in(v: std.json.Value, name: str) -> f32 { if v.get_view(name) is .Some(x) { (x.as_f64() ?? 1.0).to_f32() } else { 1.0 } }
-priv fn yes_in(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .Some(x) { x.as_bool() ?? false } else { false } }
-
-fn Devices.new(move startup: Startup, scale: f32, paints: bool, frames: bool, screen: Option<(u32, u32)>) -> Devices {
+fn Devices.new(move startup: ichor.game.Startup, scale: f32, paints: bool, frames: bool, screen: Option<(u32, u32)>) -> Devices {
     Devices { startup: move startup, scale, paints, frames, sizes: sizes_for(screen) }
 }
 
-fn Devices.description(k: Devices, upscaler: str) -> str {
-    "{\"upscaler\":\"$upscaler\",\"frames\":${k.frames},\"paints\":${k.paints},\"detail\":${std.json.encode(k.startup.detail)},\"sizes\":${std.json.encode(k.sizes)},\"resolution\":${std.json.encode(k.startup.resolution)},\"upscaling\":${std.json.encode(k.startup.upscaling)},\"photo_look\":${k.startup.photo_look}}"
+fn Devices.description(k: Devices, upscaler: str) -> ichor.game.Display {
+    ichor.game.Display { upscaler: upscaler.clone(), paints: k.paints, frames: k.frames, startup: k.startup.clone(), sizes: k.sizes.clone() }
 }
 
 /// What a key counts as for the game: another one, or an empty text for none.
@@ -111,26 +103,64 @@ fn Devices.counts_as(k: Devices, key: str) -> str {
     key.clone()
 }
 
-/// Notes what the scripts asked for.
+/// Remember only sizes actually accepted by the renderer. Several game
+/// updates may change the selection before a single frame is drawn.
+fn Devices.fitted(mut k: Devices, mut world: ichor.game.World, accepted: bool) -> bool {
+    if accepted {
+        if k.working != k.upscaling { k.working = k.upscaling.clone() }
+    } else {
+        world.no_room = true
+        k.upscaling = k.working.clone()
+        world.settings.upscaling = k.working.clone()
+    }
+    scale_of(k.upscaling).is_some()
+}
+
+test "a rejected resize restores the last rendered choice" {
+    let k = Devices {}
+    let w = ichor.game.World.empty()?
+    k.upscaling = "quality"
+    assert k.fitted(mut w, true)
+    w.settings.upscaling = "native"
+    k.upscaling = "native"
+    assert k.fitted(mut w, false)
+    assert w.no_room && w.settings.upscaling == "quality" && k.upscaling == "quality"
+}
+
+/// Notes what the game asked for.
 fn Devices.hear(mut k: Devices, n: ichor.game.News) {
     if n.devices is .Some(x) { k.fresh = .Some(x.clone()) }
+    k.leaves = k.leaves || n.leaves
+    k.quits = k.quits || n.quit
     for name in n.removed_thumbnails {
+        if !ichor.game.storage_id(name) { continue }
+        k.removed.push(name.clone())
         if k.thumbnail is .Some(id) && id == name { k.thumbnail = .None }
         if k.waits is .Some(id) && id == name { k.waits = .None }
     }
-    if n.thumbnail is .Some(x) { k.thumbnail = .Some(x.clone()) }
-    if n.small is .Some(x) { k.small = .Some(x.clone()) }
-    k.leaves = k.leaves || n.leaves
-    k.quits = k.quits || n.quit
+    if n.thumbnail is .Some(x) && ichor.game.storage_id(x) { k.thumbnail = .Some(x.clone()) }
+    if n.small is .Some(x) && x != k.slots {
+        k.slots = [id.clone() for id in x if ichor.game.storage_id(id)]
+        k.refresh = true
+    }
 }
 
 /// Does what whoever plays asked for since the last frame.
-fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays[0].devices.quits { s.quit = true }
     try {
-        if std.mem.replace(mut s.no_room, false) { let _ = s.ask_play("engine_no_room", "")? }
         if std.mem.replace(mut s.plays[0].devices.fresh, .None) is .Some(text) { s.apply_devices(text) }
-        if std.mem.replace(mut s.plays[0].devices.small, .None) is .Some(slots) { s.show_small(slots)? }
+        if s.plays[0].source is .Before || s.plays[0].folders.user == "" {
+            s.plays[0].devices.thumbnail = .None
+            s.plays[0].devices.waits = .None
+            s.plays[0].devices.removed.clear()
+            return
+        }
+        for slot in move std.mem.replace(mut s.plays[0].devices.removed, []) {
+            let path = std.path.join(s.plays[0].folders.user, "$slot.png")
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+            s.plays[0].devices.refresh = true
+        }
         if std.mem.replace(mut s.plays[0].devices.thumbnail, .None) is .Some(slot) {
             s.r.ask_small()
             s.plays[0].devices.waits = .Some(slot)
@@ -142,7 +172,12 @@ fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, s
                 let user = s.plays[0].folders.user.clone()
                 std.sys.Fs.make_dir_all(user)?
                 std.sys.Fs.write_atomic(std.path.join(user, "$slot.png"), png)?
+                s.plays[0].devices.refresh = true
             }
+        }
+        if std.mem.replace(mut s.plays[0].devices.refresh, false) {
+            let slots = s.plays[0].devices.slots.clone()
+            s.show_small(slots)?
         }
     } catch {
         std.sys.IoError { path, kind } => s.plays[0].tells.push(Refused { why: "$path: $kind" }.answer())
@@ -156,48 +191,52 @@ fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, s
 priv fn Session.show_small(mut s: Session, slots: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, std.sys.IoError } {
     let folders = s.plays[0].folders.clone()
     let now: Vec<str> = []
-    for x in slots { now.push("$x ${std.sys.Fs.stat(std.path.join(folders.user, "$x.png"))?.modified.ns}") }
+    let found: Vec<str> = []
+    for x in slots {
+        let path = std.path.join(folders.user, "$x.png")
+        if !std.sys.Fs.exists(path)? { continue }
+        found.push(x.clone())
+        now.push("$x ${std.sys.Fs.stat(path)?.modified.ns}")
+    }
     if now == s.plays[0].devices.pictured { return }
-    s.open_screens(folders, slots)?
+    s.open_screens(folders, found)?
     s.plays[0].devices.pictured = now
 }
 
-fn Session.apply_devices(mut s: Session, text: str) {
-    let .Some(v) = (try std.json.Value.parse(text)).ok() else { return }
-    let speed = share_in(v, "mouse_speed")
+fn Session.apply_devices(mut s: Session, v: ichor.game.Settings) {
+    let speed = v.mouse_speed
     let k = std.mem.replace(mut s.plays[0].devices, Devices {})
     defer s.plays[0].devices = move k
-    k.turn = math.Vec2.new(speed, if yes_in(v, "invert_look") { -speed } else { speed })
-    k.volume = share_in(v, "volume")
-    k.music = share_in(v, "music")
-    k.speech = share_in(v, "speech")
-    k.effects = share_in(v, "effects")
-    k.camera_shake = yes_in(v, "camera_shake")
-    k.primary_pad = if v.get_view("primaryPad") is .Some(id) && id.as_u64() is .Some(number) { .Some(number.to_u32()) } else { .None }
+    k.turn = math.Vec2.new(speed, if v.invert_look { -speed } else { speed })
+    k.volume = v.volume
+    k.music = v.music
+    k.speech = v.speech
+    k.effects = v.effects
+    k.camera_shake = v.camera_shake
+    k.primary_pad = v.primary_pad
     // Ears tell loudness apart by its ratio, so a slider with the bare number would do most of its work at the lower end.
     s.hearing.mixer.volume = k.volume * k.volume
     s.hearing.mixer.groups = ichor.sound.Groups { music: k.music * k.music, speech: k.speech * k.speech, effects: k.effects * k.effects }
-    k.counts = []
-    if v.get_view("counts") is .Some(c) { if c is .Object { keys, values } { for i in 0..keys.len() { k.counts.push((keys[i].clone(), values[i].as_str() ?? "")) } } }
-    let choice = text_in(v, "upscaling")
+    k.counts = v.keys.clone()
+    let choice = v.upscaling
     if choice != k.upscaling {
         k.upscaling = choice.clone()
         s.fixed = scale_of(choice) is .Some(_)
         s.upscale = scale_of(choice) ?? k.scale
     }
-    let generation = text_in(v, "frame_generation")
+    let generation = v.frame_generation
     if generation != k.generation {
         k.generation = generation.clone()
         s.between = 0
         s.fills_all = generation == "on"
         s.fills_in = generation == "auto" && k.frames
     }
-    let photo_look = yes_in(v, "photo_look")
+    let photo_look = v.photo_look
     if photo_look != k.photo_look {
         k.photo_look = photo_look
         s.r.paint = if photo_look && k.paints { 1.0 } else { 0.0 }
     }
-    let full = yes_in(v, "full_screen")
+    let full = v.full_screen
     if full != k.filled {
         k.filled = full
         k.fills = .Some(full)

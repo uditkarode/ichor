@@ -3,11 +3,6 @@
 namespace ichor.render
 
 const MAX_CAPTURES: u64 = 4
-@derive(std.Json) struct CaptureDef {
-    name: str, width: u32, height: u32, every: u32, mask: u32
-    clip: Vec<f32>, view: Vec<f32>
-}
-
 @derive(Copy) struct CaptureTarget {
     color: ichor.gpu.Texture = ichor.gpu.Texture {}
     depth: ichor.gpu.Texture = ichor.gpu.Texture {}
@@ -16,7 +11,7 @@ const MAX_CAPTURES: u64 = 4
     mask: u32 = 0
 }
 
-fn CaptureDef.target_for(c: CaptureDef, dev: ichor.gpu.Device) -> CaptureTarget needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+fn capture_target(c: ichor.scene.CaptureDef, dev: ichor.gpu.Device) -> CaptureTarget needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let output = storage(dev, c.width, c.height, .RGBA16F)?
     errdefer ichor.gpu.Gpu.free_texture(dev, output)
     if !dev.raster { return CaptureTarget { output, mask: c.mask } }

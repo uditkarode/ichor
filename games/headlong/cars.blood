@@ -1,0 +1,124 @@
+namespace project
+
+@derive(Copy, Eq) enum Kind { Sedan, Sport, Suv, Van, Bus, Taxi }
+const FLEET: [Kind; 6] = [.Sedan, .Sport, .Suv, .Van, .Bus, .Taxi]
+const VEHICLES: [str; 6] = ["sedan", "sport", "suv", "van", "bus", "taxi"]
+
+@derive(Copy) struct Size {
+    half_width: f64
+    half_length: f64
+    height: f64
+    axles: [f64; 2]
+    radius: f64
+}
+
+fn Kind.index(k: Kind) -> u64 {
+    match k { .Sedan => 0, .Sport => 1, .Suv => 2, .Van => 3, .Bus => 4, .Taxi => 5 }
+}
+
+fn Kind.name(k: Kind) -> str { VEHICLES[k.index()].clone() }
+
+fn Kind.size(k: Kind) -> Size {
+    match k {
+        .Sedan | .Taxi => Size { half_width: 0.93, half_length: 2.35, height: 1.45, axles: [-1.42, 1.42], radius: 0.335 }
+        .Sport => Size { half_width: 0.97, half_length: 2.2, height: 1.22, axles: [-1.32, 1.34], radius: 0.35 }
+        .Suv => Size { half_width: 0.99, half_length: 2.4, height: 1.78, axles: [-1.45, 1.45], radius: 0.39 }
+        .Van => Size { half_width: 1.03, half_length: 2.75, height: 2.45, axles: [-1.75, 1.6], radius: 0.36 }
+        .Bus => Size { half_width: 1.27, half_length: 5.8, height: 3.1, axles: [-3.7, 3.1], radius: 0.48 }
+    }
+}
+
+fn Kind.big(k: Kind) -> bool { k == .Bus || k == .Van }
+
+fn Kind.boost(k: Kind) -> f64 {
+    match k { .Sedan => 1.0, .Taxi | .Suv => 1.1, .Bus => 1.5, .Sport => 1.25, .Van => 1.2 }
+}
+
+fn Kind.pull(k: Kind, t: f64, distance: f64) -> f64 {
+    match k {
+        .Sedan => 1.0
+        .Taxi => if cycle(t / 0.85, 1.0) < 0.26 { 2.1 } else { 0.35 }
+        .Bus => 0.5 + min(1.0, t / 1.3) * 0.75
+        .Sport => 0.8
+        .Suv => 0.85
+        .Van => if distance > 17.0 { 0.3 } else { 1.3 }
+    }
+}
+
+fn Kind.say(k: Kind) -> str {
+    match k {
+        .Sedan => "Sedan: steady", .Taxi => "Taxi: jerky", .Bus => "Bus: heavy"
+        .Sport => "Sports car: fast", .Suv => "SUV: sways", .Van => "Van: grabs late"
+    }
+}
+
+fn Kind.style(k: Kind) -> f32 {
+    match k { .Sedan => 0.0, .Taxi => 1.0, .Bus => 2.0, .Sport => 3.0, .Suv => 4.0, .Van => 5.0 }
+}
+
+/// The order matches the speech atlas used by the handlebar display.
+const MESSAGES: [str; 31] = [
+    "ooh, a sedan", "just a nudge", "say hello", "TAXI!", "yellow. mine.", "take me home",
+    "so tall", "big one", "hug it", "parcels?", "need that van", "closer",
+    "so shiny", "touch it", "vroom?", "BUS BUS BUS", "she’s huge", "all aboard",
+    "nice night", "so… cars?", "bored", "any cars?", "keep going",
+    "hello", "let’s ride", "hey!! rude", "worth it", "again!!", "wheee", "AGAIN", "I LOVE YOU"
+]
+
+fn Kind.message(k: Kind, seed: f64) -> str {
+    let row: u64 = match k { .Sedan => 0, .Taxi => 1, .Suv => 2, .Van => 3, .Sport => 4, .Bus => 5 }
+    MESSAGES[row * 3 + (seed * 3.0).to_u64()].clone()
+}
+
+@derive(Copy) struct Car {
+    kind: Kind
+    id: u64
+    pattern: u64
+    lane: u64
+    to: u64
+    next: u64
+    direction: f64
+    s: f64
+    x: f64
+    x0: f64
+    v: f64
+    cruise: f64
+    seed: f64
+    arrival: f64
+    cue: f64
+    blink: f64 = 0.0
+    signal: f64 = 0.0
+    progress: f64 = 0.0
+    yaw: f64 = 0.0
+    spin: f64 = 0.0
+    brake: f64 = 0.0
+    hit: bool = false
+    honk: bool = false
+    done: bool = false
+    slung: bool = false
+    on_line: f64 = 0.0
+    closest: f64 = 9.0
+    change: f64
+}
+
+@derive(Copy) struct Crossing {
+    junction: f64
+    direction: f64
+    v: f64
+    kind: Kind
+    x: f64
+    gap: f64 = 99.0
+    honk: bool = false
+    done: bool = false
+}
+
+@derive(Copy) struct Parked {
+    s: f64
+    side: f64
+    x: f64
+    kind: Kind
+    chance: f64
+    cue: f64 = 0.0
+    open: f64 = 0.0
+    hit: bool = false
+}

@@ -1,0 +1,31 @@
+/// A game is a Blood package, compiled directly into the player.
+namespace project
+
+pub struct State { pub steps: u64 = 0, pub controls: ichor.game.Walker = ichor.game.Walker {} }
+
+pub fn game() -> ichor.game.Game<State> {
+    let home = ichor.game.Place { name: "home", base: ichor.game.flat() }
+    let _ = home.put("barrel", "barrel", math.Vec3.new(0.0, 0.0, -3.0))
+    ichor.game.Game<State> {
+        title: "New game", places: [move home], state: State {}
+        tick, inspect: .Some(inspect)
+    }
+}
+
+fn tick(mut state: State, mut w: ichor.game.World) {
+    state.steps += 1
+    state.controls.step(mut w)
+}
+
+fn inspect(state: State, w: ichor.game.World) -> str {
+    let at = w.stage.pawn.at
+    "{\"steps\":${state.steps},\"at\":[${at.x},${at.y},${at.z}]}"
+}
+
+test "the first step runs headless" {
+    let g = game()
+    let w = ichor.game.World.empty()?
+    g.begin(mut w)
+    g.advance(mut w, ichor.game.Input {})
+    assert g.state.steps == 1 && w.error == ""
+}

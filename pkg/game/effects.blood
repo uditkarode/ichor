@@ -1,15 +1,23 @@
-/// Effects that rules began, such as sparks and fire, and the light that they give: see script/runtime/effects.ts. What they
-/// look like is in app/effects.blood.
+/// Particle sources and their contribution to the scene lighting.
 namespace ichor.game
 
 /// `thing` is what it stays with, and `at` is beside that one's place then. `until` is when nothing more comes out of it.
-@derive(std.Json) pub struct Effect { pub id: u64, pub name: str, pub thing: Option<u64>, pub at: Vec<f64>, pub toward: Vec<f64>, pub size: f64, pub color: Option<str>, pub begun: f64, pub until: Option<f64> }
-@derive(std.Json) priv struct Told { time: f64, all: Vec<Effect> }
+pub struct Effect {
+    pub id: u64
+    pub name: str
+    pub thing: Option<u64> = .None
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub toward: math.Vec3 = math.Vec3.Y
+    pub size: f32 = 1.0
+    pub color: Option<math.Vec3> = .None
+    pub begun: f64
+    pub until: Option<f64> = .None
+}
 
 /// The lamp of effects and how many of it a place has.
 @derive(std.Json) pub struct Glows { pub model: str, pub count: u64 }
 
-/// Lumen of a lamp of the size one, whose shape and `glow` are in effects.ts.
+/// Lumen of a lamp of the size one, whose shape and radiance are set by Place.enable_effects.
 priv const LAMP_LUMEN: f32 = 600.0
 /// Lumen of a fire that is a meter wide, of sparks that just flew off, and of embers.
 priv const FIRE: f32 = 9000.0
@@ -19,9 +27,6 @@ priv const EMBERS: f32 = 60.0
 priv const GROWS: f32 = 0.7
 priv const GOES_OUT: f32 = 0.5
 priv const COOLS: f32 = 0.22
-
-pub fn Effect.place(e: Effect) -> math.Vec3 { vec(e.at, 0) }
-pub fn Effect.way(e: Effect) -> math.Vec3 { vec(e.toward, 0) }
 
 /// How strongly a flame burns at a moment, from 0 to 1, as it grows and goes out.
 pub fn Effect.burns(e: Effect, time: f64) -> f32 {
@@ -38,7 +43,7 @@ priv fn flicker(id: u64, time: f64) -> f32 {
 
 /// Lumen that an effect gives at a moment.
 priv fn Effect.lumen(e: Effect, time: f64) -> f32 {
-    let size = e.size.to_f32()
+    let size = e.size
     let since = (time - e.begun).to_f32()
     if since < 0.0 { return 0.0 }
     let left = if e.until is .Some(t) { std.f32.exp(-std.f32.max((time - t).to_f32(), 0.0) / COOLS) } else { 1.0 }
@@ -51,22 +56,15 @@ priv fn Effect.lumen(e: Effect, time: f64) -> f32 {
 }
 
 /// How far above its beginning the middle of its light is.
-priv fn Effect.lamp_height(e: Effect) -> f32 { if e.name == "fire" { 0.75 * e.size.to_f32() } else { 0.08 } }
-
-/// Reads what the scripts told.
-fn Stage.tell_effects(mut st: Stage, text: str) {
-    let .Some(x) = (try std.json.decode<Told>(text)).ok() else { return }
-    st.clock = x.time
-    st.effects = x.all
-}
+priv fn Effect.lamp_height(e: Effect) -> f32 { if e.name == "fire" { 0.75 * e.size } else { 0.08 } }
 
 /// Where the thing of an effect is, or the place of the effect itself when it has none. `held` has the places of things that
 /// someone has in their hands.
 pub fn Stage.effect_place(st: Stage, m: ichor.motion.Motion, e: Effect, held: [(u64, ichor.scene.Place)]) -> ichor.scene.Place fails { ichor.motion.MotionError } {
-    let .Some(thing) = e.thing else { return ichor.scene.Place { at: e.place(), turn: math.Quat.IDENTITY } }
-    for h in held { if h.0 == thing { return ichor.scene.Place { at: h.1.at.add(h.1.turn.mul_vec3(e.place())), turn: h.1.turn } } }
+    let .Some(thing) = e.thing else { return ichor.scene.Place { at: e.at, turn: math.Quat.IDENTITY } }
+    for h in held { if h.0 == thing { return ichor.scene.Place { at: h.1.at.add(h.1.turn.mul_vec3(e.at)), turn: h.1.turn } } }
     let w = m.where_is(thing)?
-    ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(e.place())), turn: w.turn }
+    ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(e.at)), turn: w.turn }
 }
 
 /// The lamps of the effects that shine the most now: the part of the scene for each and its place, which is larger the more light
@@ -96,14 +94,46 @@ pub fn Stage.lamps_of_effects(st: Stage, m: ichor.motion.Motion, held: [(u64, ic
 }
 
 test "a fire grows, burns and goes out" {
-    let e = Effect { id: 3, name: "fire", thing: .None, at: [0.0, 1.0, 0.0], toward: [0.0, 1.0, 0.0], size: 0.5, color: .None, begun: 10.0, until: .None }
+    let e = Effect { id: 3, name: "fire", thing: .None, at: math.Vec3.Y, toward: math.Vec3.Y, size: 0.5, color: .None, begun: 10.0, until: .None }
     assert e.burns(10.0) == 0.0 && e.burns(12.0) == 1.0 && e.lumen(12.0) > 1500.0 && e.lumen(12.0) < 3000.0
     e.until = .Some(12.0)
     assert e.burns(12.25) == 0.5 && e.burns(13.0) == 0.0 && e.lumen(13.0) == 0.0
 }
 test "sparks shine for a moment" {
-    let e = Effect { id: 3, name: "sparks", thing: .None, at: [0.0, 1.0, 0.0], toward: [0.0, 1.0, 0.0], size: 1.0, color: .None, begun: 10.0, until: .Some(10.04) }
+    let e = Effect { id: 3, name: "sparks", thing: .None, at: math.Vec3.Y, toward: math.Vec3.Y, size: 1.0, color: .None, begun: 10.0, until: .Some(10.04) }
     assert e.lumen(10.02) > 350.0 && e.lumen(11.5) < 1.0
     e.name = "dust"
     assert e.lumen(10.02) == 0.0
+}
+
+priv fn profile(points: [(f32, f32)]) -> Vec<math.Vec2> {
+    [math.Vec2.new(p.0, p.1) for p in points]
+}
+
+priv fn Place.fragment(mut p: Place, name: str, move shape: ichor.scene.Shape, move finish: ichor.scene.Finish, y: f32 = 0.0) {
+    let part = ichor.scene.ModelPart { shape, finish, at: math.Vec3.new(0.0, y, 0.0) }
+    p.define(Model { name: "piece of effect: $name", size: .Some(math.Vec3.ONE), parts: [move part] }, true)
+}
+
+/// Reserve instanced fragment models and lights for this place. Keep the
+/// active sources in World.stage.effects, with stable ids and start times.
+pub fn Place.enable_effects(mut p: Place, lights: u64 = 4) {
+    let wood = ichor.scene.Finish { of: "pine", color: ichor.scene.read_color("#a87a4a"), rough: .Some(0.75) }
+    let stone = ichor.scene.Finish { of: "concrete", color: ichor.scene.read_color("#8f8a82"), rough: .Some(0.9) }
+    let glass = ichor.scene.Finish { of: "glass" }
+    p.fragment("splinter long", .Sheet([profile([(-0.035, -0.5), (0.03, -0.42), (0.045, 0.1), (0.012, 0.5), (-0.01, 0.38), (-0.045, 0.2)])], 0.05, 0.0006, 0.0), wood.clone())
+    p.fragment("splinter short", .Sheet([profile([(-0.13, -0.5), (0.1, -0.36), (0.16, 0.22), (0.03, 0.5), (-0.09, 0.3)])], 0.1, 0.0006, 0.0), ichor.scene.Finish { color: ichor.scene.read_color("#c39a66"), ..wood })
+    p.fragment("chip", .Lathe(profile([(0.18, 0.0), (0.5, 0.18), (0.42, 0.52), (0.12, 0.68), (0.0, 0.7)]), 0.02, 0.8, 5), stone.clone(), -0.35)
+    p.fragment("crumb", .Lathe(profile([(0.3, 0.0), (0.5, 0.3), (0.2, 0.75), (0.0, 0.8)]), 0.02, 1.0, 4), ichor.scene.Finish { color: ichor.scene.read_color("#a9a49a"), ..stone }, -0.4)
+    p.fragment("shard", .Sheet([profile([(-0.32, -0.42), (0.38, -0.5), (0.06, 0.5)])], 0.06, 0.0006, 0.0), glass.clone())
+    p.fragment("shard small", .Sheet([profile([(-0.4, -0.3), (0.5, -0.16), (0.1, 0.45), (-0.34, 0.2)])], 0.09, 0.0006, 0.0), glass.clone())
+    p.fragment("drop", .Ball(0.5), ichor.scene.Finish { rough: .Some(0.02), ..glass }, -0.5)
+    if lights > 0 {
+        let lamp = ichor.scene.ModelPart {
+            shape: .Lathe(profile([(0.0, -0.05), (0.05, 0.0), (0.0, 0.05)]), 0.0005, 1.0, 4)
+            finish: ichor.scene.Finish { color: ichor.scene.read_color("#ff9440"), glow: 60000.0 }
+        }
+        p.define(Model { name: "lamp of effect", size: .Some(math.Vec3.new(0.1, 0.1, 0.1)), parts: [move lamp] })
+        p.filling.glows = .Some(Glows { model: "lamp of effect", count: lights })
+    }
 }

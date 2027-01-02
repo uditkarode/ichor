@@ -26,7 +26,7 @@ priv fn read_sound(folder: str, file: str) -> ichor.sound.Recording needs { icho
     ichor.sound.Recording.read(name_of(file), file, std.sys.Fs.read(std.path.join(folder, file))?)?
 }
 
-/// Writes what each sound file is like, for the scripts: its file, its seconds, its decibels a meter away, and why it can't be
+/// Writes what each sound file is like, for asset tools: its file, its seconds, its decibels a meter away, and why it can't be
 /// played. What was measured once is kept in out/ for as long as the file stays the same.
 pub fn put_sounds(mut j: std.json.Writer, game: str) needs { ichor.sound.Decoder, std.sys.Fs } fails { std.sys.IoError } {
     let folder = std.path.join(game, "assets")

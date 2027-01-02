@@ -43,21 +43,15 @@ fn local_reply(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     } else { std.sys.Stdio.write_out_no_sigpipe("$text\n")? }
 }
 
-priv fn Session.local_script(mut s: Session, text: str) -> str needs { ichor.script.Js, std.sys.Fs } {
-    try { s.ask_play("engine_local", text)? } catch {
-        Refused { why, .. } => Refused { why }.answer()
-        ichor.motion.MotionError { what } => Refused { why: what }.answer()
-    }
-}
-
 fn LocalControl.begin(mut control: LocalControl, mut s: Session, capture: bool)
-    needs { ichor.script.Js, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     control.waiting = true
-    local_reply(s.local_script("{\"setup\":{\"capture\":$capture}}"))?
+    s.world.network.trace = ichor.game.EventTrace { enabled: true, bodies: capture }
+    local_reply("{\"ok\":true,\"title\":${std.json.encode(s.plays[0].game.title)}}")?
 }
 
 fn LocalControl.service(mut control: LocalControl, mut s: Session, network: NetworkPipe)
-    needs { ichor.multiplayer.Native, ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process,
+    needs { ichor.multiplayer.Native, ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.sys.Process,
             std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     if ichor.multiplayer.parent_idle() { return }
     let n = std.sys.Stdio.read_in_max(mut control.line, LOCAL_REQUEST - control.line.len())?
@@ -92,7 +86,8 @@ fn LocalControl.service(mut control: LocalControl, mut s: Session, network: Netw
         return
     }
     if request.get_view("connect").is_some() { control.waiting = false }
-    local_reply(s.local_script(line))?
+    let answer = try { s.local_action(request)? } catch { Refused { why, .. } => Refused { why }.answer() }
+    local_reply(answer)?
 }
 
 /// The default dedicated process uses the same startup handshake as

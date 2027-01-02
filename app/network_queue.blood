@@ -9,35 +9,6 @@ const GAME_TICK_BYTES: u64 = 262144
 const GAME_TICK_EVENTS: u64 = 256
 const GAME_TICK_UPDATES: u64 = 128
 
-@derive(std.Json) struct GameQueueStats {
-    queued: u64 = 0
-    update_bytes: u64 = 0
-    overflow: u64 = 0
-    stale: u64 = 0
-    events: u64 = 0
-    replaced: u64 = 0
-    expired: u64 = 0
-    paused_polls: u64 = 0
-    max_wait: f64 = 0.0
-    command_delay: f64 = 0.0
-}
-
-/// Account for parsed JSON too. A list of tiny values can have very
-/// different memory costs from a string of the same encoded length.
-priv fn footprint(value: std.json.Value) -> u64 {
-    let size: u64 = 64
-    match value {
-        .Str { value: s } => size += s.len()
-        .Number { value: n } => size += n.text.len()
-        .List { items } => for i in 0..items.len() { size += footprint(items[i]) }
-        .Object { keys, values } => for i in 0..keys.len() {
-            size += keys[i].len() + 32 + footprint(values[i])
-        }
-        _ => {}
-    }
-    size
-}
-
 struct ForGame {
     event: ichor.multiplayer.Event
     size: u64
@@ -48,7 +19,7 @@ fn prepare_events(move events: Vec<ichor.multiplayer.Event>) -> Vec<ForGame> {
     let prepared: Vec<ForGame> = []
     let at = ichor.multiplayer.now()
     for e in move events {
-        let size = 160 + e.bytes.len() + e.key.len() + footprint(e.data)
+        let size = 160 + e.bytes.len() + e.key.len() + ichor.game.footprint(e.data)
         prepared.push(ForGame { event: move e, size, at })
     }
     move prepared
@@ -59,7 +30,7 @@ struct ToNetwork {
     commands: Vec<ichor.game.NetworkCommand>
     reset: bool
     read_stream: bool
-    stats: GameQueueStats
+    stats: ichor.game.GameQueueStats
     conditions: Option<(u64, ichor.multiplayer.Emulation)>
 }
 
@@ -77,7 +48,7 @@ struct NetworkQueue {
     joined: Map<u64, f64> = Map.new()
     quality: Option<ichor.multiplayer.Event> = .None
     max_age: f64 = 0.0
-    stats: GameQueueStats = GameQueueStats {}
+    stats: ichor.game.GameQueueStats = ichor.game.GameQueueStats {}
     conditions: Option<(u64, ichor.multiplayer.Emulation)> = .None
     applied: u64 = 0
     simulated: ichor.multiplayer.EmulationStats = ichor.multiplayer.EmulationStats {}
@@ -145,7 +116,7 @@ fn NetworkQueue.publish(mut q: NetworkQueue, generation: u64, move packets: Vec<
     }
 }
 
-/// Never split an atomic state batch across script callbacks. A single
+/// Never split an atomic state batch across game callbacks. A single
 /// large transfer or commit can exceed the usual per-tick quantum.
 fn NetworkQueue.take(mut q: NetworkQueue) -> Vec<ichor.multiplayer.Event> {
     let result: Vec<ichor.multiplayer.Event> = []

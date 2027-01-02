@@ -204,7 +204,6 @@ def recolor(name: str) -> None:
 
 def main() -> None:
     (CACHE / "game/assets").mkdir(parents=True, exist_ok=True)
-    (CACHE / "game/game.ts").write_text('import { game } from "ichor"\n\nexport default game({ title: "Parts", first: "none" })\n')
     # The first one alone, since it also fetches the list of all models.
     from_poly_haven(next(iter(MODELS)))
     with cf.ThreadPoolExecutor(5) as pool:

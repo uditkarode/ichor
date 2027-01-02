@@ -121,7 +121,7 @@ pub fn Session.set_walking(mut s: Session, on: bool) fails { ichor.motion.Motion
 /// Puts the player where the camera is, with their feet on the ground.
 priv fn Session.set_down(mut s: Session) {
     let e = s.r.camera.eye
-    let ground = s.motion.ground(e) ?? (e.y - s.player.tall)
+    let ground = s.world.physics.ground(e) ?? (e.y - s.player.tall)
     s.player.pawn = ichor.motion.Pawn.new(math.Vec3.new(e.x, ground, e.z))
     s.player.placed = true
     s.player.sway = 0.0
@@ -142,11 +142,11 @@ pub fn Session.set_body(mut s: Session, body: Option<u64>) fails { ichor.motion.
     s.player.tall = EYES
     match body {
         .Some(who) => {
-            s.people.take(mut s.motion, who, s.player.pawn.at, s.player.heading)?
+            s.people.take(mut s.world.physics, who, s.player.pawn.at, s.player.heading)?
             s.player.tall = s.people.cast.kinds[s.people.all[who].kind].eyes() - 0.03
         }
         .None => {
-            s.people.let_go(s.motion)
+            s.people.let_go(s.world.physics)
             s.player.behind = false
         }
     }
@@ -179,7 +179,7 @@ fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
     if s.plays.len() > 0 {
         s.plays[0].tapped.push(key.clone())
         if s.plays[0].raw.len() == 0 && !is_button(key) { s.plays[0].raw.push(key.clone()) }
-        if key == MARK_KEY && !s.plays[0].folders.packed { s.plays[0].marking = .Some(key.clone()) }
+        if key == s.plays[0].game.mark_key && !s.plays[0].folders.packed { s.plays[0].marking = .Some(key.clone()) }
         return
     }
     match key {
@@ -201,7 +201,7 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     let eyes = s.player.eyes()
     if s.player.behind {
         let head = s.player.pawn.at.add(math.Vec3.new(0.0, s.player.tall + s.player.dip * 0.5, 0.0))
-        let (from_, room) = (if s.plays.len() > 0 { s.plays[0].stage.behind(s.player.shoulder) } else { s.player.shoulder }).room(s.motion, head, f)
+        let (from_, room) = (if s.plays.len() > 0 { s.world.stage.behind(s.player.shoulder) } else { s.player.shoulder }).room(s.world.physics, head, f)
         s.player.boom = if s.player.boom < 0.0 || room < s.player.boom { room } else { s.player.boom + (room - s.player.boom) * part(5.0, seconds) }
         s.r.camera.eye = from_.sub(f.scale(s.player.boom))
     } else {
@@ -228,7 +228,7 @@ priv fn Session.room_before(s: Session, forward: math.Vec3) -> f32 {
     let level = math.Vec3.new(forward.x, 0.0, forward.z).normalize_or_zero()
     // At the height of the hands.
     let from_ = s.r.camera.eye.sub(math.Vec3.new(0.0, 0.2, 0.0))
-    s.motion.clear(from_, from_.add(level.scale(ARMS_REACH)), 0.08) * ARMS_REACH
+    s.world.physics.clear(from_, from_.add(level.scale(ARMS_REACH)), 0.08) * ARMS_REACH
 }
 const ARMS_REACH: f32 = 1.0
 
@@ -250,14 +250,14 @@ fn Session.walk_on(mut s: Session, seconds: f32) fails { ichor.motion.MotionErro
     let goal = if s.player.behind { s.player.turn_to(to, pace, seconds) } else { to.scale(pace) }
     let jump = if s.player.jumps { ichor.motion.JUMP } else { 0.0 }
     if s.player.pawn.on_ground || s.player.pawn.velocity.y < -3.0 { s.player.jumps = false }
-    s.motion.walk(mut s.player.pawn, goal, jump, seconds)?
+    s.world.physics.walk(mut s.player.pawn, goal, jump, seconds)?
     if s.player.pawn.lost { s.player.placed = true }
     if !s.player.behind { s.player.face(y, seconds) }
     s.player.nod(seconds)
     if s.hearing.on {
         let at = s.player.pawn.at
         // The feet of a body are heard as those of all people are.
-        if surface_at(s.motion, at) is .Some(of) {
+        if surface_at(s.world.physics, at) is .Some(of) {
             if s.player.pawn.landed > 1.0 { s.hearing.footstep("the player", at, of, s.player.pawn.landed) }
             else if s.player.stepped && s.player.body is .None { s.hearing.footstep("the player", at, of, s.player.speed) }
         }
@@ -345,7 +345,7 @@ priv fn Session.follow_way(mut s: Session, seconds: f32) -> math.Vec3 {
 
 /// Sends the player to a place, and moves the world on until they are there. A world whose time runs by itself goes on
 /// with other commands meanwhile.
-fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.set_walking(true)?
     if s.r.camera.eye != s.player.left { s.set_down() }
     let to = math.Vec3.new(x, s.player.pawn.at.y, z)
@@ -369,7 +369,7 @@ const LONGEST_WALK: u64 = 7200
 priv fn Session.touched(s: Session) -> Vec<str> {
     let out: Vec<str> = []
     for t in s.player.pawn.touches {
-        let word = match t.body { .Some(b) => "${s.motion.name(b)} $b", .None => ichor.sound.Stuff.from_index(t.kind.to_u64()).word() }
+        let word = match t.body { .Some(b) => "${s.world.physics.name(b)} $b", .None => ichor.sound.Stuff.from_index(t.kind.to_u64()).word() }
         if !holds(out, word) { out.push(word) }
     }
     out
@@ -393,7 +393,7 @@ fn Session.put_player(s: Session, mut j: std.json.Writer) {
             j.field_str("name", s.people.cast.kinds[s.people.all[who].kind].name)
             j.field_f64("heading", round_to((s.player.heading / RADIANS).to_f64(), 10.0))
         }
-        if p.stands_on is .Some(b) { j.field_str("stands_on", "${s.motion.name(b)} $b") }
+        if p.stands_on is .Some(b) { j.field_str("stands_on", "${s.world.physics.name(b)} $b") }
         put_names(mut j, "touches", s.touched())
         if s.player.way.len() > 0 { j.field_u64("corners_left", s.player.way.len()) }
     }

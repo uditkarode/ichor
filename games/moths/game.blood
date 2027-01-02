@@ -1,0 +1,69 @@
+/// The swarm and player share a single native simulation.
+namespace project
+
+const COUNT: u64 = 20000
+const BULB: math.Vec3 = math.Vec3 { x: 0.0, y: 2.2, z: 0.0 }
+
+struct Moth { at: math.Vec3, speed: math.Vec3 = math.Vec3.ZERO }
+
+pub struct State {
+    controls: ichor.game.Walker = ichor.game.Walker {}
+    swarm: Vec<Moth> = []
+    stirred: f32 = 0.0
+}
+
+pub fn game() -> ichor.game.Game<State> {
+    let yard = ichor.game.Place { name: "yard", look: "night" }
+    yard.start(math.Vec3.new(0.0, 0.0, 12.0))
+    let _ = yard.put("lamp", "street_lamp", math.Vec3.ZERO)
+    yard.filling.copied.push("moth")
+    ichor.game.Game<State> {
+        title: "Moths", places: [move yard], state: State {}
+        start: .Some(start), tick, inspect: .Some(inspect)
+    }
+}
+
+fn start(mut s: State, mut w: ichor.game.World) {
+    s.swarm.clear()
+    s.swarm.reserve(COUNT)
+    for _ in 0..COUNT { s.swarm.push(Moth { at: BULB.add(w.in_ball().scale(0.8)) }) }
+    s.stirred = 0.0
+}
+
+fn tick(mut s: State, mut w: ichor.game.World) {
+    s.controls.step(mut w)
+    scatter(mut s, mut w, w.stage.pawn.at.add(math.Vec3.new(0.0, 1.6, 0.0)))
+}
+
+fn scatter(mut s: State, mut w: ichor.game.World, scare: math.Vec3) {
+    let copies = w.batch("moth")
+    let stirred: f32 = 0.0
+    for moth in mut s.swarm {
+        let away = moth.at.sub(scare)
+        let fear = std.f32.max(0.0, 1.5 - away.length())
+        let pull = BULB.sub(moth.at).scale(2.0).add(away.scale(fear * 8.0)).add(w.in_ball().scale(3.0))
+        moth.speed = moth.speed.add(pull.scale(w.dt)).scale(0.96)
+        moth.at = moth.at.add(moth.speed.scale(w.dt))
+        copies.add(moth.at)
+        stirred += fear
+    }
+    s.stirred = stirred / s.swarm.len().to_f32()
+    w.show(move copies)
+}
+
+fn inspect(s: State, w: ichor.game.World) -> str {
+    let p = w.stage.pawn.at
+    "{\"at\":[${p.x},${p.y},${p.z}],\"count\":${s.swarm.len()},\"stirred\":${s.stirred},\"won\":${s.stirred > 0.2}}"
+}
+
+test "the swarm scatters when someone reaches the lamp" {
+    let g = game()
+    let w = ichor.game.World.empty()?
+    g.begin(mut w)
+    w.dt = 1.0 / 60.0
+    scatter(mut g.state, mut w, math.Vec3.new(0.0, 1.6, 12.0))
+    assert g.state.stirred == 0.0
+    assert w.stage.news.copies[0].list.len() == 8 * COUNT
+    scatter(mut g.state, mut w, math.Vec3.new(0.0, 1.6, 0.5))
+    assert g.state.stirred > 0.2
+}

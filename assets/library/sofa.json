@@ -1,0 +1,18 @@
+{
+  "size": [2,0.82,0.9],
+  "top": 0.44,
+  "weight": 45,
+  "made_of": "fabric",
+  "stands": "floor",
+  "seat": [0,0.44,-0.09],
+  "words": "couch, settee, green sofa",
+  "parts": [
+    {"parts":[{"parts":[{"tube":[[-0.87,0.14,-0.33],[-0.9,0,-0.36]],"radius":[0.022,0.012],"material":"walnut"},{"tube":[[-0.87,0.14,0.33],[-0.9,0,0.36]],"radius":[0.022,0.012],"material":"walnut"}]},{"parts":[{"tube":[[0.87,0.14,-0.33],[0.9,0,-0.36]],"radius":[0.022,0.012],"material":"walnut"},{"tube":[[0.87,0.14,0.33],[0.9,0,0.36]],"radius":[0.022,0.012],"material":"walnut"}]}]},
+    {"box":[1.92,0.14,0.8400000000000001],"round":0.02,"at":[0,0.13,0],"material":{"of":"cloth","color":"#5d6a63"}},
+    {"box":[1.8599999999999999,0.5,0.16],"round":0.05,"at":[0,0.2,0.35],"turn":[0,6,0],"material":{"of":"cloth","color":"#5d6a63"}},
+    {"parts":[{"box":[0.13,0.44,0.85],"round":0.045,"swell":0.012,"at":[-0.925,0.15,-0.005],"material":{"of":"cloth","color":"#5d6a63"}},{"box":[0.13,0.44,0.85],"round":0.045,"swell":0.012,"at":[0.925,0.15,-0.005],"material":{"of":"cloth","color":"#5d6a63"}}]},
+    {"parts":[{"box":[0.57,0.15,0.68],"round":0.045,"swell":0.03,"at":[-0.578,0.265,-0.09],"material":{"of":"cloth","color":"#5d6a63"}},{"box":[0.56,0.4,0.15],"round":0.055,"swell":0.045,"at":[-0.576,0.42,0.195],"turn":[0,13,0],"material":{"of":"cloth","color":"#5d6a63"}},{"box":[0.57,0.15,0.68],"round":0.045,"swell":0.03,"at":[0,0.265,-0.09],"material":{"of":"cloth","color":"#5d6a63"}},{"box":[0.56,0.4,0.15],"round":0.055,"swell":0.045,"at":[0,0.42,0.195],"turn":[0,13,0],"material":{"of":"cloth","color":"#5d6a63"}},{"box":[0.57,0.15,0.68],"round":0.045,"swell":0.03,"at":[0.578,0.265,-0.09],"material":{"of":"cloth","color":"#5d6a63"}},{"box":[0.56,0.4,0.15],"round":0.055,"swell":0.045,"at":[0.576,0.42,0.195],"turn":[0,13,0],"material":{"of":"cloth","color":"#5d6a63"}}]},
+    {"box":[0.4,0.4,0.05],"round":0.024,"swell":0.055,"at":[0.68,0.425,-0.1],"turn":[-14,24,6],"material":{"of":"cloth","color":"#b98a3a"}},
+    {"box":[0.38,0.38,0.05],"round":0.024,"swell":0.055,"at":[-0.7,0.425,-0.1],"turn":[12,22,-4],"material":{"of":"cloth","color":"#33403f"}}
+  ]
+}

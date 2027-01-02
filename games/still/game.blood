@@ -1,0 +1,107 @@
+/// Walk through a moment frozen in time. Only the light can change.
+namespace project
+
+pub struct State {
+    walker: ichor.game.Walker = ichor.game.Walker { walk: 1.2, run: 2.6 }
+    hour: u64 = 0
+    time: f32 = 0.0
+    opened: f32 = -1.0
+    near: bool = false
+    won: bool = false
+    menu: Menu = Menu {}
+    options: Preferences = Preferences {}
+}
+
+pub fn game() -> ichor.game.Game<State> {
+    ichor.game.Game<State> {
+        title: "Still", state: State {}, places: [alley()]
+        start: .Some(start), tick, draw: .Some(draw), inspect: .Some(inspect), display: .Some(display)
+    }
+}
+
+fn start(mut s: State, mut w: ichor.game.World) {
+    s.options = preferences(w.storage)
+    s.apply(mut w)
+    w.cursor(false)
+    w.stage.film.pace = 1.0
+    set_hour(mut w, s.hour)
+}
+
+fn restart(mut s: State, mut w: ichor.game.World) {
+    s = State {}
+    w.stand(START)
+    w.face(0.0, 0.0)
+    w.stage.eyes = 1.64
+    start(mut s, mut w)
+}
+
+/// Allow touching the lit door anywhere along the narrow vertical gap.
+fn in_reach(w: ichor.game.World) -> bool {
+    let from = w.stage.pawn.at.add(math.Vec3.new(0.0, w.stage.eyes, 0.0))
+    let way = DOOR.add(math.Vec3.new(0.0, 1.15, 0.0)).sub(from)
+    if way.x * way.x + way.z * way.z > 2.09 * 2.09 { return false }
+    let look = ichor.game.way_along(w.input.yaw, w.input.pitch)
+    let near = way.dot(look)
+    if near <= 0.0 || way.sub(look.scale(near)).length() > 0.48 + 0.44523 * near { return false }
+    let distance = way.length()
+    if w.physics.ray(from, way.normalize_or_zero(), distance) is .Some(hit) && hit.distance + 0.9 < distance { return false }
+    true
+}
+
+fn tick(mut s: State, mut w: ichor.game.World) {
+    if w.no_room {
+        w.no_room = false
+        s.options.settings.upscaling = w.settings.upscaling.clone()
+    }
+    let input = w.input
+    if s.won {
+        if confirm(input) || (w.ui.clicked && w.ui.hovered() == "Again") { restart(mut s, mut w) }
+        return
+    }
+    if s.menu.panel != .Closed { s.menu_input(mut w); return }
+    if input.pressed("escape") || input.pressed("pad_menu") {
+        s.menu = Menu { panel: .Paused }
+        w.cursor(true)
+        w.stage.film.pace = 0.0
+        return
+    }
+    s.time += w.dt
+    s.options.bind(mut w.input)
+    if w.input.pressed("t") || w.input.pressed("pad_y") {
+        s.hour = (s.hour + 1) % HOURS.len()
+        set_hour(mut w, s.hour)
+    }
+    s.walker.step(mut w)
+    s.near = s.opened < 0.0 && in_reach(w)
+    if s.near && (w.input.pressed("e") || w.input.pressed("pad_x")) {
+        s.opened = s.time
+        s.near = false
+    }
+    if s.opened >= 0.0 && s.time > s.opened + 3.0 {
+        s.won = true
+        w.stage.film.pace = 0.0
+        w.cursor(true)
+    }
+}
+
+fn inspect(s: State, w: ichor.game.World) -> str {
+    let p = w.stage.pawn.at
+    let phase = if s.won { "won" } else if s.menu.panel != .Closed { "paused" } else { "play" }
+    "{\"at\":[${p.x},${p.y},${p.z}],\"hour\":${s.hour},\"opened\":${s.opened},\"near\":${s.near},\"stage\":\"$phase\"}"
+}
+
+test "touching the light starts time, then Again resets the alley" {
+    let g = game()
+    let w = ichor.game.World.empty()?
+    g.begin(mut w)
+    w.stand(START)
+    g.advance(mut w, ichor.game.Input { presses: ["e", "t"] })
+    assert g.state.hour == 1 && g.state.opened < 0.0
+    w.stand(math.Vec3.new(DOOR.x, 0.0, -12.7))
+    g.advance(mut w, ichor.game.Input { presses: ["pad_x"] })
+    assert g.state.opened > 0.0 && !g.state.won
+    for _ in 0..182 { g.advance(mut w, ichor.game.Input {}) }
+    assert g.state.won
+    g.advance(mut w, ichor.game.Input { presses: ["return"] })
+    assert g.state.hour == 0 && !g.state.won && w.stage.pawn.at == START
+}

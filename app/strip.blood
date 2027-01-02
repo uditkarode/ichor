@@ -55,7 +55,7 @@ priv fn Beside.of(who: u64, k: ichor.people.Kind) -> Beside { Beside { who, way:
 /// The ground below someone. Someone who lies is as high as their hips.
 priv fn Session.below(s: Session, who: u64) -> math.Vec3 {
     let feet = s.people.all[who].now.at
-    math.Vec3.new(feet.x, s.motion.floor(feet.add(math.Vec3.new(0.0, 0.3, 0.0))) ?? feet.y, feet.z)
+    math.Vec3.new(feet.x, s.world.physics.floor(feet.add(math.Vec3.new(0.0, 0.3, 0.0))) ?? feet.y, feet.z)
 }
 
 priv fn Beside.out(b: Beside) -> math.Vec3 { if b.above { math.Vec3.new(0.0, 1.0, 0.001).normalize_or_zero() } else { way_of(b.way) } }
@@ -63,7 +63,7 @@ priv fn Beside.out(b: Beside) -> math.Vec3 { if b.above { math.Vec3.new(0.0, 1.0
 /// How much of the way from someone to that camera is free, from 0 to 1.
 priv fn Session.free_way(s: Session, b: Beside) -> f32 {
     let head = s.below(b.who).add(math.Vec3.new(0.0, HAS_ROOM, 0.0))
-    s.motion.clear(head, head.add(b.out().scale(b.far)), 0.1)
+    s.world.physics.clear(head, head.add(b.out().scale(b.far)), 0.1)
 }
 
 /// The camera with room to look: where a wall is close behind it, it goes around to the next side that is free.
@@ -168,7 +168,7 @@ priv fn write_digits(mut cell: image.Image, text: str) {
 }
 
 /// Lets the world run and saves moments of it side by side in one picture.
-fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     if w.text("cutscene") is .Some(_) { return s.strip_film(w, mut j)? }
     let count = std.num.clamp(w.count("count", 8, 64)?, 1, 64)
     let every = std.num.max(s.frames_in(w.number("every", 0.15)?)?, 1)

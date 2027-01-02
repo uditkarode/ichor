@@ -1,0 +1,37 @@
+namespace project
+
+fn sound(mut w: ichor.game.World, name: str, loud: f64 = 1.0, pan: f64 = 0.0) {
+    let at = w.stage.film.eye.add(vec(pan, 0.0, -0.7))
+    w.sound(name, (loud * 0.68).to_f32(), 1.0, .Some(at))
+}
+
+/// The score and percussion stay in sync through restarts and pauses. The
+/// percussion loop keeps running even when its volume goes to zero.
+fn State.mix(mut g: State, mut w: ichor.game.World) {
+    let playing = g.mode == .Ride
+    let speed = g.speed / 24.0
+    let volume = if g.mode == .Pause { 0.19f64 } else if playing { 0.8 } else { 0.49 }
+    if volume != g.music_volume {
+        w.music("hl_score", volume.to_f32(), 0.55)
+        g.music_volume = volume
+    }
+    let energy = if playing { clamp((g.speed - 8.0) / 18.0 + g.chain.to_f64() * 0.13) * g.slow } else { 0.0 }
+    g.rhythm = damp(g.rhythm, energy, 3.0, w.dt.to_f64())
+    let music = w.settings.music.to_f64()
+    let at = point(g.s, g.x, 1.195)
+    let tracks: Vec<ichor.game.Sounding> = []
+    for (name, loud) in [
+        ("hl_hats", music * music * g.rhythm * 1.4),
+        ("hl_tyre", if playing { speed * 0.064 } else { 0.0 }),
+        ("hl_wind", if playing { (0.01 + speed * speed * 0.13) * g.slow } else { 0.004 }),
+        ("hl_rumble", 0.014 + g.train_near * 0.24),
+        ("hl_rainn", rain(g.light) * 0.06),
+        ("hl_pressure", if playing { g.pull * 0.042 * (1.0 - g.hot) } else { 0.0 }),
+        ("hl_danger", if playing { g.pull * g.hot * 0.09 } else { 0.0 }),
+    ] {
+        if loud > 0.0 || name == "hl_hats" {
+            tracks.push(ichor.game.Sounding { name: name.clone(), at, loud: loud.to_f32() })
+        }
+    }
+    w.loops(move tracks)
+}

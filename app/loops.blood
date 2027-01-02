@@ -13,6 +13,11 @@ fn Hearing.keep_on(mut h: Hearing, all: [ichor.game.Sounding]) {
         let found = false
         for x in all {
             if x.key != l.asked.key { continue }
+            if l.asked.name != x.name || l.asked.local != x.local || l.asked.speech != x.speech {
+                if l.voice is .Some(id) { h.mixer.end(id) }
+                l.voice = .None
+                l.since = 0.0
+            }
             let placed = l.asked.placed || x.placed
             l.asked = x.clone()
             l.asked.placed = placed
@@ -28,7 +33,7 @@ fn Hearing.keep_on(mut h: Hearing, all: [ichor.game.Sounding]) {
 fn Hearing.run_loops(mut h: Hearing, ear: math.Vec3, seconds: f32) {
     for l in mut h.loops { l.since += seconds }
     if !h.on { return }
-    let near = [l.asked.loud / std.f32.max(l.asked.at.distance(ear), 1.0) for l in h.loops]
+    let near = [(if l.asked.local { l.asked.loud } else { l.asked.loud / std.f32.max(l.asked.at.distance(ear), 1.0) }) for l in h.loops]
     for i in 0..near.len() {
         let before: u64 = 0
         for k in 0..near.len() { if near[k] > near[i] || (near[k] == near[i] && k < i) { before += 1 } }
@@ -43,6 +48,11 @@ fn Hearing.run_loops(mut h: Hearing, ear: math.Vec3, seconds: f32) {
                 h.mixer.set_pitch(id, h.loops[i].asked.pitch)
             }
         }
-        if h.loops[i].voice is .None && before < MOST_LOOPS { h.loops[i].voice = h.mixer.go_on(h.loops[i].asked.name, at, loud, h.loops[i].since, h.loops[i].asked.speech) }
+        if h.loops[i].voice is .None && before < MOST_LOOPS {
+            let x = h.loops[i].asked
+            let voice = h.mixer.go_on(x.name, at, loud, h.loops[i].since, x.speech, x.local)
+            if voice is .Some(id) { h.mixer.set_pitch(id, x.pitch) }
+            h.loops[i].voice = voice
+        }
     }
 }

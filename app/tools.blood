@@ -19,29 +19,31 @@ const WELCOME: str = """
 
 /// What `ichor mcp game=FOLDER` says beside that.
 const WELCOME_GAME: str = """
-    A game engine for agents. A game is a folder of TypeScript files. brief shows this one on a screen, help explains any
-    word of the language, try checks and tests all of it, run_code asks something of a place at its first moment, and done
-    writes down what works.
-    The other tools are about the running game, which takes in changed files by itself: game tells what goes on, press
-    holds keys, shot takes a picture, and replay shows a test, or what the human did before a moment that they marked.
+    A game is a native Blood package. brief lists places and marks, help searches engine declarations,
+    try builds the game and runs its tests, and simulate returns the state after headless steps or replay.
+    done records a change in the journal after tests pass.
+    game, press, click, shot and replay operate on a running display. Use reload after editing Blood code.
     """
 
 /// The commands to the display that are of use with a game.
 const WITH_GAME: [str; 23] = ["game", "cost", "cloths", "stats", "press", "drag", "put", "click", "screens", "replay", "mark", "shot", "photo", "material", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
 
 /// The commands about games as tools: the command, what it is for, what it takes and whether it needs that.
-const GAME_TOOLS: [(str, str, str, str, str); 12] = [
-    ("brief", "brief", "The game on one screen: places, kinds, characters, tests, how the last try went, and what is done", "", "")
-    ("help", "help", "What the language of games has for a word, with an example", "word", "such as kind, sound or patrol. models and materials list all that there are, with sizes, and models lamp those that fit a word")
+const GAME_TOOLS: [(str, str, str, str, str); 15] = [
+    ("reload", "build", "Build changed code and restart this session’s display from the beginning. A failed build leaves the running game alone", "", "")
+    ("brief", "brief", "Lists the game title, places and recorded marks", "", "")
+    ("help", "help", "Shows the native guide or declarations matching a name", "word", "A name such as World, Canvas, Network or an asset category such as models")
     ("make", "make", "Finds a model or a material by a few words, in the game, in the library and among free ones that it fetches, and makes it usable by a name. Where nothing fits it writes a box of that size with a label", "description", "such as: old leather armchair, or: mossy stone floor. Several names of models with commas between show them side by side")
-    ("plan", "plan", "Draws the place from above with the names of all areas, things, characters and their ways, and tells the same as text", "areas", "the names of the areas to show alone, larger, with spaces between")
-    ("try", "try", "Checks how all files are written, their types, whether everything fits where it goes, and plays the tests. Answers what is wrong, where, and what would be right", "", "")
-    ("bots", "bots", "Lets players play a place by themselves over many seeds, in some seconds. Answers where a player gets stuck, falls out of the world, meets a rule that fails or can't reach the goal any more, what nobody ever got to, and how the game feels beside known games. Each finding has the replay that shows it", "", "")
-    ("run_code", "run", "Runs a piece of TypeScript at the first moment of a place and answers what it returns. It can use world, player, bot and level", "code", "such as: return world.thing(\"door\").at")
+    ("plan", "plan", "Draws a labelled map of the place and returns its contents", "", "")
+    ("check", "check", "Type-check the game’s native Blood package without building the player", "", "")
+    ("test", "test", "Run Blood tests without building the player", "", "")
+    ("try", "try", "Builds the native game, runs its Blood tests and loads its places without a window", "", "")
+    ("bots", "bots", "Runs the game’s bot policy or a mix of digital inputs over several seeds. Returns the final game state of each run", "", "")
+    ("simulate", "run", "Advances the game headlessly and returns its inspected state. Alternatively replay a saved mark in private storage", "", "")
     ("add_character", "add", "Adds a person to the game. A skinned FBX keeps its height and uses human clips. It needs figure.json beside it with the measurements, joint bindings and clothing contact surface. For glTF, GLB and VRM, fill in MODEL.body.json if requested and call again to get a picture of the poses. ichor help bodies tells more", "file", "a .fbx, .glb, .gltf or .vrm")
     ("check_body", "check", "Tells whether add_character would take a model of a person and what it still needs. It changes nothing", "file", "a .fbx, .glb, .gltf or .vrm")
-    ("add_clip", "add", "Makes a movement for all people of the game out of the animation of a person in a file, for self.act(NAME) and self.stance(NAME). Answers when feet are on the ground and how much they slide, and where a picture of it in steps is", "file", "a .glb, .gltf, .vrm or .vrma")
-    ("add_model", "add", "Writes the script of a model in the assets/ of the game, with empty fields for what only a person can know. Answers which materials, nodes, clips and pictures the file has, and what has to be stated before it can be shown", "file", "a .fbx, .glb or .gltf file in assets/, such as assets/chairs/old_chair.glb")
+    ("add_clip", "add", "Makes a movement for all people of the game out of the animation of a person in a file, for character animation. Answers when feet are on the ground and how much they slide, and where a picture of it in steps is", "file", "a .glb, .gltf, .vrm or .vrma")
+    ("add_model", "add", "Writes a .model.json asset in the assets/ of the game, with empty fields for what only a person can know. Answers which materials, nodes, clips and pictures the file has, and what has to be stated before it can be shown", "file", "a .fbx, .glb or .gltf file in assets/, such as assets/chairs/old_chair.glb")
     ("done", "done", "Tries the whole game, and writes the sentence into its journal when nothing fails", "sentence", "what works now, in a sentence")
 ]
 
@@ -60,7 +62,7 @@ pub struct Display {
 }
 
 /// Answers messages until stdin ends.
-pub fn serve_tools(move d: Display) needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
+pub fn serve_tools(move d: Display) needs { ichor.scene.Fbx, std.os.Libc, ichor.sound.Decoder, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
     let all = commands()
     let config = mcp.Session.Config.new("ichor", "0.1.0")
     config.instructions = .Some(if d.game == "" { WELCOME.trim() } else { WELCOME_GAME.trim() })
@@ -73,7 +75,9 @@ pub fn serve_tools(move d: Display) needs { ichor.scene.Fbx, std.os.Libc, ichor.
     defer let_go(move child)
     while runner.next(mut session)? is .Some(event) {
         if event is .CallTool { call } {
-            let result = if d.game != "" && GAME_TOOLS.any(|t| t.0 == call.name) { d.call_game(call.name, call.arguments_raw) } else { d.call(mut child, all, call.name, call.arguments_raw) }
+            let result = if d.game != "" && call.name == "reload" { d.reload(mut child) }
+                else if d.game != "" && GAME_TOOLS.any(|t| t.0 == call.name) { d.call_game(call.name, call.arguments_raw) }
+                else { d.call(mut child, all, call.name, call.arguments_raw) }
             let _ = session.reply_tool(call.id, move result)
         }
     }
@@ -100,14 +104,21 @@ priv fn game_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     let out: Vec<mcp.Tool> = []
     for t in GAME_TOOLS {
         let c = Command { name: t.0.clone(), what: t.2.clone(), args: [], example: "" }
-        if t.3 != "" { c.plain = .Some(Arg { name: t.3.clone(), kind: .Text, what: t.4.clone(), needed: true }) }
-        if t.0 == "try" || t.0 == "bots" || t.0 == "run_code" { c.args.push(Arg { name: "place", kind: .Text, what: "only this place" }) }
-        if t.0 == "run_code" || t.0 == "done" { c.args.push(Arg { name: "mark", kind: .Number, what: if t.0 == "done" { "a mark of the human that this sorts out, to take it off the list" } else { "the moment that the human marked, as brief tells it, in place of the first one" } }) }
-        if t.0 == "try" { c.args.push(Arg { name: "test", kind: .Text, what: "only tests with this in their name" }) }
+        if t.3 != "" { c.plain = .Some(Arg { name: t.3.clone(), kind: .Text, what: t.4.clone(), needed: t.0 != "help" }) }
+        if t.0 == "try" || t.0 == "bots" || t.0 == "simulate" || t.0 == "plan" { c.args.push(Arg { name: "place", kind: .Text, what: "only this place" }) }
+        if t.0 == "simulate" {
+            c.args.push(Arg { name: "frames", kind: .Number, what: "ticks at 60 Hz, one by default" })
+            c.args.push(Arg { name: "press", kind: .Text, what: "comma-separated keys to press on the first step" })
+            c.args.push(Arg { name: "held", kind: .Text, what: "comma-separated keys held on every step" })
+            c.args.push(Arg { name: "input", kind: .Text, what: "a file containing a JSON array of Input values" })
+            c.args.push(Arg { name: "mark", kind: .Number, what: "replay this recording instead of supplying input" })
+            c.args.push(Arg { name: "seed", kind: .Number, what: "override the game’s random seed" })
+        }
+        if t.0 == "try" || t.0 == "test" { c.args.push(Arg { name: "test", kind: .Text, what: "only tests with this in their name" }) }
         if t.0 == "make" { for a in MAKE_ARGS { c.args.push(Arg { name: a.0.clone(), kind: .Text, what: a.1.clone() }) } }
         if t.0 == "bots" {
-            c.args.push(Arg { name: "runs", kind: .Number, what: "how many players, about half an hour of play together when left out" })
-            c.args.push(Arg { name: "seconds", kind: .Number, what: "how long each of them explores, 60 by default" })
+            c.args.push(Arg { name: "runs", kind: .Number, what: "runs per place, one by default" })
+            c.args.push(Arg { name: "seconds", kind: .Number, what: "how long each of them explores, 10 by default" })
             c.args.push(Arg { name: "seed", kind: .Number, what: "the first seed, 1 by default" })
         }
         if t.0 == "add_clip" {
@@ -115,7 +126,7 @@ priv fn game_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
             c.args.push(Arg { name: "does", kind: .Text, what: "what someone does in it, such as: salutes with the right hand" })
             c.args.push(Arg { name: "speed", kind: .Number, what: "how many meters a second it goes ahead in the file, or 0 when it stays where it is. An answer without it tells what is measured" })
             c.args.push(Arg { name: "loops", kind: .Text, what: "yes when its end goes over into its beginning, or no" })
-            c.args.push(Arg { name: "way", kind: .Text, what: "for self.stance: arms when only what is above the waist counts, low for someone who keeps low, walks, along or up when it goes on as far as they move, or stays" })
+            c.args.push(Arg { name: "way", kind: .Text, what: "for a stance, arms when only what is above the waist counts, low for someone who keeps low, walks, along or up when it goes on as far as they move, or stays" })
             c.args.push(Arg { name: "height", kind: .Text, what: "what of it is as high as the game has it: ground for the lower foot of someone who stands, which it is when left out, seat, water, or file for the ground of the file at y = 0" })
             c.args.push(Arg { name: "stands", kind: .Text, what: "the two seconds of the clip between which the lower foot is on the ground, such as: 1.2,2" })
             c.args.push(Arg { name: "hangs", kind: .Text, what: "which hands hang beside the body, are on the hips or move freely around it: left, right, both or none, or from which second to which, such as: {\"left\": true, \"right\": [[0, 1.5]]}" })
@@ -156,7 +167,7 @@ priv fn Display.make(d: Display, arguments: str) -> str needs { std.sys.Fs, std.
 }
 
 /// Runs a command about the game.
-priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { ichor.scene.Fbx, std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
+priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { ichor.scene.Fbx, std.os.Libc, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
     let answer = try {
         if name == "make" { return shown(d.make(if arguments.trim() == "" { "{}" } else { arguments })?) }
         let v = try { std.json.Value.parse(if arguments.trim() == "" { "{}" } else { arguments })? } catch { std.json.Bad { .. } => fail Refused { why: "the arguments are not JSON" } }
@@ -166,21 +177,56 @@ priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Res
         for t in GAME_TOOLS {
             if t.0 != name { continue }
             command = t.1.clone()
-            for field in ["place", "test", "name", "moves", "does", "loops", "way", "height", "stands", "hangs", "clip"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
-            for field in ["runs", "seconds", "seed"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=${n.to_u64()}") } } }
+            for field in ["place", "test", "press", "held", "input", "name", "moves", "does", "loops", "way", "height", "stands", "hangs", "clip"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
+            for field in ["runs", "seconds", "seed", "frames"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=${n.to_u64()}") } } }
             for field in ["height", "speed", "begin", "end", "rest"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=$n") } } }
             if v.get_view("mark") is .Some(x) { if x.as_u64() is .Some(n) { args.push("mark=$n") } }
             // The command is `add clip` for the tool add_clip.
-            if command == "add" || command == "check" { args.push(name[command.len() + 1..].clone()) }
+            if command == "add" || name == "check_body" { args.push(name[command.len() + 1..].clone()) }
             if t.3 != "" { if v.get_view(t.3) is .Some(x) { args.push(x.as_str() ?? "") } }
         }
-        about_game(command, args)?
+        d.run_game(command, move args)?
     } catch {
         Refused { why, valid, example } => Refused { why, valid, example }.answer()
         std.sys.IoError { path, kind } => Refused { why: "$path: $kind" }.answer()
-        ichor.motion.MotionError { what } => Refused { why: what }.answer()
     }
+    if name == "plan" { return shown(answer) }
     if is_refusal(answer) { mcp.Tool.Result.error(move answer) } else { mcp.Tool.Result { content: [.Text { text: answer }] } }
+}
+
+priv fn Display.run_game(d: Display, command: str, move args: Vec<str>) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let c = std.sys.command(std.sys.Process.self_path()?)
+    c.cwd = d.folder.clone()
+    c.args = [command.clone()]
+    c.args.append_move(move args)
+    c.timeout_ns = LONGEST_START_S * 1_000_000_000
+    try { std.sys.Process.run(c)?.stdout.trim().clone() } catch {
+        std.sys.Nonzero { output } => if is_refusal(output.stdout.trim()) { output.stdout.trim().clone() } else {
+            fail Refused { why: if output.stderr.trim() == "" { output.stdout.trim().clone() } else { output.stderr.trim().clone() } }
+        }
+        _ => ?
+    }
+}
+
+/// Build before closing our own player. Never stop an external display.
+priv fn Display.reload(d: Display, mut child: Option<std.sys.IoChild>) -> mcp.Tool.Result
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } {
+    let answer = try {
+        let built = d.run_game("build", ["game=${d.game}"])?
+        if is_refusal(built) { return mcp.Tool.Result.error(built) }
+        if std.mem.replace(mut child, .None) is .Some(c) {
+            c.close_stdin()
+            let _ = try c.wait_within(3000000000)
+            c.abort()
+        }
+        if ask(d.path, "state")? is .Some(_) { fail Refused { why: "this display was started elsewhere. Restart it there or choose another name for ichor mcp" } }
+        d.ask(mut child, "game")?
+    } catch {
+        Refused { why, .. } => Refused { why }.answer()
+        std.sys.IoError { path, kind } => Refused { why: "$path: $kind" }.answer()
+    }
+    shown(answer)
 }
 
 /// What a command takes, as a JSON schema.
@@ -346,7 +392,10 @@ priv fn Display.wait_for(d: Display, mut new: std.sys.IoChild) needs { std.sys.F
 priv fn Display.last_words(d: Display) -> str needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(d.log) ?? ""
     let last = ""
-    for l in text.lines() { if l.trim() != "" && !l.starts_with("{") { last = l.trim().clone() } }
+    for l in text.lines() {
+        if is_refusal(l) { return ": ${refusal_in(l).why}" }
+        if l.trim() != "" && !l.starts_with("{") { last = l.trim().clone() }
+    }
     if last == "" { "" } else { ": $last" }
 }
 

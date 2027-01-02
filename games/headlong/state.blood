@@ -1,0 +1,107 @@
+namespace project
+
+@derive(Copy, Eq) enum Mode { Menu, How, Ride, Pause, Crash, Over }
+
+fn Mode.name(m: Mode) -> str {
+    match m { .Menu => "menu", .How => "how", .Ride => "ride", .Pause => "pause", .Crash => "crash", .Over => "over" }
+}
+
+fn Mode.menu(m: Mode) -> bool { m == .Menu || m == .How }
+fn Mode.crashed(m: Mode) -> bool { m == .Crash || m == .Over }
+
+pub struct State {
+    mode: Mode = .Menu
+    music_volume: f64 = -1.0
+    rhythm: f64 = 0.0
+    tier: u64 = 2
+    best: f64 = 0.0
+    new_best: bool = false
+    selection: u64 = 0
+    screen: Panel = Panel {}
+    s: f64 = 26.0
+    start_at: f64 = 26.0
+    x: f64 = 0.0
+    vx: f64 = 0.0
+    speed: f64 = 8.5
+    dist: f64 = 0.0
+    score: f64 = 0.0
+    shown: f64 = 0.0
+    chain: u64 = 0
+    chain_time: f64 = 0.0
+    nerve: f64 = 34.0
+    pull: f64 = 0.0
+    lock: u64 = 0
+    other: u64 = 0
+    forced: u64 = 0
+    free: f64 = 0.0
+    slow: f64 = 1.0
+    slow_time: f64 = 0.0
+    lean: f64 = 0.0
+    bar: f64 = 0.0
+    shake: f64 = 0.0
+    hurt: f64 = 0.0
+    flash: f64 = 0.0
+    near: u64 = 0
+    max_chain: u64 = 0
+    scraped: f64 = 0.0
+    time: f64 = 0.0
+    clock: f64 = 0.0
+    act: i64 = -1
+    light: f64 = 0.0
+    act_time: f64 = 0.0
+    letter: f64 = 0.0
+    crash_time: f64 = 0.0
+    results_at: f64 = 0.0
+    bob: f64 = 0.0
+    fov: f64 = 52.0
+    top: f64 = 0.0
+    cool: f64 = 0.0
+    boost: f64 = 0.0
+    snap: f64 = 0.0
+    hot: f64 = 0.0
+    slings: u64 = 0
+    hold: f64 = -1.0
+    drag: f64 = 0.0
+    lock_time: f64 = 0.0
+    cleared: u64 = 0
+    force: f64 = 0.0
+    kicked: bool = false
+    tti: f64 = 10.0
+    braking: f64 = 0.0
+    edge: bool = false
+    steer: f64 = 0.0
+    side: f64 = 1.0
+    crash_speed: f64 = 0.0
+    by: str = "sedan"
+    msg: str = "hello"
+    msg_time: f64 = 0.0
+    notice: str = ""
+    points: f64 = 0.0
+    notice_time: f64 = 0.0
+    cut: f64 = 0.0
+    wave: f64 = 2.0
+    snap_s: f64 = 0.0
+    snap_x: f64 = 0.0
+    denied: f64 = 0.0
+    dice: Dice = Dice { seed: 1009 }
+    serial: u64 = 0
+    cars: Vec<Car> = []
+    patterns: Vec<Pattern> = patterns()
+    groups: Vec<Formation> = []
+    tail: f64 = 0.0
+    director: Director = Director {}
+    crossing: Option<Crossing> = .None
+    last_junction: f64 = 0.0
+    parked: Vec<Parked> = []
+    city: City = City {}
+    train_s: f64 = -1.0
+    train_x: f64 = -190.0
+    train_near: f64 = 0.0
+}
+
+fn State.car(g: State, id: u64) -> Option<Car> {
+    if id > 0 {
+        for c in g.cars { if c.id == id { return .Some(c) } }
+    }
+    .None
+}

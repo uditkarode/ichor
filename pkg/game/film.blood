@@ -1,8 +1,7 @@
-/// The camera as the rules have it: views from above or from the side, cutscenes, and effects such as a zoom. The scripts work out
-/// where it is, in script/runtime/camera.ts, and this side only takes the numbers over.
+/// Camera projection, pose and playback rate.
 namespace ichor.game
 
-/// What the scripts told last. Angles are in radians.
+/// Current camera settings. Angles are in radians.
 @derive(Copy) pub struct Film {
     /// Whether the camera is somewhere else than in the player's eyes or behind their shoulder. Without that, only the numbers of the
     /// lens count, and the angles come on top of those of the player.
@@ -33,20 +32,46 @@ namespace ichor.game
     pub shoulder: Shoulder = Shoulder {}
 }
 
-/// How many numbers `host.film` gives.
-const FILM_NUMBERS: u64 = 28
-
-fn Film.of(n: [f64]) -> Film {
-    let f: fn([f64], u64) -> f32 = { n, i => n[i].to_f32() }
-    Film {
-        directed: n[0] != 0.0, eye: vec(n, 1), yaw: f(n, 4), pitch: f(n, 5), fov_y: f(n, 6), roll: f(n, 7), focus: f(n, 8), aperture: f(n, 9)
-        jumps: n[10] != 0.0, pace: f(n, 11), section: vec(n, 12), section_from: f(n, 15), slope: vec(n, 16), slope_from: f(n, 19), least: f(n, 20)
-        ear: vec(n, 21), behind: n[24] != 0.0, shoulder: Shoulder { back: f(n, 25), right: f(n, 26), up: f(n, 27) }
-    }
-}
-
 /// The way that a camera with these angles looks.
 pub fn way_along(yaw: f32, pitch: f32) -> math.Vec3 { math.Vec3.new(std.f32.cos(pitch) * std.f32.sin(yaw), std.f32.sin(pitch), -std.f32.cos(pitch) * std.f32.cos(yaw)) }
 
 /// Whether the camera changes anything about the lens that it would have by itself.
 pub fn Film.has_lens(f: Film) -> bool { f.directed || f.fov_y > 0.0 || f.roll != 0.0 || f.focus > 0.0 || f.aperture >= 0.0 || f.yaw != 0.0 || f.pitch != 0.0 }
+
+/// Set by a game that wants the strip command to sample a cinematic.
+/// Zero ends playback. Times are measured in seconds within one shot.
+@derive(Copy) pub struct Shot {
+    pub shot: u64 = 0
+    pub since: f64 = 0.0
+    pub seconds: f64 = 0.0
+    pub moves: bool = false
+}
+
+/// Project a point through a directed camera into the given viewport.
+/// Width and height can be either pixels or the canvas's logical units.
+pub fn Film.project(f: Film, at: math.Vec3, width: f32, height: f32) -> Option<math.Vec2> {
+    let delta = at.sub(f.eye)
+    let distance = delta.dot(way_along(f.yaw, f.pitch))
+    if distance < 0.05 || f.fov_y <= 0.0 { return .None }
+    let u = delta.dot(way_along(f.yaw + std.f32.PI / 2.0, 0.0))
+    let v = delta.dot(way_along(f.yaw, f.pitch + std.f32.PI / 2.0))
+    let k = 0.5 * height / (distance * std.f32.tan(f.fov_y * 0.5))
+    let c = std.f32.cos(f.roll)
+    let s = std.f32.sin(f.roll)
+    let x = width * 0.5 + (u * c - v * s) * k
+    let y = height * 0.5 - (v * c + u * s) * k
+    if x < 0.0 || x > width || y < 0.0 || y > height { return .None }
+    .Some(math.Vec2.new(x, y))
+}
+
+/// Inverse of project. A pixel and the same viewport define a world-space direction.
+pub fn Film.ray(f: Film, at: math.Vec2, width: f32, height: f32) -> math.Vec3 {
+    let k = 2.0 * std.f32.tan(f.fov_y * 0.5) / std.f32.max(1.0, height)
+    let u = (at.x - width * 0.5) * k
+    let v = (height * 0.5 - at.y) * k
+    let c = std.f32.cos(f.roll)
+    let s = std.f32.sin(f.roll)
+    let right = way_along(f.yaw + std.f32.PI / 2.0, 0.0)
+    let up = way_along(f.yaw, f.pitch + std.f32.PI / 2.0)
+    way_along(f.yaw, f.pitch).add(right.scale(u * c + v * s)).add(up.scale(v * c - u * s)).normalize_or_zero()
+}

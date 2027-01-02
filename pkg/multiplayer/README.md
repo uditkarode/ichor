@@ -1,6 +1,6 @@
 # Multiplayer from Blood
 
-`ichor_multiplayer` is a standalone library. The server owns a listening socket and services it when you call `poll` or `pump`. No renderer, game assets, scripting runtime or background thread are required.
+`ichor_multiplayer` is a standalone library. The server owns a listening socket and services it when you call `poll` or `pump`. A dedicated server can run with just this package. In a native game, `w.network` connects the same library to the game loop through a worker that owns the sockets.
 
 ## Run the built-in host
 
@@ -11,9 +11,9 @@ blood build ichor.host.main --release -o build/ichor-host
 build/ichor-host 127.0.0.1:9000 my-game/1
 ```
 
-Clients call `multiplayer.join("127.0.0.1:9000", "my-game/1")`. Plain TCP sends messages, private state and reconnect tickets unencrypted. Use it on a trusted link or behind a TLS proxy.
+Clients call `w.network.join("127.0.0.1:9000", ichor.game.Connection { protocol: "my-game/1", secure: false })`. Plain TCP sends messages, private state and reconnect tickets unencrypted. Use it on a trusted link or behind a TLS proxy.
 
-To accept connections from other machines, bind a reachable interface or `0.0.0.0` and give clients the machine's reachable name or IP. Both ends accept IP literals with ports, including bracketed IPv6. The protocol name is a compatibility check. It defaults to the game title on the script side.
+To accept connections from other machines, bind a reachable interface or `0.0.0.0` and give clients the machine's reachable name or IP. Both ends accept IP literals with ports, including bracketed IPv6. The protocol name is a compatibility check. Set `Game.protocol` or override it per connection. It defaults to the game title.
 
 ## Choose where to handle TLS
 
@@ -23,19 +23,41 @@ To accept connections from other machines, bind a reachable interface or `0.0.0.
 build/ichor-host 0.0.0.0:9000 my-game/1 --tls fullchain.pem privkey.pem
 ```
 
-Clients use `multiplayer.joinTLS("192.0.2.1:9000", { serverName: "play.example.org" }, "my-game/1")`. The IP and port select the endpoint. The expected DNS name or IP must match the certificate's subject alternative names. Verification uses the client's system trust roots and wall clock. Failed verification ends the connection before sending any game data. Reconnects repeat verification.
+Clients use `w.network.join("192.0.2.1:9000", ichor.game.Connection { protocol: "my-game/1", server_name: "play.example.org" })`. The IP and port select the endpoint. The expected DNS name or IP must match the certificate's subject alternative names. Verification uses the client's system trust roots and wall clock. Failed verification ends the connection before sending any game data. Reconnects repeat verification.
 
 For renewal on Linux and macOS, replace the two files and send `SIGHUP` to the dedicated host. Custom Blood servers can call `server.reload_tls(chain, key)` on any supported platform. The listener loads a new identity for future accepts. [AWS-LC connections inherit their settings when created](https://github.com/aws/aws-lc/blob/v5.19.0/include/openssl/ssl.h#L80-L86), so existing sessions and handshakes continue. Failure to read the files, a key mismatch or a leaf outside its validity period leaves the current identity active. This check cannot tell whether the replacement has the expected hostname or a chain your clients trust. Verify both from a client after deployment. Rotating the certificate preserves active sessions and reconnect tickets. If credentials were compromised, also revoke affected sessions.
 
-**TCP proxy.** Run the plain loopback command above. Configure a [TCP proxy with TLS termination](https://docs.nginx.com/nginx/admin-guide/security-controls/terminating-ssl-tcp/) to forward the decrypted stream to `127.0.0.1:9000`. Connect with `joinTLS` using the public proxy address and certificate name. Manage certificate renewal at the proxy. Keep the plaintext backend private. Ichor sends its own framed protocol over TCP, so an HTTP-only proxy cannot forward it.
+**TCP proxy.** Run the plain loopback command above. Configure a [TCP proxy with TLS termination](https://docs.nginx.com/nginx/admin-guide/security-controls/terminating-ssl-tcp/) to forward the decrypted stream to `127.0.0.1:9000`. Call `w.network.join` with the public proxy address and its `server_name`. Manage certificate renewal at the proxy. Keep the plaintext backend private. Ichor sends its own framed protocol over TCP, so an HTTP-only proxy cannot forward it.
 
-**Player host.** Call `multiplayer.hostTLS(address, protocol)`. After `ready`, share the host's reachable address and `multiplayer.invite` over a private, trusted channel. Clients call `multiplayer.joinTLS(address, { invite }, protocol)`. The invite holds a fresh public trust anchor and a random admission secret. The client sends the secret only after authenticating the host. Anyone with the invite can join. Each host generates a new identity in memory, valid for seven days. Restarting the host invalidates existing invites. The engine keeps the private keys and reconnect tickets out of scripts and the invite out of replay input.
+**Player host.** Call `w.network.host(address)`. After `ready`, share the host's reachable address and `w.network.invite` over a private, trusted channel. Clients call `w.network.join(address, ichor.game.Connection { invite })`. The invite holds a fresh public trust anchor and a random admission secret. The client sends the secret only after authenticating the host. Anyone with the invite can join. Each host generates a new identity in memory, valid for seven days. Restarting the host invalidates existing invites. Private keys and reconnect tickets stay in the network worker. The invite is excluded from recorded network events.
 
 Both endpoints use the same [native adapter](secure.c) to AWS-LC for TLS 1.3. Blood downloads the [pinned static archives](package.blood) at build time. This path bypasses [Blood 0.0.30's experimental TLS implementation and bindings](https://github.com/anomalyco/blood/releases/tag/v0.0.30). Only a test uses its certificate generator. The adapter and Ichor's session protocol still need independent review. Neither endpoint automatically falls back to plaintext.
 
+## Native game client
+
+Set `event: .Some(on_event)` on `ichor.game.Game<State>`. Each update delivers queued events in game code before `tick`. This example uses an integer `State.peer` field.
+
+```blood
+fn on_event(mut s: State, mut w: ichor.game.World, move e: ichor.multiplayer.Event) {
+    if e.kind == "ready" { s.peer = e.peer }
+    if e.kind == "disconnected" { s.peer = 0 }
+}
+
+fn send_bytes(mut w: ichor.game.World, move bytes: Vec<u8>) -> bool {
+    w.network.send(ichor.multiplayer.Message { stream: 5, bytes: .Some(move bytes) })
+}
+```
+
+`host` and `join` default to TLS. Set `secure: false` on both sides for a plain link. `datagrams: true` requests an additional datagram path. `required: true` requires it. Check `w.network.mtu` before using `update`. Use `w.network.status`, `peer`, `peers`, `quality` and `now` for the local connection view. See [the game client](../game/network.blood) for options and signatures.
+
+- A true return from a send accepts work into a bounded queue. Handle later `error` and `disconnected` events. `send` delivers reliable messages. `update` carries short-lived data. `publish` and `remove` change retained records. `transfer` returns an optional ID for a large payload.
+- Read `w.network.get(key, owner, target)` while connected. The default owner and target select a public server record. A client publication uses its peer ID as owner. A private record uses the recipient as target.
+- On synchronization, wait for `ready` to read the new view. Live `state` and `remove` handlers see the entire installed batch. `reconnect` uses the last complete checkpoint. `leave` clears the session. A connection switch inside a callback stops delivery of remaining events from that session.
+- `ichor run` and replay consume supplied input without opening sockets. Use [local sessions](#running-local-sessions) for tests that need real peers.
+
 ## Built-in session behavior
 
-[The executable](../host/main.blood) runs `Server.pump()`. By default, the same policy runs when a client calls `multiplayer.host` or `multiplayer.hostTLS` while playing.
+[The executable](../host/main.blood) runs `Server.pump()`. By default, the same policy runs when a client calls `w.network.host` while playing.
 
 - Messages go to the target peer or, for target zero, to all other connected peers.
 - A published value belongs to the sending peer. Each update replaces its previous value for that key and target. The server sends public updates and removals to everyone, including the sender. A positive target sends them only to that peer.
@@ -89,7 +111,7 @@ Each listener accepts an optional final `backlog` argument. The default asks the
 
 Data is a `std.json.Value`. Use `std.json.decode<T>(event.data.encode())` to parse a typed request and `std.json.Value.parse(std.json.encode(value))` to send a serializable Blood value. Validate the payload, requested target and timing before using them. Clients cannot assign themselves another sender's number.
 
-For physics, add `Dep { name: "ichor_motion", caps: [.Fs, .Scheduler], allow_ffi: true }` and `Dep { name: "math", source: .Blood }` for vectors. Use `ichor.motion.Motion.empty()?`, `add_thing`, `step(seconds)` and `where_is(thing)` to simulate bodies without creating a scene. If you already have a scene, `Motion.new(scene, props, kinds, chairs)` also loads its collision geometry. The server chooses which results to publish. Neither path needs a window or TypeScript.
+For physics, add `Dep { name: "ichor_motion", caps: [.Fs, .Scheduler], allow_ffi: true }` and `Dep { name: "math", source: .Blood }` for vectors. Use `ichor.motion.Motion.empty()?`, `add_thing`, `step(seconds)` and `where_is(thing)` to simulate bodies without creating a scene. If you already have a scene, `Motion.new(scene, props, kinds, chairs)` also loads its collision geometry. The server chooses which results to publish. Both paths run headlessly.
 
 ## Reuse a server while playing
 
@@ -117,9 +139,9 @@ build/ichor play game=FOLDER server=build/my-server
 build/ichor pack game=FOLDER for=windows server=build/my-server.exe
 ```
 
-Ichor starts the process only on `host` or `hostTLS`. It sends the requested bind address, game protocol and transport choices through stdin. The helper opens the listener and replies on stdout with its assigned port and, for TLS, the invite. Reserve both streams for this exchange. Use stderr for diagnostics. Credentials go through the normal session handshake. A missing executable, invalid reply or startup taking over ten seconds fails the request. Ichor never substitutes the built-in forwarding policy on failure.
+Ichor starts the process only when the game requests `w.network.host`. It sends the requested bind address, game protocol and transport choices through stdin. The helper opens the listener and replies on stdout with its assigned port and, for TLS, the invite. Reserve both streams for this exchange. Use stderr for diagnostics. Credentials go through the normal session handshake. A missing executable, invalid reply or startup taking over ten seconds fails the request. Ichor never substitutes the built-in forwarding policy on failure.
 
-Leaving, switching sessions or closing the game closes stdin. Check `host_running()` regularly so the server can release resources. The engine allows up to half a second before forcibly ending an unresponsive child. A dedicated server's `host_running()` stays true, so use your own shutdown signal there. The [standalone host](../host/main.blood) includes both entry paths. To exercise a built host with the QuickJS integration tests, run `ICHOR_TEST_PLAYER_HOST="$PWD/build/ichor-host" blood test app/multiplayer_tests.blood --release`.
+Leaving, switching sessions or closing the game closes stdin. Check `host_running()` regularly so the server can release resources. The engine allows up to half a second before forcibly ending an unresponsive child. A dedicated server's `host_running()` stays true, so use your own shutdown signal there. The [standalone host](../host/main.blood) includes both entry paths. To exercise a built host with the native integration tests, run `ICHOR_TEST_PLAYER_HOST="$PWD/build/ichor-host" blood test app/multiplayer_tests.blood --release`.
 
 ## Session lifetime
 
@@ -171,7 +193,7 @@ Under contention, Ichor saves a quarter of each byte refill toward one whole pac
 
 ## Packing binary fields
 
-Use the same layout in Blood and [script](../../script/README.md#packing-binary-fields). Both helpers work offline. The resulting bytes can travel in any binary payload. For example, these two fields occupy exactly two bytes.
+Use the same Blood codec and field layout in the game and on the server. The helpers work offline. The resulting bytes can travel in any binary payload. For example, these two fields occupy exactly two bytes.
 
 ```blood
 let w = ichor.multiplayer.BitWriter.new()
@@ -212,11 +234,23 @@ Before the first measurement, allow [one second for feedback](https://www.rfc-ed
 
 ## Running local sessions
 
-`ichor local game=FOLDER clients=alice,bob host=dedicated server=PROGRAM run=steps.jsonl` starts a server and independent clients of the actual game. The dedicated process uses the `Server.for_player()` startup protocol so the supervisor can learn the ephemeral port and stop the server at the end. With `host=player` the first client owns its lifetime. Both use real sockets, normal admission and the same Blood executable. Omit `server` for the trusted forwarding policy. See the [agent workflow and checks](../../script/README.md#local-multiplayer-playtesting) or `ichor local help`.
+`ichor local game=FOLDER clients=alice,bob host=dedicated server=PROGRAM run=steps.jsonl` starts a server and independent clients of the actual game. The dedicated process uses the `Server.for_player()` startup protocol so the supervisor can learn the ephemeral port and stop the server at the end. With `host=player` the first client owns its lifetime. Both use real sockets, normal admission and the same Blood executable. Omit `server` for the trusted forwarding policy. Use `ichor local help` for the current commands, predicates and defaults. [The local integration test](../../tools/check_multiplayer.py) demonstrates a complete run.
+
+For an agent, select `mode=headless` and pass newline-delimited JSON in `run=FILE` or `run=-`. Start with a short observation sequence like this.
+
+```jsonl
+{"op":"wait","client":"alice","path":"status","equals":"connected"}
+{"op":"do","client":"alice","command":"press w seconds=0.1"}
+{"op":"inspect","client":"alice","path":"game"}
+{"op":"publish","client":"alice","key":"probe","target":"bob","data":7}
+{"op":"wait","client":"bob","owner":"alice","target":"bob","record":"probe","equals":7}
+```
+
+Each step returns a JSON result. `game` is the value from `inspect`. Use `wait` for asynchronous changes and `check` for immediate assertions. A timeout reports the last observation. `capture=1` opts into event bodies. Supply private credentials through `credentials=FILE`. Each client runs independently with temporary storage. A local run starts the game and manages the connection, so it needs no automatic join in `start`.
 
 ## Reproducing network conditions
 
-Use `client.emulate` before the first poll to include the TLS connection and datagram handshake, or change it while connected. The simulator is disabled by default. It runs at one client's socket boundary, so a standalone server needs no changes. Live development games expose [the same controls](../../script/README.md#network-emulation).
+Use `client.emulate` before the first poll to include the TLS connection and datagram handshake, or change it while connected. The simulator is disabled by default. It runs at one client's socket boundary, so a standalone server needs no changes. In a live development game, `ichor do emulate direction=download latency=0.08 jitter=0.02 loss=0.05 seed=41` changes the receiving link. Use `ichor do emulate` to inspect counters and `reset=1` to clear a direction.
 
 ```blood
 let settings = ichor.multiplayer.Emulation {

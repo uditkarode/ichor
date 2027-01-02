@@ -37,7 +37,7 @@ priv fn share_changed(a: [u32], b: [u32]) -> f32 {
     n.to_f32() / std.num.max(a.len(), 1).to_f32()
 }
 
-fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let frames = s.frames_in(w.number("within", 5.0)?)?
     let most = std.num.clamp(w.count("count", 4, 64)?, 1, 64)
     let change = w.number("change", 0.1)?
@@ -48,7 +48,7 @@ fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     s.refresh()?
     let last = s.r.picture()?
     let known: Map<u64, Watched> = Map.new()
-    for t in s.motion.look(s.r.camera.eye)? { known.insert(t.index, Watched { moving: t.speed > MOVES_ABOVE, still: 0 }) }
+    for t in s.world.physics.look(s.r.camera.eye)? { known.insert(t.index, Watched { moving: t.speed > MOVES_ABOVE, still: 0 }) }
     let news: Vec<Event> = []
     let since = PICTURE_GAP
     let taken: u64 = 0
@@ -58,7 +58,7 @@ fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
         if taken == most { break }
         s.advance(1.0 / 60.0)?
         since += 1
-        if things { news.append_move(events(mut known, s.motion.look(s.r.camera.eye)?)) }
+        if things { news.append_move(events(mut known, s.world.physics.look(s.r.camera.eye)?)) }
         if since < PICTURE_GAP { continue }
         let share: f32 = 0.0
         // Every fourth frame is enough to notice that the picture has changed.

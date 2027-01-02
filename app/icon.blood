@@ -1,4 +1,4 @@
-/// The icon of a packed game: `icon.png` beside its `game.ts`, or the first letter of its title. Each system has a form of its own
+/// The icon of a packed game: `icon.png` beside its `game.blood`, or the first letter of its title. Each system has a form of its own
 /// for the same picture in several sizes.
 namespace ichor
 
@@ -56,7 +56,7 @@ priv fn letter_icon(title: str) -> Vec<u8> needs { std.sys.Fs } fails { Refused,
         for k in 0..3u64 { paper[at + k] = [28u8, 28, 34][k] }
         paper[at + 3] = (std.f32.clamp(round - std.f32.hypot(dx, dy) + 0.5, 0.0, 1.0) * 255.0).to_u8()
     } }
-    let font = try { ichor.interface.Font.new(std.sys.Fs.read("script/fonts/serif_bold.ttf")?)? } catch { ichor.interface.BadFont { .. } => fail Refused { why: "the letters in script/fonts can't be read" }, _ => ? }
+    let font = try { ichor.interface.Font.new(std.sys.Fs.read("assets/fonts/serif_bold.ttf")?)? } catch { ichor.interface.BadFont { .. } => fail Refused { why: "the letters in assets/fonts can't be read" }, _ => ? }
     let letter = ""
     for c in title.chars() { if letter == "" && c > 32 { letter.push_char(c) } }
     ichor.interface.paint(font, side, side, [font.line(letter, side.to_f32() / 2.0, 372.0, 330.0, 0xe8e6e1)], mut paper)

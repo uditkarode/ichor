@@ -1,5 +1,5 @@
 /// Startup protocol for a trusted native server launched with the player.
-/// Only the selected binary may be started. No script or network payload
+/// Only the selected binary may be started. No network payload
 /// supplies a path, executable argument or environment variable.
 namespace ichor.multiplayer
 

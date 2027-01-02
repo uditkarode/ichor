@@ -1,4 +1,4 @@
-/// Gamepads on their way from the window to the scripts, which decide what they do: see script/runtime/pads.ts.
+/// Controller input collected between simulation ticks.
 namespace ichor
 
 struct PadFrame { pad: ichor.gpu.Pad, pressed: u32 }
@@ -60,39 +60,23 @@ fn Hands.take(mut h: Hands, all: [ichor.gpu.Pad]) {
     h.used = (h.used && mine is .Some(_)) || (if h.now is .Some(n) { !rests(n) } else { false })
 }
 
-priv fn put_stick(mut j: std.json.Writer, name: str, v: math.Vec2) {
-    if v.length() < UNTOUCHED { return }
-    j.key(name)
-    j.begin_array()
-    j.f64(round_to(v.x.to_f64(), 1000.0))
-    j.f64(round_to(v.y.to_f64(), 1000.0))
-    j.end_array()
-}
-
-/// Tells the scripts about the gamepad, when it is not at rest. `tapped` and `held` are keys that commands press, among which there can be
-/// buttons.
-fn Hands.put(mut h: Hands, mut j: std.json.Writer, tapped: [str], held: [str], time: f64) {
-    let p = h.now ?? ichor.gpu.Pad {}
-    let went = std.mem.replace(mut h.pressed, 0)
+/// Consume the edges once. The combined pad includes synthetic controls,
+/// and each physical controller also has its own independent state.
+fn Hands.input(mut h: Hands, mut i: ichor.game.Input, time: f64) {
+    let pad = h.now ?? ichor.gpu.Pad {}
     if time < h.until {
-        p.left = h.left
-        p.right = h.right
+        pad.left = h.left
+        pad.right = h.right
     }
-    put_pad(mut j, p, went, tapped, held, false)
-}
-
-fn Hands.put_pads(mut h: Hands, mut j: std.json.Writer) {
-    if h.pads.len() == 0 { return }
-    j.key("gamepads")
-    j.begin_array()
+    i.pad = pad_input(pad, std.mem.replace(mut h.pressed, 0), i.presses, i.held)
+    i.pad_used = h.used
     for frame in mut h.pads {
-        put_pad(mut j, frame.pad, frame.pressed, [], [], true)
+        i.pads.push(pad_input(frame.pad, frame.pressed, [], []))
         frame.pressed = 0
     }
-    j.end_array()
 }
 
-priv fn put_pad(mut j: std.json.Writer, pad: ichor.gpu.Pad, went: u32, tapped: [str], held: [str], individual: bool) {
+priv fn pad_input(pad: ichor.gpu.Pad, went: u32, tapped: [str], held: [str]) -> ichor.game.Pad {
     let p = pad
     let pressed: Vec<str> = []
     let down: Vec<str> = []
@@ -103,25 +87,13 @@ priv fn put_pad(mut j: std.json.Writer, pad: ichor.gpu.Pad, went: u32, tapped: [
     }
     if holds(held, "left_trigger") { p.left_pull = 1.0 }
     if holds(held, "right_trigger") { p.right_pull = 1.0 }
-    if !individual {
-        if pressed.len() == 0 && down.len() == 0 && rests(p) { return }
-        j.key("pad")
+    let left = if p.left.length() >= UNTOUCHED { p.left } else { math.Vec2.ZERO }
+    let right = if p.right.length() >= UNTOUCHED { p.right } else { math.Vec2.ZERO }
+    ichor.game.Pad {
+        id: p.id, make: p.make.word(), presses: move pressed, held: move down
+        left_x: left.x, left_y: left.y, right_x: right.x, right_y: right.y
+        left_pull: p.left_pull, right_pull: p.right_pull
     }
-    j.begin_object()
-    if individual { j.field_u64("id", p.id.to_u64()) }
-    j.field_str("make", p.make.word())
-    if pressed.len() > 0 { put_names(mut j, "pressed", pressed) }
-    if down.len() > 0 { put_names(mut j, "down", down) }
-    put_stick(mut j, "left", p.left)
-    put_stick(mut j, "right", p.right)
-    if p.left_pull >= UNTOUCHED || p.right_pull >= UNTOUCHED {
-        j.key("pulls")
-        j.begin_array()
-        j.f64(round_to(p.left_pull.to_f64(), 1000.0))
-        j.f64(round_to(p.right_pull.to_f64(), 1000.0))
-        j.end_array()
-    }
-    j.end_object()
 }
 
 fn is_button(key: str) -> bool { ichor.gpu.PAD_BUTTONS.any(|b| b == key) }
@@ -137,41 +109,30 @@ fn stick_in(name: str, text: str) -> math.Vec2 fails { Refused } {
     fail Refused { why: "$name is two numbers from -1 to 1, to the right and up, and not $text", example: "press $name=0,1 seconds=1" }
 }
 
-priv fn told(mut h: Hands, tapped: [str], held: [str]) -> str {
-    let j = std.json.Writer.new()
-    j.begin_object()
-    h.put(mut j, tapped, held, 0.0)
-    j.end_object()
-    j.finish()
-}
-
-test "the scripts hear of a gamepad while it is used" {
+test "pad edges survive between ticks and active input follows the device" {
     let h = Hands {}
     let one = ichor.gpu.Pad { id: 1, make: .Playstation, left: math.Vec2.new(0.03, 0.0) }
     let two = ichor.gpu.Pad { id: 2 }
+    let i = ichor.game.Input {}
     h.take([one, two])
-    assert told(mut h, [], []) == "{}"
-    // A short press between two steps counts, and only once.
     h.take([ichor.gpu.Pad { buttons: 1, ..one }, two])
     h.take([one, two])
-    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"playstation\",\"pressed\":[\"pad_a\"]}}"
-    assert told(mut h, [], []) == "{}"
-    // Whoever takes the other one plays with that.
+    h.input(mut i, 0.0)
+    assert i.pad.pressed("pad_a") && i.pads[0].pressed("pad_a") && !i.pads[1].pressed("pad_a")
+    assert !i.pad.down("pad_a") && i.pad.left().length() == 0.0
+    i = ichor.game.Input {}
     h.take([one, ichor.gpu.Pad { right: math.Vec2.new(0.5, -1.0), right_pull: 0.5, buttons: 1 << 11, ..two }])
-    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"right_trigger\"],\"down\":[\"right_trigger\"],\"right\":[0.5,-1.0],\"pulls\":[0.0,0.5]}}"
-    // One that is pulled out lets everything go, and the game pauses.
+    h.input(mut i, 0.0)
+    assert i.pad.id == 2 && i.pad.pressed("right_trigger") && !i.pad.pressed("pad_a")
     h.take([one])
-    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"playstation\",\"pressed\":[\"pad_menu\"]}}"
-    h.take([one])
-    assert told(mut h, [], []) == "{}"
-    // Nobody used the other one, and another window in front is no reason to pause either.
-    h.take([])
-    assert told(mut h, [], []) == "{}"
-    h.take([ichor.gpu.Pad { buttons: 1, ..one }])
+    i = ichor.game.Input {}
+    h.input(mut i, 0.0)
+    assert i.pad.pressed("pad_menu")
     h.leave()
     h.take([])
-    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"pad_a\"]}}"
-    assert told(mut h, ["w", "pad_x"], ["left_trigger"]) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"pad_x\"],\"down\":[\"left_trigger\"],\"pulls\":[1.0,0.0]}}"
+    i = ichor.game.Input { presses: ["pad_x"], held: ["left_trigger"] }
+    h.input(mut i, 0.0)
+    assert !i.pad.pressed("pad_menu") && i.pad.pressed("pad_x") && i.pad.left_pull == 1.0
 }
 
 test "a stick in a command" {

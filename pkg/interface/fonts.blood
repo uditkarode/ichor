@@ -85,7 +85,14 @@ priv fn Font.glyph(f: Font, character: u32) -> u64 {
 }
 
 /// From where a character begins to where the next one does, for letters of size 1.
-fn Font.wide(f: Font, character: u32) -> f32 { number(f.bytes, f.widths + std.num.min(f.glyph(character), f.width_count - 1) * 4).to_f32() / f.em }
+pub fn Font.wide(f: Font, character: u32) -> f32 { number(f.bytes, f.widths + std.num.min(f.glyph(character), f.width_count - 1) * 4).to_f32() / f.em }
+
+/// Width in em, or nothing when another face should supply the character.
+pub fn Font.advance(f: Font, character: u32) -> Option<f32> {
+    let index = f.glyph(character)
+    if index == 0 { return .None }
+    .Some(number(f.bytes, f.widths + std.num.min(index, f.width_count - 1) * 4).to_f32() / f.em)
+}
 
 /// Where a glyph's outline begins, which is where the one before it ends.
 priv fn Font.place(f: Font, glyph: u64) -> u64 { f.outlines + if f.is_long { std.bytes.load_u32_be(f.bytes, f.places + glyph * 4).to_u64() } else { number(f.bytes, f.places + glyph * 2) * 2 } }

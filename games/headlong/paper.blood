@@ -1,0 +1,136 @@
+/// Paper cuts, screen printing and type shared by the menus and HUD.
+namespace project
+
+const INK: u32 = 0x0b0d10ff
+const PAPER: u32 = 0xfff6deff
+const RED: u32 = 0xff3650ff
+const YELLOW: u32 = 0xffc21aff
+const RAD: f32 = 0.0174532925
+
+fn area(x: f32, y: f32, wide: f32, high: f32) -> ichor.game.Rect { ichor.game.rect(x, y, wide, high) }
+fn screen(ui: ichor.game.Canvas) -> ichor.game.Rect { area(0.0, 0.0, ui.width, ui.height) }
+
+fn rotate(mut ui: ichor.game.Canvas, r: ichor.game.Rect, degrees: f32, scale: f32 = 1.0) {
+    ui.brush(r, ichor.game.Brush { matrix: ichor.game.around(r.x + r.width * 0.5, r.y + r.height * 0.5, degrees * RAD, scale, scale) })
+}
+
+fn skew(x: f32, y: f32, angle: f32, lean: f32) -> ichor.animation.Matrix {
+    let k = std.f32.tan(lean * RAD)
+    ichor.animation.Matrix { c: k, x: -k * y }.then(ichor.game.around(x, y, angle * RAD))
+}
+
+fn jagged() -> Vec<(f32, f32)> {
+    [(0.0, 0.09), (0.31, 0.0), (0.68, 0.06), (1.0, 0.0), (0.97, 0.88), (0.62, 1.0), (0.24, 0.93), (0.02, 1.0)]
+}
+fn torn() -> Vec<(f32, f32)> { [(0.03, 0.0), (0.97, 0.07), (1.0, 0.93), (0.55, 1.0), (0.0, 0.91)] }
+fn tag() -> Vec<(f32, f32)> { [(0.0, 0.0), (0.94, 0.05), (1.0, 0.52), (0.95, 1.0), (0.06, 0.95)] }
+
+fn paper(mut ui: ichor.game.Canvas, r: ichor.game.Rect, color: u32, move points: Vec<(f32, f32)>) {
+    ui.brush(r, ichor.game.Brush { polygon: move points })
+    ui.box(r, color)
+    ui.restore()
+}
+
+fn print_style(ui: ichor.game.Canvas, size: f32, color: u32 = PAPER, font: str = "anton", align: ichor.game.Align = .Left) -> ichor.game.Text {
+    ichor.game.Text { size, color, font: ui.font(font), align }
+}
+
+fn score(n: f64) -> str {
+    let digits = "${round(n).to_u64()}"
+    let text = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { text.push(",") }
+        text.push(digits[i..i + 1])
+    }
+    move text
+}
+
+fn km(dist: f64) -> str {
+    let d = round(dist / 10.0).to_u64()
+    "${d / 100}.${(d / 10) % 10}${d % 10}"
+}
+
+fn spring(t: f64, overshoot: f64 = 1.5) -> f32 { ichor.animation.curve(t, 0.2, overshoot, 0.4, 1.0).to_f32() }
+
+fn wheel(mut ui: ichor.game.Canvas, x: f32, y: f32, d: f32, t: f64, alpha: f32 = 1.0) {
+    let color = ichor.game.opacity(YELLOW, alpha)
+    for (size, edge) in [(0.965f32, 0.065f32), (0.755, 0.015)] {
+        let w = d * size
+        ui.box(area(x - w / 2.0, y - w / 2.0, w, w), 0, d * 0.5, d * edge, color)
+    }
+    let spoke = area(x - d * 0.37, y - d * 0.006, d * 0.74, d * 0.0125)
+    for i in 0..8 {
+        rotate(mut ui, spoke, i.to_f32() * 22.5 + (cycle(t, 26.0) * 360.0 / 26.0).to_f32())
+        ui.box(spoke, color)
+        ui.restore()
+    }
+    ui.box(area(x - 0.06 * d, y - 0.06 * d, d * 0.12, d * 0.12), color, d)
+}
+
+fn channel(source: ichor.game.Channel) -> ichor.game.Operand { .Channel { source } }
+fn number(n: f32) -> ichor.game.Operand { .Value { number: n } }
+fn op(kind: ichor.game.PaintOp, dest: ichor.game.Channel, a: ichor.game.Operand, b: ichor.game.Operand) -> ichor.game.Instruction {
+    ichor.game.Instruction { op: kind, dest, a, b }
+}
+
+fn dots(width: f32) -> Vec<ichor.game.Instruction> {
+    let u = channel(.U)
+    let v = channel(.V)
+    let t = channel(.Temp)
+    [
+        op(.Mul, .U, u, number(width / 15.0)), op(.Mul, .V, v, number(54.0)),
+        op(.Fract, .U, u, number(0.0)), op(.Fract, .V, v, number(0.0)),
+        op(.Sub, .U, u, number(0.5)), op(.Sub, .V, v, number(0.5)),
+        op(.Mul, .U, u, u), op(.Mul, .V, v, v), op(.Add, .Temp, u, v),
+        op(.Step, .Temp, number(0.052), t), op(.Mul, .Temp, t, number(0.18)),
+        op(.Add, .Red, channel(.Red), t), op(.Mul, .Temp, t, number(0.72)),
+        op(.Add, .Green, channel(.Green), t),
+    ]
+}
+
+fn sheet(mut ui: ichor.game.Canvas, mode: Mode, elapsed: f64) {
+    let w = ui.width
+    let how = mode == .How
+    let over = mode == .Over
+    let face: Vec<(f32, f32)> = if how {
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 0.78), (0.58, 0.88), (0.44, 1.0), (0.0, 1.0)]
+    } else if over {
+        [(0.0, 0.0), (0.58, 0.0), (0.46, 0.34), (0.6, 0.44), (0.5, 1.0), (0.0, 1.0)]
+    } else {
+        [(0.0, 0.0), (0.39, 0.0), (0.31, 0.31), (0.45, 0.42), (0.36, 1.0), (0.0, 1.0)]
+    }
+    let rim: Vec<(f32, f32)> = if how {
+        [(1.0, 0.78), (1.0, 0.81), (0.585, 0.91), (0.47, 1.0), (0.44, 1.0), (0.58, 0.88)]
+    } else if over {
+        [(0.58, 0.0), (0.62, 0.0), (0.49, 0.33), (0.635, 0.435), (0.53, 1.0), (0.5, 1.0), (0.6, 0.44), (0.46, 0.34)]
+    } else {
+        [(0.39, 0.0), (0.425, 0.0), (0.335, 0.3), (0.48, 0.415), (0.385, 1.0), (0.36, 1.0), (0.45, 0.42), (0.31, 0.31)]
+    }
+    let r = screen(ui)
+    let entry = 1.0 - ichor.animation.curve(elapsed / 0.34, 0.1, 0.9, 0.2, 1.0).to_f32()
+    let matrix = skew(0.0, 405.0, 0.0, -18.0 * entry)
+    matrix.x -= entry * w * 0.6
+    ui.brush(r, ichor.game.Brush { matrix })
+    if !how && !over {
+        paper(mut ui, r, PAPER, [
+            (0.44, 0.0), (0.446, 0.0), (0.354, 0.295), (0.498, 0.41),
+            (0.404, 1.0), (0.399, 1.0), (0.488, 0.414), (0.344, 0.3),
+        ])
+    }
+    paper(mut ui, r, if over { RED } else { YELLOW }, move rim)
+    ui.brush(r, ichor.game.Brush { polygon: move face, program: dots(w) })
+    ui.box(r, INK)
+    ui.restore()
+    let fade = area(0.0, 0.0, w * 0.32, 810.0)
+    ui.brush(fade, ichor.game.Brush { gradient: (INK, 0x0b0d1000, 0.0) })
+    ui.box(fade, INK)
+    ui.restore()
+    if !how && !over {
+        // Blend the moving wheel as one piece. Its spokes overlap at the
+        // hub, and the printed sheet underneath can stay in the GPU cache.
+        ui.group(area(-130.0, -162.0, 502.0, 502.0), 0.9)
+        wheel(mut ui, 121.0, 89.0, 502.0, elapsed)
+        ui.end_group()
+    }
+    ui.restore()
+}

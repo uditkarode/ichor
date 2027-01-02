@@ -211,7 +211,7 @@ priv fn push_long(mut out: Vec<u32>, v: u64) {
     out.push((v >> 32).to_u32())
 }
 
-/// Shows a list of numbers, which script/runtime/ui.ts explains, in front of all frames from the next one on. An empty list shows
+/// Shows a Canvas display list in front of all frames from the next one on. An empty list shows
 /// nothing. `between` has a list for each picture that is made up before the frame, in their order, or none when these show the same.
 pub fn Renderer.set_interface(mut r: Renderer, list: [f64], between: [Vec<f64>]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.interface.BadList } {
     let .Some(shown) = std.mem.take(mut r.interface) else { fail ichor.gpu.GpuError { what: "open_interface has to come before set_interface" } }
@@ -316,7 +316,7 @@ fn Renderer.seen(r: Renderer) -> ichor.gpu.Texture { if r.is_apart { r.store.scr
 
 test "only identical visible background tiles survive foreground animation" {
     provide { std.sys.Host } {
-        let maker = ichor.interface.Interface.new("script/fonts", [])?
+        let maker = ichor.interface.Interface.new("assets/fonts", [])?
         let panel: fn(f64, f64, f64, f64) -> Vec<f64> = { x, shade, side, cover => [
             320.0, 256.0,
             10.0, 43.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 320.0, 256.0, 4.0, 0.0,

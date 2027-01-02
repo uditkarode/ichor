@@ -1,0 +1,168 @@
+namespace project
+
+const VA: f64 = 4.5
+const VB: f64 = 11.0
+
+@derive(Copy) struct Formation {
+    index: u64
+    id: u64
+    s: f64
+    flip: bool
+    on: bool = false
+    hit: bool = false
+}
+
+@derive(Copy) struct Entry {
+    lane: u64
+    time: f64
+    kind: Kind
+    to: u64
+    cue: f64
+}
+
+struct Pattern {
+    name: str
+    at: f64
+    rest: bool = false
+    flip: bool = false
+    cars: Vec<Entry>
+}
+
+/// Seconds from the start of a formation until we meet this car.
+/// Lanes 0 and 1 are oncoming. A cue signals a change before we arrive.
+fn car(lane: u64, time: f64, kind: Kind, to: u64 = 0, cue: f64 = 0.0) -> Entry {
+    Entry { lane, time, kind, to, cue }
+}
+
+fn patterns() -> Vec<Pattern> {
+    [
+        Pattern { name: "Lure", at: 0.0, rest: true, flip: true, cars: [
+            car(2, 0.0, .Sport),
+        ] },
+        Pattern { name: "Pair", at: 0.0, rest: true, flip: true, cars: [
+            car(2, 0.0, .Sedan),
+            car(1, 0.9, .Suv),
+        ] },
+        Pattern { name: "Zigzag", at: 0.0, flip: true, cars: [
+            car(2, 0.0, .Taxi),
+            car(3, 1.9, .Taxi),
+            car(2, 3.8, .Taxi),
+            car(1, 1.9, .Sedan),
+        ] },
+        Pattern { name: "Cut-in", at: 0.0, flip: true, cars: [
+            car(3, 0.0, .Taxi, 2, 1.5),
+            car(1, 0.3, .Sedan),
+            car(0, 1.4, .Suv),
+        ] },
+        Pattern { name: "Squeeze", at: 150.0, cars: [
+            car(2, 0.0, .Sedan),
+            car(3, 0.1, .Van),
+            car(0, 0.1, .Suv),
+            car(1, 2.1, .Sedan),
+        ] },
+        Pattern { name: "Staircase", at: 300.0, cars: [
+            car(3, 0.0, .Sedan),
+            car(2, 1.4, .Suv),
+            car(1, 2.9, .Taxi),
+            car(0, 3.9, .Sedan),
+        ] },
+        Pattern { name: "Chicane", at: 600.0, cars: [
+            car(2, 0.0, .Van),
+            car(3, 0.2, .Sedan),
+            car(1, 2.3, .Suv),
+            car(0, 2.4, .Sedan),
+            car(2, 4.6, .Suv),
+            car(3, 4.6, .Taxi),
+        ] },
+        Pattern { name: "Race", at: 600.0, flip: true, cars: [
+            car(1, 0.0, .Sport),
+            car(1, 0.8, .Sport),
+            car(1, 1.6, .Sport),
+            car(2, 0.8, .Bus),
+            car(3, 3.0, .Sedan),
+        ] },
+        Pattern { name: "Tailback", at: 800.0, flip: true, cars: [
+            car(2, 0.0, .Sedan),
+            car(2, 1.2, .Suv),
+            car(2, 2.4, .Van),
+            car(3, 1.2, .Taxi, 2, 2.0),
+            car(1, 0.2, .Sedan),
+            car(1, 2.6, .Suv),
+        ] },
+        Pattern { name: "Bus wall", at: 1100.0, cars: [
+            car(2, 0.0, .Bus),
+            car(3, 0.3, .Bus),
+            car(0, 0.2, .Bus),
+            car(1, 3.0, .Sedan),
+            car(0, 3.1, .Taxi),
+        ] },
+        Pattern { name: "Slalom", at: 1200.0, cars: [
+            car(2, 0.0, .Suv),
+            car(1, 1.0, .Taxi),
+            car(3, 2.5, .Sedan),
+            car(0, 2.4, .Suv),
+            car(2, 4.8, .Sport),
+            car(1, 5.0, .Sedan),
+        ] },
+        Pattern { name: "Ambush", at: 1500.0, flip: true, cars: [
+            car(2, 0.0, .Bus),
+            car(2, 3.0, .Sport, 3, 1.9),
+            car(1, 0.2, .Suv),
+            car(1, 4.2, .Van),
+        ] },
+        Pattern { name: "Needle", at: 1800.0, cars: [
+            car(0, 0.0, .Sedan),
+            car(1, 0.0, .Taxi),
+            car(2, 0.0, .Sedan),
+            car(3, 0.0, .Suv),
+        ] },
+        Pattern { name: "Gauntlet", at: 2100.0, cars: [
+            car(2, 0.0, .Taxi),
+            car(3, 0.1, .Sedan),
+            car(1, 1.9, .Taxi),
+            car(0, 2.0, .Bus),
+            car(3, 3.6, .Van),
+            car(2, 5.0, .Bus),
+            car(1, 5.2, .Sport),
+        ] },
+    ]
+}
+
+struct Director {
+    count: u64 = 0
+    last: u64 = std.u64.MAX
+    previous: u64 = std.u64.MAX
+    seen: Set<u64> = Set.new()
+}
+
+/// Introduce new patterns soon after unlocking them. Avoid the last two
+/// formations and give the rider a breather every fourth time.
+fn Director.next(mut d: Director, dist: f64, list: Vec<Pattern>, mut r: Dice) -> u64 {
+    let rest = d.count % 4 == 0
+    d.count += 1
+    let options: Vec<u64> = []
+    let matched = false
+    for i in 0..list.len() {
+        if list[i].at > dist || i == d.last || i == d.previous { continue }
+        if list[i].rest == rest && !matched { matched = true; options.clear() }
+        if list[i].rest == rest || !matched { options.push(i) }
+    }
+    let chosen = options[0]
+    let fresh = false
+    let total = 0.0f64
+    for i in options {
+        if !d.seen.contains(i) { fresh = true; chosen = i }
+        total += 1.0 + list[i].at / 900.0
+    }
+    if !fresh {
+        let x = r.roll() * total
+        for i in options {
+            x -= 1.0 + list[i].at / 900.0
+            if x <= 0.0 { chosen = i; break }
+        }
+    }
+    d.seen.insert(chosen)
+    d.previous = d.last
+    d.last = chosen
+    chosen
+}

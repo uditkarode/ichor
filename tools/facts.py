@@ -48,7 +48,7 @@ MATERIALS = {
     "awning": "cloth that is stretched over a frame",
     "decal": "paint, dirt or a crack on another surface, which throws no shadow",
 }
-# What a node can be, in `is` of its extras. The kinds after the first two are those that script/runtime/scenery.ts takes away.
+# What a node can be, in `is` of its extras. The kinds after the first two are removable scene objects.
 NODES = {
     "fixed": "part of the place: houses, ground, lamps on walls",
     "item": "a small thing that someone put down, such as a glass or a jacket. `on` says on what",

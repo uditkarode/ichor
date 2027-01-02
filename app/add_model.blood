@@ -1,11 +1,11 @@
-/// `ichor add model`: the script of a model file, for someone to fill in what only a person can know.
+/// `ichor add model`: the definition of a model file, for someone to fill in what only a person can know.
 namespace ichor
 
 /// The most names of one kind that an answer lists.
 priv const NAMES_IN_ANSWER: u64 = 200
 
-/// `ichor add model`: lists what a model file of a game has and what nobody has stated about it, and writes a script for it in which all
-/// that only a person can know is empty. A script that is there already stays as it is.
+/// `ichor add model`: lists what a model file of a game has and what nobody has stated about it, and writes a definition for it in which all
+/// that only a person can know is empty. A definition that is there already stays as it is.
 fn add_model(args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
     let example = "ichor add model assets/chairs/old_chair.glb game=games/heist"
     let given = [a.clone() for a in args if a != "model" && !["game", "name", "engine"].any(|o| a.starts_with("$o="))]
@@ -23,15 +23,15 @@ fn add_model(args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { s
     let name = option(args, "name") ?? as_name(std.text.join([w.clone() for w in words[0..words.len() - 1]], "."))
     if !is_name(name) { return not_added("name=$name can't be the name of a file in assets/. It has small letters, digits and _", [], example) }
     let c = try { ichor.scene.look_into(at)? } catch { ichor.scene.BadFile { path: of, why } => { return not_added("$of: $why", [], "") }, _ => ? }
-    let script = std.path.join(game, "assets/$name.ts")
+    let definition = std.path.join(game, "assets/$name.model.json")
     let entry = entry_for(file, c)
-    let is_new = !std.sys.Fs.exists(script)?
-    if is_new { std.sys.Fs.write(script, std.bytes.of_str(entry))? }
+    let is_new = !std.sys.Fs.exists(definition)?
+    if is_new { std.sys.Fs.write(definition, std.bytes.of_str(entry))? }
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_bool("ok", true)
-    if is_new { j.field_str("wrote", script) } else {
-        j.field_str("kept", script)
+    if is_new { j.field_str("wrote", definition) } else {
+        j.field_str("kept", definition)
         j.field_str("entry", entry)
     }
     j.field_str("next", "Fill in what is empty, or take the line out where it is of no use. ichor help model tells what the fields mean")
@@ -65,47 +65,34 @@ fn add_model(args: [str]) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { s
     j.finish()
 }
 
-/// The script of a model file, with its size as the file has it. What the file says itself is not asked for again.
+/// The definition of a model file, with its size as the file has it. What the file says itself is not asked for again.
 priv fn entry_for(file: str, c: ichor.scene.Contents) -> str {
     let lines: Vec<str> = []
     for m in c.materials {
-        if m.name != "" && m.open.len() > 0 { lines.push("    ${std.json.encode(m.name)}: { ${std.text.join(["$x: \"\"" for x in m.open], ", ")} },\n") }
+        if m.name == "" || m.open.is_empty() { continue }
+        let fields = ["${std.json.encode(x)}: \"\"" for x in m.open]
+        lines.push("{\"name\": ${std.json.encode(m.name)}, ${std.text.join(fields, ", ")}}")
     }
-    let materials = if lines.len() > 0 { "  materials: {\n${std.text.join(lines, "")}  },\n" } else { "" }
-    let clips = if c.clips.len() > 0 { "  // Those of ${std.text.join([std.json.encode(x.0) for x in c.clips], ", ")} that `play` runs.\n  clips: [],\n" } else { "" }
-    """
-        import { model } from "ichor"
-
-        export default model({
-          file: ${std.json.encode(file)},
-          size: ${rounded_size(c.size)},
-          // The front looks to -z here. Use 0 if the file already faces that way.
-          turn: 180,
-        $materials$clips  // How a hand has it, when someone carries it.
-          hold: { grip: "", at: [], thumb: "" },
-          // Nodes that nobody shall see.
-          hidden: [],
-          credit: "",
-        })
-
-        """
+    let clips = if c.clips.is_empty() { "" } else { "  \"clips\": [],\n" }
+    "{\n  \"file\": ${std.json.encode(file)},\n  \"size\": ${rounded_size(c.size)},\n  \"turn\": 180,\n  \"said\": [${std.text.join(lines, ",\n    ")}],\n${clips}  \"hidden\": [],\n  \"credit\": \"\"\n}\n"
 }
 
 test "add model lists what a file has and leaves open what nobody has stated" { provide { std.sys.MemFs, ichor.scene.Fbx } {
     std.sys.Fs.make_dir_all("g/assets/old")?
     std.sys.Fs.write("g/assets/old/Old Block.gltf", std.bytes.of_str("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"block\",\"mesh\":0}],\"materials\":[{\"name\":\"Old Rock\"},{\"name\":\"Moss\",\"extras\":{\"is\":\"leaves\",\"like\":\"grass\"}},{\"name\":\"Rug\",\"extras\":{\"is\":\"plain\",\"like\":\"fabric\",\"fabric\":\"wool\"}}],\"meshes\":[{\"primitives\":[{\"material\":0,\"attributes\":{\"POSITION\":0},\"indices\":1}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5121,\"count\":12,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],\"buffers\":[{\"byteLength\":60,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAA/AAIBAAEDAAMCAQID\"}]}"))?
     let made = add_model(["model", "assets/old/Old Block.gltf", "game=g"])?
-    assert made.contains("\"wrote\":\"g/assets/old_block.ts\"") && made.contains("\"name\":\"Old Rock\"") && made.contains("\"nodes\":[\"block\"]")
-    let script = std.sys.Fs.read_text("g/assets/old_block.ts")?
-    assert script.contains("file: \"old/Old Block.gltf\",\n  size: [1, 2, 0.5],\n") && script.contains("\n  turn: 180,\n") && script.contains("    \"Old Rock\": { is: \"\", like: \"\" },\n    \"Rug\": { threads: \"\" },\n")
-    // How it is held is left open too, and the answer tells the choices.
-    assert script.contains("  hold: { grip: \"\", at: [], thumb: \"\" },\n") && made.contains("two_hands, ahead, blade\"") && made.contains("\"palm\":\"The side of it that lies on the palm, for flat\"") && made.contains("For ahead it is front when the fingers go around what looks ahead, as around a flashlight, or top when they go around a grip below it")
+    assert made.contains("\"wrote\":\"g/assets/old_block.model.json\"") && made.contains("\"name\":\"Old Rock\"") && made.contains("\"nodes\":[\"block\"]")
+    let definition = std.sys.Fs.read_text("g/assets/old_block.model.json")?
+    let model = ichor.game.model_asset(ichor.game.Folders { engine: "", game: "g" }, "old_block")?
+    assert model.file == "old/Old Block.gltf" && model.turn == 180.0
+    assert model.said.len() == 2 && model.said[0].name == "Old Rock" && model.said[1].name == "Rug"
+    assert made.contains("two_hands, ahead, blade")
     // The file says that of moss itself.
-    assert !script.contains("Moss") && !script.contains("clips")
+    assert !definition.contains("Moss") && !definition.contains("clips")
     // What someone filled in stays.
-    std.sys.Fs.write("g/assets/old_block.ts", std.bytes.of_str("mine"))?
+    std.sys.Fs.write("g/assets/old_block.model.json", std.bytes.of_str("mine"))?
     let again = add_model(["model", "g/assets/old/Old Block.gltf", "game=g"])?
-    assert again.contains("\"kept\":\"g/assets/old_block.ts\"") && again.contains("\"entry\":") && std.sys.Fs.read_text("g/assets/old_block.ts")? == "mine"
+    assert again.contains("\"kept\":\"g/assets/old_block.model.json\"") && again.contains("\"entry\":") && std.sys.Fs.read_text("g/assets/old_block.model.json")? == "mine"
     // So does a word that nothing reads, which the answer names.
     assert !again.contains("unread")
     let spelt = std.sys.Fs.read_text("g/assets/old/Old Block.gltf")?.replace("\"like\":\"grass\"", "\"likes\":\"grass\"")

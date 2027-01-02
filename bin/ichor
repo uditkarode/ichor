@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs ichor from any folder. In the folder of a game, commands are about that game. Paths are those of the folder that it is called in.
 here=$PWD
+if ! command -v blood >/dev/null 2>&1; then export PATH="$HOME/.blood/bin:$PATH"; fi
 file=$0
 while [ -L "$file" ]; do
   to=$(readlink "$file")
@@ -19,7 +20,7 @@ for a in "$@"; do
   value=${a#*=}
   case $a in
     game=*) named=1; a="game=$(whole "$value")" ;;
-    out=* | film=* | picture=*) a="${a%%=*}=$(whole "$value")" ;;
+    out=* | film=* | picture=* | input=* | credentials=* | server=*) a="${a%%=*}=$(whole "$value")" ;;
     # These can also be something that is no file, or a file of the engine.
     from=* | replay=* | run=* | props=*) [ -e "$here/$value" ] && a="${a%%=*}=$(whole "$value")" ;;
   esac
@@ -34,9 +35,16 @@ for a in "$@"; do
   args+=("$a")
 done
 if [ "$command" = new ] && [ -n "$2" ]; then args[1]=$(whole "$2"); fi
-if [ "$command" = check ] && [ -n "$3" ]; then args[2]=$(whole "$3"); fi
+if [ "$command" = check ] && [ -n "$what" ]; then
+  named=1
+  if [ -n "$3" ]; then args[2]=$(whole "$3"); fi
+fi
 case $command in
-  brief | help | find | plan | try | bots | run | done | make | add | pack | play | serve | mcp)
-    if [ -z "$named" ] && [ -f "$here/game.ts" ]; then args+=("game=$here"); fi ;;
+  build | check | test | local | brief | help | find | plan | try | bots | run | done | make | add | pack | play | serve | mcp)
+    if [ -z "$named" ] && [ -f "$here/game.blood" ]; then args+=("game=$here"); fi ;;
 esac
+if [ ! -x ./build/ichor ]; then
+  mkdir -p build || exit 1
+  blood build ichor.main --release -o build/ichor >&2 || exit 1
+fi
 exec ./build/ichor ${args[@]+"${args[@]}"}

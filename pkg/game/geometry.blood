@@ -1,0 +1,121 @@
+namespace ichor.game
+
+pub struct Copied {
+    pub thing: u64
+    pub model: str
+    pub list: Vec<f32> = []
+    pub extended: bool = false
+}
+
+/// Per-instance data for custom raster passes and effects.
+@derive(Copy) pub struct Appearance {
+    pub tag: u32 = 0
+    pub layers: u32 = 1
+    pub data: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+priv fn Appearance.write(a: Appearance, mut list: Vec<f32>) {
+    list.push((a.tag & 0xffffff).to_f32())
+    list.push((a.layers & 0xffffff).to_f32())
+    for x in a.data { list.push(x) }
+}
+
+/// Angles in radians, with positive yaw turning to the right.
+pub fn rotation(yaw: f32, pitch: f32 = 0.0, roll: f32 = 0.0) -> math.Quat {
+    math.Quat.from_euler(.Yxz, -yaw, pitch, roll)
+}
+
+priv fn Copied.pose(mut c: Copied, at: math.Vec3, turn: math.Quat) {
+    c.list.push(at.x)
+    c.list.push(at.y)
+    c.list.push(at.z)
+    c.list.push(turn.x)
+    c.list.push(turn.y)
+    c.list.push(turn.z)
+    c.list.push(turn.w)
+}
+
+/// Compact layout for uniform scale. A batch has just one layout.
+pub fn Copied.add(mut c: Copied, at: math.Vec3, turn: math.Quat = math.Quat.IDENTITY, scale: f32 = 1.0) {
+    c.pose(at, turn)
+    c.list.push(scale)
+    if c.extended {
+        c.list.push(scale)
+        c.list.push(scale)
+        Appearance {}.write(mut c.list)
+    }
+}
+
+pub fn Copied.instance(mut c: Copied, at: math.Vec3, turn: math.Quat = math.Quat.IDENTITY, scale: math.Vec3 = math.Vec3.ONE, style: Appearance = Appearance {}) {
+    if !c.extended && !c.list.is_empty() {
+        let prior = std.mem.replace(mut c.list, [])
+        for i in 0..prior.len() / 8 {
+            for j in 0..8 { c.list.push(prior[i * 8 + j]) }
+            c.list.push(prior[i * 8 + 7])
+            c.list.push(prior[i * 8 + 7])
+            Appearance {}.write(mut c.list)
+        }
+    }
+    c.extended = true
+    c.pose(at, turn)
+    c.list.push(scale.x)
+    c.list.push(scale.y)
+    c.list.push(scale.z)
+    style.write(mut c.list)
+}
+
+/// Begin replacing a batch, reusing its CPU storage after presentation.
+pub fn World.batch(mut w: World, model: str, group: u64 = 0, extended: bool = false) -> Copied {
+    for i in 0..w.stage.recycled.len() {
+        if w.stage.recycled[i].thing == group && w.stage.recycled[i].model == model {
+            let b = w.stage.recycled.swap_remove(i) ?? break
+            b.list.clear()
+            b.extended = extended
+            return move b
+        }
+    }
+    Copied { thing: group, model: model.clone(), extended }
+}
+
+/// The renderer keeps a batch until replaced. An empty batch clears it.
+pub fn World.show(mut w: World, move batch: Copied) {
+    for i in 0..w.stage.news.copies.len() {
+        if w.stage.news.copies[i].thing == batch.thing && w.stage.news.copies[i].model == batch.model {
+            w.stage.news.copies[i] = move batch
+            return
+        }
+    }
+    w.stage.news.copies.push(move batch)
+}
+
+pub fn World.appearance(mut w: World, thing: u64, scale: math.Vec3, style: Appearance = Appearance {}) {
+    if thing >= w.stage.forms.len() { w.error = "unknown thing $thing"; return }
+    let list: Vec<f32> = [scale.x, 0.0, 0.0, 0.0, scale.y, 0.0, 0.0, 0.0, scale.z]
+    style.write(mut list)
+    w.stage.news.appearances.push((thing, move list))
+}
+
+/// Dynamic geometry uses model-space vertices with the original topology.
+pub fn World.deform(mut w: World, model: str, points: [math.Vec3], normals: [math.Vec3]) {
+    if points.len() != normals.len() { w.error = "$model requires one normal per point"; return }
+    let words: Vec<u32> = []
+    words.reserve(points.len() * 5)
+    for p in points {
+        words.push(p.x.to_bits())
+        words.push(p.y.to_bits())
+        words.push(p.z.to_bits())
+    }
+    for n in normals {
+        let normal = n.normalize_or_zero()
+        let tangent = (if normal.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.Z }).cross(normal).normalize_or_zero()
+        words.push(ichor.scene.pack_direction(normal))
+        words.push(ichor.scene.pack_direction(tangent) & 0xfffe_ffff)
+    }
+    w.stage.news.deformed.retain({ x => x.0 != model })
+    w.stage.news.deformed.push((model.clone(), move words))
+}
+
+pub fn Stage.recycle(mut st: Stage, move batches: Vec<Copied>) {
+    for b in batches { st.recycled.retain({ x => x.thing != b.thing || x.model != b.model }) }
+    st.recycled.append_move(move batches)
+}

@@ -1,0 +1,49 @@
+/// Distance along the route is authoritative. Keep the ride in double precision
+/// and convert to the renderer's coordinates only at the point of use.
+namespace project
+
+const STAGE: f64 = 600.0
+const ACTS: [str; 4] = ["Golden hour", "Blue hour", "Midnight rain", "Rush hour"]
+
+fn abs(x: f64) -> f64 { std.f64.abs(x) }
+fn min(a: f64, b: f64) -> f64 { std.f64.min(a, b) }
+fn max(a: f64, b: f64) -> f64 { std.f64.max(a, b) }
+fn sin(x: f64) -> f64 { std.f64.sin(x) }
+fn cos(x: f64) -> f64 { std.f64.cos(x) }
+fn exp(x: f64) -> f64 { std.f64.exp(x) }
+fn round(x: f64) -> f64 { std.f64.floor(x + 0.5) }
+fn side(x: f64) -> f64 { if x < 0.0 { -1.0 } else { 1.0 } }
+fn clamp(x: f64, low: f64 = 0.0, high: f64 = 1.0) -> f64 { std.f64.clamp(x, low, high) }
+fn lerp(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+fn smooth(t: f64) -> f64 { t * t * (3.0 - 2.0 * t) }
+fn damp(a: f64, b: f64, k: f64, dt: f64) -> f64 { lerp(a, b, 1.0 - exp(-k * dt)) }
+fn cycle(x: f64, period: f64) -> f64 { x - period * std.f64.floor(x / period) }
+fn rain(light: f64) -> f64 { clamp(1.0 - abs(cycle(light, 4.0) - 2.0)) }
+
+fn road_x(s: f64) -> f64 { 46.0 * sin(s * 0.0066) + 7.0 * sin(s * 0.0171) }
+fn road_y(s: f64) -> f64 { 4.2 * sin(s * 0.0083) + 1.1 * sin(s * 0.021) }
+fn curvature(s: f64) -> f64 {
+    -46.0 * 0.0066 * 0.0066 * sin(s * 0.0066) - 7.0 * 0.0171 * 0.0171 * sin(s * 0.0171)
+}
+fn heading(s: f64) -> f64 {
+    std.f64.atan(46.0 * 0.0066 * cos(s * 0.0066) + 7.0 * 0.0171 * cos(s * 0.0171))
+}
+fn incline(s: f64, yaw: f64) -> f64 {
+    std.f64.atan((4.2 * 0.0083 * cos(s * 0.0083) + 1.1 * 0.021 * cos(s * 0.021)) * cos(yaw))
+}
+fn vec(x: f64, y: f64, z: f64) -> math.Vec3 { math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32()) }
+fn point(s: f64, x: f64, y: f64) -> math.Vec3 { vec(road_x(s) + x, 12.0 + road_y(s) + y, -s) }
+
+/// Keep traffic independent of the number and order of scenery updates.
+@derive(Copy) struct Dice { seed: u32 }
+
+fn Dice.roll(mut r: Dice) -> f64 {
+    let a = r.seed.wrapping_add(0x6d2b79f5)
+    r.seed = a
+    let t = (a ^ (a >> 15)).wrapping_mul(a | 1)
+    t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61)) ^ t
+    (t ^ (t >> 14)).to_f64() / 4294967296.0
+}
+
+fn Dice.range(mut r: Dice, a: f64, b: f64) -> f64 { lerp(a, b, r.roll()) }
+fn Dice.pick(mut r: Dice, count: u64) -> u64 { (r.roll() * count.to_f64()).to_u64() }

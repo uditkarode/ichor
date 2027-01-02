@@ -1,4 +1,4 @@
-/// Things that scripts place, beside the loose things of the scene. Each is a body too, so that what is told about bodies is
+/// Things that games place, beside the loose things of the scene. Each is a body too, so that what is told about bodies is
 /// told about them, and `Motion.thing_of` says which one it is. They have numbers of their own, in the order that they came in.
 namespace ichor.motion
 
@@ -14,7 +14,7 @@ namespace ichor.motion
     Thin
 }
 
-/// The mode with a number as in `host.body` of script/runtime/host.ts.
+/// Decode a saved body mode.
 pub fn Mode.from_index(i: u64) -> Option<Mode> { match i { 0 => .Some(.Gone), 1 => .Some(.Still), 2 => .Some(.Loose), 3 => .Some(.Thin), _ => .None } }
 
 /// A shape that a thing can have, seen from the place that it is put by.

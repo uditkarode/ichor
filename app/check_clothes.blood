@@ -103,11 +103,17 @@ test "a file of a garment is told with all that is wrong, and where" {
     assert answer.starts_with("{\"ok\":false,\"why\":\"") && answer.contains("{\"at\":\"title\",\"line\":3,\"why\":\"it is 5\"") && answer.contains("\"at\":\"pattern\",\"line\":1")
 }
 
+priv fn garment_example(text: str) -> str {
+    let parts = text.split("```json\n")
+    if parts.len() < 2 { return "" }
+    parts[1].split("\n```")[0].clone()
+}
+
 test "ichor help patterns tells what a seam is where its file says nothing" {
     provide { std.sys.Host } {
-        let help = std.sys.Fs.read_text("script/runtime/patterns.ts")?
-        let parts = help.split("`")
-        let example = parts[parts.find_index(|p| p.starts_with("{\n  \"ichor\": \"garment 1\"")) ?? 0]
+        let help = std.sys.Fs.read_text("docs/patterns.md")?
+        let example = garment_example(help)
+        assert example != ""
         let plain = ichor.clothes.read_garment(example).garment.seams[0].sewing
         assert plain.kind == "plain" && plain.rows == 0 && help.contains("A seam that `sewing` does not name is a plain one without stitches that show.")
         let more = ", \"sewing\": [{ \"seam\": [0], \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"stitch\": 0.003 }]\n}"
@@ -122,10 +128,7 @@ test "ichor help patterns tells what a seam is where its file says nothing" {
 
 test "the garment that ichor help patterns shows has no faults" {
     provide { std.sys.Host } {
-        let parts = std.sys.Fs.read_text("script/runtime/patterns.ts")?.split("`")
-        // The first text between backquotes is the example.
-        let at = parts.find_index(|p| p.starts_with("{\n  \"ichor\": \"garment 1\"")) ?? 0
-        let answer = tell_garment(parts[at])
+        let answer = tell_garment(garment_example(std.sys.Fs.read_text("docs/patterns.md")?))
         if !answer.starts_with("{\"ok\":true") { std.test.fail_msg(answer) }
     }
 }

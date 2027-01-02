@@ -1,0 +1,332 @@
+namespace project
+
+struct Panel {
+    entered: f64 = 0.0
+    selected: [bool; 4] = [true, false, false, false]
+    changed: [f64; 4] = [-1.0, -1.0, -1.0, -1.0]
+}
+
+/// Reproducible type, paper, case and tilt for each letter in a headline.
+struct Typeface { seed: u32 = 7, last: u64 = 5, index: u64 = 0 }
+fn Typeface.pick(mut f: Typeface) -> f64 {
+    f.seed = f.seed.wrapping_mul(1664525).wrapping_add(1013904223)
+    f.seed.to_f64() / 4294967296.0
+}
+
+fn Typeface.letter(mut f: Typeface, mut ui: ichor.game.Canvas, ch: str, size: f32, x: f32, y: f32, elapsed: f64) -> f32 {
+    if ch == " " { return size * 0.37 }
+    let k = f.last
+    while k == f.last { k = (f.pick() * 5.0).to_u64() }
+    f.last = k
+    let letter = if ch == ch.lower() && f.pick() > 0.45 { ch.clone() } else { ch.upper() }
+    let angle = (f.pick() - 0.5).to_f32() * 15.0
+    let scale = 0.92 + f.pick().to_f32() * 0.22
+    let em = if k == 3 { size * 0.88 } else { size }
+    let shift = (f.pick() - 0.5).to_f32() * 0.13 * em
+    let fonts = ["anton", "anton", "abril", "alfa", "italic"]
+    let backgrounds = [PAPER, INK, YELLOW, INK, PAPER]
+    let colors = [INK, PAPER, INK, YELLOW, INK]
+    let pad = [0.1f32, 0.1, 0.02, 0.1, 0.16]
+    let line = [0.874f32, 0.874, 0.834, 0.802, 0.7]
+    let font = print_style(ui, em, colors[k], fonts[k])
+    let width = ui.measure(letter, font) + 0.18 * em
+    let height = (0.95 + pad[k]) * em
+    let a = spring((elapsed - 0.06 - 0.032 * f.index.to_f64()) / 0.34)
+    f.index += 1
+    if a > 0.0 {
+        let r = area(x - em * 0.012, y - height * 0.5 + a * shift - (1.0 - a) * em * 0.5, width, height)
+        let opacity = std.f32.min(1.0, a)
+        rotate(mut ui, r, 38.0 + a * (angle - 38.0), 2.0 + a * (scale - 2.0))
+        let poly = match k { 0 | 3 => jagged(), 2 => tag(), _ => torn() }
+        let style = font
+        style.color = ichor.game.opacity(colors[k], opacity)
+        paper(mut ui, r, ichor.game.opacity(backgrounds[k], opacity), move poly)
+        ui.text(letter, r.x + em * 0.09, r.y + (pad[k] + line[k]) * em, style)
+        ui.restore()
+    }
+    width - em * 0.024
+}
+
+fn title(mut ui: ichor.game.Canvas, text: str, size: f32, x: f32, bottom: f32, t: f64, angle: f32 = -5.0) {
+    let face = Typeface {}
+    for ch in text.replace("\n", " ").chars() { face.seed = face.seed.wrapping_mul(31).wrapping_add(ch) }
+    let y = bottom - size * (if text.contains("\n") { 2.36 } else { 1.14 })
+    ui.brush(screen(ui), ichor.game.Brush { matrix: ichor.game.around(x, bottom, angle * RAD) })
+    for line in text.split("\n") {
+        let left = x
+        for c in line.chars() {
+            left += face.letter(mut ui, std.text.from_scalar(c), size, left, y + size * 0.55, t)
+        }
+        y += size * 1.18
+    }
+    ui.restore()
+}
+
+fn mascot(mut ui: ichor.game.Canvas, over: bool, elapsed: f64) {
+    let width = if over { std.f32.min(ui.width * 0.28, 405.0) } else { std.f32.min(ui.width * 0.37, 567.0) }
+    let height = width * 300.0 / 380.0
+    let a = spring((elapsed - 0.16) / 0.42, 1.4)
+    let x = ui.width * (if over { 0.95 } else { 0.98 }) - width
+    let y = 850.0 - height + (1.0 - a) * height * 0.7
+    let r = area(x, y, width, height)
+    rotate(mut ui, r, -14.0 + a * 22.0)
+    let _ = ui.image("handlebars.png", r)
+    let eyes = area(x + width * 107.0 / 380.0, y + height * 87.0 / 300.0, width * 166.0 / 380.0, height * 78.0 / 300.0)
+    let beat = cycle(elapsed / 0.86, 1.0)
+    let pulse = if over { 0.0f64 } else if beat < 0.18 { beat / 0.18 } else { clamp((0.55 - beat) / 0.37) }
+    rotate(mut ui, eyes, 0.0, 1.0 + 0.16 * pulse.to_f32())
+    let _ = ui.image(if over { "dazed.png" } else { "hearts.png" }, eyes)
+    ui.restore()
+    let w = if over { 181.0f32 } else { 206.0 }
+    let size = std.f32.clamp(ui.width * 0.025, 20.0, 36.0)
+    let bubble = area(x + width * 0.34 - w, y - 0.09 * height, w, size + 38.0)
+    rotate(mut ui, bubble, -15.0)
+    paper(mut ui, bubble, PAPER, [(0.0, 0.08), (0.96, 0.0), (1.0, 0.72), (0.8, 0.78), (0.86, 1.0), (0.62, 0.8), (0.04, 0.92)])
+    let line = if over { "Worth it." } else { "Ooh, cars." }
+    ui.text(line, bubble.x + w / 2.0, bubble.y + 18.0 + size * 0.924, print_style(ui, size, INK, "anton", .Center))
+    ui.restore()
+    ui.restore()
+}
+
+fn State.menu_motion(mut g: State, w: ichor.game.World, before: Mode) {
+    if g.mode == .Ride || g.mode == .Crash { return }
+    if g.mode != before {
+        g.screen = Panel { entered: w.elapsed }
+        return
+    }
+    let hover = w.ui.hovered()
+    let options = g.options(w.settings.full_screen)
+    for i in 0..options.len() {
+        let selected = i == g.selection || hover == OPTIONS[options[i]]
+        if selected != g.screen.selected[i] {
+            g.screen.selected[i] = selected
+            g.screen.changed[i] = w.elapsed
+        }
+    }
+}
+
+fn State.nav(g: State, mut ui: ichor.game.Canvas, full: bool, elapsed: f64) {
+    let size = std.f32.min(if g.mode == .Over { 48.0 } else { 50.0 }, ui.width / 26.0)
+    let x = ui.width * 0.05
+    let bottom = ui.height - 36.0
+    let options = g.options(full)
+    let offsets = [0.0f32, 0.5, 0.22, 0.72]
+    ui.brush(screen(ui), ichor.game.Brush { matrix: ichor.game.around(x, bottom, -7.0 * RAD) })
+    for i in 0..options.len() {
+        let label = OPTIONS[options[i]]
+        let line = label.upper()
+        let style = print_style(ui, size)
+        style.spacing = 0.25
+        let width = ui.measure(line, style) + size * 1.05
+        let height = size * 1.22
+        let y = bottom - (options.len() - i).to_f32() * height
+        let r = area(x + offsets[i] * size, y, width, height)
+        let pressed = ui.button(label, r)
+        let selected = g.screen.selected[i]
+        let a = spring((elapsed - g.screen.changed[i]) / 0.16)
+        let amount = if selected { a } else { 1.0 - a }
+        let scale = if pressed { 1.0 } else { 1.0 + amount * 0.16 }
+        let matrix = ichor.game.around(r.x, y + height * 0.5, -1.5 * RAD * amount, scale, scale)
+        matrix.x += size * (if pressed { 0.5 } else { amount * 0.35 })
+        ui.brush(r, ichor.game.Brush { matrix })
+        if selected && amount > 0.0 {
+            let card = area(r.x - size * 0.12, y, width * amount, height)
+            paper(mut ui, card.shift(size * 0.09, size * 0.1), RED, [(0.0, 0.16), (0.97, 0.0), (1.0, 0.74), (0.91, 1.0), (0.03, 0.92)])
+            paper(mut ui, card, YELLOW, [(0.0, 0.1), (0.96, 0.0), (1.0, 0.8), (0.88, 1.0), (0.02, 0.9)])
+        }
+        if selected { style.color = INK }
+        ui.text(line, r.x + size * 0.3, y + size * 1.054, style)
+        ui.restore()
+    }
+    ui.restore()
+}
+
+fn menu(mut ui: ichor.game.Canvas, best: f64, t: f64) {
+    let w = ui.width
+    mascot(mut ui, false, t)
+    title(mut ui, "HeadLong", std.f32.min(170.0, w * 0.126), w * 0.05, 384.0, t, -7.0)
+    let font = print_style(ui, 19.5, INK, "overpass")
+    let line = "Your bike is in love with cars."
+    let info = area(w * 0.06, 411.0, ui.measure(line, font) + 50.0, 74.75)
+    ui.brush(info, ichor.game.Brush { matrix: ichor.game.around(info.x, info.y, -4.0 * RAD) })
+    paper(mut ui, info, PAPER, torn())
+    ui.text(line, info.x + 21.0, 443.0, font)
+    ui.text("Let it pull. Break away late.", info.x + 21.0, 467.4, font)
+    ui.restore()
+    if best > 0.0 {
+        let text = "Best ${score(best)}"
+        let style = print_style(ui, 29.0, YELLOW)
+        let width = ui.measure(text, style) + 46.0
+        let r = area(w * 0.96 - width, 32.0, width, 57.0)
+        rotate(mut ui, r, 4.0)
+        paper(mut ui, r, INK, jagged())
+        ui.text(text, r.x + 23.0, r.y + 41.0, style)
+        ui.restore()
+    }
+}
+
+fn shortcuts(mut ui: ichor.game.Canvas, i: u64, left: f32, y: f32, style: ichor.game.Text) {
+    let keys = if i == 1 { "Use" } else { "Tap" }
+    ui.text(keys, left, y, style)
+    let font = print_style(ui, 14.0, if i == 1 { INK } else { PAPER }, "overpass")
+    let x = left + ui.measure(keys, style) + 5.0
+    for key in ["A", "D", "Space"] {
+        if (i == 1) == (key == "Space") { continue }
+        let r = area(x, y - 16.0, ui.measure(key, font) + 14.0, 23.5)
+        rotate(mut ui, r, if key == "D" { 4.0 } else { -3.0 })
+        paper(mut ui, r, style.color, tag())
+        ui.text(key, x + 7.0, y, font)
+        ui.restore()
+        x += r.width + 5.0
+    }
+    ui.text("to", x, y, style)
+}
+
+fn guide(mut ui: ichor.game.Canvas, t: f64) {
+    let w = ui.width
+    title(mut ui, "How to ride", std.f32.min(113.0, w * 0.084), w * 0.05, 233.0, t)
+    let headings = ["WAIT", "BREAK", "SWITCH"]
+    let descriptions = [
+        "The bike picks a car and reels you in. Let it.",
+        "swerve off at the last second. Later means a bigger boost.",
+        "throw the pull onto the marked car. Hold it with a full bell to break free.",
+    ]
+    let colors = [PAPER, INK, YELLOW]
+    let angles = [-2.0f32, 1.6, -1.0]
+    let width = w * 0.86 / 3.0
+    let size = std.f32.min(58.0, w * 0.04)
+    for i in 0u64..3 {
+        let r = area(0.05 * w + i.to_f32() * (width + 0.02 * w), if i == 1 { 256.0 } else { 268.0 }, width, 337.0)
+        let color = if i == 1 { PAPER } else { INK }
+        let left = r.x + w * 0.015
+        rotate(mut ui, r, angles[i])
+        ui.brush(r, ichor.game.Brush { polygon: jagged() })
+        ui.box(r, colors[i], 0.0, if i == 1 { 5.0 } else { 0.0 }, YELLOW)
+        let lesson = area(left, r.y + 20.0, r.width - 0.03 * w, 150.0)
+        ui.brush(lesson, ichor.game.Brush { polygon: torn() })
+        ui.box(lesson, INK)
+        let _ = ui.image("lesson$i.png", area(r.x + width / 2.0 - 110.0, lesson.y, 220.0, 150.0))
+        ui.restore()
+        ui.text(headings[i], left, r.y + 182.0 + size * 0.924, print_style(ui, size, color))
+        let font = print_style(ui, std.f32.clamp(w * 0.0125, 15.0, 19.0), color, "overpass")
+        let line = font.size * 1.25
+        let y = r.y + 186.0 + size + font.size * 0.875
+        if i > 0 { shortcuts(mut ui, i, left, y, font); y += 23.5 }
+        for text in ui.wrap(descriptions[i], lesson.width, font) {
+            ui.text(text, left, y, font)
+            y += line
+        }
+        ui.restore()
+        ui.restore()
+    }
+    let notes = ["Every car pulls differently", "Sedan: steady", "Taxi: jerky", "Bus: heavy, big boost", "Sports car: fast", "SUV: sways", "Van: grabs late"]
+    let style = print_style(ui, std.f32.clamp(w * 0.0148, 19.0, 22.0), PAPER)
+    let total = 6.0f32 + 6.0 * 35.0
+    for line in notes { total += ui.measure(line, style) }
+    let scale = std.f32.min(1.0, w * 0.9 / total)
+    let x = w * 0.05
+    let row = area(x, 632.0, total, style.size + 18.0)
+    let matrix = ichor.game.around(x, row.y, 0.0, scale, scale).then(ichor.game.around(x + total * scale / 2.0, row.y, -1.5 * RAD))
+    ui.brush(row, ichor.game.Brush { matrix })
+    for i in 0..notes.len() {
+        let padding = if i == 0 { 3.0f32 } else { 14.0 }
+        let r = area(x, row.y, ui.measure(notes[i], style) + padding * 2.0, row.height)
+        rotate(mut ui, r, if i % 2 == 0 { 1.6 } else { 0.0 })
+        paper(mut ui, r, if i == 0 { INK } else { RED }, torn())
+        style.color = if i == 0 { YELLOW } else { PAPER }
+        ui.text(notes[i], x + padding, row.y + 9.0 + style.size * 0.924, style)
+        ui.restore()
+        x += r.width + 7.0
+    }
+    ui.restore()
+}
+
+fn grade_stamp(mut ui: ichor.game.Canvas, points: f64, t: f64) {
+    let grade = if points > 60000.0 { "S" } else if points > 30000.0 { "A" } else if points > 12000.0 { "B" } else if points > 3000.0 { "C" } else { "D" }
+    let d = std.f32.min(324.0, ui.width * 0.26)
+    let r = area(0.95 * ui.width - d, 40.0, d, d)
+    let a = spring((t - 0.5) / 0.32, 1.3)
+    if a <= 0.0 { return }
+    let alpha = std.f32.min(1.0, a)
+    let x = r.x + d / 2.0
+    let y = r.y + d / 2.0
+    rotate(mut ui, r, -50.0 + 59.0 * a, 3.0 - 2.0 * a)
+    ui.box(r.inset(d * 0.03), ichor.game.opacity(INK, alpha), d)
+    wheel(mut ui, x, y, d, t, alpha)
+    ui.box(r.inset(d * 0.15), ichor.game.opacity(INK, alpha), d)
+    let style = print_style(ui, d * 0.67, ichor.game.opacity(RED, alpha), "anton", .Center)
+    ui.text(grade, x + 10.0, y + d * 0.284 + 10.0, style)
+    style.color = ichor.game.opacity(PAPER, alpha)
+    ui.text(grade, x, y + d * 0.284, style)
+    ui.restore()
+}
+
+fn State.results(g: State, mut ui: ichor.game.Canvas, t: f64) {
+    let w = ui.width
+    let left = w * 0.05
+    mascot(mut ui, true, t)
+    grade_stamp(mut ui, g.score, t)
+    let accident = match g.by {
+        "door" => "You met a\ncar door"
+        "suv" => "You hugged\nan SUV"
+        "sport" => "You hugged a\nsports car"
+        "van" => "You hugged a\ndelivery van"
+        _ => "You hugged a\n${g.by}"
+    }
+    title(mut ui, accident, std.f32.min(84.0, w * 0.058), left, 367.0, t)
+    let k = 1.0 - clamp((t - 0.25) / 0.8)
+    let points = score(g.score * (1.0 - k * k * k))
+    let big = print_style(ui, std.f32.min(135.0, w * 0.095), INK)
+    let r = area(left, 388.0, ui.measure(points, big) + 53.0, big.size + 18.0)
+    ui.brush(r, ichor.game.Brush { matrix: ichor.game.around(left, r.y + r.height, -5.0 * RAD) })
+    paper(mut ui, r, YELLOW, [(0.0, 0.07), (0.98, 0.0), (1.0, 0.9), (0.03, 1.0)])
+    ui.text(points, left + 22.0, r.y + 12.0 + big.size * 0.924, big)
+    let record = if g.new_best { "New personal best" } else { "Best ${score(g.best)}" }
+    let font = print_style(ui, 27.0)
+    let badge = area(r.x + r.width + 18.0, r.y + (r.height - 53.0) / 2.0, ui.measure(record, font) + 34.0, 53.0)
+    rotate(mut ui, badge, 7.0)
+    paper(mut ui, badge, if g.new_best { RED } else { INK }, jagged())
+    ui.text(record, badge.x + 17.0, badge.y + 38.0, font)
+    ui.restore()
+    ui.restore()
+    let stats = [
+        ("Slingshots", "${g.slings}"), ("Best chain", "x${g.max_chain}"),
+        ("Distance", "${km(g.dist)} km"), ("Close shaves", "${g.near}"),
+        ("Top speed", "${round(g.top * 3.6).to_u64()} km/h"),
+    ]
+    let x = left
+    ui.brush(screen(ui), ichor.game.Brush { matrix: ichor.game.around(x, 624.0, -4.0 * RAD) })
+    for i in 0..stats.len() {
+        let color = if i % 2 == 0 { INK } else { PAPER }
+        let label = print_style(ui, 15.0, color, "overpass")
+        let value = print_style(ui, 30.0, color)
+        let width = std.f32.max(ui.measure(stats[i].0, label), ui.measure(stats[i].1, value)) + 28.0
+        paper(mut ui, area(x, 557.0, width, 67.0), if i % 2 == 0 { PAPER } else { 0x2a2d33ff }, torn())
+        ui.text(stats[i].0, x + 13.0, 580.0, label)
+        ui.text(stats[i].1, x + 13.0, 613.0, value)
+        x += width + 9.0
+    }
+    ui.restore()
+}
+
+fn draw(g: State, mut w: ichor.game.World) {
+    paint(g, mut w.ui, w.stage.film, w.settings.full_screen, w.elapsed)
+}
+
+fn paint(g: State, mut ui: ichor.game.Canvas, film: ichor.game.Film, full: bool, elapsed: f64) {
+    ui.begin(810.0)
+    if g.mode == .Crash { return }
+    if g.mode == .Ride { g.hud(mut ui, film); return }
+    let t = elapsed - g.screen.entered
+    let width = ui.width
+    sheet(mut ui, g.mode, t)
+    match g.mode {
+        .Menu => menu(mut ui, g.best, t)
+        .How => guide(mut ui, t)
+        .Pause => title(mut ui, "Paused", std.f32.min(113.0, width * 0.084), 0.05 * width, 477.0, t)
+        .Over => g.results(mut ui, t)
+        _ => {}
+    }
+    g.nav(mut ui, full, elapsed)
+    ui.cursor()
+}

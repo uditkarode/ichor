@@ -66,14 +66,14 @@ namespace ichor.scene
     /// Someone who sits or stands at the node and looks along its -z, as `Placed` has it. `sits` is how high they sit, and `chair` the name of
     /// the node that they sit on. `way` has x and z of each corner.
     person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, sits: f64 = 0.0, chair: str = "", dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], walk: str = "", way: Vec<f64> = []
-    /// What all that is below it is: a word for scripts. It makes one object of it, as the facts in the next line do.
+    /// What all that is below it is: a word for the game. It makes one object of it, as the facts in the next line do.
     is: str = ""
     alive: Option<GBody> = .None, seat: Option<GSeat> = .None, table: bool = false, wheel: Option<u64> = .None, loose: bool = false, kg: f64 = 0.0, made_of: str = ""
     /// What holds for all that is below it. See `told.blood`. What is `hidden` is not there.
     wind: Option<GWind> = .None, solid: str = "", lit: str = "", hidden: bool = false
     /// A bottle, a glass or the like, through which the sun throws a pattern of light.
     vessel: bool = false
-    /// The name of the node that it stands, lies or hangs on. tools/base_things.py lists for scripts what goes when a place takes that away.
+    /// The name of the node that it stands, lies or hangs on. tools/base_things.py lists what goes when a place takes that away.
     on: str = ""
 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
@@ -211,7 +211,7 @@ priv fn local(n: GNode) -> math.Transform {
 
 /// The render mesh and each simpler version must describe the same parts
 /// in the same local space. Keep material and object IDs stable for picking,
-/// lighting and scripts. Shared mesh data may have different LODs per node.
+/// lighting and gameplay. Shared mesh data may have different LODs per node.
 priv fn Scene.rigid_levels(mut s: Scene, node: GNode, g: GFile, ranges: [(u64, u64)], first: u64, end: u64, at: u64) -> u32 {
     let .Some(e) = node.extensions else { return at.to_u32() }
     let .Some(lod) = e.lod else { return at.to_u32() }

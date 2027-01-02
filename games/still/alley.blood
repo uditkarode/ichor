@@ -1,0 +1,64 @@
+/// Hidden Alley by Poly Haven (CC0). The material names come from its glTF.
+namespace project
+
+const START: math.Vec3 = math.Vec3 { x: -0.1, y: 0.0, z: 3.7 }
+const DOOR: math.Vec3 = math.Vec3 { x: 0.392, y: 0.45, z: -13.985 }
+
+fn materials(mut base: ichor.game.Base, like: str, numbers: [u64]) {
+    for i in numbers { base.said.push(ichor.scene.Said { name: "alley_part_$i", like: like.clone() }) }
+}
+
+fn alley() -> ichor.game.Place {
+    let base = ichor.game.Base {
+        scene: .Some("alley/alley.gltf"), own: true, outside: "town"
+        spots: [-0.1, 0.0, 3.7, 0.0, 0.0, -4.4, 0.2, 0.0, -9.55]
+    }
+    materials(mut base, "stone", [0, 1, 6, 7, 10, 14, 16, 89, 90, 100])
+    materials(mut base, "brick", [3, 4, 5])
+    materials(mut base, "glass", [2, 9, 12, 15, 47, 82, 85])
+    materials(mut base, "metal", [8, 11, 13, 17, 18, 19, 20, 22, 27, 28, 37, 38, 39, 40, 41, 42, 44, 45, 46, 49, 50, 59, 60, 61, 63, 64, 65, 66, 67, 69, 71, 72, 73, 75, 76, 77, 79, 80, 81, 84, 91, 93])
+    materials(mut base, "wood", [21, 23, 25, 31, 36, 51, 52, 68, 87, 88, 92, 94, 95, 97])
+    materials(mut base, "plastic", [26, 29, 30, 33, 34, 35, 48, 54, 57, 58, 78])
+    materials(mut base, "ceramic", [53, 55])
+    materials(mut base, "rubber", [43, 70])
+    materials(mut base, "fabric", [32, 62])
+    base.said.push(ichor.scene.Said { name: "alley_bulb_74", like: "glass" })
+    base.said.push(ichor.scene.Said { name: "alley_bulb_83", like: "glass" })
+    base.said.push(ichor.scene.Said { name: "alley_bulb_86", like: "glass" })
+    base.said.push(ichor.scene.Said { name: "alley_floor", like: "stone" })
+    base.said.push(ichor.scene.Said { name: "alley_walls", like: "brick" })
+    base.said.push(ichor.scene.Said { name: "alley_house", like: "brick" })
+    base.said.push(ichor.scene.Said { name: "alley_beyond", like: "brick" })
+    let p = ichor.game.Place { name: "alley", base: move base }
+    p.start(START)
+    let _ = p.put("crack", "light_crack", DOOR, .Thin, ichor.game.rotation(std.f32.PI))
+    figure(mut p, "photographer", 1.1, 0.0, -8.8, 340.0)
+    figure(mut p, "olive_jacket", -0.7, 0.0, -4.4, 165.0)
+    figure(mut p, "varsity_jacket", -1.35, 0.0, 0.6, 90.0)
+    figure(mut p, "gray_coat", 1.05, 0.0, -1.7, 250.0)
+    figure(mut p, "pink_hat", -1.7, 0.0, -8.2, 60.0)
+    figure(mut p, "brimmed_hat", 2.6, 0.0, -9.6, 235.0)
+    figure(mut p, "blue_sweater", 1.2, 0.0, 2.6, 340.0)
+    figure(mut p, "green_sweater", -2.1, 0.0, -5.9, 80.0)
+    move p
+}
+
+fn figure(mut p: ichor.game.Place, name: str, x: f32, y: f32, z: f32, degrees: f32) {
+    let _ = p.put(name, name, math.Vec3.new(x, y, z), .Still, ichor.game.rotation(degrees * (std.f32.PI / 180.0)))
+}
+
+const HOURS: [str; 4] = ["After the rain", "Dusk", "Night", "Midday"]
+
+fn set_hour(mut w: ichor.game.World, hour: u64) {
+    let preset = ["overcast", "dusk", "night", "clear"]
+    w.look(preset[hour])
+    w.light("wind", 0.0)
+    w.light("outside", 4.0)
+    w.light("wet", if hour == 0 { 1.0 } else if hour == 3 { 0.0 } else { 0.7 })
+    w.light("fog", if hour == 0 { 0.003 } else if hour == 3 { 0.001 } else { 0.002 })
+    if hour == 1 || hour == 3 {
+        w.light("sun.height", if hour == 1 { -3.0 } else { 60.0 })
+        w.light("sun.heading", if hour == 1 { 260.0 } else { 200.0 })
+        w.light("clouds", if hour == 1 { 0.6 } else { 0.5 })
+    }
+}

@@ -67,6 +67,7 @@ pub struct Voice {
     priv loud_goal: f32 = 1.0
     /// Whether it is among speech or among effects.
     priv speech: bool = false
+    priv direct: bool = false
     /// Whether it is outside, so that a room only gets what comes in.
     pub outside: bool = false
 }
@@ -134,10 +135,10 @@ pub fn Mixer.new(seed: u32) -> Mixer {
 }
 
 /// Adds a sound and returns its number.
-pub fn Mixer.add(mut m: Mixer, name: str, move maker: Maker, at: math.Vec3) -> u64 {
+pub fn Mixer.add(mut m: Mixer, name: str, move maker: Maker, at: math.Vec3, direct: bool = false) -> u64 {
     let id = m.next
     m.next += 1
-    m.voices.push(Voice { id, name: name.clone(), at, heard_at: Follower.new(at), maker: move maker, line: std.Vec.filled(LINE, 0.0f32) })
+    m.voices.push(Voice { id, name: name.clone(), at, direct, heard_at: Follower.new(at), maker: move maker, line: std.Vec.filled(if direct { BLOCK } else { LINE }, 0.0f32) })
     id
 }
 
@@ -178,9 +179,9 @@ priv const LOUDER: f32 = 0.1
 
 /// Adds a sound that goes on until `end`, from `seconds` after its beginning on. A file begins again right at its end, and a sound
 /// of the engine is made anew each time.
-pub fn Mixer.go_on(mut m: Mixer, name: str, at: math.Vec3, loud: f32, seconds: f32, speech: bool) -> Option<u64> {
+pub fn Mixer.go_on(mut m: Mixer, name: str, at: math.Vec3, loud: f32, seconds: f32, speech: bool, direct: bool = false) -> Option<u64> {
     let .Some(made) = m.maker(name, 1.0) else { return .None }
-    let id = m.add(name, if made.is_recorded() || made.is_driving() { made.without_end(seconds) } else { made }, at)
+    let id = m.add(name, if made.is_recorded() || made.is_driving() { made.without_end(seconds) } else { made }, at, direct)
     for v in mut m.voices {
         if v.id != id { continue }
         v.goes_on = true
@@ -255,7 +256,7 @@ pub fn Mixer.is_speech(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id 
 pub fn Mixer.stop(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id == id { v.maker.stop() } } }
 
 /// The places of all sounds, for `Acoustics.update`.
-pub fn Mixer.places(m: Mixer, ear: math.Vec3) -> Vec<Place> { [Place { id: v.id, at: v.at, weight: 1.0 / std.f32.max(v.at.distance(ear), 1.0), comes_in: if v.outside { .Some(m.outside.shelter.lingers()) } else { .None } } for v in m.voices] }
+pub fn Mixer.places(m: Mixer, ear: math.Vec3) -> Vec<Place> { [Place { id: v.id, at: v.at, weight: 1.0 / std.f32.max(v.at.distance(ear), 1.0), comes_in: if v.outside { .Some(m.outside.shelter.lingers()) } else { .None } } for v in m.voices if !v.direct] }
 
 /// Tells that a sound is outside.
 pub fn Mixer.is_outside(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id == id { v.outside = true } } }
@@ -345,21 +346,46 @@ priv const JUMP: f32 = 0.3
 
 priv fn Voice.render(mut v: Voice, recordings: [Recording], group: (f32, f32), at: math.Vec3, h: Head, right_: math.Vec3, a: Acoustics, ring: simd<f32, 4>, mut dry: [f32], mut bus: [f32], mut left: [f32], mut right: [f32]) {
     let n = dry.len()
+    let stereo = v.direct && v.maker.is_recorded()
     if v.maker.is_over() {
         for i in 0..n { dry[i] = 0.0 }
         v.ended += n
+        if v.direct { return }
     } else {
-        v.maker.play(recordings, mut dry)
+        // Direct voices have no propagation delay. Their delay line is
+        // available for the right channel of a stereo recording.
+        let count = if stereo { n } else { 0u64 }
+        v.maker.play(recordings, mut dry, mut v.line[0..count])
     }
-    if group.0 != 1.0 || group.1 != 1.0 { for i in 0..n { dry[i] = dry[i] * (group.0 + (group.1 - group.0) * (i + 1).to_f32() / n.to_f32()) } }
+    if group.0 != 1.0 || group.1 != 1.0 {
+        for i in 0..n {
+            let gain = group.0 + (group.1 - group.0) * (i + 1).to_f32() / n.to_f32()
+            dry[i] = dry[i] * gain
+            if stereo { v.line[i] *= gain }
+        }
+    }
     if v.loud != 1.0 || v.loud_goal != 1.0 {
         let step = std.f32.clamp(v.loud_goal - v.loud, -LOUDER, LOUDER) / BLOCK.to_f32()
         for i in 0..n {
             v.loud += step
             dry[i] = dry[i] * v.loud
+            if stereo { v.line[i] *= v.loud }
         }
         if (v.loud - v.loud_goal).abs() <= LOUDER / BLOCK.to_f32() { v.loud = v.loud_goal }
         if v.loud <= 0.0 && v.loud_goal <= 0.0 && !v.goes_on { v.maker.stop() }
+    }
+    if v.direct {
+        let energy = 0.0f32
+        for i in 0..n {
+            let l = dry[i]
+            let r = if stereo { v.line[i] } else { l }
+            left[i] += l
+            right[i] += r
+            energy += l * l + r * r
+        }
+        v.heard += energy.to_f64()
+        if !v.goes_on && v.maker.is_over() { v.ended = 1 }
+        return
     }
     let start = v.written
     for i in 0..n { v.line[(start + i) & (LINE - 1)] = dry[i] }

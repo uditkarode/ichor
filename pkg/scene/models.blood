@@ -2,7 +2,7 @@
 namespace ichor.scene
 
 /// The letters that texts on models have.
-const FONT: str = "script/fonts/sans_bold.ttf"
+const FONT: str = "assets/fonts/sans_bold.ttf"
 /// How round edges are that nobody says anything about, in meters.
 priv const USUAL_ROUND: f32 = 0.002
 /// What reaches so far into the corners of the box around it is a box to others.

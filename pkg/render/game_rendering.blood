@@ -1,34 +1,17 @@
-/// A game's native shaders and its ordered image passes. The scripts resolve the graph once, before any GPU allocation.
+/// A game's native shaders and its ordered image passes. The game resolves the graph once, before any GPU allocation.
 namespace ichor.render
 
-@derive(std.Json) struct GameProgram { name: str, slang: str, metal: str }
-@derive(std.Json) struct ImageSlot { scale: f32, words: u64 }
-@derive(std.Json) struct ImageInput { name: str, previous: bool, produced: bool, slot: u64, keep: bool }
-@derive(std.Json) struct ImageAsset { name: str, index: u64 }
-@derive(std.Json) struct ImageStep { name: str, shader: str, inputs: Vec<ImageInput>, slot: u64, keep: bool, display: bool, compute: bool }
-@derive(std.Json) struct ImagePlan {
-    programs: Vec<GameProgram> = []
-    steps: Vec<ImageStep> = []
-    slots: Vec<ImageSlot> = []
-    vertex: str = ""
-    surface: str = ""
-    material: str = ""
-    lighting: str = ""
-    environment: str = ""
-}
-@derive(std.Json) struct GamePlans { captures: Vec<CaptureDef> = [], assets: Vec<ImageAsset>, parameters: Vec<str>, raster: ImagePlan, traced: ImagePlan }
-
 struct Drawing {
-    captures: Vec<CaptureDef> = []
+    captures: Vec<ichor.scene.CaptureDef> = []
     targets: Vec<CaptureTarget> = []
     blank: ichor.gpu.Texture = ichor.gpu.Texture {}
     /// The raster resolve writes here when a final pass samples the resolved
     /// color and writes directly to the display. Never bind one image as both.
     resolved: ichor.gpu.Texture = ichor.gpu.Texture {}
     capture_frames: u64 = 0
-    plan: ImagePlan = ImagePlan {}
+    plan: ichor.scene.ImagePlan = ichor.scene.ImagePlan {}
     parameters: Vec<str> = []
-    assets: Vec<ImageAsset> = []
+    assets: Vec<ichor.scene.ImageAsset> = []
     hooks: str = ""
     pipelines: Vec<ichor.gpu.Pipeline> = []
     textures: Vec<ichor.gpu.Texture> = []
@@ -38,7 +21,7 @@ struct Drawing {
     history: bool = false
 }
 
-fn ImagePlan.code(p: ImagePlan, name: str, language: str) -> str fails { ichor.gpu.GpuError } {
+fn program_code(p: ichor.scene.ImagePlan, name: str, language: str) -> str fails { ichor.gpu.GpuError } {
     for f in p.programs {
         if f.name != name { continue }
         let source = if language == "metal" { f.metal.clone() } else { f.slang.clone() }
@@ -49,7 +32,7 @@ fn ImagePlan.code(p: ImagePlan, name: str, language: str) -> str fails { ichor.g
 
 fn drawing_for(text: str, raster: bool, language: str) -> Drawing fails { ichor.gpu.GpuError } {
     if text == "" { return Drawing {} }
-    let plans = try { std.json.decode<GamePlans>(text)? } catch { std.json.Bad { .. } => fail ichor.gpu.GpuError { what: "unreadable game rendering plan" } }
+    let plans = try { std.json.decode<ichor.scene.GamePlans>(text)? } catch { std.json.Bad { .. } => fail ichor.gpu.GpuError { what: "unreadable game rendering plan" } }
     let d = Drawing { captures: plans.captures, assets: plans.assets, parameters: plans.parameters, plan: if raster { plans.raster } else { plans.traced } }
     if d.captures.len() != 0 { d.hooks.push("#define GAME_CAPTURES 1\n") }
     for c in d.captures {
@@ -64,7 +47,7 @@ fn drawing_for(text: str, raster: bool, language: str) -> Drawing fails { ichor.
         if name == "" { continue }
         d.hooks.push("#define GAME_${hook.0}\n")
         if !seen.contains(name) {
-            d.hooks.push(d.plan.code(name, language)?)
+            d.hooks.push(program_code(d.plan, name, language)?)
             seen.push(name.clone())
         }
     }
@@ -113,7 +96,7 @@ fn Drawing.scene(d: Drawing, mut b: Block) -> str {
     instances: ichor.gpu.Buffer = ichor.gpu.Buffer {}
 }
 
-fn Drawing.output(d: Drawing, step: ImageStep, color: ichor.gpu.Texture) -> ichor.gpu.Texture {
+fn Drawing.output(d: Drawing, step: ichor.scene.ImageStep, color: ichor.gpu.Texture) -> ichor.gpu.Texture {
     if step.display || d.textures.len() == 0 { return color }
     d.textures[step.slot + if step.keep { d.side } else { 0 }]
 }
@@ -124,7 +107,7 @@ fn Drawing.bind_words(d: Drawing, mut b: Block, slot: u64, name: str, describe: 
     }
 }
 
-fn Drawing.image_block(d: Drawing, step: ImageStep, f: ImageFrame, values: [f32], describe: bool) -> Block {
+fn Drawing.image_block(d: Drawing, step: ichor.scene.ImageStep, f: ImageFrame, values: [f32], describe: bool) -> Block {
     let b = Block.new(describe)
     let target_ = d.output(step, f.color)
     b.image("target", target_)
@@ -182,7 +165,7 @@ fn Drawing.sources(d: Drawing, shaders: str, language: str) -> Vec<str> needs { 
         for a in d.assets {
             if step.inputs.any(|x| x.name == a.name) { fields.push("#define in_${a.name} pictures[${a.index}].t\n") }
         }
-        let code = if step.shader == "" { "" } else { d.plan.code(step.shader, language)? }
+        let code = if step.shader == "" { "" } else { program_code(d.plan, step.shader, language)? }
         let call = if step.shader == "" { "tex_write(F.target, px, tex_read(F.in_${step.inputs[0].name}, px));" }
             else if step.compute { "compute(F, px);" }
             else { "tex_write(F.target, px, paint(F, (float2(px) + 0.5f) / F.size));" }
@@ -210,7 +193,7 @@ fn Drawing.prepare(mut d: Drawing, dev: ichor.gpu.Device, set: Settings, shaders
     if d.captures.len() > 0 {
         // Disable recursive feedback, including reads by a material on the capture surface itself.
         d.blank = storage(dev, 1, 1, .RGBA16F)?
-        for c in d.captures { d.targets.push(c.target_for(dev)?) }
+        for c in d.captures { d.targets.push(capture_target(c, dev)?) }
     }
     if d.plan.steps.len() == 0 { return }
     if dev.raster && d.plan.steps.any(|p| p.display && p.inputs.any(|x| x.name == "color")) {

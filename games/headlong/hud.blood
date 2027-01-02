@@ -1,0 +1,170 @@
+namespace project
+
+fn digit(ch: u32) -> u32 {
+    match ch { ',' => 10, '.' => 11, 'x' => 12, _ => ch - 48 }
+}
+fn advance(index: u32, width: f32) -> f32 {
+    width * (if index == 1 { 0.66 } else if index == 10 || index == 11 { 0.48 } else { 0.9 })
+}
+fn number_width(text: str, height: f32) -> f32 {
+    let wide = 0.0f32
+    for ch in text.chars() { wide += advance(digit(ch), height * 68.0 / 132.0) }
+    wide
+}
+
+fn numbers(mut ui: ichor.game.Canvas, text: str, left: f32, y: f32, height: f32, color: u32 = PAPER) {
+    let width = height * 68.0 / 132.0
+    let x = left
+    for ch in text.chars() {
+        let index = digit(ch)
+        let step = advance(index, width)
+        let at = area(x + (step - width) / 2.0, y, width, height)
+        let _ = ui.sprite("numbers.png", area(index.to_f32() * 68.0, 0.0, 68.0, 132.0), at, 1.0, color)
+        x += step
+    }
+}
+
+fn label(mut ui: ichor.game.Canvas, line: str, x: f32, y: f32, size: f32, background: u32 = INK, color: u32 = PAPER, alpha: f32 = 1.0) {
+    let style = ichor.game.Text { size, font: 1, color: ichor.game.opacity(color, alpha), spacing: -0.6, align: .Center }
+    let width = ui.measure(line, style) + 24.0
+    let r = area(x - width * 0.5, y, width, size * 1.25 + 10.0)
+    ui.brush(r, ichor.game.Brush { matrix: skew(x, y + r.height / 2.0, -4.0, -4.0) })
+    ui.box(r, ichor.game.opacity(background, alpha))
+    ui.text(line, x, y + 5.0 + size * 0.99, style)
+    ui.restore()
+}
+
+fn State.reticle(g: State, mut ui: ichor.game.Canvas, camera: ichor.game.Film) {
+    if g.nerve >= 15.0 && g.hot <= 0.0 && g.car(g.other) is .Some(next) {
+        let at = point(next.s, next.x, next.kind.size().height + 0.55)
+        if camera.project(at, ui.width, ui.height) is .Some(v) {
+            paper(mut ui, area(v.x - 21.0, v.y - 34.0, 42.0, 36.0), INK, [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)])
+            paper(mut ui, area(v.x - 15.0, v.y - 30.0, 30.0, 25.0), YELLOW, [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)])
+        }
+    }
+    if g.pull <= 0.2 { return }
+    let .Some(c) = g.car(g.lock) else { return }
+    let size = c.kind.size()
+    let s = c.s - size.half_length
+    let .Some(a) = camera.project(point(s, c.x - size.half_width - 0.15, size.height + 0.15), ui.width, ui.height) else { return }
+    let .Some(b) = camera.project(point(s, c.x + size.half_width + 0.15, 0.0), ui.width, ui.height) else { return }
+    if b.x - a.x >= ui.width * 0.6 { return }
+    let alpha = clamp((g.pull - 0.2) * 2.2).to_f32()
+    let hot = g.hot > 0.0
+    let now = hot && g.tti < 0.8
+    let color = ichor.game.opacity(if hot { YELLOW } else { RED }, alpha)
+    for i in 0..4 {
+        let x = if i == 1 || i == 2 { b.x - 18.0 } else { a.x - 3.0 }
+        let y = if i > 1 { b.y - 18.0 } else { a.y - 3.0 }
+        let r = area(x, y, 21.0, 21.0)
+        rotate(mut ui, r, i.to_f32() * 90.0)
+        paper(mut ui, r, color, [(0.0, 0.0), (1.0, 0.0), (0.72, 0.28), (0.28, 0.28), (0.28, 0.72), (0.0, 1.0)])
+        ui.restore()
+    }
+    let hint = if now { if g.x < c.x { "<< Break" } else { "Break >>" } } else if hot { "Wait…" } else { c.kind.say() }
+    label(mut ui, hint, (a.x + b.x) / 2.0, a.y - 48.0, 22.0,
+        if now { YELLOW } else if hot { INK } else { RED },
+        if now { INK } else if hot { YELLOW } else { PAPER }, alpha)
+}
+
+fn State.points_board(g: State, mut ui: ichor.game.Canvas) {
+    let text = score(g.shown)
+    let r = area(32.0, 24.0, number_width(text, 89.0) + 24.0, 89.0)
+    ui.brush(r, ichor.game.Brush { matrix: ichor.game.around(r.x, r.y, -5.0 * RAD) })
+    ui.brush(r, ichor.game.Brush { matrix: skew(r.x, r.y + 44.5, 0.0, -2.0) })
+    ui.box(r, INK)
+    let edge = area(r.x + 10.0, r.y + 84.0, r.width, 12.0)
+    rotate(mut ui, edge, -3.0)
+    ui.box(edge, YELLOW)
+    ui.restore()
+    numbers(mut ui, text, r.x + 12.0, r.y, 89.0)
+    ui.restore()
+    if g.chain > 0 {
+        let suffix = [".0", ".25", ".5", ".75"]
+        let line = "x${1 + g.chain / 4}${suffix[g.chain % 4]}"
+        let tag_ = area(r.x, 113.0, number_width(line, 42.0) + 12.0, 42.0)
+        rotate(mut ui, tag_, -5.0)
+        ui.box(tag_, YELLOW)
+        numbers(mut ui, line, tag_.x + 6.0, tag_.y, 42.0, INK)
+        ui.restore()
+        let x = tag_.x + tag_.width + 6.0
+        ui.box(area(x, 128.5, 125.0, 11.0), INK)
+        ui.box(area(x + 2.0, 130.5, 121.0 * g.chain_time.to_f32() / 5.5, 7.0), YELLOW)
+    }
+    ui.restore()
+}
+
+fn State.distance(g: State, mut ui: ichor.game.Canvas) {
+    let text = km(g.dist)
+    let width = number_width(text, 57.0)
+    let style = ichor.game.Text { size: 24.0, font: 1, color: YELLOW, spacing: -0.6 }
+    let total = 24.0 + width + ui.measure("km", style)
+    let right = ui.width - 36.0
+    let r = area(right - total, 22.0, total, 57.0)
+    let progress = (cycle(g.dist, STAGE) / STAGE).to_f32()
+    rotate(mut ui, area(right - 189.0, 22.0, 189.0, 82.0), 4.0)
+    ui.box(r, INK)
+    numbers(mut ui, text, r.x + 10.0, r.y, 57.0)
+    ui.text("km", r.x + 14.0 + width, r.y + 37.0, style)
+    ui.box(area(right - 189.0, 91.0, 189.0, 13.0), INK)
+    ui.box(area(right - 186.0, 94.0, 183.0 * progress, 7.0), PAPER)
+    let spokes = area(right - 210.0 + 183.0 * progress, 74.0, 48.0, 48.0)
+    rotate(mut ui, spokes, (g.dist * 6.0).to_f32())
+    let _ = ui.image("spokes.png", spokes)
+    ui.restore()
+    if cycle(g.dist, STAGE) > STAGE - 170.0 { label(mut ui, "Rush", right - 94.5, 116.0, 28.0, RED) }
+    ui.restore()
+}
+
+fn State.meter(g: State, mut ui: ichor.game.Canvas) {
+    let x = 10.0 + (sin(g.denied * 70.0) * g.denied * 18.0).to_f32()
+    let name = if g.nerve >= 100.0 { "bell2.png" } else if g.nerve >= 15.0 { "bell1.png" } else { "bell0.png" }
+    let _ = ui.image(name, area(x, 646.0, 374.0, 164.0))
+    let r = area(x + 98.0, 746.0, 202.0 * g.nerve.to_f32() / 100.0, 13.0)
+    ui.brush(r, ichor.game.Brush { matrix: skew(r.x, r.y + 6.5, -3.0, -26.0) })
+    ui.box(r, if g.nerve >= 100.0 { YELLOW } else { PAPER })
+    ui.restore()
+    if g.free > 0.0 && g.time > 3.6 { label(mut ui, "Bike sulking", x + 103.0, 639.0, 22.0, YELLOW, INK) }
+}
+
+fn State.notice_index(g: State) -> Option<u64> {
+    let cuts = ["Slingshot", "Great!", "Perfect!", "Clipped", "Hairline", "Close call", "Stage clear", "Threaded", "Doored", "Go!"]
+    for i in 0..cuts.len() { if cuts[i] == g.notice { return .Some(i + 7) } }
+    for i in 0..g.patterns.len() { if g.patterns[i].name == g.notice { return .Some(i + 17) } }
+    .None
+}
+
+fn State.hud(g: State, mut ui: ichor.game.Canvas, camera: ichor.game.Film) {
+    let w = ui.width
+    g.reticle(mut ui, camera)
+    g.points_board(mut ui)
+    g.distance(mut ui)
+    g.meter(mut ui)
+    if g.time < 6.5 && g.slings == 0 {
+        let _ = ui.image("hints.png", area((w - 764.0) * 0.5, 0.0, 764.0, 102.0), clamp((6.5 - g.time) * 3.0).to_f32())
+    }
+    if g.act_time > 0.0 {
+        let alpha = clamp(g.act_time * 2.0).to_f32()
+        let _ = ui.image("stage${g.act % 4}.png", area(w - 676.0, 640.0, 676.0, 170.0), alpha)
+        let d = g.act * 6
+        label(mut ui, "${d / 10}.${d % 10} km", w - 99.0, 632.0, 26.0, YELLOW, INK, alpha)
+    }
+    if g.crossing is .Some(x) && x.junction > g.s && x.junction - g.s < 95.0 && x.x * x.direction < 3.0 {
+        label(mut ui, if x.direction > 0.0 { ">> Crossing" } else { "Crossing <<" }, w / 2.0, 144.0, 34.0, RED)
+    }
+    if g.notice_time > 0.0 && g.notice_index() is .Some(n) {
+        let name = "cut$n.png"
+        if ui.size(name) is .Some(source) {
+            let y = 226.0 + g.notice_time.to_f32() * 37.0
+            let width = source.x * 102.0 / source.y
+            let alpha = clamp(g.notice_time * 5.0).to_f32()
+            rotate(mut ui, area(w / 2.0 - 320.0, y, 640.0, 153.0), -5.0)
+            let _ = ui.image(name, area((w - width) / 2.0, y, width, 102.0), alpha)
+            if g.points > 0.0 { label(mut ui, "+${score(g.points)}", w / 2.0, y + 102.0, 33.0, RED, PAPER, alpha) }
+            ui.restore()
+        }
+    }
+    if g.time < 0.43 {
+        let _ = ui.image("cut16.png", area(w / 2.0 - 79.0, 320.0, 157.0, 124.0), clamp((0.43 - g.time) * 5.0).to_f32())
+    }
+}

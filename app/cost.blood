@@ -8,7 +8,7 @@ const STEPS_TOLD: u64 = 6
 struct FrameTimes { card: Vec<f64> = [], whole: Vec<f64> = [] }
 
 /// Draws the next frame of a sixtieth of a second and notes what it took.
-fn Session.timed_frame(mut s: Session, mut t: FrameTimes) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.timed_frame(mut s: Session, mut t: FrameTimes) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let began = std.perf.now_ns()
     s.advance(1.0 / 60.0)?
     t.card.push(s.gpu_ms)
@@ -47,7 +47,7 @@ priv fn frame_costs(mut j: std.json.Writer, samples: [f64]) {
 }
 
 /// Measures simulation and command recording separately from GPU execution.
-fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.scene.Fbx, ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let n = std.num.clamp(s.frames_in(w.number("seconds", 2.0)?)?, 1, MOST_FRAMES)
     for k in (w.text("press") ?? "").split(",") {
         if k == "" { continue }
@@ -55,8 +55,7 @@ fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
         s.hold(k, s.time + n.to_f64() / 60.0)?
     }
     let plays = s.plays.len() > 0
-    if plays { let _ = s.ask_play("engine_costs", "begin")? }
-    let (physics, kernels): (u64, u64) = if plays { (s.plays[0].stage.physics_ns, s.plays[0].game.kernels_ns) } else { (0, 0) }
+    let physics = s.world.stage.physics_ns
     let (world, people, screens, sound, drawing): (f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0)
     let processor: Vec<f64> = []
     let card: Vec<f64> = []
@@ -85,10 +84,8 @@ fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
     j.begin_object()
     frame_costs(mut j, processor)
     if plays {
-        let moved = (s.plays[0].stage.physics_ns - physics).to_f64() / 1000000.0
-        let reckoned = (s.plays[0].game.kernels_ns - kernels).to_f64() / 1000000.0
-        j.field_f64("rules", told((world - moved - reckoned) / count))
-        if reckoned > 0.0 { j.field_f64("kernels", told(reckoned / count)) }
+        let moved = (s.world.stage.physics_ns - physics).to_f64() / 1000000.0
+        j.field_f64("game", told((world - moved) / count))
         j.field_f64("physics", told(moved / count))
         j.field_f64("screens", told(screens / count))
     } else { j.field_f64("physics", told(world / count)) }
@@ -96,10 +93,6 @@ fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
     j.field_f64("sound", told(sound / count))
     j.field_f64("drawing", told(drawing / count))
     j.end_object()
-    if plays {
-        let rules = s.ask_play("engine_costs", "")?
-        try { j.field_raw("rules_ms", rules)? } catch { std.json.Bad { .. } => {} }
-    }
     j.key("card_ms")
     j.begin_object()
     frame_costs(mut j, card)

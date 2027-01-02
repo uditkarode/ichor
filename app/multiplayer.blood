@@ -9,32 +9,8 @@ struct Network {
     address: str = ""
     report_at: f64 = 0.0
     max_age: f64 = 0.0
-    queue: GameQueueStats = GameQueueStats {}
+    queue: ichor.game.GameQueueStats = ichor.game.GameQueueStats {}
     conditions: Option<ichor.multiplayer.Emulation> = .None
-}
-
-@derive(std.Json) struct Request {
-    kind: str
-    address: str = ""
-    protocol: str = ""
-    secure: bool = false
-    server_name: str = ""
-    invite: str = ""
-    datagrams: bool = false
-    datagram: bool = false
-    required: bool = false
-    credentials: std.json.Value = .Null
-    renew: bool = false
-    checkpoint: u64 = 0
-    target: u64 = 0
-    key: str = ""
-    data: std.json.Value = .Null
-    binary: bool = false
-    stream: u16 = 0
-    priority: u8 = 1
-    lifetime: f64 = 0.0
-    max_age: f64 = 0.0
-    id: u64 = 0
 }
 
 fn Network.close(move n: Network) needs { std.sys.Process, std.sys.Net, ichor.multiplayer.Native } {
@@ -50,7 +26,7 @@ fn Network.reset(mut n: Network) needs { std.sys.Process, std.sys.Net, ichor.mul
     std.mem.replace(mut n, Network { executable, conditions }).close()
 }
 
-priv fn Network.open(mut n: Network, r: Request)
+priv fn Network.open(mut n: Network, r: ichor.game.Request)
     needs { std.sys.Process, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
     fails { ichor.multiplayer.Error } {
     n.max_age = r.max_age
@@ -77,7 +53,7 @@ priv fn Network.open(mut n: Network, r: Request)
     }
 }
 
-priv fn Network.join_host(mut n: Network, r: Request, bound: std.sys.SocketAddr, invite: str)
+priv fn Network.join_host(mut n: Network, r: ichor.game.Request, bound: std.sys.SocketAddr, invite: str)
     needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
     fails { ichor.multiplayer.Error } {
     n.address = bound.text()
@@ -88,7 +64,7 @@ priv fn Network.join_host(mut n: Network, r: Request, bound: std.sys.SocketAddr,
     n.dial(r, local.text(), invite)?
 }
 
-priv fn Network.dial(mut n: Network, r: Request, address: str, invite: str)
+priv fn Network.dial(mut n: Network, r: ichor.game.Request, address: str, invite: str)
     needs { std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
     fails { ichor.multiplayer.Error } {
     let security = if !r.secure { ichor.multiplayer.Security.Plain }
@@ -105,7 +81,7 @@ priv fn Network.dial(mut n: Network, r: Request, address: str, invite: str)
     if std.mem.replace(mut n.client, .Some(move c)) is .Some(old) { old.close() }
 }
 
-fn Network.request(mut n: Network, r: Request, command: ichor.game.NetworkCommand)
+fn Network.request(mut n: Network, r: ichor.game.Request, command: ichor.game.NetworkCommand)
     needs { std.sys.Process, std.sys.Net, std.sys.TlsRoots, ichor.multiplayer.Native, std.sys.Clock, std.sys.Random }
     fails { ichor.multiplayer.Error } {
     if r.kind == "host" || r.kind == "join" || r.kind == "leave" {
@@ -149,17 +125,8 @@ fn problem(why: str, lost: bool) -> ichor.multiplayer.Event {
     ichor.multiplayer.Event { kind: if lost { "disconnected" } else { "error" }, key: why.clone(), received: ichor.multiplayer.now() }
 }
 
-@derive(std.Json) struct LinkQuality {
-    stats: ichor.multiplayer.Stats
-    streams: Vec<ichor.multiplayer.StreamStats>
-    estimate: Option<ichor.multiplayer.Estimate>
-    progress: ichor.multiplayer.Progress
-    features: u64
-    queue: GameQueueStats
-}
-
-priv fn link_quality(c: ichor.multiplayer.Client, queue: GameQueueStats) -> ichor.multiplayer.Event {
-    let q = LinkQuality { stats: c.stats(), streams: c.streams(), estimate: c.server_time(),
+priv fn link_quality(c: ichor.multiplayer.Client, queue: ichor.game.GameQueueStats) -> ichor.multiplayer.Event {
+    let q = ichor.game.Quality { stats: c.stats(), streams: c.streams(), estimate: c.server_time(),
         progress: c.progress.clone(), features: c.features, queue: queue.clone() }
     ichor.multiplayer.Event {
         kind: "quality", peer: c.peer, received: ichor.multiplayer.now(),
@@ -183,7 +150,7 @@ fn Network.service(mut n: Network, commands: [ichor.game.NetworkCommand], mut in
         } else { invite = "" }
     }
     for command in commands {
-        let r = std.json.decode<Request>(command.text) ?? { inbox.push(problem("invalid multiplayer request", false)); continue }
+        let r = command.request
         if r.kind == "interrupt" {
             if move n.client is .Some(c) {
                 c.disconnect()
@@ -253,23 +220,4 @@ fn Network.service(mut n: Network, commands: [ichor.game.NetworkCommand], mut in
         n.client = .Some(move c)
         if failed { n.reset() }
     } else { n.client = .None }
-}
-
-/// Store only metadata in the JSON tick. Each binary event consumes one
-/// length-prefixed buffer via the native ArrayBuffer bridge, including
-/// empty buffers and any byte sequence that is invalid UTF-8.
-fn network_input(mut j: std.json.Writer, mut game: ichor.game.Game, mut inbox: Vec<ichor.multiplayer.Event>) {
-    if inbox.is_empty() { return }
-    let bytes = std.bytes.Bytes.new()
-    for event in mut inbox {
-        if !event.binary { continue }
-        bytes.push_u32_le(event.bytes.len().to_u32())
-        bytes.push_bytes(event.bytes)
-        event.bytes.clear()
-    }
-    game.receive_bytes(move bytes)
-    j.field_f64("networkNow", ichor.multiplayer.now())
-    j.key("network")
-    j.value(inbox)
-    inbox.clear()
 }
